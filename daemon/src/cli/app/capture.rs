@@ -1,8 +1,9 @@
 use base64::Engine;
 use chrono::Local;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -13,9 +14,17 @@ use crate::sys::config::{
 };
 use crate::sys::util::rand_hex;
 
+use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs};
 use super::client::{AppClient, CliErr};
 use super::format::emit;
+use super::spec::CommandSpec;
 use super::{EXIT_APP, EXIT_NOT_READY, EXIT_USAGE, PREVIEW_COMMAND, RECORD_CHUNK_BYTES};
+
+/// How long `record start` waits: the user has to approve the recording on the phone, and the
+/// app gives up on them after 60 seconds.
+const RECORD_START_TIMEOUT_S: f64 = 75.0;
+/// Highest `record start --fps` (the app clamps to the same range).
+const RECORD_MAX_FPS: u64 = 60;
 
 pub(super) fn expand_tilde(raw: &str) -> PathBuf {
     if raw == "~" {
@@ -333,14 +342,13 @@ pub(super) fn run_action(
     command: &str,
     cmd_args: Value,
     timeout_s: f64,
-    screenshot_out: Option<&str>,
-    settle_s: f64,
+    capture: &CaptureAfterOpts,
     pretty: bool,
 ) -> Result<i32, CliErr> {
     let mut resp = client.command(command, cmd_args, timeout_s)?;
-    if let Some(out) = screenshot_out {
-        if settle_s > 0.0 {
-            thread::sleep(Duration::from_secs_f64(settle_s));
+    if let Some(out) = capture.screenshot.as_deref() {
+        if capture.settle_s > 0.0 {
+            thread::sleep(Duration::from_secs_f64(capture.settle_s));
         }
         let shot = save_screenshot(client, timeout_s, Some(out))?;
         let shot_path = shot
@@ -354,4 +362,168 @@ pub(super) fn run_action(
     }
     emit(&resp, pretty);
     Ok(0)
+}
+
+pub(super) fn cmd_screenshot(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    parsed.expect_no_positionals(spec.name)?;
+    let resp = save_screenshot(ctx.client, ctx.timeout_s, parsed.value("--output"))?;
+    emit(&resp, ctx.pretty);
+    Ok(0)
+}
+
+pub(super) fn cmd_artifact_preview(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let output = parsed.value("--output");
+    let file = parsed.value("--file");
+    let mut artifact = parsed.value("--artifact").map(str::to_string);
+    let tab = parsed.value("--tab").map(str::to_string);
+    let read_stdin = parsed.flag("--stdin");
+    let wait_ms = parsed.opt_u64("--wait-ms")?;
+
+    if let Some(pos) = parsed.take_optional_positional("artifact preview")? {
+        if artifact.is_some() {
+            return Err(CliErr::bad_args(format!(
+                "Unknown artifact preview option: {pos}"
+            )));
+        }
+        artifact = Some(pos.to_string());
+    }
+
+    let sources = [file.is_some(), artifact.is_some(), read_stdin];
+    if sources.iter().filter(|given| **given).count() != 1 {
+        return Err(CliErr::bad_args(
+            "Give the HTML to preview as exactly one of --file <path>, --stdin or <artifactId>",
+        ));
+    }
+
+    let html = if let Some(path) = file {
+        fs::read_to_string(expand_tilde(path))
+            .map_err(|e| CliErr::bad_args(format!("Failed to read {path}: {e}")))?
+    } else if let Some(artifact_id) = artifact {
+        let tab_id = tab
+            .or_else(|| env::var("AGENTSTERM_TAB_ID").ok())
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                CliErr::bad_args(
+                    "Missing tab ID: pass --tab <tabId> or run inside an AgentsTerm tab",
+                )
+            })?;
+        ctx.client.artifact_html(&tab_id, &artifact_id)?
+    } else {
+        let mut buf = String::new();
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| CliErr::bad_args(format!("Failed to read HTML from stdin: {e}")))?;
+        buf
+    };
+    if html.trim().is_empty() {
+        return Err(CliErr::bad_args("The HTML to preview is empty"));
+    }
+
+    let resp = save_artifact_preview(ctx.client, &html, wait_ms, ctx.timeout_s, output)?;
+    emit(&resp, ctx.pretty);
+    Ok(0)
+}
+
+pub(super) fn cmd_record(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let Some(action) = sub_args.first().map(String::as_str) else {
+        return Err(CliErr::bad_args("record requires start, stop or status"));
+    };
+    let Some(action_spec) = spec.subactions.iter().find(|a| a.name == action) else {
+        return Err(CliErr::bad_args(format!(
+            "Unknown record action: {action} (expected start, stop or status)"
+        )));
+    };
+
+    let cmd_label = format!("record {action}");
+    let parsed = ParsedArgs::parse_flags(&cmd_label, action_spec.flags, &sub_args[1..])?;
+    parsed.expect_no_positionals(&cmd_label)?;
+
+    match action {
+        "start" => {
+            let max_duration = match parsed.value("--max-duration") {
+                Some(v) => Some(
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| CliErr::bad_args(format!("Invalid --max-duration: {v}")))?,
+                ),
+                None => None,
+            };
+            let fps = match parsed.value("--fps") {
+                Some(v) => Some(
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| (1..=RECORD_MAX_FPS).contains(n))
+                        .ok_or_else(|| {
+                            CliErr::bad_args(format!(
+                                "Invalid --fps: {v} (expected 1 to {RECORD_MAX_FPS})"
+                            ))
+                        })?,
+                ),
+                None => None,
+            };
+
+            let mut args = Map::new();
+            if let Some(secs) = max_duration {
+                args.insert("maxDurationSec".into(), json!(secs));
+            }
+            if let Some(fps) = fps {
+                args.insert("fps".into(), json!(fps));
+            }
+            let resp = ctx.client.command(
+                "record_start",
+                Value::Object(args),
+                ctx.timeout_s.max(RECORD_START_TIMEOUT_S),
+            )?;
+            emit(&resp, ctx.pretty);
+            Ok(0)
+        }
+        "stop" => {
+            let output = parsed.value("--output");
+            let no_fetch = parsed.flag("--no-fetch");
+            let mut resp = ctx
+                .client
+                .command("record_stop", json!({}), ctx.timeout_s)?;
+            if !no_fetch {
+                let id = resp
+                    .get("result")
+                    .and_then(|r| r.get("recordingId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let (path, bytes) = fetch_recording(ctx.client, ctx.timeout_s, &id, output)?;
+                if let Some(r) = resp.get_mut("result").and_then(Value::as_object_mut) {
+                    r.insert("path".into(), json!(path.to_string_lossy()));
+                    r.insert("bytes".into(), json!(bytes));
+                }
+            }
+            emit(&resp, ctx.pretty);
+            Ok(0)
+        }
+        "status" => {
+            let resp = ctx
+                .client
+                .command("record_status", json!({}), ctx.timeout_s)?;
+            emit(&resp, ctx.pretty);
+            Ok(0)
+        }
+        other => Err(CliErr::bad_args(format!(
+            "Unknown record action: {other} (expected start, stop or status)"
+        ))),
+    }
 }

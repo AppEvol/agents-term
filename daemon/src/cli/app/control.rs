@@ -1,0 +1,275 @@
+use serde_json::{json, Map, Value};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs, SelectorOpts};
+use super::capture::run_action;
+use super::client::{AppClient, CliErr};
+use super::format::{emit, node_matches_selector};
+use super::spec::CommandSpec;
+use super::EXIT_APP;
+
+pub(super) fn cmd_tap(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    run_tap_or_long_press(ctx, spec, sub_args, "tap")
+}
+
+pub(super) fn cmd_long_press(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    run_tap_or_long_press(ctx, spec, sub_args, "long_press")
+}
+
+fn run_tap_or_long_press(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+    wire_cmd: &str,
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let selector = SelectorOpts::from_parsed(&parsed)?;
+    let capture = CaptureAfterOpts::from_parsed(&parsed)?;
+
+    let mut pos_coords = Vec::with_capacity(parsed.positionals().len());
+    for raw in parsed.positionals() {
+        pos_coords.push(
+            raw.parse::<i64>()
+                .map_err(|_| CliErr::bad_args(format!("Invalid coordinate: {raw}")))?,
+        );
+    }
+
+    let coords = selector.resolve_tap_target(spec.name, &pos_coords)?;
+
+    let mut args = Map::new();
+    selector.insert_into_args(&mut args);
+    if let Some((x, y)) = coords {
+        args.insert("x".into(), json!(x));
+        args.insert("y".into(), json!(y));
+    }
+    if let Some(duration_ms) = parsed.opt_i64("--duration-ms")? {
+        args.insert("durationMs".into(), json!(duration_ms));
+    }
+
+    run_action(
+        ctx.client,
+        wire_cmd,
+        Value::Object(args),
+        ctx.timeout_s,
+        &capture,
+        ctx.pretty,
+    )
+}
+
+pub(super) fn cmd_swipe(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let capture = CaptureAfterOpts::from_parsed(&parsed)?;
+    let duration_ms = parsed.opt_i64("--duration-ms")?.unwrap_or(300);
+    let hold_ms = parsed.opt_i64("--hold-ms")?.unwrap_or(0);
+
+    let mut coords = Vec::with_capacity(parsed.positionals().len());
+    for raw in parsed.positionals() {
+        coords.push(
+            raw.parse::<i64>()
+                .map_err(|_| CliErr::bad_args(format!("Invalid swipe coord: {raw}")))?,
+        );
+    }
+    if coords.len() != 4 {
+        return Err(CliErr::bad_args(
+            "swipe requires X1 Y1 X2 Y2 (screenshot pixels)",
+        ));
+    }
+
+    let args = json!({
+        "x1": coords[0],
+        "y1": coords[1],
+        "x2": coords[2],
+        "y2": coords[3],
+        "durationMs": duration_ms,
+        "holdMs": hold_ms,
+    });
+    let stroke_s = (duration_ms.max(0) + hold_ms.max(0)) as f64 / 1000.0;
+
+    run_action(
+        ctx.client,
+        "swipe",
+        args,
+        ctx.timeout_s.max(stroke_s + 10.0),
+        &capture,
+        ctx.pretty,
+    )
+}
+
+pub(super) fn cmd_scroll(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let selector = SelectorOpts::from_parsed(&parsed)?;
+    let capture = CaptureAfterOpts::from_parsed(&parsed)?;
+    let pos_dir = parsed.take_optional_positional(spec.name)?;
+    let direction = parsed.value("--direction").or(pos_dir).unwrap_or("down");
+
+    let dir_lower = direction.to_lowercase();
+    if !matches!(dir_lower.as_str(), "up" | "down" | "left" | "right") {
+        return Err(CliErr::bad_args(format!(
+            "Invalid scroll direction '{direction}' (expected: up, down, left, right)"
+        )));
+    }
+
+    let mut args = Map::new();
+    selector.insert_into_args(&mut args);
+    if let Some(amount) = parsed.opt_finite_f64("--amount")? {
+        args.insert("amount".into(), json!(amount));
+    }
+    args.insert("direction".into(), json!(dir_lower));
+
+    run_action(
+        ctx.client,
+        "scroll",
+        Value::Object(args),
+        ctx.timeout_s,
+        &capture,
+        ctx.pretty,
+    )
+}
+
+pub(super) fn cmd_type(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let selector = SelectorOpts::from_parsed(&parsed)?;
+    let capture = CaptureAfterOpts::from_parsed(&parsed)?;
+    let input_text = parsed
+        .take_optional_positional(spec.name)?
+        .ok_or_else(|| CliErr::bad_args("type requires TEXT argument"))?;
+
+    let mut args = Map::new();
+    selector.insert_into_args(&mut args);
+    if parsed.flag("--replace") {
+        args.insert("replace".into(), json!(true));
+    }
+    if parsed.flag("--submit") {
+        args.insert("submit".into(), json!(true));
+    }
+    args.insert("text".into(), json!(input_text));
+
+    run_action(
+        ctx.client,
+        "type",
+        Value::Object(args),
+        ctx.timeout_s,
+        &capture,
+        ctx.pretty,
+    )
+}
+
+pub(super) fn cmd_key(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let capture = CaptureAfterOpts::from_parsed(&parsed)?;
+    let key = parsed
+        .take_optional_positional(spec.name)?
+        .ok_or_else(|| CliErr::bad_args("key requires KEY (back or enter)"))?
+        .to_lowercase();
+
+    if !matches!(key.as_str(), "back" | "enter") {
+        return Err(CliErr::bad_args(format!(
+            "Invalid key '{key}' (supported: back, enter)"
+        )));
+    }
+
+    run_action(
+        ctx.client,
+        "key",
+        json!({ "key": key }),
+        ctx.timeout_s,
+        &capture,
+        ctx.pretty,
+    )
+}
+
+pub(super) fn cmd_wait(
+    ctx: &CommandCtx<'_>,
+    spec: &'static CommandSpec,
+    sub_args: &[String],
+) -> Result<i32, CliErr> {
+    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    parsed.expect_no_positionals(spec.name)?;
+    let selector = SelectorOpts::from_parsed(&parsed)?;
+    if !selector.has_element_selector() {
+        return Err(CliErr::bad_args("wait needs --tag or --text"));
+    }
+
+    let gone = parsed.flag("--gone");
+    let wait_timeout = parsed.opt_positive_f64("--wait-timeout")?.unwrap_or(10.0);
+    let interval = parsed.opt_non_negative_f64("--interval")?.unwrap_or(0.4);
+
+    let mut ui_args = Map::new();
+    selector.insert_into_args(&mut ui_args);
+
+    let started = Instant::now();
+    loop {
+        let resp = ctx
+            .client
+            .command("ui", Value::Object(ui_args.clone()), ctx.timeout_s)?;
+        let nodes: Vec<Value> = resp
+            .get("result")
+            .and_then(|r| r.get("nodes"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter(|n| {
+                        node_matches_selector(
+                            n,
+                            selector.tag.as_deref(),
+                            selector.text.as_deref(),
+                            selector.exact,
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let waited_ms = started.elapsed().as_millis() as u64;
+        if (!nodes.is_empty()) != gone {
+            emit(
+                &json!({
+                    "ok": true,
+                    "waitedMs": waited_ms,
+                    "gone": gone,
+                    "nodes": nodes,
+                }),
+                ctx.pretty,
+            );
+            return Ok(0);
+        }
+        if started.elapsed().as_secs_f64() >= wait_timeout {
+            let what = if gone {
+                "still on screen"
+            } else {
+                "not on screen"
+            };
+            return Err(CliErr::new(
+                format!("Element is {what} after {wait_timeout}s"),
+                EXIT_APP,
+                Some("wait_timeout"),
+            ));
+        }
+        thread::sleep(Duration::from_secs_f64(interval.max(0.05)));
+    }
+}
