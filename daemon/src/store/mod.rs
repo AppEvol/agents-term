@@ -24,7 +24,10 @@ use crate::sys::config::{
 };
 use crate::sys::failpoint;
 use crate::sys::log::{log_error, log_warn};
-use crate::sys::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
+use crate::sys::util::{
+    derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex,
+    sanitize_persisted_assistant_text, strip_work_done_token,
+};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
@@ -119,6 +122,60 @@ fn trim_non_empty(s: Option<&str>) -> Option<String> {
     s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+fn sanitize_persisted_assistant_message(msg: &mut ChatMessage) -> bool {
+    if msg.role != MessageRole::Assistant {
+        return false;
+    }
+    let mut modified = false;
+    if let Some(cleaned) = sanitize_persisted_assistant_text(&msg.text) {
+        if cleaned != msg.text {
+            msg.text = cleaned;
+            modified = true;
+        }
+    }
+    let needs_segment_check = msg.segments.iter().any(|s| {
+        s.seg_type == MessageSegmentType::Text && s.text.as_deref().is_some_and(|t| t.contains('<'))
+    });
+    if needs_segment_check {
+        let mut saw_visible_text = false;
+        let mut new_segments = Vec::with_capacity(msg.segments.len());
+        let mut segs_modified = false;
+        for mut seg in std::mem::take(&mut msg.segments) {
+            if seg.seg_type == MessageSegmentType::Text {
+                if let Some(ref raw) = seg.text {
+                    let cleaned_opt = if !saw_visible_text {
+                        sanitize_persisted_assistant_text(raw)
+                    } else {
+                        strip_work_done_token(raw)
+                    };
+                    if let Some(cleaned) = cleaned_opt {
+                        if cleaned != *raw {
+                            segs_modified = true;
+                            if cleaned.is_empty() {
+                                continue;
+                            }
+                            if !cleaned.trim().is_empty() {
+                                saw_visible_text = true;
+                            }
+                            seg.text = Some(cleaned);
+                        } else if !raw.trim().is_empty() {
+                            saw_visible_text = true;
+                        }
+                    } else if !raw.trim().is_empty() {
+                        saw_visible_text = true;
+                    }
+                }
+            }
+            new_segments.push(seg);
+        }
+        msg.segments = new_segments;
+        if segs_modified {
+            modified = true;
+        }
+    }
+    modified
 }
 
 /// Recorded outcome for an idempotent prompt mutation (`clientMutationId`) on a tab.
@@ -756,9 +813,13 @@ impl StateStore {
         }
 
         let mut known_ids: HashSet<String> = HashSet::new();
+        let mut shell_tab_ids: HashSet<String> = HashSet::new();
         for tab in tabs.iter().chain(closed_tabs.iter()) {
             if !tab.id.is_empty() {
                 known_ids.insert(tab.id.clone());
+                if tab.is_shell() {
+                    shell_tab_ids.insert(tab.id.clone());
+                }
             }
         }
 
@@ -806,6 +867,7 @@ impl StateStore {
                 messages_by_tab.insert(tab_id.clone(), Vec::new());
                 continue;
             };
+            let is_shell_tab = shell_tab_ids.contains(tab_id);
             for msg in &mut msgs {
                 if msg.status == MessageStatus::Streaming {
                     let has_err = msg
@@ -825,6 +887,10 @@ impl StateStore {
                     dirty_message_tabs.insert(tab_id.clone());
                     recovered_any = true;
                 }
+                if !is_shell_tab && sanitize_persisted_assistant_message(msg) {
+                    dirty_message_tabs.insert(tab_id.clone());
+                    recovered_any = true;
+                }
             }
             messages_by_tab.insert(tab_id.clone(), msgs);
         }
@@ -835,6 +901,23 @@ impl StateStore {
             tab.message_count = count;
             tab.last_message_id = msgs.and_then(|m| m.last()).map(|m| m.id.clone());
             tab.seq = count as u64;
+            if !tab.is_shell() {
+                if let Some(ref raw_preview) = tab.last_message_preview {
+                    if let Some(cleaned) = sanitize_persisted_assistant_text(raw_preview) {
+                        let normalized = cleaned.trim().to_string();
+                        let next_preview = if normalized.is_empty() {
+                            None
+                        } else {
+                            Some(normalized)
+                        };
+                        if next_preview != tab.last_message_preview {
+                            tab.last_message_preview = next_preview;
+                            index_dirty = true;
+                            recovered_any = true;
+                        }
+                    }
+                }
+            }
             let existing = trim_non_empty(tab.task_summary.as_deref());
             let summary = existing
                 .clone()

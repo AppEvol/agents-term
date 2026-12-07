@@ -1,0 +1,3 @@
+- **Server-authoritative tab completion and task summary** ([#392](https://github.com/AppEvol/agents-term/issues/392)):
+  - Made the VM daemon the sole parser and stripper for `<tab_task_summary>...</tab_task_summary>` and `<this-work-is-done-172728>` prompt markers, adding a startup sanitization pass over legacy persisted assistant messages and previews in `StateStore::load` and fallback stripping in `AgentRunner::finalize_turn`.
+  - Removed `WorkDoneTokenScanner`, client-side task-summary/work-done tag stripping, `reopenedTabIds`, `computeFinishedTabIdsIncremental`, and message-list fallback scanning from Android; tab finished state is now strictly `!tab.agent.isShell && tab.status == TabStatus.DONE` and task summaries read `tab.taskSummary` directly.

@@ -16,7 +16,6 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
 
@@ -347,8 +346,8 @@ internal object BenchmarkWorkloads {
 
     /**
      * Builds a 9-tab workspace (active streaming tab [TAB_SCROLL_AUDIT_ID] with full seeded
-     * transcript + 7 idle completed chat tabs including [WORK_DONE_TOKEN] transcripts + 1 PTY shell
-     * tab) to stress idle-tab chrome scanning and `PtySessionManager.observeWorkspace`.
+     * transcript + 7 completed/idle chat tabs + 1 PTY shell tab) to stress idle-tab chrome scanning
+     * and `PtySessionManager.observeWorkspace`.
      */
     fun streamingHeavyWorkspace(): WorkspaceState =
         HeavyStreamingWorkload.workspace(streamingWorkspace())
@@ -815,7 +814,7 @@ private object HeavyStreamingWorkload {
         val model: String,
         val cwd: String,
         val topic: String,
-        val includeWorkDoneToken: Boolean,
+        val isDone: Boolean,
     )
 
     private val extraIdleTabSpecs =
@@ -827,7 +826,7 @@ private object HeavyStreamingWorkload {
                 model = "gemini-4-neon-high",
                 cwd = "/workspace/agents-term/core-markdown",
                 topic = "incremental parser cache and inline code chip path reuse",
-                includeWorkDoneToken = true,
+                isDone = true,
             ),
             IdleTabSpec(
                 id = "bench-tab-5",
@@ -836,7 +835,7 @@ private object HeavyStreamingWorkload {
                 model = "opus",
                 cwd = "/workspace/agents-term/macrobenchmark",
                 topic = "Perfetto frame-timing slices and Recomposer recomposition metrics",
-                includeWorkDoneToken = false,
+                isDone = false,
             ),
             IdleTabSpec(
                 id = "bench-tab-6",
@@ -845,7 +844,7 @@ private object HeavyStreamingWorkload {
                 model = "gpt-6.2-sol",
                 cwd = "/workspace/agents-term/app",
                 topic = "WebSocket reconnect backoff, token headers, and SSH bootstrap flow",
-                includeWorkDoneToken = true,
+                isDone = true,
             ),
             IdleTabSpec(
                 id = "bench-tab-7",
@@ -854,7 +853,7 @@ private object HeavyStreamingWorkload {
                 model = "gemini-4-neon-high",
                 cwd = "/workspace/agents-term/app/src/main/java/com/appevol/agentsterm/terminal",
                 topic = "Ghostty VT dirty-row invalidation and PtySessionManager lifecycle",
-                includeWorkDoneToken = false,
+                isDone = false,
             ),
             IdleTabSpec(
                 id = "bench-tab-8",
@@ -863,12 +862,21 @@ private object HeavyStreamingWorkload {
                 model = "opus",
                 cwd = "/workspace/agents-term/infra",
                 topic = "APK and daemon release tag pinning, baseline profiles, and CI gates",
-                includeWorkDoneToken = true,
+                isDone = true,
             ),
         )
 
     fun workspace(base: WorkspaceState): WorkspaceState {
-        val chatTabs = base.tabs.filterNot { it.id == BenchmarkWorkloads.TAB_PTY_SHELL_ID }
+        val chatTabs =
+            base.tabs
+                .filterNot { it.id == BenchmarkWorkloads.TAB_PTY_SHELL_ID }
+                .map { tab ->
+                    if (tab.id == BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID) {
+                        tab.copy(status = TabStatus.DONE)
+                    } else {
+                        tab
+                    }
+                }
         val ptyTab = base.tabs.first { it.id == BenchmarkWorkloads.TAB_PTY_SHELL_ID }
         val extraTabs = extraIdleTabSpecs.mapIndexed { idx, spec ->
             TabRecord(
@@ -877,7 +885,7 @@ private object HeavyStreamingWorkload {
                 agent = spec.agent,
                 cwd = spec.cwd,
                 model = spec.model,
-                status = TabStatus.IDLE,
+                status = if (spec.isDone) TabStatus.DONE else TabStatus.IDLE,
                 createdAt = BASE_TIMESTAMP_MS + (idx + 4) * 1_000L,
                 updatedAt = BASE_TIMESTAMP_MS + 40_000L - idx * 2_000L,
             )
@@ -885,7 +893,7 @@ private object HeavyStreamingWorkload {
         val messagesByTab = base.messagesByTab.toMutableMap()
         messagesByTab[BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID]?.let { daemonMessages ->
             messagesByTab[BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID] =
-                appendWorkDoneToLastAssistant(daemonMessages)
+                appendCompletedNoteToLastAssistant(daemonMessages)
         }
         extraIdleTabSpecs.forEachIndexed { idx, spec ->
             messagesByTab[spec.id] = buildIdleChatTranscript(spec, seed = idx + 30)
@@ -991,11 +999,11 @@ private object HeavyStreamingWorkload {
             tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
         )
 
-    private fun appendWorkDoneToLastAssistant(messages: List<ChatMessage>): List<ChatMessage> {
+    private fun appendCompletedNoteToLastAssistant(messages: List<ChatMessage>): List<ChatMessage> {
         val lastIdx = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
         if (lastIdx < 0) return messages
         val last = messages[lastIdx]
-        val suffix = "\n\nAll audit checks verified and archived.\n\n$WORK_DONE_TOKEN"
+        val suffix = "\n\nAll audit checks verified and archived."
         val updatedSegments =
             if (last.segments.lastOrNull()?.type == MessageSegmentType.TEXT) {
                 val tail = last.segments.last()
@@ -1033,7 +1041,7 @@ private object HeavyStreamingWorkload {
                         round = round,
                         seed = seed,
                         timestampMs = nextTs(),
-                        appendWorkDone = isFinalRound && spec.includeWorkDoneToken,
+                        appendCompletionNote = isFinalRound && spec.isDone,
                     ),
                 )
             }
@@ -1044,7 +1052,7 @@ private object HeavyStreamingWorkload {
         round: Int,
         seed: Int,
         timestampMs: Long,
-        appendWorkDone: Boolean,
+        appendCompletionNote: Boolean,
     ): ChatMessage {
         val tc =
             ToolCallItem(
@@ -1075,11 +1083,9 @@ private object HeavyStreamingWorkload {
                 )
             }
             appendLine("```")
-            if (appendWorkDone) {
+            if (appendCompletionNote) {
                 appendLine()
                 appendLine("Verification suite complete for `${spec.title}`.")
-                appendLine()
-                append(WORK_DONE_TOKEN)
             }
         }
         return ChatMessage(

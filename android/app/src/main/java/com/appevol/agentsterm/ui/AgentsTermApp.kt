@@ -331,10 +331,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
             fun isSummaryCurrentlyVisibleFor(tabId: String): Boolean {
                 if (taskSummaryTabId != tabId) return false
-                val fullState = viewModel.state.value
-                val tab = fullState.tabs.firstOrNull { it.id == tabId } ?: return false
-                val summary = resolveTabTaskSummary(tab, fullState.messagesByTab[tabId].orEmpty())
-                return summary != null || taskSummaryAllowEmpty
+                val tab =
+                    viewModel.chromeState.value.tabs.firstOrNull { it.id == tabId } ?: return false
+                return resolveTabTaskSummary(tab) != null || taskSummaryAllowEmpty
             }
 
             WorkspaceActions(

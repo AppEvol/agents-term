@@ -998,8 +998,6 @@ internal fun WorkspaceScaffold(
                     showTaskSummaryWhenEmpty = uiState.showTaskSummaryWhenEmpty,
                     imeVisible = isImeVisible,
                     activeTabFinished = activeTabFinished,
-                    activeMessagesFlow = activeMessagesFlow,
-                    fallbackMessages = activeMessages,
                     activeStatusDetailFlow = activeStatusDetailFlow,
                     onDismiss = actions.onDismissTaskSummary,
                 )
@@ -1156,25 +1154,10 @@ private fun ActiveTabSummaryBanner(
     showTaskSummaryWhenEmpty: Boolean,
     imeVisible: Boolean,
     activeTabFinished: Boolean,
-    activeMessagesFlow: StateFlow<List<ChatMessage>>?,
-    fallbackMessages: List<ChatMessage>,
     activeStatusDetailFlow: StateFlow<String?>? = null,
     onDismiss: () -> Unit,
 ) {
-    // Only subscribe to active messages when the banner is requested and the tab has no server
-    // summary.
-    val needsMessageFallback =
-        showTaskSummary && !imeVisible && activeTab != null && activeTab.taskSummary.isNullOrBlank()
-    val messages =
-        if (needsMessageFallback && activeMessagesFlow != null) {
-            activeMessagesFlow.collectAsStateWithLifecycle().value
-        } else {
-            fallbackMessages
-        }
-    val activeTaskSummary =
-        remember(activeTab, messages) {
-            activeTab?.let { resolveTabTaskSummary(it, messages) }
-        }
+    val activeTaskSummary = remember(activeTab) { activeTab?.let(::resolveTabTaskSummary) }
     val shouldDisplayTaskSummary =
         activeTab != null &&
             showTaskSummary &&

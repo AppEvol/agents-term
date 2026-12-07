@@ -35,7 +35,6 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeletedTab
-import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.markPendingOutgoingConfirmedOrReconcile
@@ -443,8 +442,7 @@ private fun hasSameTabChrome(
 ): Boolean =
     tabsChromeSame &&
         prev.closedTabs === next.closedTabs &&
-        prev.selectedTabId === next.selectedTabId &&
-        prev.reopenedTabIds === next.reopenedTabIds
+        prev.selectedTabId === next.selectedTabId
 
 private fun hasSameAuxChrome(prev: WorkspaceState, next: WorkspaceState): Boolean =
     prev.lastCwd === next.lastCwd &&
@@ -452,29 +450,15 @@ private fun hasSameAuxChrome(prev: WorkspaceState, next: WorkspaceState): Boolea
         prev.bannerMessage === next.bannerMessage &&
         prev.daemonUpdateStatus === next.daemonUpdateStatus
 
-private fun hasSameIdleTabMessages(prev: WorkspaceState, next: WorkspaceState): Boolean {
-    if (prev.messagesByTab === next.messagesByTab) return true
-    for (tab in next.tabs) {
-        val isIdleAgent =
-            !tab.agent.isShell && tab.status == TabStatus.IDLE && tab.id !in next.reopenedTabIds
-        if (isIdleAgent && prev.messagesByTab[tab.id] !== next.messagesByTab[tab.id]) {
-            return false
-        }
-    }
-    return true
-}
-
 private fun canSkipChromeUpdate(
     prev: WorkspaceState,
     next: WorkspaceState,
     tabsChromeSame: Boolean,
-): Boolean {
-    if (prev.throughput !== next.throughput) return false
-    if (!hasSameConnectionChrome(prev, next)) return false
-    if (!hasSameTabChrome(prev, next, tabsChromeSame)) return false
-    if (!hasSameAuxChrome(prev, next)) return false
-    return hasSameIdleTabMessages(prev, next)
-}
+): Boolean =
+    prev.throughput === next.throughput &&
+        hasSameConnectionChrome(prev, next) &&
+        hasSameTabChrome(prev, next, tabsChromeSame) &&
+        hasSameAuxChrome(prev, next)
 
 /**
  * Owns the canonical [WorkspaceState] flow and synchronizes derived flows ([chromeState],
@@ -518,9 +502,7 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
     private fun syncDerivedFlowsLocked(prev: WorkspaceState, next: WorkspaceState) {
         val tabsChromeSame = hasSameTabsChrome(prev.tabs, next.tabs)
         if (!canSkipChromeUpdate(prev, next, tabsChromeSame)) {
-            val nextFinished =
-                computeFinishedTabIdsIncremental(prev, next, _chromeState.value.finishedTabIds)
-            val nextChrome = next.toChromeState(finishedTabIdsOverride = nextFinished)
+            val nextChrome = next.toChromeState()
             if (nextChrome != _chromeState.value) {
                 _chromeState.value = nextChrome
             }
@@ -1415,12 +1397,6 @@ class AgentsTermRepository(
             "update_tab_status",
             "Updating tab=$tabId status=${status.wireValue}",
         )
-        updateState { cur ->
-            val nextReopened =
-                if (status == TabStatus.IDLE) cur.reopenedTabIds + tabId
-                else cur.reopenedTabIds - tabId
-            cur.copy(reopenedTabIds = nextReopened)
-        }
         return updateTab(tabId, UpdateTabRequest(status = status))
     }
 

@@ -61,7 +61,6 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.isShell
-import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -862,9 +861,7 @@ private fun DrawerTabRow(
                 }
                 val summaryText =
                     tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
-                            it.isNotEmpty()
-                        }
+                        ?: tab.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }
                 if (summaryText != null) {
                     Text(
                         text = summaryText,
