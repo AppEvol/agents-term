@@ -6,7 +6,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, Interest};
 use tokio::process::Command;
 
 use crate::harnesses::turn::{
-    validate_model_name, validate_session_id, TurnOutcome, TurnParser, TurnRequest, TurnSink,
+    validate_model_name, validate_session_id, TurnOutcome as HarnessTurnOutcome, TurnParser,
+    TurnRequest, TurnSink,
 };
 use crate::harnesses::{Harness, OutputStream};
 use crate::protocol::{ChatMessage, PermissionMode, TabRecord};
@@ -18,22 +19,39 @@ use crate::sys::log::log_warn;
 use crate::sys::trace;
 use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
 
+use super::lifecycle::TurnOutcome;
 use super::stream::{
     effective_system_prompt, existing_attachments_dir, push_capped_tail, BoundedLineSplitter,
     MAX_HARNESS_STDERR_LINE_BYTES, MAX_HARNESS_STDOUT_LINE_BYTES, MAX_STDERR_SUMMARY_BYTES,
 };
-use super::{ActiveTurn, AgentRunner};
+use super::turns::{ActiveTurn, TurnStreamFilters};
+use super::AgentRunner;
+
+/// Parameters for spawning a harness CLI subprocess and streaming its stdout/stderr.
+pub(super) struct SpawnHarnessRequest {
+    pub(super) tab_id: String,
+    pub(super) active_arc: Arc<Mutex<ActiveTurn>>,
+    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
+    pub(super) argv: Vec<String>,
+    pub(super) cwd: String,
+    pub(super) label: String,
+}
+
+/// Parameters for starting a coding-agent harness turn.
+pub(super) struct StartTurnRequest {
+    pub(super) harness: &'static dyn Harness,
+    pub(super) tab: TabRecord,
+    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
+    pub(super) prompt: String,
+    pub(super) cwd: String,
+    pub(super) permission_mode: PermissionMode,
+    pub(super) filters: TurnStreamFilters,
+}
 
 impl AgentRunner {
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_spawned_process<FOut, FErr, FClose, Fut>(
         &self,
-        tab_id: String,
-        active_arc: Arc<Mutex<ActiveTurn>>,
-        msg_arc: Arc<Mutex<ChatMessage>>,
-        argv: Vec<String>,
-        cwd: String,
-        label: String,
+        req: SpawnHarnessRequest,
         on_stdout: FOut,
         on_stderr: FErr,
         on_close: FClose,
@@ -43,6 +61,14 @@ impl AgentRunner {
         FClose: FnOnce(Option<i32>, bool) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
+        let SpawnHarnessRequest {
+            tab_id,
+            active_arc,
+            msg_arc,
+            argv,
+            cwd,
+            label,
+        } = req;
         let msg_id = msg_arc.lock_recovered().id.clone();
         let runner = self.clone();
         let mut turn_span = trace::async_span("turn", label.clone());
@@ -76,16 +102,7 @@ impl AgentRunner {
             Ok(c) => c,
             Err(err) => {
                 active_arc.lock_recovered().cancel_escalation();
-                {
-                    let mut map = runner.active.lock_recovered();
-                    if map
-                        .get(&tab_id)
-                        .map(|a| Arc::ptr_eq(a, &active_arc))
-                        .unwrap_or(false)
-                    {
-                        map.remove(&tab_id);
-                    }
-                }
+                runner.turns.remove_if_same(&tab_id, &active_arc);
                 runner.finish_turn_with_error(
                     &tab_id,
                     &msg_arc,
@@ -205,15 +222,9 @@ impl AgentRunner {
         on_close(code, interrupted).await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn run_json_lines<FLine, FErrLine, FFinish, Fut>(
         &self,
-        tab_id: String,
-        active_arc: Arc<Mutex<ActiveTurn>>,
-        msg_arc: Arc<Mutex<ChatMessage>>,
-        argv: Vec<String>,
-        cwd: String,
-        label: String,
+        req: SpawnHarnessRequest,
         handle_line: FLine,
         mut handle_stderr_line: FErrLine,
         finish: FFinish,
@@ -229,7 +240,7 @@ impl AgentRunner {
         )));
         let stderr_buf = Arc::new(Mutex::new(String::new()));
         let handler = Arc::new(Mutex::new(handle_line));
-        let label_for_log = label.clone();
+        let label_for_log = req.label.clone();
 
         let ls_out = line_splitter.clone();
         let h_out = handler.clone();
@@ -281,23 +292,22 @@ impl AgentRunner {
             finish(code, interrupted, stderr, now_ms() - start)
         };
 
-        self.run_spawned_process(
-            tab_id, active_arc, msg_arc, argv, cwd, label, on_stdout, on_stderr, on_close,
-        )
-        .await;
+        self.run_spawned_process(req, on_stdout, on_stderr, on_close)
+            .await;
     }
 
     /// Runs one turn of a coding-agent harness: builds its command, spawns it, and feeds each
     /// output line to the harness's parser.
-    pub(super) fn run_harness_turn(
-        &self,
-        harness: &'static dyn Harness,
-        tab: TabRecord,
-        msg_arc: Arc<Mutex<ChatMessage>>,
-        prompt: String,
-        cwd: String,
-        permission_mode: PermissionMode,
-    ) {
+    pub(super) fn run_harness_turn(&self, req: StartTurnRequest) {
+        let StartTurnRequest {
+            harness,
+            tab,
+            msg_arc,
+            prompt,
+            cwd,
+            permission_mode,
+            filters,
+        } = req;
         let tab_id = tab.id.clone();
         if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
             if let Err(err) = validate_model_name(model) {
@@ -317,14 +327,13 @@ impl AgentRunner {
             }
         }
         let msg_id = msg_arc.lock_recovered().id.clone();
-        let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        let active_arc = Arc::new(Mutex::new(ActiveTurn::with_filters(
             msg_id,
             Arc::clone(&msg_arc),
             harness.kind().to_string(),
+            Some(filters),
         )));
-        self.active
-            .lock_recovered()
-            .insert(tab_id.clone(), active_arc.clone());
+        self.turns.insert(tab_id.clone(), active_arc.clone());
 
         let runner = self.clone();
         tokio::spawn(async move {
@@ -343,16 +352,7 @@ impl AgentRunner {
             let (cwd_res, binary_opt, attachments_dir) = match probed {
                 Ok(res) => res,
                 Err(err) => {
-                    {
-                        let mut map = runner.active.lock_recovered();
-                        if map
-                            .get(&tab_id)
-                            .map(|a| Arc::ptr_eq(a, &active_arc))
-                            .unwrap_or(false)
-                        {
-                            map.remove(&tab_id);
-                        }
-                    }
+                    runner.turns.remove_if_same(&tab_id, &active_arc);
                     runner.finish_turn_with_error(
                         &tab_id,
                         &msg_arc,
@@ -362,12 +362,7 @@ impl AgentRunner {
                 }
             };
 
-            if !runner
-                .active
-                .lock_recovered()
-                .get(&tab_id)
-                .is_some_and(|a| Arc::ptr_eq(a, &active_arc))
-            {
+            if !runner.turns.is_same_active(&tab_id, &active_arc) {
                 return;
             }
             if active_arc.lock_recovered().interrupted {
@@ -375,16 +370,10 @@ impl AgentRunner {
                     .finalize_turn(
                         &tab_id,
                         &msg_arc,
-                        true,
-                        None,
-                        "",
-                        0,
-                        None,
-                        None,
-                        None,
-                        Vec::new(),
-                        None,
-                        None,
+                        TurnOutcome {
+                            interrupted: true,
+                            ..Default::default()
+                        },
                     )
                     .await;
                 return;
@@ -393,32 +382,14 @@ impl AgentRunner {
             let cwd = match cwd_res {
                 Ok(valid) => valid,
                 Err(err) => {
-                    {
-                        let mut map = runner.active.lock_recovered();
-                        if map
-                            .get(&tab_id)
-                            .map(|a| Arc::ptr_eq(a, &active_arc))
-                            .unwrap_or(false)
-                        {
-                            map.remove(&tab_id);
-                        }
-                    }
+                    runner.turns.remove_if_same(&tab_id, &active_arc);
                     runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
                     return;
                 }
             };
 
             let Some(binary) = binary_opt else {
-                {
-                    let mut map = runner.active.lock_recovered();
-                    if map
-                        .get(&tab_id)
-                        .map(|a| Arc::ptr_eq(a, &active_arc))
-                        .unwrap_or(false)
-                    {
-                        map.remove(&tab_id);
-                    }
-                }
+                runner.turns.remove_if_same(&tab_id, &active_arc);
                 runner.finish_turn_with_error(
                     &tab_id,
                     &msg_arc,
@@ -431,7 +402,7 @@ impl AgentRunner {
             };
 
             let prior_session_usage = tab.session_usage.clone();
-            let system_prompt_dirty = runner.system_prompt_dirty.lock_recovered().remove(&tab_id);
+            let system_prompt_dirty = runner.turns.take_system_prompt_dirty(&tab_id);
             let fallback_model = harness.cached_models().fallback_model;
             let prepared = harness.prepare_turn(TurnRequest {
                 system_prompt: effective_system_prompt(&tab),
@@ -472,33 +443,20 @@ impl AgentRunner {
             let msg_fin = msg_arc.clone();
             let finish =
                 move |code: Option<i32>, interrupted: bool, stderr: String, duration: i64| {
-                    let outcome = lock_or_recover(&parser)
+                    let parsed = lock_or_recover(&parser)
                         .take()
                         .map(TurnParser::finish)
-                        .unwrap_or(TurnOutcome {
+                        .unwrap_or(HarnessTurnOutcome {
                             session_ref: None,
                             usage: None,
                             denied: Vec::new(),
                             throughput: None,
                             session_usage: None,
                         });
+                    let outcome =
+                        TurnOutcome::from_harness(interrupted, code, stderr, duration, parsed);
                     async move {
-                        runner_fin
-                            .finalize_turn(
-                                &tid_fin,
-                                &msg_fin,
-                                interrupted,
-                                code,
-                                &stderr,
-                                duration,
-                                outcome.session_ref,
-                                None,
-                                outcome.usage,
-                                outcome.denied,
-                                outcome.throughput,
-                                outcome.session_usage,
-                            )
-                            .await;
+                        runner_fin.finalize_turn(&tid_fin, &msg_fin, outcome).await;
                     }
                 };
 
@@ -506,12 +464,14 @@ impl AgentRunner {
             argv.extend(prepared.args);
             runner
                 .run_json_lines(
-                    tab_id,
-                    active_arc,
-                    msg_arc,
-                    argv,
-                    cwd,
-                    harness.kind().to_string(),
+                    SpawnHarnessRequest {
+                        tab_id,
+                        active_arc,
+                        msg_arc,
+                        argv,
+                        cwd,
+                        label: harness.kind().to_string(),
+                    },
                     handle_line,
                     handle_stderr_line,
                     finish,

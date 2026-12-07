@@ -1,8 +1,11 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use proptest::prelude::*;
 
+use super::lifecycle::TurnOutcome;
+use super::turns::ActiveTurn;
 use super::*;
 use crate::protocol::{
     DeniedAction, MessageRole, MessageSkillInput, MessageStatus, PermissionMode, QueuedMessage,
@@ -415,24 +418,26 @@ proptest! {
             })
             .collect();
 
-        let (combined_text, combined_override, _, combined_skills) =
-            AgentRunner::combine_queued_messages(&queued);
+        let combined = AgentRunner::combine_queued_messages(&queued);
         let expected_texts: Vec<&str> = items
             .iter()
             .map(|(t, _, _)| t.trim())
             .filter(|t| !t.is_empty())
             .collect();
-        prop_assert_eq!(combined_text, expected_texts.join("\n\n"));
+        prop_assert_eq!(combined.text, expected_texts.join("\n\n"));
 
         let any_full_access = items
             .iter()
             .any(|(_, ov, _)| *ov == Some(PermissionMode::FullAccess));
         if any_full_access {
-            prop_assert_eq!(combined_override, Some(PermissionMode::FullAccess));
+            prop_assert_eq!(
+                combined.override_permission_mode,
+                Some(PermissionMode::FullAccess)
+            );
         }
         // No duplicate skill IDs after merge.
         let mut seen = HashSet::new();
-        for sk in &combined_skills {
+        for sk in &combined.skills {
             prop_assert!(seen.insert(sk.id.clone()), "duplicate skill {}", sk.id);
         }
     }
@@ -531,7 +536,7 @@ proptest! {
                                 msg_arc.clone(),
                                 "claude".to_string(),
                             )));
-                            runner.active.lock_recovered().insert(tab_id.clone(), turn);
+                            runner.turns.insert(tab_id.clone(), turn);
                             let _ = store.update_tab(
                                 &tab_id,
                                 TabPatch {
@@ -551,15 +556,15 @@ proptest! {
                         let mut_id = mutation_slot.map(|slot| format!("pbt-mut-{slot}"));
                         // Pass process_queue=false when idle so we don't spawn a real claude CLI binary.
                         let safe_pq = process_queue && runner.is_running(&tab_id);
-                        let _ = runner.interrupt(
-                            &tab_id,
-                            safe_pq,
+                        let _ = runner.interrupt_request(InterruptRequest {
+                            tab_id: &tab_id,
+                            process_queue: safe_pq,
                             text,
-                            None,
-                            &[],
-                            &[],
-                            mut_id.as_deref(),
-                        );
+                            override_permission_mode: None,
+                            attachments: &[],
+                            skills: &[],
+                            client_mutation_id: mut_id.as_deref(),
+                        });
                     }
                     RunnerAction::StopForSignIn => {
                         runner.stop_for_sign_in(&tab_id);
@@ -592,16 +597,13 @@ proptest! {
                                 .finalize_turn(
                                     &tab_id,
                                     &msg_arc,
-                                    interrupted,
-                                    exit_code,
-                                    "",
-                                    25,
-                                    None,
-                                    None,
-                                    None,
-                                    denied_vec,
-                                    None,
-                                    None,
+                                    TurnOutcome {
+                                        interrupted,
+                                        exit_code,
+                                        duration_ms: 25,
+                                        denied_actions: denied_vec,
+                                        ..Default::default()
+                                    },
                                 )
                                 .await;
                             if was_running && runner.active_tab_ids().is_empty() {
@@ -672,9 +674,17 @@ proptest! {
                 m2_arc,
                 "claude".to_string(),
             )));
-            runner.active.lock_recovered().insert(tab_id.clone(), turn2);
+            runner.turns.insert(tab_id.clone(), turn2);
             runner
-                .finalize_turn(&tab_id, &m1_arc, true, None, "", 10, None, None, None, Vec::new(), None, None)
+                .finalize_turn(
+                    &tab_id,
+                    &m1_arc,
+                    TurnOutcome {
+                        interrupted: true,
+                        duration_ms: 10,
+                        ..Default::default()
+                    },
+                )
                 .await;
             assert_eq!(
                 runner.active_message_id(&tab_id).as_deref(),

@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -6,12 +8,112 @@ use crate::protocol::{ChatMessage, TabRecord};
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::validate_working_dir_async;
 use crate::sys::trace;
-use crate::sys::util::{now_ms, truncate, MutexExt};
+use crate::sys::util::{lock_or_recover, now_ms, truncate, MutexExt};
 
+use super::lifecycle::TurnOutcome;
 use super::stream::{
     push_capped_tail, ShellOutputTracker, MAX_SHELL_OUTPUT_BYTES, MAX_STDERR_SUMMARY_BYTES,
 };
-use super::{ActiveTurn, AgentRunner, ShellSessionEntry};
+use super::turns::ActiveTurn;
+use super::AgentRunner;
+
+#[derive(Clone)]
+pub(super) struct ShellSessionEntry {
+    pub(super) pid: u32,
+    pub(super) session_dir: PathBuf,
+    pub(super) shell: Arc<tokio::sync::Mutex<PersistentShell>>,
+}
+
+/// Manages per-tab persistent command-mode bash sessions, keeping all process spawning and
+/// filesystem cleanup off Tokio worker threads.
+///
+/// Lock invariant: `sessions` is a leaf lock — never held across `.await`, `PersistentShell`
+/// mutex acquisitions, or filesystem operations.
+#[derive(Clone, Default)]
+pub(super) struct ShellSessionPool {
+    sessions: Arc<Mutex<HashMap<String, ShellSessionEntry>>>,
+}
+
+impl ShellSessionPool {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) async fn get_or_spawn(
+        &self,
+        tab_id: &str,
+        cwd: &str,
+    ) -> Result<ShellSessionEntry, String> {
+        let existing = self.sessions.lock_recovered().get(tab_id).cloned();
+        if let Some(entry) = existing {
+            let alive = {
+                let mut guard = entry.shell.lock().await;
+                guard.is_alive()
+            };
+            if alive {
+                return Ok(entry);
+            }
+            self.remove_if_same(tab_id, &entry);
+        }
+
+        let shell = PersistentShell::spawn_async(tab_id.to_string(), cwd.to_string()).await?;
+        let entry = ShellSessionEntry {
+            pid: shell.pid(),
+            session_dir: shell.session_dir().to_path_buf(),
+            shell: Arc::new(tokio::sync::Mutex::new(shell)),
+        };
+        self.sessions
+            .lock_recovered()
+            .insert(tab_id.to_string(), entry.clone());
+        Ok(entry)
+    }
+
+    pub(super) fn remove_if_same(&self, tab_id: &str, entry: &ShellSessionEntry) {
+        let mut map = self.sessions.lock_recovered();
+        if map
+            .get(tab_id)
+            .is_some_and(|e| Arc::ptr_eq(&e.shell, &entry.shell))
+        {
+            map.remove(tab_id);
+        }
+    }
+
+    pub(super) async fn reset(&self, tab_id: &str) {
+        let entry = self.sessions.lock_recovered().remove(tab_id);
+        if let Some(entry) = entry {
+            if let Ok(mut shell) = entry.shell.try_lock() {
+                shell.kill_and_cleanup_async().await;
+            } else {
+                signal_process_group(entry.pid, libc::SIGKILL);
+                let session_dir = entry.session_dir;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = fs::remove_dir_all(&session_dir);
+                })
+                .await;
+            }
+        }
+    }
+
+    pub(super) async fn shutdown_all(&self) {
+        let shells: Vec<ShellSessionEntry> = {
+            let mut map = lock_or_recover(&self.sessions);
+            map.drain().map(|(_, entry)| entry).collect()
+        };
+        if !shells.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for entry in shells {
+                    if let Ok(mut shell) = entry.shell.try_lock() {
+                        shell.kill_and_cleanup();
+                    } else {
+                        signal_process_group(entry.pid, libc::SIGKILL);
+                        let _ = fs::remove_dir_all(&entry.session_dir);
+                    }
+                }
+            })
+            .await;
+        }
+    }
+}
 
 impl AgentRunner {
     pub async fn send_stdin(
@@ -20,16 +122,8 @@ impl AgentRunner {
         data: Option<&str>,
         eof: bool,
     ) -> Result<(), &'static str> {
-        let mut rx = {
-            let active = self.active.lock_recovered();
-            let Some(turn_arc) = active.get(tab_id) else {
-                return Err("No running shell command accepts stdin");
-            };
-            let turn = turn_arc.lock_recovered();
-            let Some(ref rx) = turn.stdin_rx else {
-                return Err("No running shell command accepts stdin");
-            };
-            rx.clone()
+        let Some(mut rx) = self.turns.stdin_rx(tab_id) else {
+            return Err("No running shell command accepts stdin");
         };
 
         let handle = loop {
@@ -54,19 +148,7 @@ impl AgentRunner {
     }
 
     pub async fn reset_shell_session(&self, tab_id: &str) {
-        let entry = self.shell_sessions.lock_recovered().remove(tab_id);
-        if let Some(entry) = entry {
-            if let Ok(mut shell) = entry.shell.try_lock() {
-                shell.kill_and_cleanup_async().await;
-            } else {
-                signal_process_group(entry.pid, libc::SIGKILL);
-                let session_dir = entry.session_dir;
-                let _ = tokio::task::spawn_blocking(move || {
-                    let _ = fs::remove_dir_all(&session_dir);
-                })
-                .await;
-            }
-        }
+        self.shell_pool.reset(tab_id).await;
     }
 
     pub(super) fn run_shell_turn(
@@ -90,9 +172,7 @@ impl AgentRunner {
         );
         active_turn.stdin_rx = Some(stdin_rx);
         let active_arc = Arc::new(Mutex::new(active_turn));
-        self.active
-            .lock_recovered()
-            .insert(tab_id.clone(), active_arc.clone());
+        self.turns.insert(tab_id.clone(), active_arc.clone());
 
         let runner = self.clone();
         tokio::spawn(async move {
@@ -101,81 +181,23 @@ impl AgentRunner {
                 Ok(valid) => valid,
                 Err(err) => {
                     let _ = stdin_tx.send(StdinState::Closed);
-                    {
-                        let mut map = runner.active.lock_recovered();
-                        if map
-                            .get(&tab_id)
-                            .map(|a| Arc::ptr_eq(a, &active_arc))
-                            .unwrap_or(false)
-                        {
-                            map.remove(&tab_id);
-                        }
-                    }
+                    runner.turns.remove_if_same(&tab_id, &active_arc);
                     runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
                     return;
                 }
             };
-            if !runner
-                .active
-                .lock_recovered()
-                .get(&tab_id)
-                .is_some_and(|a| Arc::ptr_eq(a, &active_arc))
-            {
+            if !runner.turns.is_same_active(&tab_id, &active_arc) {
                 let _ = stdin_tx.send(StdinState::Closed);
                 return;
             }
-            let existing = runner.shell_sessions.lock_recovered().get(&tab_id).cloned();
-            let mut reused_entry: Option<ShellSessionEntry> = None;
-            if let Some(entry) = existing {
-                let alive = {
-                    let mut guard = entry.shell.lock().await;
-                    guard.is_alive()
-                };
-                if alive {
-                    reused_entry = Some(entry);
-                } else {
-                    let mut map = runner.shell_sessions.lock_recovered();
-                    if map
-                        .get(&tab_id)
-                        .map(|e| Arc::ptr_eq(&e.shell, &entry.shell))
-                        .unwrap_or(false)
-                    {
-                        map.remove(&tab_id);
-                    }
+            let entry = match runner.shell_pool.get_or_spawn(&tab_id, &cwd).await {
+                Ok(entry) => entry,
+                Err(err) => {
+                    let _ = stdin_tx.send(StdinState::Closed);
+                    runner.turns.remove_if_same(&tab_id, &active_arc);
+                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    return;
                 }
-            }
-
-            let entry = match reused_entry {
-                Some(e) => e,
-                None => match PersistentShell::spawn_async(tab_id.clone(), cwd.clone()).await {
-                    Ok(shell) => {
-                        let entry = ShellSessionEntry {
-                            pid: shell.pid(),
-                            session_dir: shell.session_dir().to_path_buf(),
-                            shell: Arc::new(tokio::sync::Mutex::new(shell)),
-                        };
-                        runner
-                            .shell_sessions
-                            .lock_recovered()
-                            .insert(tab_id.clone(), entry.clone());
-                        entry
-                    }
-                    Err(err) => {
-                        let _ = stdin_tx.send(StdinState::Closed);
-                        {
-                            let mut map = runner.active.lock_recovered();
-                            if map
-                                .get(&tab_id)
-                                .map(|a| Arc::ptr_eq(a, &active_arc))
-                                .unwrap_or(false)
-                            {
-                                map.remove(&tab_id);
-                            }
-                        }
-                        runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
-                        return;
-                    }
-                },
             };
 
             {
@@ -252,14 +274,7 @@ impl AgentRunner {
                 };
                 if drop_session {
                     shell.kill_and_cleanup_async().await;
-                    let mut map = runner.shell_sessions.lock_recovered();
-                    if map
-                        .get(&tab_id)
-                        .map(|e| Arc::ptr_eq(&e.shell, &entry.shell))
-                        .unwrap_or(false)
-                    {
-                        map.remove(&tab_id);
-                    }
+                    runner.shell_pool.remove_if_same(&tab_id, &entry);
                 }
                 {
                     let mut turn = active_arc.lock_recovered();
@@ -285,30 +300,19 @@ impl AgentRunner {
                         .finalize_turn(
                             &tab_id,
                             &msg_arc,
-                            interrupted,
-                            outcome.exit_code,
-                            &stderr,
-                            now_ms() - start,
-                            None,
-                            outcome.new_cwd,
-                            None,
-                            Vec::new(),
-                            None,
-                            None,
+                            TurnOutcome {
+                                interrupted,
+                                exit_code: outcome.exit_code,
+                                stderr_text: stderr,
+                                duration_ms: now_ms() - start,
+                                new_cwd: outcome.new_cwd,
+                                ..Default::default()
+                            },
                         )
                         .await;
                 }
                 Err(err) => {
-                    {
-                        let mut map = runner.active.lock_recovered();
-                        if map
-                            .get(&tab_id)
-                            .map(|a| Arc::ptr_eq(a, &active_arc))
-                            .unwrap_or(false)
-                        {
-                            map.remove(&tab_id);
-                        }
-                    }
+                    runner.turns.remove_if_same(&tab_id, &active_arc);
                     runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
                 }
             }

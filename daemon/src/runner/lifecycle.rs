@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
 use crate::content::skills::{prompt_with_skills, skill_summaries};
 use crate::harnesses;
-use crate::harnesses::turn::{validate_model_name, GenerationSample, SessionUsageBaseline};
+use crate::harnesses::turn::{
+    validate_model_name, GenerationSample, SessionUsageBaseline, TurnOutcome as HarnessTurnOutcome,
+};
 use crate::protocol::{
     AgentKind, AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageRole,
     MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, PermissionMode,
@@ -16,8 +18,51 @@ use crate::sys::config::home_dir;
 use crate::sys::log::{log_error, log_info};
 use crate::sys::util::{
     now_ms, pad_first_prompt_for_task_summary, strip_work_done_token, summarize_task_prompt,
-    truncate, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
+    truncate, MutexExt,
 };
+
+use super::harness::StartTurnRequest;
+use super::stream::{model_cmd_re, model_reset_re};
+use super::turns::{TakeTurnResult, TurnStreamFilters};
+use super::AgentRunner;
+
+/// Outcome data handed to [`AgentRunner::finalize_turn`] when a turn completes or is interrupted.
+#[derive(Default)]
+pub(super) struct TurnOutcome {
+    pub(super) interrupted: bool,
+    pub(super) exit_code: Option<i32>,
+    pub(super) stderr_text: String,
+    pub(super) duration_ms: i64,
+    pub(super) session_ref: Option<AgentSessionRef>,
+    pub(super) new_cwd: Option<String>,
+    pub(super) usage: Option<UsageStats>,
+    pub(super) denied_actions: Vec<DeniedAction>,
+    pub(super) throughput: Option<GenerationSample>,
+    pub(super) session_usage: Option<SessionUsageBaseline>,
+}
+
+impl TurnOutcome {
+    pub(super) fn from_harness(
+        interrupted: bool,
+        exit_code: Option<i32>,
+        stderr_text: String,
+        duration_ms: i64,
+        parsed: HarnessTurnOutcome,
+    ) -> Self {
+        Self {
+            interrupted,
+            exit_code,
+            stderr_text,
+            duration_ms,
+            session_ref: parsed.session_ref,
+            new_cwd: None,
+            usage: parsed.usage,
+            denied_actions: parsed.denied,
+            throughput: parsed.throughput,
+            session_usage: parsed.session_usage,
+        }
+    }
+}
 
 fn strip_work_done_from_message(msg: &mut ChatMessage) -> bool {
     let mut detected = false;
@@ -48,9 +93,6 @@ fn strip_work_done_from_message(msg: &mut ChatMessage) -> bool {
     }
     detected
 }
-
-use super::stream::{model_cmd_re, model_reset_re};
-use super::AgentRunner;
 
 impl AgentRunner {
     #[cfg(test)]
@@ -211,31 +253,10 @@ impl AgentRunner {
             assistant_message: Box::new(msg_arc.lock_recovered().clone()),
         };
 
-        let is_coding_agent = harnesses::get(&agent).is_some();
-        if is_coding_agent {
-            self.done_filters
-                .lock_recovered()
-                .insert(msg_id.clone(), WorkDoneStreamFilter::new());
-        }
         // Agents are handed the image file paths and any active per-message skill instructions in
         // the prompt sent to the CLI while keeping the saved user message transcript clean.
         let agent_prompt = prompt_with_attachments(prompt_text, attachments);
         let agent_prompt = prompt_with_skills(&agent_prompt, skills);
-        let cli_prompt = if is_coding_agent && is_first_task_prompt {
-            self.summary_filters
-                .lock_recovered()
-                .insert(msg_id.clone(), TaskSummaryStreamFilter::new());
-            pad_first_prompt_for_task_summary(&agent_prompt)
-        } else {
-            if is_coding_agent {
-                // The first prompt's summary request stays in the agent's context, so later
-                // replies can repeat the tag; strip it there too.
-                self.summary_filters
-                    .lock_recovered()
-                    .insert(msg_id.clone(), TaskSummaryStreamFilter::strip_only());
-            }
-            agent_prompt
-        };
 
         log_info(&format!(
             "Turn started tab={tab_id} msg={msg_id} agent={agent} model={:?} cwd={raw_cwd}",
@@ -247,14 +268,24 @@ impl AgentRunner {
                 self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), raw_cwd)
             }
             other => match harnesses::get(other) {
-                Some(harness) => self.run_harness_turn(
-                    harness,
-                    tab.clone(),
-                    msg_arc,
-                    cli_prompt,
-                    raw_cwd,
-                    effective_mode,
-                ),
+                Some(harness) => {
+                    // The first prompt asks for a task summary; subsequent turns still attach a
+                    // strip-only summary filter because the first prompt stays in context.
+                    let cli_prompt = if is_first_task_prompt {
+                        pad_first_prompt_for_task_summary(&agent_prompt)
+                    } else {
+                        agent_prompt
+                    };
+                    self.run_harness_turn(StartTurnRequest {
+                        harness,
+                        tab: tab.clone(),
+                        msg_arc,
+                        prompt: cli_prompt,
+                        cwd: raw_cwd,
+                        permission_mode: effective_mode,
+                        filters: TurnStreamFilters::new(is_first_task_prompt),
+                    });
+                }
                 None => {
                     self.finish_turn_with_error(
                         &tab_id,
@@ -375,8 +406,6 @@ impl AgentRunner {
             m.updated_at = now_ms();
             (msg_id, m.clone())
         };
-        self.summary_filters.lock_recovered().remove(&msg_id);
-        self.done_filters.lock_recovered().remove(&msg_id);
         log_error(&format!(
             "Turn error tab={tab_id} msg={msg_id}: {error_text}"
         ));
@@ -406,36 +435,36 @@ impl AgentRunner {
         self.notify_if_idle();
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn finalize_turn(
         &self,
         tab_id: &str,
         msg_arc: &Arc<Mutex<ChatMessage>>,
-        interrupted: bool,
-        exit_code: Option<i32>,
-        stderr_text: &str,
-        duration_ms: i64,
-        session_ref: Option<AgentSessionRef>,
-        new_cwd: Option<String>,
-        usage: Option<UsageStats>,
-        denied_actions: Vec<DeniedAction>,
-        throughput: Option<GenerationSample>,
-        session_usage: Option<SessionUsageBaseline>,
+        outcome: TurnOutcome,
     ) {
+        let TurnOutcome {
+            interrupted,
+            exit_code,
+            stderr_text,
+            duration_ms,
+            session_ref,
+            new_cwd,
+            usage,
+            denied_actions,
+            throughput,
+            session_usage,
+        } = outcome;
         let msg_id = msg_arc.lock_recovered().id.clone();
-        let (active_arc, newer_turn_running) = {
-            let mut active = self.active.lock_recovered();
-            match active.get(tab_id) {
-                Some(entry) if entry.lock_recovered().assistant_msg_id == msg_id => {
-                    (active.remove(tab_id), false)
-                }
-                Some(_) => (None, true),
-                None => (None, false),
-            }
-        };
+        let (active_arc, newer_turn_running) =
+            match self.turns.take_if_message_matches(tab_id, &msg_id) {
+                TakeTurnResult::Removed(arc) => (Some(arc), false),
+                TakeTurnResult::NewerTurnRunning => (None, true),
+                TakeTurnResult::NotFound => (None, false),
+            };
         let mut drain_queue_on_exit = false;
         let mut shutdown_reason: Option<String> = None;
         let mut sign_in_required = false;
+        let mut leftover = String::new();
+        let mut work_done_detected = false;
         if let Some(ref a_arc) = active_arc {
             let mut a = a_arc.lock_recovered();
             a.cancel_escalation();
@@ -448,27 +477,8 @@ impl AgentRunner {
                     signal_process_group(pid, libc::SIGKILL);
                 }
             }
+            (leftover, work_done_detected) = a.flush_filters();
         }
-
-        let summary_leftover = self
-            .summary_filters
-            .lock_recovered()
-            .remove(&msg_id)
-            .map(|mut f| f.flush())
-            .unwrap_or_default();
-        let (leftover, work_done_detected) = {
-            let done_filter = self.done_filters.lock_recovered().remove(&msg_id);
-            if let Some(mut f) = done_filter {
-                let mut out = String::new();
-                if !summary_leftover.is_empty() {
-                    out.push_str(&f.feed(&summary_leftover));
-                }
-                out.push_str(&f.flush());
-                (out, f.detected())
-            } else {
-                (summary_leftover, false)
-            }
-        };
 
         let Some(tab) = self.store.get_tab(tab_id) else {
             self.notify_if_idle();
@@ -477,7 +487,6 @@ impl AgentRunner {
         if !leftover.is_empty() {
             self.emit_delta(tab_id, msg_arc, Some(leftover), None, true);
         }
-        let mut work_done_detected = work_done_detected;
         if work_done_detected {
             let mut m = msg_arc.lock_recovered();
             m.text = m.text.trim_end().to_string();

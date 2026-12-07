@@ -3,117 +3,57 @@ mod harness;
 mod lifecycle;
 mod queue;
 mod shell;
+mod status;
 mod stream;
+mod turns;
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::protocol::{ChatMessage, MessageRole, MessageStatus, WsServerEvent};
-use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
-use crate::store::{StateStore, TabStatusUpdate};
-use crate::sys::util::{now_ms, rand_hex, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter};
+use crate::store::StateStore;
+use crate::sys::util::{now_ms, rand_hex, MutexExt};
 
 pub type BroadcastFn = Arc<dyn Fn(WsServerEvent) + Send + Sync>;
-
-pub(crate) use stream::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
-
-pub(super) struct ActiveTurn {
-    pub(super) assistant_msg_id: String,
-    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
-    pub(super) agent: String,
-    pub(super) pid: Option<u32>,
-    pub(super) interrupted: bool,
-    pub(super) interrupt_reason: Option<String>,
-    pub(super) drain_queue_on_exit: bool,
-    pub(super) kill_scheduled: bool,
-    pub(super) signal_on_spawn: Option<libc::c_int>,
-    pub(super) escalation_handle: Option<tokio::task::JoinHandle<()>>,
-    pub(super) stdin_rx: Option<tokio::sync::watch::Receiver<StdinState>>,
-    /// The agent CLI reported that it is not signed in; the turn is being stopped.
-    pub(super) sign_in_required: bool,
-}
-
-impl ActiveTurn {
-    pub(super) fn new(
-        assistant_msg_id: String,
-        msg_arc: Arc<Mutex<ChatMessage>>,
-        agent: String,
-    ) -> Self {
-        Self {
-            assistant_msg_id,
-            msg_arc,
-            agent,
-            pid: None,
-            interrupted: false,
-            interrupt_reason: None,
-            drain_queue_on_exit: false,
-            kill_scheduled: false,
-            signal_on_spawn: None,
-            escalation_handle: None,
-            stdin_rx: None,
-            sign_in_required: false,
-        }
-    }
-
-    pub(super) fn send_signal(&mut self, sig: libc::c_int) {
-        if let Some(pid) = self.pid {
-            if pid > 1 {
-                signal_process_group(pid, sig);
-            }
-        } else {
-            self.signal_on_spawn = Some(sig);
-        }
-    }
-
-    pub(super) fn cancel_escalation(&mut self) {
-        if let Some(h) = self.escalation_handle.take() {
-            h.abort();
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct ShellSessionEntry {
-    pub(super) pid: u32,
-    pub(super) session_dir: PathBuf,
-    pub(super) shell: Arc<tokio::sync::Mutex<PersistentShell>>,
-}
-
 pub type OnIdleFn = Arc<dyn Fn() + Send + Sync>;
 
-/// Per-tab minimum interval between progress-only `tab_status` broadcasts (≤ 2/s per tab).
-pub(crate) const STATUS_DETAIL_THROTTLE: Duration = Duration::from_millis(500);
+pub(crate) use status::STATUS_DETAIL_THROTTLE;
+pub(crate) use stream::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
 
-#[derive(Default)]
-pub(super) struct StatusDetailSlot {
-    pub(super) last_emitted: Option<Instant>,
-    pub(super) pending: Option<TabStatusUpdate>,
-    pub(super) generation: u64,
-    pub(super) timer: Option<tokio::task::JoinHandle<()>>,
+use crate::protocol::{MessageAttachment, MessageSkillInput, PermissionMode};
+use shell::ShellSessionPool;
+use status::StatusCoalescer;
+use turns::TurnRegistry;
+
+/// Typed request for interrupting a running turn, optionally enqueueing a steering message and
+/// draining the tab's queue on exit.
+pub struct InterruptRequest<'a> {
+    pub tab_id: &'a str,
+    pub process_queue: bool,
+    pub text: Option<&'a str>,
+    pub override_permission_mode: Option<PermissionMode>,
+    pub attachments: &'a [MessageAttachment],
+    pub skills: &'a [MessageSkillInput],
+    pub client_mutation_id: Option<&'a str>,
 }
 
 #[derive(Clone)]
 pub struct AgentRunner {
-    pub(super) store: StateStore,
-    pub(super) broadcast: BroadcastFn,
+    store: StateStore,
+    broadcast: BroadcastFn,
     /// Serializes synchronous prompt submission, interrupt-with-prompt, and queue drain decisions
     /// so concurrent identical `clientMutationId` retries cannot spawn duplicate turns/queue items.
     ///
-    /// Lock ordering: `submit_lock` -> `store.publish_lock` -> `StoreInner` -> `ws_clients` / `active`.
+    /// Lock ordering: `submit_lock` -> `store.publish_lock` -> `StoreInner` -> `ws_clients`
+    /// / `turns` / `status` / `shell_pool`.
     /// Never hold this guard across `.await`.
-    pub(super) submit_lock: Arc<Mutex<()>>,
-    pub(super) active: Arc<Mutex<HashMap<String, Arc<Mutex<ActiveTurn>>>>>,
-    pub(super) shell_sessions: Arc<Mutex<HashMap<String, ShellSessionEntry>>>,
-    pub(super) system_prompt_dirty: Arc<Mutex<HashSet<String>>>,
-    pub(super) summary_filters: Arc<Mutex<HashMap<String, TaskSummaryStreamFilter>>>,
-    pub(super) done_filters: Arc<Mutex<HashMap<String, WorkDoneStreamFilter>>>,
-    pub(super) status_throttle: Arc<Mutex<HashMap<String, StatusDetailSlot>>>,
-    pub(super) status_detail_throttle: Duration,
-    pub(super) shutting_down: Arc<AtomicBool>,
-    pub(super) on_idle: Arc<Mutex<Option<OnIdleFn>>>,
+    submit_lock: Arc<Mutex<()>>,
+    turns: TurnRegistry,
+    shell_pool: ShellSessionPool,
+    status: StatusCoalescer,
+    shutting_down: Arc<AtomicBool>,
+    on_idle: Arc<Mutex<Option<OnIdleFn>>>,
 }
 
 impl AgentRunner {
@@ -126,17 +66,14 @@ impl AgentRunner {
         broadcast: BroadcastFn,
         status_detail_throttle: Duration,
     ) -> Self {
+        let status = StatusCoalescer::new(Arc::clone(&broadcast), status_detail_throttle);
         Self {
             store,
             broadcast,
             submit_lock: Arc::new(Mutex::new(())),
-            active: Arc::new(Mutex::new(HashMap::new())),
-            shell_sessions: Arc::new(Mutex::new(HashMap::new())),
-            system_prompt_dirty: Arc::new(Mutex::new(HashSet::new())),
-            summary_filters: Arc::new(Mutex::new(HashMap::new())),
-            done_filters: Arc::new(Mutex::new(HashMap::new())),
-            status_throttle: Arc::new(Mutex::new(HashMap::new())),
-            status_detail_throttle,
+            turns: TurnRegistry::new(),
+            shell_pool: ShellSessionPool::new(),
+            status,
             shutting_down: Arc::new(AtomicBool::new(false)),
             on_idle: Arc::new(Mutex::new(None)),
         }
@@ -147,21 +84,19 @@ impl AgentRunner {
     }
 
     pub fn active_tab_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.active.lock_recovered().keys().cloned().collect();
-        ids.sort();
-        ids
+        self.turns.active_tab_ids()
     }
 
     /// Returns the number of currently active turns without cloning or sorting tab IDs.
     pub fn active_turn_count(&self) -> usize {
-        self.active.lock_recovered().len()
+        self.turns.count()
     }
 
     pub(super) fn notify_if_idle(&self) {
         if self.shutting_down.load(Ordering::SeqCst) {
             return;
         }
-        if !self.active.lock_recovered().is_empty() {
+        if !self.turns.is_empty() {
             return;
         }
         let cb = self.on_idle.lock_recovered().clone();
@@ -171,19 +106,12 @@ impl AgentRunner {
     }
 
     pub fn is_running(&self, tab_id: &str) -> bool {
-        self.active.lock_recovered().contains_key(tab_id)
+        self.turns.is_running(tab_id)
     }
 
     /// Returns the assistant message ID of the currently running turn on `tab_id`, if any.
     pub fn active_message_id(&self, tab_id: &str) -> Option<String> {
-        let turn_arc = self.active.lock_recovered().get(tab_id).cloned()?;
-        let turn = turn_arc.lock_recovered();
-        let id = turn.assistant_msg_id.trim();
-        if id.is_empty() {
-            None
-        } else {
-            Some(id.to_string())
-        }
+        self.turns.active_message_id(tab_id)
     }
 
     /// Attaches or updates an artifact summary on `message_id` in `tab_id`, updating both the
@@ -195,18 +123,7 @@ impl AgentRunner {
         message_id: &str,
         artifact: crate::protocol::HtmlArtifact,
     ) -> Option<ChatMessage> {
-        let active_msg_arc = {
-            let active = self.active.lock_recovered();
-            active.get(tab_id).and_then(|turn_arc| {
-                let turn = turn_arc.lock_recovered();
-                if turn.assistant_msg_id == message_id {
-                    Some(Arc::clone(&turn.msg_arc))
-                } else {
-                    None
-                }
-            })
-        };
-        if let Some(msg_arc) = active_msg_arc {
+        if let Some(msg_arc) = self.turns.active_message_arc(tab_id, Some(message_id)) {
             let mut m = msg_arc.lock_recovered();
             if let Some(existing) = m.artifacts.iter_mut().find(|a| a.id == artifact.id) {
                 *existing = artifact.clone();
@@ -234,13 +151,7 @@ impl AgentRunner {
         tab_id: &str,
         artifact: &crate::protocol::HtmlArtifact,
     ) {
-        let active_msg_arc = {
-            let active = self.active.lock_recovered();
-            active
-                .get(tab_id)
-                .map(|turn_arc| Arc::clone(&turn_arc.lock_recovered().msg_arc))
-        };
-        if let Some(msg_arc) = active_msg_arc {
+        if let Some(msg_arc) = self.turns.active_message_arc(tab_id, None) {
             let mut m = msg_arc.lock_recovered();
             let mut touched = false;
             for existing in m.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
@@ -262,9 +173,7 @@ impl AgentRunner {
     }
 
     pub fn mark_system_prompt_updated(&self, tab_id: &str) {
-        self.system_prompt_dirty
-            .lock_recovered()
-            .insert(tab_id.to_string());
+        self.turns.mark_system_prompt_dirty(tab_id);
     }
 
     pub(super) fn new_message(
