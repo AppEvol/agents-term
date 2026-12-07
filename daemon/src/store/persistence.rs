@@ -1,18 +1,25 @@
-use super::{
-    prune_closed_tabs_locked, DirtyState, StoreInner, SAVE_DEBOUNCE, WORKSPACE_SCHEMA_VERSION,
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::protocol::PersistedTab;
+use crate::sys::config::{
+    agents_term_home, ensure_dir_0700, sync_dir, tab_dir_under, write_atomic_file,
 };
-use crate::protocol::{ChatMessage, PersistedTab};
-use crate::sys::config::{ensure_dir_0700, tab_dir_under};
 use crate::sys::failpoint;
 use crate::sys::log::log_error;
 use crate::sys::trace;
 use crate::sys::util::{lock_or_recover, now_ms};
-use serde::Serialize;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+
+use super::index::{finish_dirty_slot, prune_closed_tabs_locked, take_if_due, WorkspaceIndex};
+use super::tab_messages::{estimate_message_json_bytes, TabMessageRegistry, TabMessageSavePlan};
+use super::throughput::ThroughputStore;
+use super::{SAVE_DEBOUNCE, WORKSPACE_SCHEMA_VERSION};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,61 +28,118 @@ struct WorkspaceFile<'a> {
     active_tab_id: Option<&'a str>,
 }
 
-struct MessageListRef<'a>(&'a [Arc<ChatMessage>]);
+/// Distinguishes atomic whole-file writes from append-only JSONL appends in `StoreIo` hooks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WriteOp {
+    Atomic,
+    Append,
+}
 
-impl Serialize for MessageListRef<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(Arc::as_ref))
+/// Pluggable disk I/O backend for `StateStore`, enabling tests and benchmarks to observe
+/// atomic rewrites vs incremental appends separately.
+pub(crate) trait StoreIo: Send {
+    fn write_atomic(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()>;
+    fn append_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()>;
+}
+
+pub(crate) struct RealStoreIo;
+
+impl StoreIo for RealStoreIo {
+    fn write_atomic(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        write_atomic_file(path, bytes, mode)
+    }
+
+    fn append_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        append_to_file(path, bytes, mode)
     }
 }
 
-fn estimated_messages_json_bytes(history: &[Arc<ChatMessage>]) -> usize {
-    let payload: usize = history
-        .iter()
-        .map(|m| {
-            let tools: usize = m
-                .tool_calls
-                .iter()
-                .map(|t| {
-                    t.input_summary.len()
-                        + t.input_json.as_ref().map_or(0, String::len)
-                        + t.output.as_ref().map_or(0, String::len)
-                        + 128
-                })
-                .sum();
-            let segs: usize = m
-                .segments
-                .iter()
-                .map(|s| s.text.as_ref().map_or(0, String::len) + 48)
-                .sum();
-            m.text.len() + m.thinking.as_ref().map_or(0, String::len) + tools + segs + 256
-        })
-        .sum();
-    // Leave ~10% headroom for JSON escaping and framing to avoid Vec doublings.
-    payload + (payload / 10) + 16
-}
+pub(super) struct FnStoreIo<F>(pub(super) F);
 
-fn take_if_due(slot: &mut Option<DirtyState>, flush_all: bool, now: Instant) -> Option<u64> {
-    let state = slot.as_mut()?;
-    if flush_all || state.due_at <= now {
-        state.post_snapshot_due_at = None;
-        Some(state.revision)
-    } else {
-        None
+impl<F> StoreIo for FnStoreIo<F>
+where
+    F: Fn(&Path, &[u8], u32) -> io::Result<()> + Send,
+{
+    fn write_atomic(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        (self.0)(path, bytes, mode)
+    }
+
+    fn append_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        (self.0)(path, bytes, mode)
     }
 }
 
-fn finish_dirty_slot(slot: &mut Option<DirtyState>, saved_rev: u64) {
-    if let Some(state) = slot.as_mut() {
-        if state.revision == saved_rev {
-            *slot = None;
+pub(super) struct HookStoreIo<F>(pub(super) F);
+
+impl<F> StoreIo for HookStoreIo<F>
+where
+    F: Fn(WriteOp, &Path, &[u8], u32) -> io::Result<()> + Send,
+{
+    fn write_atomic(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        (self.0)(WriteOp::Atomic, path, bytes, mode)
+    }
+
+    fn append_file(&self, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        (self.0)(WriteOp::Append, path, bytes, mode)
+    }
+}
+
+/// Crash-safe append to an append-only log file (`O_APPEND` + `write_all` + `sync_all`, plus
+/// `sync_dir` when newly creating the file).
+///
+/// Records the pre-append file length before writing; on a non-crash write or fsync failure
+/// (such as `ENOSPC` / `EIO`), truncates the file back to the pre-append length and fsyncs so
+/// partial lines are rolled back cleanly. On simulated abrupt crash (`skip_cleanup = true`),
+/// leaves the torn bytes on disk for startup recovery to handle.
+pub(crate) fn append_to_file(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        failpoint::check_io("append_write.create_dir", path)?;
+        if parent.starts_with(agents_term_home()) {
+            ensure_dir_0700(parent)?;
         } else {
-            state.due_at = state
-                .post_snapshot_due_at
-                .take()
-                .unwrap_or_else(|| Instant::now() + SAVE_DEBOUNCE);
+            fs::create_dir_all(parent)?;
         }
     }
+    failpoint::check_io("append_write.before_open", path)?;
+    let existed = path.exists();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(mode)
+        .open(path)?;
+    let pre_len = file.metadata()?.len();
+    let mut skip_cleanup = false;
+    let write_res = (|| -> io::Result<()> {
+        if let Some((keep_bytes, no_cleanup, err)) =
+            failpoint::check_torn_write("append_write.write", path)
+        {
+            let prefix = &content[..keep_bytes.min(content.len())];
+            let _ = file.write_all(prefix);
+            let _ = file.flush();
+            skip_cleanup = no_cleanup;
+            return Err(err);
+        }
+        file.write_all(content)?;
+        if let Err((no_cleanup, err)) = failpoint::check_crash("append_write.before_sync", path) {
+            skip_cleanup = no_cleanup;
+            return Err(err);
+        }
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        if !skip_cleanup {
+            let _ = file.set_len(pre_len);
+            let _ = file.sync_all();
+        }
+        return Err(err);
+    }
+    if !existed {
+        if let Some(parent) = path.parent() {
+            sync_dir(parent)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) enum SaveRequest {
@@ -157,120 +221,205 @@ impl StoreFiles {
         self.root.join("model-throughput.json")
     }
 
+    #[cfg(test)]
     pub(super) fn messages_path(&self, id: &str) -> Option<PathBuf> {
+        tab_dir_under(&self.root, id).map(|dir| dir.join("messages.jsonl"))
+    }
+
+    #[cfg(test)]
+    pub(super) fn legacy_messages_path(&self, id: &str) -> Option<PathBuf> {
         tab_dir_under(&self.root, id).map(|dir| dir.join("messages.json"))
     }
 
     pub(super) fn save(
         &self,
-        state: &Mutex<StoreInner>,
-        write: &impl Fn(&Path, &[u8], u32) -> io::Result<()>,
+        index_lock: &Mutex<WorkspaceIndex>,
+        messages_reg: &TabMessageRegistry,
+        throughput_lock: &Mutex<ThroughputStore>,
+        io_backend: &dyn StoreIo,
         flush_all: bool,
     ) -> io::Result<()> {
         let _span = trace::span("store.save");
-        let (workspace, index, throughput, messages, deletions) = {
-            let mut inner = lock_or_recover(state);
-            prune_closed_tabs_locked(&mut inner, now_ms());
-            let now = Instant::now();
-            let workspace = take_if_due(&mut inner.workspace_dirty, flush_all, now)
-                .map(|revision| (revision, inner.active_tab_id.clone()));
-            let index = take_if_due(&mut inner.index_dirty, flush_all, now)
-                .map(|revision| (revision, inner.tabs.clone(), inner.closed_tabs.clone()));
-            let mut messages = Vec::new();
-            let StoreInner {
-                dirty_message_tabs,
-                messages_by_tab,
-                ..
-            } = &mut *inner;
-            for (id, dirty) in dirty_message_tabs.iter_mut() {
-                if flush_all || dirty.due_at <= now {
-                    dirty.post_snapshot_due_at = None;
-                    if let Some(history) = messages_by_tab.get(id) {
-                        // Cloning Vec<Arc<ChatMessage>> bumps refcounts without deep-cloning
-                        // completed message payloads while holding the StoreInner mutex.
-                        messages.push((id.clone(), dirty.revision, history.clone()));
-                    }
-                }
+        let now = Instant::now();
+
+        // 1. Snapshot independent throughput domain.
+        let throughput = lock_or_recover(throughput_lock).take_due(flush_all, now);
+
+        // 2. Snapshot workspace/index/deletions domain (pruning expired closed tabs first so
+        //    we remove their message slots and skip writing doomed tabs).
+        let (workspace, index, deletions) = {
+            let mut idx = lock_or_recover(index_lock);
+            let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
+            if !pruned.removed_ids.is_empty() {
+                messages_reg.remove_tabs(&pruned.removed_ids);
             }
-            let throughput = take_if_due(&mut inner.throughput_dirty, flush_all, now)
-                .map(|revision| (revision, inner.throughput.clone()));
+            let workspace = take_if_due(&mut idx.workspace_dirty, flush_all, now)
+                .map(|revision| (revision, idx.active_tab_id.clone()));
+            let index = take_if_due(&mut idx.index_dirty, flush_all, now)
+                .map(|revision| (revision, idx.tabs.clone(), idx.closed_tabs.clone()));
             // Only remove tab dirs once tabs.jsonl is clean (or being written in this pass)
             // so a deferred index write can never race ahead of directory deletion.
-            let deletions_ready = !inner.deleted_tab_dirs.is_empty()
-                && (inner.index_dirty.is_none() || index.is_some())
-                && (flush_all || inner.deletions_due_at.is_none_or(|at| at <= now));
+            let deletions_ready = !idx.deleted_tab_dirs.is_empty()
+                && (idx.index_dirty.is_none() || index.is_some())
+                && (flush_all || idx.deletions_due_at.is_none_or(|at| at <= now));
             let deletions = if deletions_ready {
-                inner.deleted_tab_dirs.clone()
+                idx.deleted_tab_dirs.clone()
             } else {
                 Default::default()
             };
-            (workspace, index, throughput, messages, deletions)
+            (workspace, index, deletions)
         };
+
+        // 3. Snapshot due dirty tab message slots independently without locking WorkspaceIndex
+        //    or clean/other tabs.
+        let dirty_candidates = messages_reg.dirty_candidates();
+        let mut message_plans = Vec::new();
+        for (tab_id, slot) in dirty_candidates {
+            let mut state = lock_or_recover(&slot.state);
+            if let Some(plan) = state.take_due_save_plan(flush_all, now) {
+                message_plans.push((tab_id, slot.clone(), plan));
+            } else if state.dirty.is_none() {
+                slot.set_dirty_hint(false);
+            }
+        }
+
         if workspace.is_none()
             && index.is_none()
             && throughput.is_none()
-            && messages.is_empty()
+            && message_plans.is_empty()
             && deletions.is_empty()
         {
             return Ok(());
         }
+
         ensure_dir_0700(&self.home)?;
         ensure_dir_0700(&self.root)?;
-        let write_file = |path: &Path, bytes: &[u8]| {
+
+        let write_atomic = |path: &Path, bytes: &[u8]| {
             let mut span = trace::span("store.write_file");
             span.arg_int("bytes", bytes.len() as i64);
-            write(path, bytes, 0o600)
+            io_backend
+                .write_atomic(path, bytes, 0o600)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
         };
+        let append_file = |path: &Path, bytes: &[u8]| {
+            let mut span = trace::span("store.append_file");
+            span.arg_int("bytes", bytes.len() as i64);
+            io_backend
+                .append_file(path, bytes, 0o600)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+        };
+
         let mut first_error = None;
+
         if let Some((revision, samples)) = throughput {
             let throughput_path = self.throughput_path();
             let write_res = failpoint::check_io("store.save_before_throughput", &throughput_path)
                 .and_then(|()| serde_json::to_vec_pretty(&samples).map_err(io::Error::from))
                 .and_then(|mut bytes| {
                     bytes.push(b'\n');
-                    write_file(&throughput_path, &bytes)
+                    write_atomic(&throughput_path, &bytes)
                 });
             match write_res {
                 Ok(()) => {
-                    let mut inner = lock_or_recover(state);
-                    finish_dirty_slot(&mut inner.throughput_dirty, revision);
+                    lock_or_recover(throughput_lock).finish_dirty(revision);
                 }
                 Err(err) => first_error = Some(err),
             }
         }
-        for (id, revision, history) in messages {
+
+        for (id, slot, plan) in message_plans {
             let Some(dir) = tab_dir_under(&self.root, &id) else {
                 first_error.get_or_insert_with(|| {
                     io::Error::new(io::ErrorKind::InvalidData, "unsafe persisted tab ID")
                 });
                 continue;
             };
-            let mpath = dir.join("messages.json");
-            let write_res = failpoint::check_io("store.save_before_messages", &mpath)
-                .and_then(|()| ensure_dir_0700(&dir))
-                .and_then(|()| {
-                    let mut bytes = Vec::with_capacity(estimated_messages_json_bytes(&history));
-                    serde_json::to_writer(&mut bytes, &MessageListRef(&history))?;
-                    bytes.push(b'\n');
-                    write_file(&mpath, &bytes)
-                });
-            match write_res {
-                Ok(()) => {
-                    let mut inner = lock_or_recover(state);
-                    if let Some(dirty) = inner.dirty_message_tabs.get_mut(&id) {
-                        if dirty.revision == revision {
-                            inner.dirty_message_tabs.remove(&id);
-                        } else {
-                            dirty.due_at = dirty
-                                .post_snapshot_due_at
-                                .take()
-                                .unwrap_or_else(|| Instant::now() + SAVE_DEBOUNCE);
+            let mpath = dir.join("messages.jsonl");
+            match plan {
+                TabMessageSavePlan::Compact {
+                    revision,
+                    messages,
+                    dirty_revs_snap,
+                    migrating_from_v1,
+                } => {
+                    let mut written = Vec::with_capacity(messages.len());
+                    let write_res = failpoint::check_io("store.save_before_messages", &mpath)
+                        .and_then(|()| ensure_dir_0700(&dir))
+                        .and_then(|()| {
+                            let cap: usize = messages
+                                .iter()
+                                .map(|m| estimate_message_json_bytes(m))
+                                .sum();
+                            let mut bytes = Vec::with_capacity(cap);
+                            for msg in &messages {
+                                let start = bytes.len();
+                                serde_json::to_writer(&mut bytes, msg.as_ref())?;
+                                bytes.push(b'\n');
+                                written.push((msg.id.clone(), bytes.len() - start));
+                            }
+                            write_atomic(&mpath, &bytes)
+                        })
+                        .and_then(|()| {
+                            if migrating_from_v1 {
+                                let legacy_path = dir.join("messages.json");
+                                failpoint::check_io(
+                                    "store.migration_before_unlink_legacy",
+                                    &legacy_path,
+                                )?;
+                                match fs::remove_file(&legacy_path) {
+                                    Ok(()) => {
+                                        sync_dir(&dir)?;
+                                    }
+                                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                                    Err(err) => return Err(err),
+                                }
+                            }
+                            Ok(())
+                        });
+                    match write_res {
+                        Ok(()) => {
+                            let mut state = lock_or_recover(&slot.state);
+                            let still_dirty =
+                                state.commit_compact_save(revision, &dirty_revs_snap, &written);
+                            slot.set_dirty_hint(still_dirty);
+                        }
+                        Err(err) => {
+                            first_error.get_or_insert(err);
                         }
                     }
                 }
-                Err(err) => {
-                    first_error.get_or_insert(err);
+                TabMessageSavePlan::Append { revision, entries } => {
+                    let mut written = Vec::with_capacity(entries.len());
+                    let mut appended_revs = Vec::with_capacity(entries.len());
+                    let write_res = failpoint::check_io("store.save_before_messages", &mpath)
+                        .and_then(|()| ensure_dir_0700(&dir))
+                        .and_then(|()| {
+                            let cap: usize = entries
+                                .iter()
+                                .map(|(_, _, m)| estimate_message_json_bytes(m))
+                                .sum();
+                            let mut bytes = Vec::with_capacity(cap);
+                            for (msg_id, msg_rev, msg) in &entries {
+                                let start = bytes.len();
+                                serde_json::to_writer(&mut bytes, msg.as_ref())?;
+                                bytes.push(b'\n');
+                                written.push((msg_id.clone(), bytes.len() - start));
+                                appended_revs.push((msg_id.clone(), *msg_rev));
+                            }
+                            append_file(&mpath, &bytes)
+                        });
+                    match write_res {
+                        Ok(()) => {
+                            let mut state = lock_or_recover(&slot.state);
+                            let still_dirty =
+                                state.commit_append_save(revision, &appended_revs, &written);
+                            slot.set_dirty_hint(still_dirty);
+                        }
+                        Err(err) => {
+                            first_error.get_or_insert(err);
+                        }
+                    }
                 }
             }
         }
@@ -287,12 +436,12 @@ impl StoreFiles {
                 })
                 .and_then(|mut ws_bytes| {
                     ws_bytes.push(b'\n');
-                    write_file(&ws_path, &ws_bytes)
+                    write_atomic(&ws_path, &ws_bytes)
                 });
             match write_res {
                 Ok(()) => {
-                    let mut inner = lock_or_recover(state);
-                    finish_dirty_slot(&mut inner.workspace_dirty, revision);
+                    let mut idx = lock_or_recover(index_lock);
+                    finish_dirty_slot(&mut idx.workspace_dirty, revision);
                 }
                 Err(err) => {
                     first_error.get_or_insert(err);
@@ -325,13 +474,14 @@ impl StoreFiles {
                 )?;
                 lines.push(b'\n');
             }
-            write_file(&index_path, &lines)?;
-            let mut inner = lock_or_recover(state);
-            finish_dirty_slot(&mut inner.index_dirty, revision);
+            write_atomic(&index_path, &lines)?;
+            let mut idx = lock_or_recover(index_lock);
+            finish_dirty_slot(&mut idx.index_dirty, revision);
         }
+
         for id in deletions {
             // Never delete a directory still referenced by the on-disk index or recreated concurrently.
-            if !lock_or_recover(state).deleted_tab_dirs.contains(&id) {
+            if !lock_or_recover(index_lock).deleted_tab_dirs.contains(&id) {
                 continue;
             }
             if let Some(dir) = tab_dir_under(&self.root, &id) {
@@ -344,12 +494,13 @@ impl StoreFiles {
                     }
                 }
             }
-            let mut inner = lock_or_recover(state);
-            inner.deleted_tab_dirs.remove(&id);
-            if inner.deleted_tab_dirs.is_empty() {
-                inner.deletions_due_at = None;
+            let mut idx = lock_or_recover(index_lock);
+            idx.deleted_tab_dirs.remove(&id);
+            if idx.deleted_tab_dirs.is_empty() {
+                idx.deletions_due_at = None;
             }
         }
+
         first_error.map_or(Ok(()), Err)
     }
 }

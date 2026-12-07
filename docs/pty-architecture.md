@@ -24,7 +24,7 @@ AgentsTerm offers two execution modes for `shell` tabs:
 
 Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, and sensitive terminal output. Raw PTY traffic is strictly isolated from AgentsTerm's persistence and diagnostics pipelines:
 
-- **No chat or disk persistence:** Raw PTY input and output bytes are never written to `agents_tabs/<tab_id>/messages.json`, `raw.jsonl`, or daemon logs (`daemon.log`). The daemon keeps output strictly in an in-memory 2 MiB ring buffer per live session.
+- **No chat or disk persistence:** Raw PTY input and output bytes are never written to `agents_tabs/<tab_id>/messages.jsonl`, `raw.jsonl`, or daemon logs (`daemon.log`). The daemon keeps output strictly in an in-memory 2 MiB ring buffer per live session.
 - **No telemetry in debug dumps:** On Android, `PtyTabSession` never logs raw input or output bytes to `DebugRecorder` (`events.ndjson`), `logcat`, or uploaded debug dumps (`debug-dumps/`). Only structural lifecycle metadata is recorded (`pty_connecting`, `pty_ready`, `pty_exit`, `pty_closed`, `pty_error` with tab ID, dimensions, sequence offsets, exit code/signal, or HTTP status).
 - **Keyboard privacy:** `TerminalImeInputView` configures `EditorInfo` with `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | TYPE_TEXT_FLAG_NO_SUGGESTIONS` and `IME_FLAG_NO_PERSONALIZED_LEARNING` (API 26+) so Android soft keyboards do not learn or cache typed commands or secrets.
 - **Password prompt indicator:** When `libghostty-vt` detects no-echo password entry (`cursor.password_input`), the terminal canvas displays a subtle lock badge (`pty_password_indicator`).

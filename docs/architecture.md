@@ -88,7 +88,7 @@ $HOME/.agents-term/                # mode 0700 (owner-only)
     ├── workspace.json             # schemaVersion, activeTabId
     ├── tabs.jsonl                 # current snapshot: 1 compact JSON object per open/closed tab
     └── <tab_id>/                  # per-tab folder; removed when closed tab expires
-        ├── messages.json          # normalized AgentsTerm chat history for this tab
+        ├── messages.jsonl         # append-only normalized AgentsTerm chat history for this tab (upsert by id)
         ├── attachments/           # mode 0700 — images sent from the app (att_<id>.<ext>, 0600)
         ├── artifacts/             # mode 0700 — HTML artifacts (art_<id>.html + art_<id>.json, 0600)
         └── raw.jsonl              # optional raw CLI stdout/stderr stream & trajectory metadata
@@ -156,7 +156,7 @@ Previously, all open tabs, recently closed tabs (up to 50 retained for 24 hours)
   - Distinguishes active and archived tabs explicitly (`state: "open" | "closed"`, `closedAt`).
   - Carries compact, high-value metadata (`id`, `title`, `agent`, `cwd`, `status`, `statusDetail`, `taskSummary`, `sessionRef`, timestamps) and stays extensible for structured task/lifecycle and cross-tab awareness fields ([#30](https://github.com/AppEvol/agents-term/issues/30)).
 - **`agents_tabs/<tab_id>/`:** Per-tab directory holding heavy data isolated from the index:
-  - `messages.json` — Normalized AgentsTerm chat history for that tab; streaming updates rewrite only this tab's file.
+  - `messages.jsonl` — Append-only normalized AgentsTerm chat history for that tab (one compact `ChatMessage` JSON object per line, upsert-by-`id` on load with automatic atomic compaction). Streaming checkpoints append only dirty messages instead of rewriting the full history; legacy v1 `messages.json` files are migrated atomically on startup.
   - Optional diagnostic/trajectory artifacts (e.g., raw CLI stdout/stderr stream logs and references to the underlying CLI's native session/trajectory via `sessionRef`).
   - **Lifecycle pruning:** When a closed tab ages past retention (24 hours or >50 archived tabs), deleting `agents_tabs/<tab_id>/` reclaims all of its storage in one operation.
 

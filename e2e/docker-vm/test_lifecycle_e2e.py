@@ -255,7 +255,7 @@ class LifecycleDockerVmE2ETest(vm_harness.BaseDockerVmTest):
                 time.sleep(0.1)
             self.assertEqual(saved_ref, "claude-sess-e2e-1", "Issue #62: sessionRef not persisted mid-turn")
             self.assertEqual(
-                self.docker_exec(f"test -f ~/.agents-term/agents_tabs/{tab_id}/messages.json").returncode, 0
+                self.docker_exec(f"test -f ~/.agents-term/agents_tabs/{tab_id}/messages.jsonl").returncode, 0
             )
             self.assertEqual(self.docker_exec("test -f ~/.agents-term/agents_tabs/workspace.json").returncode, 0)
 
