@@ -1,21 +1,13 @@
 package com.appevol.agentsterm.ui.chat
 
-import android.widget.Magnifier
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
-import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.Clipboard
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -36,15 +28,17 @@ import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.NoMagnifier
+import com.appevol.agentsterm.ui.markdown.SelectionToolbarTestHarness
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -55,77 +49,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [36],
     qualifiers = "w411dp-h915dp",
-    shadows = [ChatMarkdownBlocksVirtualizationUiTest.NoMagnifier::class],
+    shadows = [NoMagnifier::class],
 )
 class ChatMarkdownBlocksVirtualizationUiTest {
-
-    @Implements(Magnifier::class)
-    class NoMagnifier {
-        // Signature must match android.widget.Magnifier.show for Robolectric shadow binding.
-        @Suppress("UnusedParameter")
-        @Implementation
-        fun show(sourceX: Float, sourceY: Float, magnifierX: Float, magnifierY: Float) = Unit
-
-        @Implementation fun dismiss() = Unit
-
-        @Implementation fun update() = Unit
-    }
-
-    private class FakeClipboard(private val real: Clipboard) : Clipboard {
-        var copied: String? = null
-        override val nativeClipboard
-            get() = real.nativeClipboard
-
-        override suspend fun getClipEntry(): ClipEntry? = null
-
-        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-            copied = clipEntry?.clipData?.getItemAt(0)?.text?.toString()
-        }
-    }
-
-    private class FakeTextContextMenuProvider : TextContextMenuProvider {
-        private var dataProvider: TextContextMenuDataProvider? = null
-        private var session: TextContextMenuSession? = null
-
-        fun action(key: Any): (() -> Unit)? {
-            val activeSession = session ?: return null
-            val item =
-                dataProvider
-                    ?.data()
-                    ?.components
-                    ?.filterIsInstance<TextContextMenuItem>()
-                    ?.firstOrNull { it.key == key } ?: return null
-            return { item.onClick.invoke(activeSession) }
-        }
-
-        override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
-            val closed = CompletableDeferred<Unit>()
-            val activeSession =
-                object : TextContextMenuSession {
-                    override fun close() {
-                        closed.complete(Unit)
-                    }
-                }
-            this.dataProvider = dataProvider
-            this.session = activeSession
-            try {
-                closed.await()
-            } finally {
-                if (this.session === activeSession) {
-                    this.session = null
-                    this.dataProvider = null
-                }
-            }
-        }
-    }
 
     @get:Rule val composeRule = createComposeRule()
 
@@ -137,6 +69,35 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             cwd = "/home/ned/projects/agents-term",
             status = TabStatus.IDLE,
         )
+
+    @Composable
+    private fun TestChatWorkspace(
+        messages: List<ChatMessage>,
+        tab: TabRecord = testTab,
+        agentLabel: String? = null,
+    ) {
+        val parseDispatcher = remember { UnconfinedTestDispatcher() }
+        CompositionLocalProvider(LocalMarkdownParseDispatcher provides parseDispatcher) {
+            AgentsTermTheme {
+                if (agentLabel != null) {
+                    ChatWorkspace(
+                        tab = tab,
+                        messages = messages,
+                        isLoading = false,
+                        isConnected = true,
+                        agentLabel = agentLabel,
+                    )
+                } else {
+                    ChatWorkspace(
+                        tab = tab,
+                        messages = messages,
+                        isLoading = false,
+                        isConnected = true,
+                    )
+                }
+            }
+        }
+    }
 
     @Test
     fun singleLongAssistantReplyVirtualizesOffscreenMarkdownBlocks() {
@@ -162,16 +123,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
-        }
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
         composeRule.waitForIdle()
 
         // Viewport is pinned to the bottom: last block is visible, first block is virtualized
@@ -262,8 +214,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
 
     @Test
     fun virtualizedMarkdownBlockPreservesSelectionAndCleanCopy() {
-        lateinit var clipboard: FakeClipboard
-        val toolbar = FakeTextContextMenuProvider()
+        val selection = SelectionToolbarTestHarness()
         val messages =
             listOf(
                 ChatMessage(
@@ -275,38 +226,22 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            val real = LocalClipboard.current
-            clipboard = remember { FakeClipboard(real) }
-            CompositionLocalProvider(
-                LocalClipboard provides clipboard,
-                LocalTextContextMenuToolbarProvider provides toolbar,
-            ) {
-                AgentsTermTheme {
-                    ChatWorkspace(
-                        tab = testTab,
-                        messages = messages,
-                        isLoading = false,
-                        isConnected = true,
-                    )
-                }
-            }
-        }
+        composeRule.setContent { selection.Provide { TestChatWorkspace(messages = messages) } }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Run", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         val selectAll = composeRule.runOnUiThread {
-            toolbar.action(TextContextMenuKeys.SelectAllKey)
+            selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
         }
         assertNotNull("long press selects text inside virtualized block", selectAll)
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
         composeRule.waitForIdle()
         composeRule.runOnUiThread {
-            checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
+            checkNotNull(selection.toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
         }
         composeRule.waitForIdle()
-        assertEquals("Run gradle :app:testDebugUnitTest now", clipboard.copied)
+        assertEquals("Run gradle :app:testDebugUnitTest now", selection.copiedText)
     }
 
     @Test
@@ -333,16 +268,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
-        }
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
         composeRule.waitForIdle()
 
         // Pinned to bottom: tail list item is visible while item 01 stays virtualized offscreen.
@@ -374,8 +300,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
 
     @Test
     fun hoistedSelectionCopiesAcrossMarkdownBlocksAndExcludesNonMarkdownChrome() {
-        lateinit var clipboard: FakeClipboard
-        val toolbar = FakeTextContextMenuProvider()
+        val selection = SelectionToolbarTestHarness()
         val messages =
             listOf(
                 ChatMessage(
@@ -395,21 +320,8 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             )
 
         composeRule.setContent {
-            val real = LocalClipboard.current
-            clipboard = remember { FakeClipboard(real) }
-            CompositionLocalProvider(
-                LocalClipboard provides clipboard,
-                LocalTextContextMenuToolbarProvider provides toolbar,
-            ) {
-                AgentsTermTheme {
-                    ChatWorkspace(
-                        tab = testTab,
-                        messages = messages,
-                        isLoading = false,
-                        isConnected = true,
-                        agentLabel = "Antigravity",
-                    )
-                }
+            selection.Provide {
+                TestChatWorkspace(messages = messages, agentLabel = "Antigravity")
             }
         }
         composeRule.waitForIdle()
@@ -417,7 +329,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         composeRule.onNodeWithText("First", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         val selectAll = composeRule.runOnUiThread {
-            toolbar.action(TextContextMenuKeys.SelectAllKey)
+            selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
         }
         assertNotNull(
             "Expected SelectAll action inside hoisted MarkdownSelectionContainer",
@@ -426,11 +338,11 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
         composeRule.waitForIdle()
         composeRule.runOnUiThread {
-            checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
+            checkNotNull(selection.toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
         }
         composeRule.waitForIdle()
 
-        val copied = checkNotNull(clipboard.copied)
+        val copied = checkNotNull(selection.copiedText)
         assertTrue(
             "Expected first paragraph without layout-only chars: $copied",
             copied.contains("First alpha_code paragraph"),
@@ -457,7 +369,10 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     fun switchingTabsWithSharedCacheStorePreservesInlineTextCache() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
-            ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
+            ChatMarkdownCacheStore(
+                scope = storeScope,
+                parseDispatcher = UnconfinedTestDispatcher(),
+            )
         val tabA = testTab.copy(id = "tab_a", title = "Tab A")
         val tabB = testTab.copy(id = "tab_b", title = "Tab B")
         val msgsA =
@@ -528,7 +443,10 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     fun chatToPtyToChatWithHoistedLinkHandlerPreservesInlineTextAndChipCache() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
-            ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
+            ChatMarkdownCacheStore(
+                scope = storeScope,
+                parseDispatcher = UnconfinedTestDispatcher(),
+            )
         val tabA = testTab.copy(id = "tab_a", title = "Tab A")
         val msgsA =
             listOf(

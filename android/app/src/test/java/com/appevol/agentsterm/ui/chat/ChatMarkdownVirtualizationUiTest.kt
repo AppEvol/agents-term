@@ -1,7 +1,9 @@
 package com.appevol.agentsterm.ui.chat
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,9 +22,12 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTableColumnWidthCache
 import com.appevol.agentsterm.ui.markdown.MarkdownTableColumnWidthCache
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h640dp-420dpi")
@@ -47,6 +53,21 @@ class ChatMarkdownVirtualizationUiTest {
             cwd = "/home/ned/projects/agents-term",
             status = TabStatus.IDLE,
         )
+
+    @Composable
+    private fun TestChatWorkspace(messages: List<ChatMessage>) {
+        val parseDispatcher = remember { UnconfinedTestDispatcher() }
+        CompositionLocalProvider(LocalMarkdownParseDispatcher provides parseDispatcher) {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = testTab,
+                    messages = messages,
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+    }
 
     @Test
     fun longMarkdownTableVirtualizesOffscreenRowsAndComputesColumnWidthsOnce() {
@@ -74,14 +95,7 @@ class ChatMarkdownVirtualizationUiTest {
 
         composeRule.setContent {
             CompositionLocalProvider(LocalMarkdownTableColumnWidthCache provides cache) {
-                AgentsTermTheme {
-                    ChatWorkspace(
-                        tab = testTab,
-                        messages = messages,
-                        isLoading = false,
-                        isConnected = true,
-                    )
-                }
+                TestChatWorkspace(messages = messages)
             }
         }
         composeRule.waitForIdle()
@@ -133,16 +147,7 @@ class ChatMarkdownVirtualizationUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
-        }
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
         composeRule.waitForIdle()
 
         val initialHeaderLeft =
@@ -203,14 +208,7 @@ class ChatMarkdownVirtualizationUiTest {
 
         composeRule.setContent {
             CompositionLocalProvider(LocalClipboardManager provides clipboard) {
-                AgentsTermTheme {
-                    ChatWorkspace(
-                        tab = testTab,
-                        messages = messages,
-                        isLoading = false,
-                        isConnected = true,
-                    )
-                }
+                TestChatWorkspace(messages = messages)
             }
         }
         composeRule.waitForIdle()
