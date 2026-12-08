@@ -546,7 +546,6 @@ mod tests {
     use super::debug_dumps::prune_old_debug_dumps;
     use super::*;
     use crate::protocol::{CreateTabRequest, DebugDumpUploadRequest};
-    use crate::sys::config::next_atomic_seq;
     use axum::extract::{Path as AxumPath, State};
     use axum::http::{HeaderMap, HeaderValue, StatusCode};
     use serde_json::json;
@@ -691,24 +690,12 @@ mod tests {
         assert!(err.contains("Bearer token"), "unexpected error: {err}");
     }
 
-    struct TempDirGuard(PathBuf);
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::sys::util::TempDirGuard;
 
     #[tokio::test]
     async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
-        let tmp = std::env::temp_dir().join(format!(
-            "agentsterm-ws-bound-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        let _cleanup = TempDirGuard(tmp.clone());
-        fs::create_dir_all(&tmp).unwrap();
-        let store = StateStore::open_in(tmp.clone());
+        let tmp = TempDirGuard::new("agentsterm-ws-bound-test");
+        let store = StateStore::open_in(tmp.0.clone());
         let app_state = AppStateBroker::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
@@ -797,12 +784,7 @@ mod tests {
 
     #[test]
     fn prune_old_debug_dumps_keeps_newest_preserves_target_and_ignores_symlink() {
-        let root = std::env::temp_dir().join(format!(
-            "agentsterm-dump-prune-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDirGuard::new("agentsterm-dump-prune");
         let names = [
             "20260101-000001Z_a",
             "20260101-000002Z_b",
@@ -872,14 +854,8 @@ mod tests {
 
     #[tokio::test]
     async fn tab_create_and_patch_validate_model_names() {
-        let tmp = std::env::temp_dir().join(format!(
-            "agentsterm-model-val-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        let _cleanup = TempDirGuard(tmp.clone());
-        fs::create_dir_all(&tmp).unwrap();
-        let store = StateStore::open_in(tmp.clone());
+        let tmp = TempDirGuard::new("agentsterm-model-val-test");
+        let store = StateStore::open_in(tmp.0.clone());
         let app_state = AppStateBroker::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
@@ -1002,12 +978,7 @@ mod tests {
     fn save_debug_dump_adds_collision_free_suffix_and_refuses_symlinks() {
         use std::os::unix::fs::PermissionsExt;
 
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-dump-sec-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&base).unwrap();
+        let base = TempDirGuard::new("agentsterm-dump-sec");
         let dumps_root = base.join("debug-dumps");
 
         let payload = DebugDumpUploadRequest {
@@ -1067,14 +1038,8 @@ mod tests {
         use axum::http::HeaderValue;
         use serde_json::json;
 
-        let tmp = std::env::temp_dir().join(format!(
-            "agentsterm-mut-http-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        let _cleanup = TempDirGuard(tmp.clone());
-        fs::create_dir_all(&tmp).unwrap();
-        let store = StateStore::open_in(tmp.clone());
+        let tmp = TempDirGuard::new("agentsterm-mut-http-test");
+        let store = StateStore::open_in(tmp.0.clone());
         let app_state = AppStateBroker::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();

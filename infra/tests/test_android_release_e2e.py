@@ -19,9 +19,7 @@ from infra.runners import android_release_e2e as r
 class AndroidReleaseE2ERunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-release-e2e-test-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_verify_r8_mapping_invariants_accepts_valid_mapping(self) -> None:
         mapping = self.tmp / "mapping.txt"

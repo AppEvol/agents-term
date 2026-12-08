@@ -52,6 +52,8 @@ fi
 [ -x "$BINARY_PATH" ] || { echo "ERROR: daemon binary not found at $BINARY_PATH" >&2; exit 1; }
 
 SNAPSHOT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agentsterm-vm-release.XXXXXX")"
+CLEANUP_ON_EXIT=1
+trap 'if [ "${CLEANUP_ON_EXIT:-0}" = "1" ]; then docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$SNAPSHOT_DIR"; fi' EXIT
 mkdir -p "$SNAPSHOT_DIR/release"
 
 ASSET="agentsterm-daemon-linux-${ARCH}"
@@ -106,6 +108,7 @@ except OSError:
     sys.exit(1)
 PY
   then
+    CLEANUP_ON_EXIT=0
     printf 'CONTAINER_NAME=%s\nSSH_PORT=%s\nDAEMON_PORT=%s\nSNAPSHOT_DIR=%s\nBINARY_HASH=%s\nBINARY_SHA256=%s\nSIGNING_KEY_PATH=%s\nSIGNING_PUBKEY=%s\n' \
       "$NAME" "$SSH_PORT" "$DAEMON_PORT" "$SNAPSHOT_DIR" "$BINARY_HASH" "$BINARY_SHA256" "$SIGNING_KEY_PATH" "$SIGNING_PUBKEY"
     exit 0

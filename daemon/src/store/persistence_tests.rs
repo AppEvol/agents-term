@@ -1384,38 +1384,38 @@ fn lock_partitioning_streaming_ops_never_block_on_workspace_index_and_tabs_run_c
 
 #[test]
 fn dropping_store_joins_writer_thread_so_deleted_temp_dir_is_never_resurrected() {
-    let root = std::env::temp_dir().join(format!("agentsterm-save-test-{}", rand_hex(12)));
-    let store = StateStore::open_in(root.clone());
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     store.add_message(&tab_id, sample_msg("m1", "pending debounced write"));
     // Drop without calling `save_now()`: `StoreWriter::drop` must flush and join the
     // background writer thread before returning.
     drop(store);
-    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home.0).unwrap();
     // Wait past SAVE_DEBOUNCE to prove no detached writer recreates the directory.
     std::thread::sleep(Duration::from_millis(350));
     assert!(
-        !root.exists(),
+        !home.0.exists(),
         "detached store-writer recreated deleted directory {}",
-        root.display()
+        home.0.display()
     );
 }
 
 #[tokio::test]
 async fn dropping_store_inside_tokio_runtime_aborts_prune_loop_and_joins_writer() {
-    let root = std::env::temp_dir().join(format!("agentsterm-save-test-{}", rand_hex(12)));
-    let store = StateStore::open_in(root.clone());
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     store.add_message(&tab_id, sample_msg("m1", "pending debounced write"));
     store.flush_nonblocking();
     // Previously `prune_loop` and `flush_nonblocking` held strong `StateStore` clones
     // until runtime/blocking-task completion, keeping `store-writer` alive past `drop(store)`.
     drop(store);
-    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home.0).unwrap();
     tokio::time::sleep(Duration::from_millis(350)).await;
     assert!(
-        !root.exists(),
+        !home.0.exists(),
         "store-writer recreated deleted directory {} inside tokio runtime",
-        root.display()
+        home.0.display()
     );
 }

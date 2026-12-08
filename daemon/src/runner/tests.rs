@@ -15,15 +15,7 @@ use crate::protocol::{
     SendMessageResponse, ShellMode, TabPatch, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::store::StateStore;
-use crate::sys::util::{rand_hex, MutexExt};
-
-struct TempDirGuard(PathBuf);
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::sys::util::{MutexExt, TempDirGuard};
 
 struct ScratchRunner {
     root: PathBuf,
@@ -35,11 +27,12 @@ struct ScratchRunner {
 
 impl ScratchRunner {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("agentsterm-runner-test-{}", rand_hex(12)));
+        let cleanup = TempDirGuard::uncreated("agentsterm-runner-test");
+        let root = cleanup.0.clone();
         let store = StateStore::open_in(root.clone());
         let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
         Self {
-            _cleanup: TempDirGuard(root.clone()),
+            _cleanup: cleanup,
             root,
             store,
             runner,
@@ -616,12 +609,10 @@ async fn active_turn_count_tracks_active_turns() {
 async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_skips_index_writes() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let root = std::env::temp_dir().join(format!("agentsterm-status-test-{}", rand_hex(12)));
-    let _cleanup = TempDirGuard(root.clone());
-    fs::create_dir_all(&root).unwrap();
+    let root = TempDirGuard::new("agentsterm-status-test");
     let index_writes = Arc::new(AtomicUsize::new(0));
     let iw = Arc::clone(&index_writes);
-    let store = StateStore::open_with_writer(root.clone(), move |path, _bytes, _mode| {
+    let store = StateStore::open_with_writer(root.0.clone(), move |path, _bytes, _mode| {
         if path.file_name().and_then(|n| n.to_str()) == Some("tabs.jsonl") {
             iw.fetch_add(1, Ordering::SeqCst);
         }

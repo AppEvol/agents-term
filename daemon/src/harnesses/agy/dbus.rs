@@ -1035,14 +1035,14 @@ mod tests {
 
     static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    fn unique_temp_dir(prefix: &str) -> PathBuf {
+    fn unique_temp_dir(prefix: &str) -> crate::sys::util::TempDirGuard {
         let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "agentsterm-dbus-{prefix}-{}-{id}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        dir
+        crate::sys::util::TempDirGuard::from_path(dir)
     }
 
     // ---- Address parsing & discovery ----

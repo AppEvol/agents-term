@@ -176,7 +176,7 @@ impl Drop for TempDirGuard {
 mod tests {
     use super::*;
     use crate::sys::config::{
-        installed_daemon_path, next_atomic_seq, prev_daemon_path, write_atomic_file, BUILD_HASH,
+        installed_daemon_path, prev_daemon_path, write_atomic_file, BUILD_HASH,
     };
     use crate::sys::util::now_ms;
     use base64::Engine;
@@ -189,14 +189,8 @@ mod tests {
         crate::sys::failpoint::env_lock()
     }
 
-    fn make_temp_dir(prefix: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn make_temp_dir(prefix: &str) -> crate::sys::util::TempDirGuard {
+        crate::sys::util::TempDirGuard::new(prefix)
     }
 
     fn write_fake_daemon_script(path: &Path, hash: &str, version: &str) {

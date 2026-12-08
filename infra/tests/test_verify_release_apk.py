@@ -52,14 +52,12 @@ def _write_executable(path: Path, content: str) -> None:
 class VerifyReleaseApkTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-verify-apk-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.apk = self.tmp / "app-release.apk"
         self.mapping = self.tmp / "mapping.txt"
         with zipfile.ZipFile(self.apk, "w") as zf:
             zf.writestr("assets/dexopt/baseline.prof", b"profile-bytes")
         self.mapping.write_text("com.appevol.agentsterm.MainActivity -> a.b:\n", encoding="utf-8")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _make_fake_tool(self, name: str, stdout: str, returncode: int = 0) -> str:
         tool_path = self.tmp / name

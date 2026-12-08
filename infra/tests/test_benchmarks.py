@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -302,6 +303,13 @@ class BenchmarkParsingTests(unittest.TestCase):
 
 
 class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        lock_tmp = tempfile.TemporaryDirectory(prefix="agentsterm-bench-locks-")
+        self.addCleanup(lock_tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"AGENTSTERM_LOCK_DIR": lock_tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_build_gradle_command_flags(self) -> None:
         default_cmd = android_microbenchmark.build_gradle_command()
         self.assertIn(":microbenchmark:connectedReleaseAndroidTest", default_cmd)
@@ -1159,6 +1167,13 @@ class MacrobenchmarkParsingTests(unittest.TestCase):
 
 
 class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        lock_tmp = tempfile.TemporaryDirectory(prefix="agentsterm-bench-locks-")
+        self.addCleanup(lock_tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"AGENTSTERM_LOCK_DIR": lock_tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @staticmethod
     def _sample_unobfuscated_profile(count: int = 120) -> str:
         lines = [

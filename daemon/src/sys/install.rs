@@ -1392,11 +1392,7 @@ mod tests {
     #[test]
     fn kill_pid_gracefully_refuses_non_daemon_and_wrong_home_processes() {
         let _guard = failpoint::env_lock();
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-pid-verify-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
+        let base = crate::sys::util::TempDirGuard::uncreated("agentsterm-pid-verify-test");
         let home_a = base.join("home-a");
         let home_b = base.join("home-b");
         fs::create_dir_all(home_a.join("bin")).unwrap();
@@ -1494,12 +1490,7 @@ mod tests {
     #[test]
     fn spawn_detached_with_pid_returns_grandchild_pid_and_leaves_no_zombie() {
         let _guard = failpoint::env_lock();
-        let dir = env::temp_dir().join(format!(
-            "agentsterm-install-detached-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-install-detached");
         let marker = dir.join("marker.txt");
         let my_pid = std::process::id();
 

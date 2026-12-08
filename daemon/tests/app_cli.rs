@@ -393,10 +393,11 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
 }
 
 struct CliHarness {
-    tmp: PathBuf,
     cli_link: PathBuf,
     config_path: PathBuf,
     server: StubServer,
+    // Dropped last so `server` shuts down before the temp dir is removed.
+    tmp: common::TempDir,
 }
 
 impl CliHarness {
@@ -421,10 +422,10 @@ impl CliHarness {
         .unwrap();
 
         Self {
-            tmp,
             cli_link,
             config_path,
             server,
+            tmp,
         }
     }
 
@@ -470,12 +471,6 @@ impl CliHarness {
                 )
             })
             .collect()
-    }
-}
-
-impl Drop for CliHarness {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.tmp);
     }
 }
 

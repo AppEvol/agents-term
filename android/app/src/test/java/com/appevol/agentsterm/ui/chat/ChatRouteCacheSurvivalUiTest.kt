@@ -85,6 +85,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -103,6 +104,7 @@ import org.robolectric.annotation.GraphicsMode
 class ChatRouteCacheSurvivalUiTest {
 
     @get:Rule val composeRule = createComposeRule()
+    @get:Rule val tempFolder = TemporaryFolder()
 
     private val viewModelStore = ViewModelStore()
 
@@ -114,7 +116,11 @@ class ChatRouteCacheSurvivalUiTest {
     @Test
     fun settingsConnectAndTabSwitchesPreserveAllCachesAndHorizontalScrollThroughMainViewModel() {
         val validConfig = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok-1")
-        val container = RouteSurvivalAppContainer(initialConfig = validConfig)
+        val container =
+            RouteSurvivalAppContainer(
+                initialConfig = validConfig,
+                artifactCacheDir = tempFolder.root,
+            )
         val viewModel =
             ViewModelProvider(viewModelStore, MainViewModel.Factory(container))[
                 MainViewModel::class.java,
@@ -315,6 +321,7 @@ class ChatRouteCacheSurvivalUiTest {
 @OptIn(ExperimentalCoroutinesApi::class)
 private class RouteSurvivalAppContainer(
     initialConfig: ConnectionConfig,
+    private val artifactCacheDir: File,
 ) : AppContainer {
     private val unconfined = UnconfinedTestDispatcher()
 
@@ -396,7 +403,7 @@ private class RouteSurvivalAppContainer(
         onArtifactUpdated: (String, HtmlArtifact) -> Unit,
     ): HtmlArtifactController =
         HtmlArtifactController(
-            cacheDir = File(System.getProperty("java.io.tmpdir"), "agentsterm-route-artifacts"),
+            cacheDir = artifactCacheDir,
             api = api,
             readConfig = readConfig,
             onArtifactUpdated = onArtifactUpdated,

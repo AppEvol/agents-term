@@ -89,13 +89,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class MainViewModelTest {
+    @get:Rule val tempFolder = TemporaryFolder()
     private val openStores = mutableListOf<ViewModelStore>()
 
     @After
@@ -106,6 +109,18 @@ class MainViewModelTest {
         openStores.clear()
         Dispatchers.resetMain()
     }
+
+    private fun createContainer(
+        dispatcher: CoroutineDispatcher,
+        initialConfig: ConnectionConfig = ConnectionConfig(),
+        initialDebugSettings: DebugSharingSettings = DebugSharingSettings(),
+    ): TestAppContainer =
+        TestAppContainer(
+            dispatcher = dispatcher,
+            artifactCacheDir = tempFolder.root,
+            initialConfig = initialConfig,
+            initialDebugSettings = initialDebugSettings,
+        )
 
     private fun createManagedViewModel(
         container: AppContainer,
@@ -123,7 +138,7 @@ class MainViewModelTest {
         Dispatchers.setMain(dispatcher)
 
         // 1. Invalid saved config starts on Connect and does not open a socket.
-        val unconfigured = TestAppContainer(dispatcher = dispatcher)
+        val unconfigured = createContainer(dispatcher = dispatcher)
         val (vmUnconfigured, _) = createManagedViewModel(unconfigured)
         advanceUntilIdle()
 
@@ -132,7 +147,7 @@ class MainViewModelTest {
 
         // 2. Valid saved config starts on Workspace and triggers auto-connect.
         val validConfig = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok-1")
-        val configured = TestAppContainer(dispatcher = dispatcher, initialConfig = validConfig)
+        val configured = createContainer(dispatcher = dispatcher, initialConfig = validConfig)
         val (vmConfigured, _) = createManagedViewModel(configured)
         advanceUntilIdle()
 
@@ -148,7 +163,7 @@ class MainViewModelTest {
 
         val savedConfig =
             ConnectionConfig(host = "existing-vm.ts.net", port = 7501, token = "saved")
-        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = savedConfig)
+        val container = createContainer(dispatcher = dispatcher, initialConfig = savedConfig)
         val (vm, _) = createManagedViewModel(container)
         advanceUntilIdle()
         val initialSocketCount = container.fakeApi.openedSockets.size
@@ -204,7 +219,7 @@ class MainViewModelTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
 
-        val container = TestAppContainer(dispatcher = dispatcher)
+        val container = createContainer(dispatcher = dispatcher)
         val (vm, _) = createManagedViewModel(container)
         advanceUntilIdle()
 
@@ -272,7 +287,7 @@ class MainViewModelTest {
                 remoteRecordingEnabled = true,
             )
         val container =
-            TestAppContainer(
+            createContainer(
                 dispatcher = dispatcher,
                 initialConfig = initialConfig,
                 initialDebugSettings = fullGrants,
@@ -307,7 +322,7 @@ class MainViewModelTest {
         Dispatchers.setMain(dispatcher)
 
         val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
-        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val container = createContainer(dispatcher = dispatcher, initialConfig = config)
         val (vm1, store1) = createManagedViewModel(container)
         advanceUntilIdle()
 
@@ -426,7 +441,7 @@ class MainViewModelTest {
 
         val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
         val container =
-            TestAppContainer(
+            createContainer(
                 dispatcher = dispatcher,
                 initialConfig = config,
                 initialDebugSettings =
@@ -479,7 +494,7 @@ class MainViewModelTest {
         Dispatchers.setMain(dispatcher)
 
         val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
-        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val container = createContainer(dispatcher = dispatcher, initialConfig = config)
         val (vm, _) = createManagedViewModel(container)
         advanceUntilIdle()
 
@@ -561,7 +576,7 @@ class MainViewModelTest {
         Dispatchers.setMain(dispatcher)
 
         val config = ConnectionConfig(host = "feed-vm.ts.net", port = 7501, token = "tok")
-        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val container = createContainer(dispatcher = dispatcher, initialConfig = config)
         val (vm, store) = createManagedViewModel(container)
         advanceUntilIdle()
 
@@ -667,6 +682,7 @@ class MainViewModelTest {
 
 private class TestAppContainer(
     private val dispatcher: CoroutineDispatcher,
+    private val artifactCacheDir: File,
     initialConfig: ConnectionConfig = ConnectionConfig(),
     initialDebugSettings: DebugSharingSettings = DebugSharingSettings(),
 ) : AppContainer {
@@ -754,7 +770,7 @@ private class TestAppContainer(
         onArtifactUpdated: (String, HtmlArtifact) -> Unit,
     ): HtmlArtifactController =
         HtmlArtifactController(
-            cacheDir = File(System.getProperty("java.io.tmpdir"), "agentsterm-test-artifacts"),
+            cacheDir = artifactCacheDir,
             api = api,
             readConfig = readConfig,
             onArtifactUpdated = onArtifactUpdated,

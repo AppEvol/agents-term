@@ -1198,10 +1198,8 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("agentsterm-art-{tag}-{}", rand_hex(6)));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> crate::sys::util::TempDirGuard {
+        crate::sys::util::TempDirGuard::new(&format!("agentsterm-art-{tag}"))
     }
 
     #[test]

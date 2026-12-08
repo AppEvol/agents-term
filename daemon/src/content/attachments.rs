@@ -442,8 +442,7 @@ mod tests {
 
     #[test]
     fn sweep_removes_only_old_unreferenced_uploads() {
-        let dir = std::env::temp_dir().join(format!("agentsterm-att-sweep-{}", rand_hex(6)));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-att-sweep");
         fs::write(dir.join("att_aa.png"), b"kept").unwrap();
         fs::write(dir.join("att_bb.png"), b"dropped").unwrap();
         let referenced: HashSet<String> = ["att_aa".to_string()].into_iter().collect();
@@ -457,25 +456,22 @@ mod tests {
         sweep_dir_older_than(&dir, &referenced, Duration::ZERO);
         assert!(dir.join("att_aa.png").exists());
         assert!(!dir.join("att_bb.png").exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn count_unstaged_counts_only_unreferenced_files() {
-        let dir = std::env::temp_dir().join(format!("agentsterm-att-count-{}", rand_hex(6)));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-att-count");
         fs::write(dir.join("att_ref.png"), b"kept").unwrap();
         fs::write(dir.join("att_u1.png"), b"unstaged1").unwrap();
         fs::write(dir.join("att_u2.jpg"), b"unstaged2").unwrap();
         let referenced: HashSet<String> = ["att_ref".to_string()].into_iter().collect();
 
         assert_eq!(count_unstaged_in_dir(&dir, &referenced), 2);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn find_attachment_and_count_unstaged_reject_symlinks() {
-        let dir = std::env::temp_dir().join(format!("agentsterm-att-sym-{}", rand_hex(6)));
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-att-sym");
         let att_dir = dir.join("attachments");
         fs::create_dir_all(&att_dir).unwrap();
 
@@ -499,7 +495,5 @@ mod tests {
         // Symlinks are ignored when counting unstaged uploads.
         let referenced = HashSet::new();
         assert_eq!(count_unstaged_in_dir(&att_dir, &referenced), 1);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

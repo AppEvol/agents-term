@@ -204,6 +204,7 @@ class CiGateTest(unittest.TestCase):
 class ChangeCheckTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-change-check-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
         self.fake_bin = self.tmp / "bin"
@@ -243,9 +244,6 @@ class ChangeCheckTest(unittest.TestCase):
         self._git("add", ".")
         self._git("commit", "-q", "-m", "initial")
         self.base_sha = self._git("rev-parse", "HEAD").stdout.strip()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _git(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(

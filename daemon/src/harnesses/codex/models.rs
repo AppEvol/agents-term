@@ -278,10 +278,7 @@ mod tests {
 
     #[test]
     fn disk_reader_does_not_offer_config_model_missing_from_cache() {
-        let home = std::env::temp_dir().join(format!(
-            "agentsterm-codex-models-{}",
-            crate::sys::util::rand_hex(10)
-        ));
+        let home = crate::sys::util::TempDirGuard::uncreated("agentsterm-codex-models");
         let codex = home.join(".codex");
         fs::create_dir_all(&codex).unwrap();
         fs::write(codex.join("config.toml"), "model = \"gpt-6.2-astra\"\n").unwrap();
@@ -299,6 +296,5 @@ mod tests {
         let (default_model, models) = read_models_from_disk(Some(&home));
         assert_eq!(default_model.as_deref(), Some("gpt-6.2-astra"));
         assert_eq!(models.len(), 1);
-        let _ = fs::remove_dir_all(&home);
     }
 }

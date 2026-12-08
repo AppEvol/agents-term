@@ -393,6 +393,7 @@ class BaseDockerVmTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.key_dir = Path(tempfile.mkdtemp(prefix="agentsterm-e2e-keys-"))
+        cls.addClassCleanup(shutil.rmtree, cls.key_dir, ignore_errors=True)
         cls.key_path = cls.key_dir / "id_ed25519"
         subprocess.run(
             ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(cls.key_path)],

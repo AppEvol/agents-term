@@ -187,9 +187,7 @@ allure_bin.chmod(0o755)
 class JunitConverterTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-allure-junit-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_converts_junit_xml_and_attaches_roborazzi_diffs(self) -> None:
         xml_dir = self.tmp / "xml"
@@ -249,9 +247,7 @@ class JunitConverterTest(unittest.TestCase):
 class MergeSummaryAndCiReportTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-allure-merge-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_merge_and_summary_render_markdown_table_and_metadata(self) -> None:
         shard1 = self.tmp / "raw" / "shard1"

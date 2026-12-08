@@ -487,12 +487,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_wget_supports_gnu_config_and_busybox_fallback() {
-        let dir = std::env::temp_dir().join(format!(
-            "agentsterm-wget-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-wget-test");
 
         // Fake GNU wget script verifying `--config` file contains Authorization header.
         let gnu_script = dir.join("fake-gnu-wget");

@@ -81,9 +81,7 @@ def _run_in_process(
 class ReleaseVersionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-version-test-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def _write_version_file(self, content: str) -> Path:
         path = self.tmp / "VERSION"
@@ -246,6 +244,7 @@ class ReleaseVersionTest(unittest.TestCase):
 class PublishReleasesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-publish-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.fake_bin = self.tmp / "bin"
@@ -268,9 +267,6 @@ class PublishReleasesTest(unittest.TestCase):
             text=True,
         )
         self.signing_key_pem = self.signing_key_path.read_text(encoding="utf-8")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _install_fake_gh(
         self,
@@ -678,19 +674,18 @@ class PublishReleasesTest(unittest.TestCase):
 class BuildAndroidTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-build-android-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
         self.log_file = self.tmp / "invocations.jsonl"
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
     def _base_env(self, **extra: str) -> Dict[str, str]:
         return {
             **os.environ,
             "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "AGENTSTERM_LOCK_DIR": str(self.tmp / "locks"),
             **extra,
         }
 
@@ -975,6 +970,7 @@ class BuildAndroidTest(unittest.TestCase):
 class BuildDaemonTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-build-daemon-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.fake_repo = self.tmp / "repo"
         self.daemon_dir = self.fake_repo / "daemon"
         self.scripts_dir = self.fake_repo / "scripts"
@@ -989,9 +985,6 @@ class BuildDaemonTest(unittest.TestCase):
             f"print({self.expected_hash!r})\n",
             encoding="utf-8",
         )
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _install_fake_cargo(
         self,
@@ -1115,6 +1108,7 @@ class BuildDaemonTest(unittest.TestCase):
 class RustFuzzRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-rust-fuzz-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.fake_repo = self.tmp / "repo"
         self.fuzz_dir = self.fake_repo / "daemon" / "fuzz"
         self.fuzz_dir.mkdir(parents=True)
@@ -1126,9 +1120,6 @@ class RustFuzzRunnerTest(unittest.TestCase):
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
         self.cargo_log = self.tmp / "cargo_fuzz.jsonl"
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _install_fake_cargo(
         self,
@@ -1285,14 +1276,12 @@ class RustFuzzRunnerTest(unittest.TestCase):
 class DockerVmRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-docker-vm-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
         self.log_file = self.tmp / "docker.log"
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _base_env(self, **extra: str) -> Dict[str, str]:
         return {

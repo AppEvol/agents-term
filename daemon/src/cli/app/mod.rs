@@ -136,7 +136,6 @@ mod tests {
     use super::format::format_ui_brief;
     use super::spec::{FlagKind, COMMANDS, GLOBAL_FLAGS};
     use super::*;
-    use crate::sys::config::next_atomic_seq;
     use base64::Engine;
     use std::cell::RefCell;
     use std::collections::HashSet;
@@ -306,12 +305,7 @@ mod tests {
 
     #[test]
     fn screenshot_and_recording_are_mode_0600_and_refuse_symlinks() {
-        let dir = std::env::temp_dir().join(format!(
-            "agentsterm-capture-sec-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::sys::util::TempDirGuard::new("agentsterm-capture-sec");
 
         let png_bytes = b"\x89PNG\r\n\x1a\nsecret-phone-screen";
         let png_b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
