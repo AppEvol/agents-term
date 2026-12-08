@@ -44,6 +44,13 @@ internal class TabMarkdownParseStore(
             )
         }
 
+    /**
+     * Returns already-committed blocks for [key] when they match [markdown] without creating a
+     * session, mutating parser state, or scheduling background work.
+     */
+    internal fun peekCommittedBlocks(key: String, markdown: String): List<MdBlock>? =
+        sessions[key]?.committedBlocksFor(markdown)
+
     fun requestBlocks(
         key: String,
         markdown: String,

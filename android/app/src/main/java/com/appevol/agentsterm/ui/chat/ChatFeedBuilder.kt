@@ -491,6 +491,7 @@ private fun appendAssistantDisplayBlocks(
                 mdBlocks.forEachIndexed { mdIndex, mdBlock ->
                     appendMdBlockFeedItems(
                         items = items,
+                        messageId = message.id,
                         blockKeyPrefix = "${message.id}:text:$blockIndex:md:$mdIndex",
                         mdBlock = mdBlock,
                         isFirstInSegment = mdIndex == 0,
@@ -516,17 +517,19 @@ private fun appendAssistantDisplayBlocks(
 }
 
 internal fun buildMdBlockFeedItems(
+    messageId: String,
     blockKeyPrefix: String,
     mdBlock: MdBlock,
     isFirstInSegment: Boolean,
 ): List<ChatFeedItem> {
     val out = ArrayList<ChatFeedItem>(4)
-    appendMdBlockFeedItems(out, blockKeyPrefix, mdBlock, isFirstInSegment)
+    appendMdBlockFeedItems(out, messageId, blockKeyPrefix, mdBlock, isFirstInSegment)
     return out
 }
 
 private fun appendMdBlockFeedItems(
     items: MutableList<ChatFeedItem>,
+    messageId: String,
     blockKeyPrefix: String,
     mdBlock: MdBlock,
     isFirstInSegment: Boolean,
@@ -538,6 +541,7 @@ private fun appendMdBlockFeedItems(
                 items.add(
                     ChatFeedItem.MarkdownListItem(
                         key = "$blockKeyPrefix:li:$itemIndex",
+                        messageId = messageId,
                         item = listItem,
                         ordered = mdBlock.ordered,
                         number = mdBlock.start + itemIndex,
@@ -550,17 +554,18 @@ private fun appendMdBlockFeedItems(
         }
 
         mdBlock is MdBlock.Table && mdBlock.header.cells.isNotEmpty() -> {
-            appendMarkdownTableItems(items, blockKeyPrefix, mdBlock)
+            appendMarkdownTableItems(items, messageId, blockKeyPrefix, mdBlock)
         }
 
         mdBlock is MdBlock.CodeBlock -> {
-            appendCodeBlockItems(items, blockKeyPrefix, mdBlock, isFirstInSegment)
+            appendCodeBlockItems(items, messageId, blockKeyPrefix, mdBlock, isFirstInSegment)
         }
 
         else -> {
             items.add(
                 ChatFeedItem.MarkdownBlock(
                     key = blockKeyPrefix,
+                    messageId = messageId,
                     block = mdBlock,
                     isFirstInSegment = isFirstInSegment,
                 ),
@@ -571,6 +576,7 @@ private fun appendMdBlockFeedItems(
 
 private fun appendMarkdownTableItems(
     items: MutableList<ChatFeedItem>,
+    messageId: String,
     blockKeyPrefix: String,
     table: MdBlock.Table,
 ) {
@@ -578,6 +584,7 @@ private fun appendMarkdownTableItems(
     items.add(
         ChatFeedItem.MarkdownTableRow(
             key = "$blockKeyPrefix:tr:0",
+            messageId = messageId,
             spec =
                 VirtualizedTableRowSpec(
                     table = table,
@@ -593,6 +600,7 @@ private fun appendMarkdownTableItems(
         items.add(
             ChatFeedItem.MarkdownTableRow(
                 key = "$blockKeyPrefix:tr:${rowIndex + 1}",
+                messageId = messageId,
                 spec =
                     VirtualizedTableRowSpec(
                         table = table,
@@ -609,6 +617,7 @@ private fun appendMarkdownTableItems(
 
 private fun appendCodeBlockItems(
     items: MutableList<ChatFeedItem>,
+    messageId: String,
     blockKeyPrefix: String,
     codeBlock: MdBlock.CodeBlock,
     isFirstInSegment: Boolean,
@@ -618,6 +627,7 @@ private fun appendCodeBlockItems(
         items.add(
             ChatFeedItem.MarkdownBlock(
                 key = blockKeyPrefix,
+                messageId = messageId,
                 block = codeBlock,
                 isFirstInSegment = isFirstInSegment,
             ),
@@ -636,6 +646,7 @@ private fun appendCodeBlockItems(
         items.add(
             ChatFeedItem.CodeBlockChunk(
                 key = "$blockKeyPrefix:code:$chunkIndex",
+                messageId = messageId,
                 spec =
                     VirtualizedCodeBlockChunkSpec(
                         text = chunkText,

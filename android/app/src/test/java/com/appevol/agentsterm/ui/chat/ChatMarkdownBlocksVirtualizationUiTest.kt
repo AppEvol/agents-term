@@ -11,11 +11,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -41,6 +45,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -228,12 +233,32 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         composeRule.setContent { selection.Provide { TestChatWorkspace(messages = messages) } }
         composeRule.waitForIdle()
 
+        // Scrolling feed does not wrap LazyColumn in a SelectionContainer: long-pressing a
+        // virtualized Markdown block opens the on-demand Select Text sheet instead of activating
+        // an inline feed selection toolbar.
         composeRule.onNodeWithText("Run", substring = true).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertNull(
+            "Feed LazyColumn must not host an active SelectionContainer toolbar",
+            composeRule.runOnUiThread {
+                selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
+            },
+        )
+        composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
+
+        // Inside the sheet's MarkdownSelectionContainer, long-press + SelectAll + Copy copies
+        // clean text without inline code chip padding or invisible break hints.
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("select_text_sheet_body")) and
+                    hasText("Run", substring = true),
+            )
+            .performTouchInput { longClick() }
         composeRule.waitForIdle()
         val selectAll = composeRule.runOnUiThread {
             selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
         }
-        assertNotNull("long press selects text inside virtualized block", selectAll)
+        assertNotNull("long press inside Select Text sheet activates selection toolbar", selectAll)
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
         composeRule.waitForIdle()
         composeRule.runOnUiThread {
@@ -298,7 +323,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     }
 
     @Test
-    fun hoistedSelectionCopiesAcrossMarkdownBlocksAndExcludesNonMarkdownChrome() {
+    fun selectionSheetCopiesAcrossMarkdownBlocksAndExcludesNonMarkdownChrome() {
         val selection = SelectionToolbarTestHarness()
         val messages =
             listOf(
@@ -325,13 +350,23 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("First", substring = true).performTouchInput { longClick() }
+        // Open the on-demand Select Text sheet via the explicit footer action button.
+        composeRule.onNodeWithTag("select_text_button_a1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
+
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag("select_text_sheet_body")) and
+                    hasText("First", substring = true),
+            )
+            .performTouchInput { longClick() }
         composeRule.waitForIdle()
         val selectAll = composeRule.runOnUiThread {
             selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
         }
         assertNotNull(
-            "Expected SelectAll action inside hoisted MarkdownSelectionContainer",
+            "Expected SelectAll action inside ChatMessageSelectionSheet MarkdownSelectionContainer",
             selectAll,
         )
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
@@ -351,16 +386,20 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             copied.contains("Second beta_code item"),
         )
         assertFalse(
-            "User message should be wrapped in DisableSelection: $copied",
+            "User message must not be included in assistant Select Text sheet: $copied",
             copied.contains("USER_PROMPT_EXCLUDED"),
         )
         assertFalse(
-            "Assistant header should be wrapped in DisableSelection: $copied",
+            "Assistant header must not be included in Select Text sheet: $copied",
             copied.contains("Antigravity"),
         )
         assertFalse(
-            "Assistant footer should be wrapped in DisableSelection: $copied",
+            "Assistant footer must not be included in Select Text sheet: $copied",
             copied.contains("123 in"),
+        )
+        assertFalse(
+            "Sheet header chrome must stay outside MarkdownSelectionContainer: $copied",
+            copied.contains("Copy all") || copied.contains("Done"),
         )
     }
 

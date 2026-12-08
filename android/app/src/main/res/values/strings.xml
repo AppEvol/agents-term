@@ -65,6 +65,11 @@
     <string name="action_copy_code">Copy code</string>
     <string name="action_copy_command">Copy command</string>
     <string name="action_copy_message">Copy response</string>
+    <string name="action_select_text">Select text</string>
+    <string name="select_text_sheet_title">Select text</string>
+    <string name="action_copy_all">Copy all</string>
+    <string name="select_text_copied">Copied</string>
+    <string name="action_done">Done</string>
     <string name="action_copy_tab_id">Copy tab ID</string>
     <string name="tab_id_copied">Copied tab ID</string>
     <string name="action_toggle_token">Toggle token visibility</string>

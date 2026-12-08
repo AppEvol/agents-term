@@ -184,6 +184,16 @@ internal class AsyncMarkdownSession(
         return committedBlocks
     }
 
+    internal fun committedBlocksFor(markdown: String): List<MdBlock>? =
+        if (
+            committedBlocks.isNotEmpty() &&
+                (markdown === committedMarkdown || markdown == committedMarkdown)
+        ) {
+            committedBlocks
+        } else {
+            null
+        }
+
     internal fun isCommittedAndIdle(markdown: String, isStreaming: Boolean): Boolean {
         if (workerActive || pendingRequest.get() != null) return false
         return isStreaming == committedStreaming &&

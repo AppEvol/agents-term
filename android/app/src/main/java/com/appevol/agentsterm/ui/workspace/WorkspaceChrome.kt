@@ -390,6 +390,7 @@ private fun ActiveTabChatContent(
             attachments = attachments,
             skills = skills,
             draft = draft,
+            selectionBlocksLookup = activeFeed.selectionBlocksLookup,
         )
     } else {
         val messages by tabContent.messages.collectAsStateWithLifecycle()
