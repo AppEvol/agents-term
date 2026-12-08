@@ -129,6 +129,30 @@ def retry_results(
     return 0 if recovered_all and failures else 1
 
 
+def _parse_cargo_feature_flags(cmd: Sequence[str]) -> Optional[List[str]]:
+    """Validate `cargo test [feature flags] --no-fail-fast -- --show-output` and return feature flags."""
+    tail = ["--no-fail-fast", "--", "--show-output"]
+    if len(cmd) < 2 + len(tail) or list(cmd[:2]) != ["cargo", "test"] or list(cmd[-len(tail) :]) != tail:
+        return None
+    middle = list(cmd[2 : -len(tail)])
+    flags: List[str] = []
+    idx = 0
+    while idx < len(middle):
+        tok = middle[idx]
+        if tok in ("--all-features", "--no-default-features"):
+            flags.append(tok)
+            idx += 1
+        elif tok in ("--features", "-F") and idx + 1 < len(middle):
+            flags.extend([tok, middle[idx + 1]])
+            idx += 2
+        elif tok.startswith("--features="):
+            flags.append(tok)
+            idx += 1
+        else:
+            return None
+    return flags
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     from infra.cli import build_parser
 
@@ -159,8 +183,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.subcommand != "cargo":
         sys.exit("Expected unittest or cargo suite")
     cmd = args.command[1:]
-    if cmd != ["cargo", "test", "--no-fail-fast", "--", "--show-output"]:
-        sys.exit("Expected cargo test --no-fail-fast -- --show-output")
+    feature_flags = _parse_cargo_feature_flags(cmd)
+    if feature_flags is None:
+        sys.exit("Expected cargo test [feature flags] --no-fail-fast -- --show-output")
     code, log = run_cargo_tests(
         cmd,
         output,
@@ -181,7 +206,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     def run_rust(case: Dict[str, Any], folder: Path) -> Optional[int]:
         target, name = case["fullName"].split("::", 1)
-        isolated = ["cargo", "test", *selectors[target], "--", "--exact", name, "--show-output"]
+        isolated = ["cargo", "test", *feature_flags, *selectors[target], "--", "--exact", name, "--show-output"]
         attempt_code, attempt_log = run_cargo_tests(
             isolated,
             folder,
