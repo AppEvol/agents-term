@@ -147,6 +147,8 @@ class MainViewModel(
                 )
             },
             mainDispatcher = container.mainDispatcher,
+            ioDispatcher = container.ioDispatcher,
+            defaultDispatcher = container.defaultDispatcher,
             clockMs = container.clockMs,
         )
 
