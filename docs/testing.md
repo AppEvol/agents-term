@@ -280,7 +280,7 @@ See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for target details a
 
 ### Android Emulator Instrumented E2E (`android/app/src/androidTest/`)
 
-The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
+The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`ConnectAndBootstrapE2ETest`, `AgentChatAndTabsE2ETest`, `AppInspectionAndControlE2ETest`, `DaemonUpdateAndRollbackE2ETest`, `WorkspaceFeaturesE2ETest`, `FakeAgentsTermDaemonContractTest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`), sharing harness infrastructure via `AgentsTermE2EHarness`.
 
 ### Release APK E2E — R8-Minified, Non-Debuggable (`e2e/release-apk/`, `android/release-e2e/`)
 

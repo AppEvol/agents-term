@@ -5,16 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.os.ParcelFileDescriptor
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.ComposeTimeoutException
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -24,21 +19,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.printToString
 import androidx.core.content.FileProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.appevol.agentsterm.debug.appWindowRoots
-import com.appevol.agentsterm.storage.SettingsStore
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -47,10 +33,8 @@ import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
-import org.junit.runners.model.Statement
 
 /**
  * End-to-end instrumented tests connecting the real Android app on the Emulator to a real Linux
@@ -65,23 +49,11 @@ import org.junit.runners.model.Statement
 class RealVmDockerE2ETest {
 
     @get:Rule(order = 0)
-    val windowFocusDiagnostics = TestRule { base, _ ->
-        object : Statement() {
-            override fun evaluate() {
-                try {
-                    base.evaluate()
-                } catch (t: Throwable) {
-                    if ("[window focus at failure]" in t.message.orEmpty()) throw t
-                    val focus = queryWindowFocusDiagnostics()
-                    throw AssertionError("${t.message}\n[window focus at failure] $focus", t)
-                }
-            }
-        }
-    }
+    val windowFocusDiagnostics = AgentsTermE2EHarness.windowFocusDiagnosticsRule()
 
     @get:Rule(order = 1) val composeRule = createEmptyComposeRule()
 
-    private var scenario: ActivityScenario<MainActivity>? = null
+    private lateinit var harness: AgentsTermE2EHarness
 
     private fun arg(key: String, default: String = ""): String =
         InstrumentationRegistry.getArguments().getString(key)?.takeIf { it.isNotBlank() } ?: default
@@ -93,178 +65,43 @@ class RealVmDockerE2ETest {
         )
     }
 
-    private fun shell(command: String): String {
-        val fd =
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
-    }
-
-    private fun queryWindowFocusDiagnostics(): String = runCatching {
-        val lines =
-            sequenceOf("dumpsys window displays", "dumpsys window")
-                .map { shell(it) }
-                .map { output ->
-                    output
-                        .lineSequence()
-                        .filter {
-                            "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it
-                        }
-                        .map { it.trim() }
-                        .distinct()
-                        .toList()
-                }
-                .firstOrNull { it.isNotEmpty() }
-                .orEmpty()
-        if (lines.isEmpty()) "(none found)" else lines.joinToString(" | ")
-    }
-        .getOrElse { "unavailable: $it" }
-
-    private fun closeSoftKeyboard() {
-        scenario?.onActivity { activity ->
-            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            for (root in appWindowRoots(activity).asReversed()) {
-                val focused = root.findFocus()
-                val token = focused?.windowToken ?: root.windowToken
-                focused?.clearFocus()
-                WindowCompat.getInsetsController(activity.window, root)
-                    .hide(WindowInsetsCompat.Type.ime())
-                imm?.hideSoftInputFromWindow(token, 0)
-            }
-        }
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            var imeVisible = false
-            scenario?.onActivity { activity ->
-                imeVisible =
-                    appWindowRoots(activity).any { root ->
-                        ViewCompat.getRootWindowInsets(root)
-                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                    }
-            }
-            !imeVisible
-        }
-        composeRule.waitForIdle()
-    }
-
     @Before
     fun setUp() {
         requireDockerVmArgs()
-        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context
-            .getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        harness = AgentsTermE2EHarness(composeRule, defaultTimeoutMs = 20_000L)
+        harness.setUp()
     }
 
     @After
     fun tearDown() {
-        scenario?.close()
-        scenario = null
+        if (::harness.isInitialized) harness.tearDown()
     }
 
-    private fun formatFailureDiagnostics(header: String): String {
-        val focus = queryWindowFocusDiagnostics()
-        val dbg =
-            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
-                    as? AgentsTermApplication)
-                ?.container
-                ?.debugRecorder
-                ?.snapshot()
-                ?.takeLast(30)
-                ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }
-                ?: "(no debug events)"
-        val roots = runCatching {
-            composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)
-        }
-            .getOrElse { it.toString() }
-        return "$header\n" +
-            "[window focus at failure] $focus\n" +
-            "App debug events:\n  $dbg\n" +
-            "Compose roots:\n$roots"
-    }
+    private fun closeSoftKeyboard() = harness.closeSoftKeyboard()
 
     private fun waitForCondition(
         description: String,
         timeoutMs: Long,
         condition: () -> Boolean,
-    ) {
-        try {
-            composeRule.waitUntil(timeoutMillis = timeoutMs, condition = condition)
-        } catch (e: ComposeTimeoutException) {
-            throw AssertionError(
-                formatFailureDiagnostics("Timed out waiting for $description."),
-                e,
-            )
-        } catch (e: Throwable) {
-            throw AssertionError(
-                formatFailureDiagnostics(
-                    "Error while waiting for $description (${e::class.simpleName}: ${e.message}).",
-                ),
-                e,
-            )
-        }
-    }
+    ) = harness.waitForCondition(description, timeoutMs, condition)
 
-    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 30_000L) {
-        waitForCondition("text '$text' (substring=$substring)", timeoutMs) {
-            composeRule
-                .onAllNodesWithText(text, substring = substring)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .isNotEmpty()
-        }
-    }
+    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 30_000L) =
+        harness.waitForText(text, substring = substring, timeoutMs = timeoutMs)
 
-    private fun waitForTag(tag: String, timeoutMs: Long = 20_000L) {
-        waitForCondition("tag '$tag'", timeoutMs) {
-            composeRule
-                .onAllNodesWithTag(tag)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .isNotEmpty()
-        }
-    }
+    private fun waitForTag(tag: String, timeoutMs: Long = 20_000L) =
+        harness.waitForTag(tag, timeoutMs = timeoutMs)
 
-    private fun waitForTagGone(tag: String, timeoutMs: Long = 20_000L) {
-        waitForCondition("tag '$tag' to disappear", timeoutMs) {
-            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
-        }
-    }
+    private fun waitForTagGone(tag: String, timeoutMs: Long = 20_000L) =
+        harness.waitForTagGone(tag, timeoutMs = timeoutMs)
 
-    private fun scrollSettingsTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
-        waitForTag("settings_list")
-        composeRule.onNodeWithTag("settings_list").performScrollToKey(sectionKey)
-        waitForTag(tag)
-        return composeRule.onNodeWithTag(tag).performScrollTo()
-    }
+    private fun scrollSettingsTo(sectionKey: String, tag: String) =
+        harness.scrollSettingsTo(sectionKey, tag)
 
-    private fun scrollNewTabTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
-        waitForTag("new_tab_sheet_list")
-        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey(sectionKey)
-        waitForTag(tag)
-        return composeRule.onNodeWithTag(tag).performScrollTo()
-    }
+    private fun scrollNewTabTo(sectionKey: String, tag: String) =
+        harness.scrollNewTabTo(sectionKey, tag)
 
-    private fun sendComposerMessage(text: String) {
-        composeRule.onNodeWithTag("composer_input").performTextInput(text)
-        composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
-        waitForCondition("composer_input to clear after sending '$text'", timeoutMs = 5_000L) {
-            val nodes = composeRule.onAllNodesWithTag("composer_input").fetchSemanticsNodes()
-            nodes.isEmpty() ||
-                nodes.all { node ->
-                    node.config
-                        .getOrNull(SemanticsProperties.EditableText)
-                        ?.text
-                        .orEmpty()
-                        .isEmpty()
-                }
-        }
-        closeSoftKeyboard()
-    }
+    private fun sendComposerMessage(text: String) =
+        harness.sendComposerMessage(text, dismissKeyboardAfter = true)
 
     private fun bootstrapOverRealSsh() {
         val host = arg("realVmSshHost", "127.0.0.1")
@@ -273,7 +110,7 @@ class RealVmDockerE2ETest {
         val pass = arg("realVmSshPass", "agentsterm-e2e-pass")
         val daemonPort = arg("realVmDaemonPort", "7591")
 
-        scenario = ActivityScenario.launch(MainActivity::class.java)
+        harness.launchMainActivity()
         waitForTag("ssh_host_input")
 
         composeRule.onNodeWithTag("ssh_host_input").performScrollTo().performTextReplacement(host)

@@ -30,6 +30,7 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.ModelThroughput
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PtyCapabilities
 import com.appevol.agentsterm.data.QueueActionResponse
@@ -37,7 +38,9 @@ import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
+import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabMessagesResponse
@@ -91,6 +94,7 @@ class FakeAgentsTermDaemon(
     protocolVersion: Int? = EXPECTED_DAEMON_PROTOCOL_VERSION,
     initialBuildHash: String = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
     initialSelfUpdate: DaemonSelfUpdateInfo? = null,
+    private val initialThroughput: List<ModelThroughput> = emptyList(),
 ) : AutoCloseable {
 
     companion object {
@@ -132,6 +136,26 @@ class FakeAgentsTermDaemon(
     private val closedTabs = initialClosedTabs.toMutableList()
     private val closedMessagesByTab =
         initialClosedMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+    val recordedStdinByTab: MutableList<Pair<String, SendStdinRequest>> = CopyOnWriteArrayList()
+
+    private val extraRoutes =
+        FakeDaemonExtraRoutes(
+            lock = lock,
+            findTabLocked = { id -> tabs.firstOrNull { it.id == id } },
+            allocateNextSeqLocked = { id -> allocateNextSeqLocked(id, msgId = null) },
+            broadcast = ::broadcast,
+            uploadedDebugDumps = { uploadedDebugDumps.toList() },
+            connectedClientCount = { activeSockets.size },
+            latestAppHello = ::latestAppHello,
+            requestAppCommand = { cmd, argsJson, timeoutMs ->
+                requestAppState(cmd, argsJson, timeoutMs)
+            },
+            jsonResponse = ::jsonResponse,
+        )
+
+    fun seedPtyOutput(tabId: String, bytes: ByteArray) = extraRoutes.seedPtyOutput(tabId, bytes)
+
+    fun recordedPtyInputs(): List<Pair<String, ByteArray>> = extraRoutes.recordedPtyInputs.toList()
 
     private fun withMessageMetaLocked(tab: TabRecord): TabRecord {
         val msgs = messagesByTab[tab.id].orEmpty()
@@ -559,11 +583,13 @@ class FakeAgentsTermDaemon(
         }
 
         return handleCoreRoute(method, path, request)
+            ?: extraRoutes.handleCoreExtraRoute(method, path, request)
             ?: handleAgentModelsRoute(method, path)
             ?: handleAgentUsageRoute(method, path)
             ?: handleTabsCollectionRoute(method, path, request)
             ?: handleClosedTabsRoute(method, path)
             ?: handleToolCallRoute(method, path)
+            ?: extraRoutes.handleTabExtraRoute(method, path, request)
             ?: handleTabSubResourceRoute(method, path, request)
             ?: jsonResponse(404, """{"error":"Unknown endpoint $method $path"}""")
     }
@@ -649,6 +675,7 @@ class FakeAgentsTermDaemon(
                         TabsResponse(
                             tabs = tabs.map(::withMessageMetaLocked),
                             activeTabId = tabs.firstOrNull()?.id,
+                            closedTabs = closedTabs.map { it.toClosedTabSummary() },
                         )
                     }
                 jsonResponse(200, encodeAgentsTermJson(response))
@@ -674,6 +701,7 @@ class FakeAgentsTermDaemon(
                 AgentKind.Shell -> "Shell"
                 is AgentKind.Other -> agent.wireValue
             }
+        val resolvedShellMode = if (agent.isShell) req.shellMode ?: ShellMode.COMMAND else null
         val now = System.currentTimeMillis()
         val tab =
             TabRecord(
@@ -685,12 +713,15 @@ class FakeAgentsTermDaemon(
                 model = req.model?.trim()?.ifEmpty { null },
                 systemPrompt =
                     if (agent.isShell) null else req.systemPrompt?.trim()?.ifEmpty { null },
-                shellMode = req.shellMode,
+                shellMode = resolvedShellMode,
                 status = TabStatus.IDLE,
                 createdAt = now,
                 updatedAt = now,
             )
         synchronized(lock) {
+            if (tabs.size >= MAX_OPEN_TABS) {
+                return jsonResponse(409, """{"error":"Open tab limit reached"}""")
+            }
             tabs.add(tab)
             messagesByTab[id] = mutableListOf()
         }
@@ -719,7 +750,9 @@ class FakeAgentsTermDaemon(
         request: RecordedRequest,
     ): MockResponse? {
         val tabSubMatch =
-            Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$")
+            Regex(
+                    "^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue|stdin|sign-in)(?:/([^/]+))?)?$",
+                )
                 .matchEntire(path) ?: return null
         val tabId = tabSubMatch.groupValues[1]
         val subResource = tabSubMatch.groupValues[2]
@@ -738,6 +771,12 @@ class FakeAgentsTermDaemon(
             "queue" -> handleTabQueueRoute(method, tabId, itemId)
             "interrupt" -> handleInterrupt(tabId, request.body.readUtf8())
             "read" -> handleMarkRead(tabId)
+            "stdin" ->
+                if (method == "POST") handleSendStdin(tabId, request.body.readUtf8())
+                else jsonResponse(405, """{"error":"Method not allowed"}""")
+            "sign-in" ->
+                if (method == "POST") handleSignInTab(tabId)
+                else jsonResponse(405, """{"error":"Method not allowed"}""")
             else -> jsonResponse(404, """{"error":"Not found"}""")
         }
     }
@@ -781,6 +820,7 @@ class FakeAgentsTermDaemon(
                                     closedTabs = closedTabs.map { it.toClosedTabSummary() },
                                     activeTabId = tabs.firstOrNull()?.id,
                                     streamEpoch = streamEpoch,
+                                    throughput = initialThroughput,
                                     ts = System.currentTimeMillis(),
                                 )
                             }
@@ -1136,6 +1176,7 @@ class FakeAgentsTermDaemon(
                         TabMessagesResponse(
                             tab = enrichedTab,
                             messages = all.subList(start, all.size),
+                            artifacts = extraRoutes.artifactsForTabLocked(tabId),
                             hasMore = start > 0,
                             totalCount = all.size,
                             incremental = false,
@@ -1148,6 +1189,7 @@ class FakeAgentsTermDaemon(
                         TabMessagesResponse(
                             tab = enrichedTab,
                             messages = all,
+                            artifacts = extraRoutes.artifactsForTabLocked(tabId),
                             hasMore = false,
                             totalCount = all.size,
                             incremental = false,
@@ -1788,6 +1830,64 @@ class FakeAgentsTermDaemon(
         )
     }
 
+    private fun handleSendStdin(tabId: String, body: String): MockResponse {
+        val tab =
+            synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
+                ?: return jsonResponse(404, """{"error":"Tab not found"}""")
+        if (tab.agent.isShell && tab.shellMode == ShellMode.PTY) {
+            return jsonResponse(
+                400,
+                """{"error":"Interactive PTY tabs use the PTY WebSocket stream"}""",
+            )
+        }
+        val req =
+            if (body.isBlank()) SendStdinRequest() else decodeAgentsTermJson<SendStdinRequest>(body)
+        val hasData = !req.data.isNullOrEmpty()
+        if (!hasData && req.eof != true) {
+            return jsonResponse(400, """{"error":"Provide stdin data or eof: true"}""")
+        }
+        recordedStdinByTab.add(tabId to req)
+        return jsonResponse(200, """{"ok":true}""")
+    }
+
+    private fun handleSignInTab(tabId: String): MockResponse {
+        val agentTab =
+            synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
+                ?: return jsonResponse(404, """{"error":"Tab not found"}""")
+        if (agentTab.agent.isShell) {
+            return jsonResponse(400, """{"error":"This tab has no agent to sign in to"}""")
+        }
+        val label =
+            when (agentTab.agent) {
+                AgentKind.Agy -> "Antigravity"
+                AgentKind.Claude -> "Claude"
+                AgentKind.Codex -> "Codex"
+                AgentKind.Shell -> "Shell"
+                is AgentKind.Other -> agentTab.agent.wireValue
+            }
+        val now = System.currentTimeMillis()
+        val signInTab =
+            TabRecord(
+                id = "tab_${tabCounter.incrementAndGet()}",
+                title = "Sign in · $label",
+                agent = AgentKind.Shell,
+                cwd = agentTab.cwd,
+                shellMode = ShellMode.PTY,
+                status = TabStatus.IDLE,
+                createdAt = now,
+                updatedAt = now,
+            )
+        synchronized(lock) {
+            if (tabs.size >= MAX_OPEN_TABS) {
+                return jsonResponse(409, """{"error":"Open tab limit reached"}""")
+            }
+            tabs.add(signInTab)
+            messagesByTab[signInTab.id] = mutableListOf()
+        }
+        broadcast(WsServerEvent.TabCreated(tab = signInTab))
+        return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(signInTab)))
+    }
+
     private fun handleMarkRead(tabId: String): MockResponse {
         markedReadTabIds.add(tabId)
         synchronized(lock) {
@@ -1917,6 +2017,7 @@ class FakeAgentsTermDaemon(
         effectiveAfter: Long?,
         limit: Int,
     ): WsServerEvent.TabSync {
+        val artifacts = extraRoutes.artifactsForTabLocked(tabId)
         if (effectiveAfter == tabSeq) {
             return WsServerEvent.TabSync(
                 tabId = tabId,
@@ -1956,7 +2057,7 @@ class FakeAgentsTermDaemon(
                     syncId = syncId,
                     tab = enrichedTab,
                     messages = all.subList(firstPos, all.size),
-                    artifacts = emptyList(),
+                    artifacts = artifacts,
                     hasMore = firstPos > 0,
                     totalCount = all.size,
                     seq = tabSeq,
@@ -1972,7 +2073,7 @@ class FakeAgentsTermDaemon(
             syncId = syncId,
             tab = enrichedTab,
             messages = all.subList(start, all.size),
-            artifacts = emptyList(),
+            artifacts = artifacts,
             hasMore = start > 0,
             totalCount = all.size,
             seq = tabSeq,
