@@ -7,11 +7,12 @@ Guide for setting up local toolchains, running the emulator, live tracing, build
 On a Debian/Ubuntu VM, install all required toolchains in one step:
 
 ```bash
-sudo ./install_deps.sh       # install missing dependencies (safe to re-run)
-./install_deps.sh --check    # verify toolchains without modifying anything
+sudo ./install_deps.sh                 # install missing dependencies (safe to re-run)
+sudo ./install_deps.sh --with-docker   # opt in to docker.io + docker group (root-equivalent)
+./install_deps.sh --check              # verify toolchains without modifying anything
 ```
 
-The script reuses an Android SDK that is already installed: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`), then the one an earlier run recorded in `/etc/profile.d/agentsterm-dev.sh`, then `~/Android/Sdk`. Otherwise it installs one in `/opt/android-sdk`.
+The script installs and manages both Rust (`~/.cargo/bin`) and the Android SDK strictly as the invoking user (never executing `sdkmanager` as root) and writes user-scoped environment settings to `~/.config/agentsterm/dev-env.sh` sourced from `~/.profile` / `~/.bashrc` rather than pointing `/usr/local/bin` or `/etc/profile.d` at user-writable directories. It reuses an Android SDK that is already installed: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`), then `~/.config/agentsterm/dev-env.sh`, then `~/Android/Sdk`, then an existing user-owned `/opt/android-sdk`; otherwise it installs into `~/Android/Sdk`. Docker is optional (only for `e2e/docker-vm` tests) and requires `--with-docker` because membership in the `docker` group grants root-equivalent access on the host.
 
 It also sets up the Android emulator when the machine can run it (x86_64 with KVM): the emulator, the system image CI tests on (`system-images;android-35;google_apis;x86_64`, about 4 GB on disk) and a virtual device named `agentsterm-api35`. This part is optional; `--check` reports it but does not fail without it. See [Running the Emulator](#running-the-emulator).
 

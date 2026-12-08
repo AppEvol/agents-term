@@ -184,6 +184,23 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         for digest in static_hashes:
             self.assertRegex(digest, SHA256_RE)
 
+    def test_install_deps_enforces_privilege_and_path_boundaries(self) -> None:
+        install_text = INSTALL_DEPS_SH.read_text(encoding="utf-8")
+        # Never hand ownership of SDK directories to a user after running root commands.
+        self.assertNotIn("chown -R", install_text)
+        # Never write global /etc/profile.d scripts pointing to user-writable SDK paths.
+        self.assertNotRegex(install_text, r">\s*\"?\$(?:LEGACY_)?PROFILE_SNIPPET")
+        # Never symlink user-writable ~/.cargo/bin tools into /usr/local/bin.
+        self.assertNotRegex(install_text, r"ln\s+[^\n]*\.cargo/bin")
+        # Never unconditionally add user-writable ~/.cargo/bin to root's PATH.
+        self.assertNotIn('export PATH="$target_home/.cargo/bin:$PATH"', install_text)
+        # Docker group membership must remain gated behind explicit --with-docker.
+        self.assertIn("--with-docker", install_text)
+        self.assertRegex(
+            install_text,
+            r"if \$with_docker;\s*then[\s\S]*?usermod -aG docker",
+        )
+
     def test_branch_protection_required_checks_stay_top_level_in_ci_yml(self) -> None:
         ci_text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
         # main branch protection requires these exact unprefixed check names; moving any
