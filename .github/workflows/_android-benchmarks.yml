@@ -1,0 +1,173 @@
+name: Android Benchmarks
+
+on:
+  workflow_call:
+    inputs:
+      capture_micro_traces:
+        description: Upload microbenchmark Perfetto traces as CI artifacts (enabled on main for Pages publishing)
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  android-microbenchmark:
+    name: Microbenchmarks (${{ matrix.shard.label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - id: streaming-state
+            label: Streaming State
+            class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark
+          - id: pty-terminal
+            label: PTY Terminal
+            class_filter: com.appevol.agentsterm.benchmark.PtyTerminalMicrobenchmark
+          - id: markdown
+            label: Markdown
+            class_filter: com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android Microbenchmarks shard (${{ matrix.shard.id }})
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: microbenchmark-${{ matrix.shard.id }}
+          allure-suite: android-microbenchmark
+          shard-id: ${{ matrix.shard.id }}
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-microbenchmark
+            '-Pandroid.testInstrumentationRunnerArguments.class=${{ matrix.shard.class_filter }}'
+          raw-benchmark-artifact-name: microbenchmark-raw-${{ matrix.shard.id }}
+          raw-benchmark-path: android/benchmarks/micro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
+          upload-app-traces: ${{ inputs.capture_micro_traces && 'true' || 'false' }}
+
+  microbenchmark-report:
+    name: Microbenchmarks Report
+    runs-on: ubuntu-latest
+    needs: [android-microbenchmark]
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Download sharded microbenchmark JSON outputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: microbenchmark-raw-*
+          path: microbenchmark-raw
+          merge-multiple: false
+
+      - name: Merge microbenchmark results and write step summary
+        env:
+          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
+        run: python3 -W error::ResourceWarning -m infra process-benchmarks --input-dir microbenchmark-raw
+
+      - name: Upload microbenchmark results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: microbenchmark-results
+          path: microbenchmark-results/
+          retention-days: 30
+          if-no-files-found: error
+
+  android-macrobenchmark:
+    name: Macrobenchmarks (${{ matrix.shard.label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - id: baseline-profile
+            label: Baseline Profile & Profiled
+            skip_profile_gen: 'false'
+            upload_baseline_profile: 'true'
+            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile
+          - id: tab-switching
+            label: Tab Switching & Scroll
+            skip_profile_gen: 'true'
+            upload_baseline_profile: 'false'
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
+          - id: scroll-stream-pty-startup
+            label: Scroll, Stream, PTY & Cold Startup
+            skip_profile_gen: 'true'
+            upload_baseline_profile: 'false'
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android Macrobenchmarks shard (${{ matrix.shard.id }})
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: macrobenchmark-${{ matrix.shard.id }}
+          allure-suite: android-macrobenchmark
+          shard-id: ${{ matrix.shard.id }}
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark
+            ${{ matrix.shard.skip_profile_gen == 'true' && '--skip-profile-gen' || '' }}
+            '-Pandroid.testInstrumentationRunnerArguments.class=${{ matrix.shard.class_filter }}'
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          upload-baseline-profile: ${{ matrix.shard.upload_baseline_profile }}
+          raw-benchmark-artifact-name: macrobenchmark-raw-${{ matrix.shard.id }}
+          raw-benchmark-path: android/benchmarks/macro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
+
+  macrobenchmark-report:
+    name: Macrobenchmarks Report
+    runs-on: ubuntu-latest
+    needs: [android-macrobenchmark]
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Download sharded macrobenchmark JSON outputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: macrobenchmark-raw-*
+          path: macrobenchmark-raw
+          merge-multiple: false
+
+      - name: Download CI-generated Baseline Profile
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: baseline-profile
+          path: android/app/build/generated/ci-baseline-profile
+
+      - name: Merge macrobenchmark results and write step summary
+        env:
+          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
+        run: python3 -W error::ResourceWarning -m infra process-benchmarks --kind macro --input-dir macrobenchmark-raw
+
+      - name: Upload macrobenchmark results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macrobenchmark-results
+          path: macrobenchmark-results/
+          retention-days: 30
+          if-no-files-found: error

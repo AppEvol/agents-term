@@ -13,10 +13,11 @@ REQUIRED_JOBS: Tuple[Tuple[str, str], ...] = (
     ("CHANGE_CHECK", "change-check"),
 )
 
-ANDROID_JOBS: Tuple[Tuple[str, str], ...] = (
-    ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit"),
-    ("ANDROID_E2E", "android-e2e"),
-    ("ANDROID_RELEASE_AND_BENCHMARKS", "android-release-and-benchmarks"),
+ANDROID_JOB_GATES: Tuple[Tuple[str, str, str], ...] = (
+    ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit", "RUN_ANDROID_BUILD"),
+    ("ANDROID_E2E", "android-e2e", "RUN_ANDROID_E2E"),
+    ("RELEASE_APK_E2E", "release-apk-e2e", "RUN_ANDROID_E2E"),
+    ("ANDROID_BENCHMARKS", "android-benchmarks", "RUN_ANDROID_BENCHMARKS"),
 )
 
 DAEMON_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
@@ -47,19 +48,21 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
     for env_var, job in REQUIRED_JOBS:
         check(job, env_var, allow_skipped=False)
 
-    # Android jobs may only be skipped when change-check determined the PR is documentation-only.
-    allow_android_skipped = env.get("RUN_ANDROID_BUILD", "") == "false"
-    for env_var, job in ANDROID_JOBS:
-        check(job, env_var, allow_skipped=allow_android_skipped)
+    # Each Android job may only be skipped when change-check explicitly set its run flag to "false".
+    for env_var, job, run_flag in ANDROID_JOB_GATES:
+        check(job, env_var, allow_skipped=env.get(run_flag, "") == "false")
 
-    # Rust daemon build/tests may only be skipped when RUN_RUST_DAEMON_BUILD is not true.
-    rust_daemon_required = env.get("RUN_RUST_DAEMON_BUILD", "") == "true"
-    check("rust-daemon-build-and-test", "RUST_DAEMON_BUILD", allow_skipped=not rust_daemon_required)
+    # Rust daemon build/tests may only be skipped when RUN_RUST_DAEMON_BUILD is explicitly "false".
+    check(
+        "rust-daemon-build-and-test",
+        "RUST_DAEMON_BUILD",
+        allow_skipped=env.get("RUN_RUST_DAEMON_BUILD", "") == "false",
+    )
 
     # The secondary daemon workflow (fuzz, installer, Linux VM E2E) may only be skipped when
-    # none of its three run flags is true.
-    daemon_workflow_required = any(env.get(flag, "") == "true" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
-    check("rust-daemon-suites", "RUST_DAEMON_SUITES", allow_skipped=not daemon_workflow_required)
+    # all three run flags are explicitly "false".
+    allow_daemon_suites_skipped = all(env.get(flag, "") == "false" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
+    check("rust-daemon-suites", "RUST_DAEMON_SUITES", allow_skipped=allow_daemon_suites_skipped)
 
     check("allure-report", "ALLURE_REPORT", allow_skipped=False)
 

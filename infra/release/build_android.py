@@ -26,10 +26,6 @@ SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official 
 GRADLE_BUILD_AND_UNIT_TASKS = (
     "lintAllDebug",
     ":app:assembleDebug",
-    ":app:assembleDebugAndroidTest",
-    ":app:assembleBenchmark",
-    ":microbenchmark:assembleReleaseAndroidTest",
-    ":macrobenchmark:assembleBenchmark",
     "--stacktrace",
 )
 
@@ -51,29 +47,37 @@ def _with_repo_pythonpath(env: Dict[str, str]) -> Dict[str, str]:
 
 
 def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
-    """Build Android debug/benchmark APKs, run lint, and execute JVM unit tests with retries."""
+    """Build the Android debug APK, run lint, and execute JVM unit tests with retries."""
     parser = argparse.ArgumentParser(
-        description="Compute APK version/daemon pin env, run Android lint + assemblies, and run JVM unit tests."
+        description="Compute APK version/daemon pin env, run Android lint + debug assembly, and run JVM unit tests."
     )
     parser.parse_args(list(argv) if argv is not None else None)
 
     env = dict(os.environ)
     try:
         major_minor = read_app_major_minor(env=env)
-        version_code = _require_env(env, "APP_VERSION_CODE")
-        sha_full = _require_env(env, "GITHUB_SHA_FULL")
         publish_release = env.get("PUBLISH_RELEASE") or "false"
 
-        app_version_name = format_app_version(major_minor, version_code, sha_full)
-        env["APP_VERSION_NAME"] = app_version_name
-
         if publish_release == "true":
+            version_code = _require_env(env, "APP_VERSION_CODE")
+            sha_full = _require_env(env, "GITHUB_SHA_FULL")
             github_repo = _require_env(env, "GITHUB_REPOSITORY", "when PUBLISH_RELEASE=true")
+            app_version_name = format_app_version(major_minor, version_code, sha_full)
             release_tag = f"v{app_version_name}"
             base_url = f"https://github.com/{github_repo}/releases/download/{release_tag}"
+            env["APP_VERSION_CODE"] = version_code
+            env["APP_VERSION_NAME"] = app_version_name
             env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = base_url
             env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
             print(f"Building release APK pinned to daemon release {base_url}", flush=True)
+        else:
+            # Keep non-publishing PR/merge_group builds on Gradle's stable dev defaults
+            # (versionCode=1, versionName=<major>.<minor> from VERSION) so changing run numbers
+            # and commit SHAs do not invalidate Gradle configuration and build caches.
+            env.pop("APP_VERSION_CODE", None)
+            env.pop("APP_VERSION_NAME", None)
+            version_code = "1"
+            app_version_name = major_minor
     except (ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

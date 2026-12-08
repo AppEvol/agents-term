@@ -46,6 +46,7 @@ MAX_CARRY_OVER_BYTES = 256 * 1024 * 1024
 _ZIP_MAGIC = b"PK\x03\x04"
 _GZIP_MAGIC = b"\x1f\x8b"
 _ITER_TRACE_RE = re.compile(r"^(?P<base>.+?)_iter(?P<iter>\d+)(?:_.*)?$")
+_SHARDED_APP_SUITES: Tuple[str, ...] = ("macrobenchmark", "microbenchmark")
 
 Fetcher = Callable[[str], Optional[bytes]]
 
@@ -54,6 +55,8 @@ def suite_title(suite: str) -> str:
     """Return the heading shown for a suite."""
     if suite == "app-android-e2e":
         return "Android App: E2E instrumented tests"
+    if suite == "app-release-apk-e2e":
+        return "Android App: Release APK E2E"
     if suite == "app-macrobenchmark":
         return "Android App: Macrobenchmarks"
     if suite == "app-microbenchmark":
@@ -102,27 +105,49 @@ def _parse_artifact_suite(artifact_name: str) -> Optional[Tuple[str, bool]]:
     if artifact_name.startswith(ARTIFACT_PREFIX):
         return artifact_name.removeprefix(ARTIFACT_PREFIX), False
     if artifact_name.startswith(APP_ARTIFACT_PREFIX):
-        return f"app-{artifact_name.removeprefix(APP_ARTIFACT_PREFIX)}", True
+        raw_suite = artifact_name.removeprefix(APP_ARTIFACT_PREFIX)
+        for canonical in _SHARDED_APP_SUITES:
+            if raw_suite == canonical or raw_suite.startswith(f"{canonical}-"):
+                return f"app-{canonical}", True
+        return f"app-{raw_suite}", True
     return None
 
 
-def _select_representative_traces(sources: Sequence[Path]) -> List[Path]:
+def _select_representative_entries(
+    entries: Sequence[Tuple[Path, Path, str]],
+) -> List[Tuple[Path, Path, str]]:
     """Keep the final iteration trace per benchmark when ``_iterNNN`` files are present."""
-    grouped: Dict[Tuple[Path, str], Tuple[int, Path]] = {}
-    passthrough: List[Path] = []
-    for src in sources:
-        stem = _strip_trace_suffix(src.name)
+    grouped: Dict[Tuple[Path, str], Tuple[int, Path, Path, str]] = {}
+    passthrough: List[Tuple[Path, Path, str]] = []
+    for relative, src, artifact_name in entries:
+        stem = _strip_trace_suffix(relative.name)
         match = _ITER_TRACE_RE.match(stem)
         if not match:
-            passthrough.append(src)
+            passthrough.append((relative, src, artifact_name))
             continue
-        key = (src.parent, match.group("base"))
+        key = (relative.parent, match.group("base"))
         iteration = int(match.group("iter"))
         prev = grouped.get(key)
         if prev is None or iteration >= prev[0]:
-            grouped[key] = (iteration, src)
-    selected = passthrough + [path for _, path in grouped.values()]
-    return sorted(selected)
+            grouped[key] = (iteration, relative, src, artifact_name)
+    selected = passthrough + [(relative, src, artifact_name) for _, relative, src, artifact_name in grouped.values()]
+    return sorted(selected, key=lambda item: (item[0].as_posix(), item[1].as_posix()))
+
+
+def _unique_relative_path(relative: Path, seen: set[str], suffix_hint: str) -> Path:
+    """Disambiguate duplicate relative paths when merging multiple shard artifacts into one suite."""
+    posix = relative.as_posix()
+    if posix not in seen:
+        seen.add(posix)
+        return relative
+    prefix = suffix_hint or "shard"
+    candidate = relative.with_name(f"{prefix}-{relative.name}")
+    counter = 2
+    while candidate.as_posix() in seen:
+        candidate = relative.with_name(f"{prefix}-{counter}-{relative.name}")
+        counter += 1
+    seen.add(candidate.as_posix())
+    return candidate
 
 
 def _is_already_compressed(path: Path) -> bool:
@@ -137,6 +162,8 @@ def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[s
     suites: List[Dict[str, Any]] = []
     if not artifacts_dir.is_dir():
         return suites
+
+    grouped_entries: Dict[str, Tuple[bool, List[Tuple[Path, Path, str]]]] = {}
     for artifact in sorted(p for p in artifacts_dir.iterdir() if p.is_dir()):
         parsed = _parse_artifact_suite(artifact.name)
         if parsed is None:
@@ -147,26 +174,35 @@ def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[s
             for src in sorted(artifact.rglob("*"))
             if src.is_file() and _is_trace_filename(src.name) and src.stat().st_size > 0
         ]
-        sources = _select_representative_traces(raw_sources) if is_app else raw_sources
-        files: List[Dict[str, Any]] = []
-        for src in sources:
+        if not raw_sources:
+            continue
+        _, bucket = grouped_entries.setdefault(suite, (is_app, []))
+        for src in raw_sources:
             relative = src.relative_to(artifact)
             # Every artifact holds one folder named after its suite; drop that level.
             if len(relative.parts) > 1:
                 relative = Path(*relative.parts[1:])
-            if is_app and not relative.name.endswith(".gz") and not _is_already_compressed(src):
-                relative = relative.with_name(relative.name + ".gz")
-                dst = output_dir / suite / relative
-                dst.parent.mkdir(parents=True, exist_ok=True)
+            bucket.append((relative, src, artifact.name))
+
+    for suite in sorted(grouped_entries):
+        is_app, raw_entries = grouped_entries[suite]
+        entries = _select_representative_entries(raw_entries) if is_app else raw_entries
+        files: List[Dict[str, Any]] = []
+        seen_paths: set[str] = set()
+        for relative, src, artifact_name in entries:
+            needs_gzip = is_app and not relative.name.endswith(".gz") and not _is_already_compressed(src)
+            target_rel = relative.with_name(relative.name + ".gz") if needs_gzip else relative
+            target_rel = _unique_relative_path(target_rel, seen_paths, artifact_name)
+            dst = output_dir / suite / target_rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if needs_gzip:
                 compressed = gzip.compress(src.read_bytes(), compresslevel=6, mtime=0)
                 dst.write_bytes(compressed)
                 size = len(compressed)
             else:
-                dst = output_dir / suite / relative
-                dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
                 size = dst.stat().st_size
-            files.append({"path": relative.as_posix(), "bytes": size})
+            files.append({"path": target_rel.as_posix(), "bytes": size})
         if files:
             suites.append({"suite": suite, **run, "files": files})
     return suites

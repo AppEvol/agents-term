@@ -243,6 +243,102 @@ class StageDaemonTracesTest(unittest.TestCase):
         self.assertIn("android-e2e.pftrace.gz", page)
         self.assertIn("daemon.pftrace", page)
 
+    def test_merges_sharded_benchmark_app_traces_and_replaces_carry_over(self) -> None:
+        macro_bp = self.artifacts / "app-traces-macrobenchmark-baseline-profile" / "macrobenchmark-baseline-profile"
+        macro_tab = self.artifacts / "app-traces-macrobenchmark-tab-switching" / "macrobenchmark-tab-switching"
+        macro_rest = (
+            self.artifacts
+            / "app-traces-macrobenchmark-scroll-stream-pty-startup"
+            / "macrobenchmark-scroll-stream-pty-startup"
+        )
+        _write(macro_bp / "StartupMacrobenchmark_coldStartupWithBaselineProfile_iter000.perfetto-trace", b"raw-0")
+        _write(macro_bp / "StartupMacrobenchmark_coldStartupWithBaselineProfile_iter002.perfetto-trace", b"raw-2")
+        _write(macro_tab / "ChatScrollMacrobenchmark_tabSwitchingAndScroll_iter002.perfetto-trace", b"PK\x03\x04tab2")
+        _write(
+            macro_rest / "PtyTerminalMacrobenchmark_ptyHighThroughputOutput_iter001.perfetto-trace", b"PK\x03\x04pty1"
+        )
+
+        micro_a = self.artifacts / "app-traces-microbenchmark-streaming-state" / "microbenchmark-streaming-state"
+        micro_b = self.artifacts / "app-traces-microbenchmark-markdown" / "microbenchmark-markdown"
+        _write(micro_a / "StreamingStateMicrobenchmark_burst.perfetto-trace", b"PK\x03\x04stream")
+        _write(micro_b / "MarkdownMicrobenchmark_parse.perfetto-trace", b"raw-md")
+        # Duplicate non-iter trace filename across two shards must not collide or overwrite.
+        _write(micro_a / "shared.perfetto-trace", b"PK\x03\x04first")
+        _write(micro_b / "shared.perfetto-trace", b"PK\x03\x04second")
+
+        _write(self.artifacts / "app-traces-release-apk-e2e" / "release-apk-e2e" / "release.pftrace", b"rel-data")
+
+        previous = {
+            "schema_version": 1,
+            "suites": [
+                {
+                    "suite": "app-macrobenchmark",
+                    "run_id": "100",
+                    "files": [{"path": "stale-macro.perfetto-trace", "bytes": 5}],
+                },
+                {
+                    "suite": "app-microbenchmark",
+                    "run_id": "100",
+                    "files": [{"path": "stale-micro.perfetto-trace", "bytes": 5}],
+                },
+            ],
+        }
+        fetch = self._published(
+            {
+                "app-macrobenchmark/stale-macro.perfetto-trace": b"stale",
+                "app-microbenchmark/stale-micro.perfetto-trace": b"stale",
+            },
+            previous,
+        )
+
+        manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
+
+        by_suite = {s["suite"]: s for s in manifest["suites"]}
+        self.assertEqual(sorted(by_suite), ["app-macrobenchmark", "app-microbenchmark", "app-release-apk-e2e"])
+        self.assertEqual(by_suite["app-macrobenchmark"]["run_id"], "200")
+        self.assertEqual(by_suite["app-microbenchmark"]["run_id"], "200")
+        self.assertEqual(
+            [f["path"] for f in by_suite["app-macrobenchmark"]["files"]],
+            [
+                "ChatScrollMacrobenchmark_tabSwitchingAndScroll_iter002.perfetto-trace",
+                "PtyTerminalMacrobenchmark_ptyHighThroughputOutput_iter001.perfetto-trace",
+                "StartupMacrobenchmark_coldStartupWithBaselineProfile_iter002.perfetto-trace.gz",
+            ],
+        )
+        self.assertFalse((self.out / "app-macrobenchmark" / "stale-macro.perfetto-trace").exists())
+        self.assertEqual(
+            [f["path"] for f in by_suite["app-microbenchmark"]["files"]],
+            [
+                "MarkdownMicrobenchmark_parse.perfetto-trace.gz",
+                "StreamingStateMicrobenchmark_burst.perfetto-trace",
+                "shared.perfetto-trace",
+                "app-traces-microbenchmark-streaming-state-shared.perfetto-trace",
+            ],
+        )
+        self.assertEqual(
+            gzip.decompress(
+                (
+                    self.out
+                    / "app-macrobenchmark"
+                    / "StartupMacrobenchmark_coldStartupWithBaselineProfile_iter002.perfetto-trace.gz"
+                ).read_bytes()
+            ),
+            b"raw-2",
+        )
+        self.assertEqual((self.out / "app-microbenchmark" / "shared.perfetto-trace").read_bytes(), b"PK\x03\x04second")
+        self.assertEqual(
+            (
+                self.out / "app-microbenchmark" / "app-traces-microbenchmark-streaming-state-shared.perfetto-trace"
+            ).read_bytes(),
+            b"PK\x03\x04first",
+        )
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Android App: Macrobenchmarks", page)
+        self.assertIn("Android App: Microbenchmarks", page)
+        self.assertIn("Android App: Release APK E2E", page)
+        self.assertNotIn("stale-macro.perfetto-trace", page)
+        self.assertNotIn("stale-micro.perfetto-trace", page)
+
 
 if __name__ == "__main__":
     unittest.main()

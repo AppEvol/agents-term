@@ -48,6 +48,7 @@ def stage_pages_site(
     microbenchmark_results_dir: Optional[Path] = None,
     macrobenchmark_results_dir: Optional[Path] = None,
     test_roi_results_dir: Optional[Path] = None,
+    ci_runtime_results_dir: Optional[Path] = None,
 ) -> Path:
     """Assemble the GitHub Pages output directory from Allure, viewer, and optional dashboard inputs."""
     allure_index = allure_report_dir / "index.html"
@@ -93,6 +94,13 @@ def stage_pages_site(
         required_file="test-roi.json",
         optional_files=("test-roi-state.json", "bug-catches.jsonl", "test-roi.html"),
         badge_file="bug-catches.svg",
+    )
+    _copy_optional_suite_artifacts(
+        ci_runtime_results_dir,
+        pages_out_dir,
+        required_file="ci-runtime.json",
+        optional_files=("ci-runtime.html",),
+        badge_file="ci-runtime.svg",
     )
 
     (pages_out_dir / ".nojekyll").touch()
@@ -141,6 +149,11 @@ def build_parser(env: Optional[Mapping[str, str]] = None) -> argparse.ArgumentPa
         help="Optional Test ROI output directory (default: $TEST_ROI_RESULTS_DIR).",
     )
     parser.add_argument(
+        "--ci-runtime-results-dir",
+        default=source_env.get("CI_RUNTIME_RESULTS_DIR") or "",
+        help="Optional CI Runtime output directory (default: $CI_RUNTIME_RESULTS_DIR).",
+    )
+    parser.add_argument(
         "--pages-out-dir",
         default=source_env.get("PAGES_OUT_DIR") or DEFAULT_PAGES_OUT_DIR,
         help="Output directory for the staged Pages bundle (default: $PAGES_OUT_DIR or pages-site).",
@@ -162,6 +175,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 Path(args.macrobenchmark_results_dir) if args.macrobenchmark_results_dir else None
             ),
             test_roi_results_dir=Path(args.test_roi_results_dir) if args.test_roi_results_dir else None,
+            ci_runtime_results_dir=Path(args.ci_runtime_results_dir) if args.ci_runtime_results_dir else None,
         )
     except (FileNotFoundError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

@@ -68,6 +68,18 @@ jobs:
           fi
           python3 -W error::ResourceWarning -m infra test-roi "${args[@]}"
 
+      - name: Refresh CI runtime badge and dashboard
+        if: steps.sync.outputs.has_pages == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra ci-runtime
+          --pages-url https://appevol.github.io/agents-term
+          --output-dir ci-runtime-results
+          --copy-into-pages-dir pages-site
+
       - name: Upload Test ROI outputs artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -29,9 +29,12 @@ ALL_GREEN_GATE_ENV: Dict[str, str] = {
     "RUST_DAEMON_SUITES": "success",
     "ANDROID_BUILD_AND_UNIT": "success",
     "ANDROID_E2E": "success",
-    "ANDROID_RELEASE_AND_BENCHMARKS": "success",
+    "RELEASE_APK_E2E": "success",
+    "ANDROID_BENCHMARKS": "success",
     "ALLURE_REPORT": "success",
     "RUN_ANDROID_BUILD": "true",
+    "RUN_ANDROID_E2E": "true",
+    "RUN_ANDROID_BENCHMARKS": "true",
     "RUN_RUST_DAEMON_BUILD": "true",
     "RUN_RUST_DAEMON_FUZZ": "true",
     "RUN_DAEMON_VM_E2E": "true",
@@ -77,29 +80,35 @@ class CiGateTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, msg=stderr)
 
-    def test_rust_daemon_skipped_rejected_when_build_flag_true(self) -> None:
-        rc, stderr = self._run_gate(RUST_DAEMON_BUILD="skipped", RUN_RUST_DAEMON_BUILD="true")
-        self.assertEqual(rc, 1)
-        self.assertIn("FAIL: rust-daemon-build-and-test = skipped (expected success)", stderr)
+    def test_rust_daemon_skipped_rejected_when_build_flag_not_false(self) -> None:
+        for flag_val in ("true", ""):
+            with self.subTest(flag_val=flag_val):
+                rc, stderr = self._run_gate(RUST_DAEMON_BUILD="skipped", RUN_RUST_DAEMON_BUILD=flag_val)
+                self.assertEqual(rc, 1)
+                self.assertIn("FAIL: rust-daemon-build-and-test = skipped (expected success)", stderr)
 
-    def test_daemon_skipped_rejected_when_any_daemon_workflow_flag_true(self) -> None:
+    def test_daemon_skipped_rejected_when_any_daemon_workflow_flag_not_false(self) -> None:
         all_false = {
             "RUN_RUST_DAEMON_FUZZ": "false",
             "RUN_DAEMON_VM_E2E": "false",
             "RUN_INSTALLER_TESTS": "false",
         }
         for flag in ci_gate.DAEMON_WORKFLOW_RUN_FLAGS:
-            with self.subTest(flag=flag):
-                rc, stderr = self._run_gate(RUST_DAEMON_SUITES="skipped", **{**all_false, flag: "true"})
-                self.assertEqual(rc, 1)
-                self.assertIn("FAIL: rust-daemon-suites = skipped (expected success)", stderr)
+            for flag_val in ("true", ""):
+                with self.subTest(flag=flag, flag_val=flag_val):
+                    rc, stderr = self._run_gate(RUST_DAEMON_SUITES="skipped", **{**all_false, flag: flag_val})
+                    self.assertEqual(rc, 1)
+                    self.assertIn("FAIL: rust-daemon-suites = skipped (expected success)", stderr)
 
     def test_docs_only_allows_skipped_android_and_daemon_jobs(self) -> None:
         rc, stderr = self._run_gate(
             RUN_ANDROID_BUILD="false",
+            RUN_ANDROID_E2E="false",
+            RUN_ANDROID_BENCHMARKS="false",
             ANDROID_BUILD_AND_UNIT="skipped",
             ANDROID_E2E="skipped",
-            ANDROID_RELEASE_AND_BENCHMARKS="skipped",
+            RELEASE_APK_E2E="skipped",
+            ANDROID_BENCHMARKS="skipped",
             RUST_DAEMON_BUILD="skipped",
             RUST_DAEMON_SUITES="skipped",
             RUN_RUST_DAEMON_BUILD="false",
@@ -109,19 +118,59 @@ class CiGateTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, msg=stderr)
 
-    def test_non_docs_rejects_skipped_android_jobs(self) -> None:
-        for run_flag in ("true", ""):
-            for var, job in ci_gate.ANDROID_JOBS:
-                with self.subTest(run_flag=run_flag, job=job):
-                    rc, stderr = self._run_gate(RUN_ANDROID_BUILD=run_flag, **{var: "skipped"})
+    def test_daemon_only_pr_allows_skipping_benchmarks_only(self) -> None:
+        rc, stderr = self._run_gate(
+            RUN_ANDROID_BUILD="true",
+            RUN_ANDROID_E2E="true",
+            RUN_ANDROID_BENCHMARKS="false",
+            ANDROID_BENCHMARKS="skipped",
+        )
+        self.assertEqual(rc, 0, msg=stderr)
+
+        for var, job in (
+            ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit"),
+            ("ANDROID_E2E", "android-e2e"),
+            ("RELEASE_APK_E2E", "release-apk-e2e"),
+        ):
+            with self.subTest(job=job):
+                rc_bad, stderr_bad = self._run_gate(
+                    RUN_ANDROID_BUILD="true",
+                    RUN_ANDROID_E2E="true",
+                    RUN_ANDROID_BENCHMARKS="false",
+                    ANDROID_BENCHMARKS="skipped",
+                    **{var: "skipped"},
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn(f"FAIL: {job} = skipped (expected success)", stderr_bad)
+
+    def test_android_jobs_independently_reject_unintended_skips(self) -> None:
+        for var, job, run_flag in ci_gate.ANDROID_JOB_GATES:
+            for flag_val in ("true", ""):
+                with self.subTest(job=job, run_flag=run_flag, flag_val=flag_val):
+                    rc, stderr = self._run_gate(**{run_flag: flag_val, var: "skipped"})
                     self.assertEqual(rc, 1)
                     self.assertIn(f"FAIL: {job} = skipped (expected success)", stderr)
 
-    def test_docs_only_still_rejects_failed_android_jobs(self) -> None:
-        for var, job in ci_gate.ANDROID_JOBS:
+        # Skipping build alone must never allow skipping E2E or benchmarks.
+        for var, job in (
+            ("ANDROID_E2E", "android-e2e"),
+            ("RELEASE_APK_E2E", "release-apk-e2e"),
+            ("ANDROID_BENCHMARKS", "android-benchmarks"),
+        ):
+            with self.subTest(cross_gate=job):
+                rc, stderr = self._run_gate(
+                    RUN_ANDROID_BUILD="false",
+                    ANDROID_BUILD_AND_UNIT="skipped",
+                    **{var: "skipped"},
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn(f"FAIL: {job} = skipped (expected success)", stderr)
+
+    def test_android_skip_flags_still_reject_failed_android_jobs(self) -> None:
+        for var, job, run_flag in ci_gate.ANDROID_JOB_GATES:
             for bad_state in ("failure", "cancelled", ""):
                 with self.subTest(job=job, bad_state=bad_state):
-                    rc, stderr = self._run_gate(RUN_ANDROID_BUILD="false", **{var: bad_state})
+                    rc, stderr = self._run_gate(**{run_flag: "false", var: bad_state})
                     self.assertEqual(rc, 1)
                     self.assertIn(f"FAIL: {job} = {bad_state} (expected success or skipped)", stderr)
 
@@ -345,11 +394,15 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_rust_daemon_fuzz": "false",
                 "run_daemon_vm_e2e": "false",
                 "run_installer_tests": "false",
+                "docs_only": "false",
                 "run_android_build": "true",
+                "run_android_e2e": "true",
+                "run_android_benchmarks": "true",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
         self.assertIn("Binary changed: `false`", summary)
+        self.assertIn("Run Android benchmarks (micro + macro): `true`", summary)
 
     def test_mismatched_published_hash_rebuilds_and_cleans_dist(self) -> None:
         self._install_fake_gh(published_hash="b" * 40)
@@ -361,6 +414,10 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
         self.assertEqual(outputs["run_installer_tests"], "true")
+        self.assertEqual(outputs["docs_only"], "false")
+        self.assertEqual(outputs["run_android_build"], "true")
+        self.assertEqual(outputs["run_android_e2e"], "true")
+        self.assertEqual(outputs["run_android_benchmarks"], "true")
         self.assertFalse((self.repo / "dist-daemon").exists())
 
     def test_bad_sha256_or_wrong_target_triggers_rebuild(self) -> None:
@@ -406,22 +463,85 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["binary_changed"], "true")
         self.assertFalse((self.repo / "dist-daemon").exists())
 
-    def test_docs_only_pull_request_skips_android_build(self) -> None:
+    def test_docs_only_skips_android_and_daemon_across_pr_merge_group_and_main_push(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         self._commit_change("docs/architecture.md", "# Updated\n")
         self._commit_change("README.md", "# Updated README\n")
 
-        outputs, summary = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
-        self.assertEqual(outputs["run_android_build"], "false")
-        self.assertIn("Documentation-only pull request: `true`", summary)
+        cases = (
+            ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
+            ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
+            ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
+        )
+        for label, extra_env in cases:
+            with self.subTest(event=label):
+                outputs, summary = self._run_check(**extra_env)
+                self.assertEqual(
+                    outputs,
+                    {
+                        "binary_changed": "false",
+                        "run_rust_daemon_build": "false",
+                        "run_rust_daemon_fuzz": "false",
+                        "run_daemon_vm_e2e": "false",
+                        "run_installer_tests": "false",
+                        "docs_only": "true",
+                        "run_android_build": "false",
+                        "run_android_e2e": "false",
+                        "run_android_benchmarks": "false",
+                    },
+                )
+                self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
+                self.assertIn("Documentation-only change: `true`", summary)
 
-    def test_docs_only_merge_group_skips_android_build(self) -> None:
+        # Even if downloading latest fails on a docs-only push, docs_only still skips all build/test suites
+        # and cleans dist-daemon so ci.yml does not attempt to upload missing artifacts.
+        self._install_fake_gh(fail_download=True)
+        outputs_no_gh, _ = self._run_check(
+            EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
+        )
+        self.assertEqual(outputs_no_gh["docs_only"], "true")
+        self.assertEqual(outputs_no_gh["binary_changed"], "true")
+        self.assertEqual(outputs_no_gh["run_rust_daemon_build"], "false")
+        self.assertEqual(outputs_no_gh["run_rust_daemon_fuzz"], "false")
+        self.assertEqual(outputs_no_gh["run_daemon_vm_e2e"], "false")
+        self.assertEqual(outputs_no_gh["run_installer_tests"], "false")
+        self.assertEqual(outputs_no_gh["run_android_build"], "false")
+        self.assertEqual(outputs_no_gh["run_android_e2e"], "false")
+        self.assertEqual(outputs_no_gh["run_android_benchmarks"], "false")
+        self.assertFalse((self.repo / "dist-daemon").exists())
+
+    def test_docs_only_fails_closed_on_dispatch_force_or_missing_before_sha(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         self._commit_change("docs/architecture.md", "# Updated\n")
 
-        outputs, summary = self._run_check(EVENT_NAME="merge_group", MERGE_GROUP_BASE_SHA=self.base_sha)
-        self.assertEqual(outputs["run_android_build"], "false")
-        self.assertIn("Documentation-only pull request: `true`", summary)
+        dispatch_outputs, _ = self._run_check(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
+        self.assertEqual(dispatch_outputs["docs_only"], "false")
+        self.assertEqual(dispatch_outputs["run_android_build"], "true")
+        self.assertEqual(dispatch_outputs["run_android_e2e"], "true")
+        self.assertEqual(dispatch_outputs["run_android_benchmarks"], "true")
+
+        forced_outputs, _ = self._run_check(
+            EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            PUSH_BEFORE_SHA=self.base_sha,
+            FORCE_DAEMON_TESTS="true",
+        )
+        self.assertEqual(forced_outputs["docs_only"], "false")
+        self.assertEqual(forced_outputs["binary_changed"], "true")
+        self.assertEqual(forced_outputs["run_android_build"], "true")
+        self.assertEqual(forced_outputs["run_android_e2e"], "true")
+        self.assertEqual(forced_outputs["run_android_benchmarks"], "true")
+
+        zero_sha_outputs, _ = self._run_check(
+            EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            PUSH_BEFORE_SHA=change_check.ZERO_SHA,
+        )
+        self.assertEqual(zero_sha_outputs["docs_only"], "false")
+        self.assertEqual(zero_sha_outputs["binary_changed"], "true")
+        self.assertEqual(zero_sha_outputs["run_android_build"], "true")
+        self.assertEqual(zero_sha_outputs["run_android_e2e"], "true")
+        self.assertEqual(zero_sha_outputs["run_android_benchmarks"], "true")
 
     def test_embedded_docs_do_not_skip_android_build(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
@@ -429,12 +549,165 @@ class ChangeCheckTest(unittest.TestCase):
             with self.subTest(doc=doc):
                 self._git("reset", "--hard", "-q", self.base_sha)
                 self._commit_change(doc, "# Embedded doc change\n")
+                pr_outputs, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+                self.assertEqual(pr_outputs["docs_only"], "false")
+                self.assertEqual(pr_outputs["run_android_build"], "true")
+                self.assertEqual(pr_outputs["run_android_e2e"], "true")
+                self.assertEqual(pr_outputs["run_android_benchmarks"], "false")
+
+                main_outputs, _ = self._run_check(
+                    EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
+                )
+                self.assertEqual(main_outputs["docs_only"], "false")
+                self.assertEqual(main_outputs["binary_changed"], "true")
+                self.assertEqual(main_outputs["run_android_build"], "true")
+                self.assertEqual(main_outputs["run_android_e2e"], "true")
+                self.assertEqual(main_outputs["run_android_benchmarks"], "true")
+
+    def test_non_android_tooling_only_skips_android_across_pr_merge_group_and_main_push(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        cases = (
+            ("install_deps.sh", "false", "false", "false"),
+            ("pyproject.toml", "false", "false", "false"),
+            ("scripts/static-checks.sh", "false", "false", "false"),
+            ("scripts/tests/test_supply_chain_invariants.py", "false", "false", "false"),
+            ("artifact-viewer/index.html", "false", "false", "false"),
+            ("daemon/installer/install.sh", "false", "false", "true"),
+            ("e2e/docker-vm/test_lifecycle_e2e.py", "false", "true", "false"),
+            ("e2e/docker-vm/vm_harness.py", "false", "true", "false"),
+            ("specs/tla/TabHistorySync.tla", "false", "false", "false"),
+            ("infra/reporting/ci_timing.py", "true", "true", "true"),
+            ("infra/tests/test_policy.py", "false", "false", "false"),
+        )
+        events = (
+            ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
+            ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
+            ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
+        )
+        for path, exp_rust, exp_vm, exp_inst in cases:
+            self._git("reset", "--hard", "-q", self.base_sha)
+            self._commit_change(path, "# tooling update\n")
+            for event_label, extra_env in events:
+                with self.subTest(path=path, event=event_label):
+                    outputs, _ = self._run_check(**extra_env)
+                    self.assertEqual(outputs["docs_only"], "false")
+                    self.assertEqual(outputs["binary_changed"], "false")
+                    self.assertEqual(outputs["run_rust_daemon_build"], exp_rust)
+                    self.assertEqual(outputs["run_rust_daemon_fuzz"], exp_rust)
+                    self.assertEqual(outputs["run_daemon_vm_e2e"], exp_vm)
+                    self.assertEqual(outputs["run_installer_tests"], exp_inst)
+                    self.assertEqual(outputs["run_android_build"], "false")
+                    self.assertEqual(outputs["run_android_e2e"], "false")
+                    self.assertEqual(outputs["run_android_benchmarks"], "false")
+
+        # Non-Android tooling changes fail closed when signed latest binaries cannot be verified.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._commit_change("daemon/installer/install.sh", "# changed installer\n")
+        self._install_fake_gh(fail_download=True)
+        pr_fail, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+        self.assertEqual(pr_fail["binary_changed"], "true")
+        self.assertEqual(pr_fail["run_android_build"], "true")
+        self.assertEqual(pr_fail["run_android_e2e"], "true")
+        self.assertEqual(pr_fail["run_android_benchmarks"], "false")
+
+        main_fail, _ = self._run_check(EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha)
+        self.assertEqual(main_fail["binary_changed"], "true")
+        self.assertEqual(main_fail["run_android_build"], "true")
+        self.assertEqual(main_fail["run_android_e2e"], "true")
+        self.assertEqual(main_fail["run_android_benchmarks"], "true")
+
+    def test_daemon_only_skips_android_benchmarks_on_pr_and_merge_group_only(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        daemon_paths = (
+            "daemon/src/main.rs",
+            "daemon/tests/integration.rs",
+            "daemon/fuzz/fuzz_targets/protocol_wire.rs",
+            "rust-toolchain.toml",
+            "e2e/docker-vm/start_vm.sh",
+            "e2e/docker-vm/Dockerfile",
+        )
+        for path in daemon_paths:
+            self._git("reset", "--hard", "-q", self.base_sha)
+            self._commit_change(path, "// daemon change\n")
+            for event_label, extra_env in (
+                ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
+                ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
+            ):
+                with self.subTest(path=path, event=event_label):
+                    outputs, _ = self._run_check(**extra_env)
+                    self.assertEqual(outputs["docs_only"], "false")
+                    self.assertEqual(outputs["run_android_build"], "true")
+                    self.assertEqual(outputs["run_android_e2e"], "true")
+                    self.assertEqual(outputs["run_android_benchmarks"], "false")
+
+            with self.subTest(path=path, event="push_main"):
+                main_outputs, _ = self._run_check(
+                    EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
+                )
+                self.assertEqual(main_outputs["binary_changed"], "true")
+                self.assertEqual(main_outputs["run_android_build"], "true")
+                self.assertEqual(main_outputs["run_android_e2e"], "true")
+                self.assertEqual(main_outputs["run_android_benchmarks"], "true")
+
+        # Mixed daemon + docs + non-Android tooling stays daemon-only on PR.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._commit_change("daemon/src/main.rs", "// daemon\n")
+        self._commit_change("docs/architecture.md", "# doc\n")
+        self._commit_change("install_deps.sh", "#!/bin/sh\n")
+        mixed_pr, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+        self.assertEqual(mixed_pr["run_android_build"], "true")
+        self.assertEqual(mixed_pr["run_android_e2e"], "true")
+        self.assertEqual(mixed_pr["run_android_benchmarks"], "false")
+
+        # Adding contracts or Android code immediately re-enables Android benchmarks.
+        for coupled_path in ("contracts/wire-v1/server_info.json", "android/app/Main.kt"):
+            with self.subTest(coupled_path=coupled_path):
+                self._git("reset", "--hard", "-q", self.base_sha)
+                self._commit_change("daemon/src/main.rs", "// daemon\n")
+                self._commit_change(coupled_path, "// coupled\n")
                 outputs, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
                 self.assertEqual(outputs["run_android_build"], "true")
+                self.assertEqual(outputs["run_android_e2e"], "true")
+                self.assertEqual(outputs["run_android_benchmarks"], "true")
+
+    def test_android_coupled_and_unknown_paths_fail_closed(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        fail_closed_paths = (
+            "scripts/build-libghostty-vt.sh",
+            "scripts/ensure-debug-keystore.sh",
+            "scripts/install-android-sdk.sh",
+            "scripts/run-tla-checks.sh",
+            "scripts/daemon_build_hash.py",
+            "specs/tla/TabHistorySyncTrace.tla",
+            "specs/tla/TabHistorySyncTrace.cfg",
+            "infra/tests/test_android_retries.py",
+            "infra/tests/test_benchmarks.py",
+            "infra/tests/test_emulator_diagnostics.py",
+            "infra/tests/test_verify_release_apk.py",
+            "infra/runners/android_e2e.py",
+            "infra/runners/rust_fuzz.py",
+            "infra/policy/change_check.py",
+            ".github/workflows/ci.yml",
+            "VERSION",
+            "contracts/wire-v1/server_info.json",
+            "unknown/new_component.txt",
+        )
+        for path in fail_closed_paths:
+            with self.subTest(path=path):
+                self._git("reset", "--hard", "-q", self.base_sha)
+                self._commit_change(path, "# changed\n")
+                outputs, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+                self.assertEqual(outputs["docs_only"], "false")
+                self.assertEqual(outputs["run_android_build"], "true")
+                self.assertEqual(outputs["run_android_e2e"], "true")
+                self.assertEqual(outputs["run_android_benchmarks"], "true")
 
     def test_main_release_runs_always_compile_fresh_daemon_binaries(self) -> None:
         cases = (
-            ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
+            (
+                "push_main_empty_diff",
+                {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha},
+            ),
             ("push_unset_ref", {"EVENT_NAME": "push", "PUSH_BEFORE_SHA": self.base_sha}),
             ("dispatch_main", {"EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}),
         )
@@ -454,12 +727,30 @@ class ChangeCheckTest(unittest.TestCase):
                         "run_rust_daemon_fuzz": "true",
                         "run_daemon_vm_e2e": "true",
                         "run_installer_tests": "true",
+                        "docs_only": "false",
                         "run_android_build": "true",
+                        "run_android_e2e": "true",
+                        "run_android_benchmarks": "true",
                     },
                 )
                 self.assertFalse((self.repo / "dist-daemon").exists())
                 self.assertFalse(gh_log.exists(), "main release runs must not download binaries from latest")
                 self.assertIn("skipped (fresh main release build)", summary)
+
+        # Android code push to main also skips downloading latest and compiles fresh daemon binaries.
+        self._commit_change("android/app/Main.kt", "fun main() { println(99) }\n")
+        gh_log_android = self.tmp / "gh-called-android-main"
+        _write_executable(
+            self.fake_bin / "gh",
+            f'#!/usr/bin/env bash\necho "$@" >> "{gh_log_android}"\nexit 99\n',
+        )
+        outputs_android, summary_android = self._run_check(
+            EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
+        )
+        self.assertEqual(outputs_android["binary_changed"], "true")
+        self.assertEqual(outputs_android["run_android_benchmarks"], "true")
+        self.assertFalse(gh_log_android.exists())
+        self.assertIn("skipped (fresh main release build)", summary_android)
 
     def test_non_main_workflow_dispatch_still_reuses_signed_latest_binaries(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
@@ -470,20 +761,10 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["run_rust_daemon_fuzz"], "false")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "false")
         self.assertEqual(outputs["run_installer_tests"], "false")
+        self.assertEqual(outputs["docs_only"], "false")
         self.assertEqual(outputs["run_android_build"], "true")
-
-    def test_docs_only_push_and_dispatch_still_run_android_build(self) -> None:
-        self._install_fake_gh(published_hash=EXPECTED_HASH)
-        self._commit_change("docs/architecture.md", "# Updated\n")
-
-        push_outputs, _ = self._run_check(
-            EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
-        )
-        self.assertEqual(push_outputs["run_android_build"], "true")
-        self.assertEqual(push_outputs["binary_changed"], "true")
-
-        dispatch_outputs, _ = self._run_check(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
-        self.assertEqual(dispatch_outputs["run_android_build"], "true")
+        self.assertEqual(outputs["run_android_e2e"], "true")
+        self.assertEqual(outputs["run_android_benchmarks"], "true")
 
     def test_specific_test_path_triggers_and_force_flag(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)

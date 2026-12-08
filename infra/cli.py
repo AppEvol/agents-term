@@ -22,6 +22,7 @@ from infra.reporting.allure_model import parse_key_values
 from infra.reporting.badges import generate_badges
 from infra.reporting.benchmarks import main as benchmarks_main
 from infra.reporting.ci_report import main as ci_report_main
+from infra.reporting.ci_runtime import main as ci_runtime_main
 from infra.reporting.ci_timing import main as ci_timing_main
 from infra.reporting.daemon_traces import main as daemon_traces_main
 from infra.reporting.junit_converter import convert_junit_xml
@@ -335,6 +336,7 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
     ),
     "stage-perfetto-traces": ("Stage daemon and Android Perfetto traces for GitHub Pages", daemon_traces_main),
     "test-roi": ("Sync CI test outcomes and build Test ROI ledger and HTML dashboard", _run_test_roi_cmd),
+    "ci-runtime": ("Collect recent CI run times and render badge, JSON, and HTML dashboard", ci_runtime_main),
     "ci-timing": ("Report where a GitHub Actions CI run spent its time", ci_timing_main),
 }
 

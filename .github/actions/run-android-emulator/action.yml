@@ -20,6 +20,20 @@ runs:
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
 
+    - name: Resolve Android SDK directory
+      id: sdk
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk_dir="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        echo "dir=${sdk_dir}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Android API 35 emulator system image
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.sdk.outputs.dir }}/system-images/android-35/google_apis/x86_64
+        key: android-sysimg-${{ runner.os }}-${{ hashFiles('.github/actions/run-android-emulator/action.yml') }}
+
     - name: Run on Android emulator
       uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
       with:

@@ -207,6 +207,10 @@ android {
             isIncludeAndroidResources = true
             all { test ->
                 test.javaLauncher = unitTestJavaLauncher
+                // Cap at 2 parallel JVM forks to speed up Robolectric/Compose suites while staying
+                // within memory headroom on 16 GB CI runners.
+                test.maxParallelForks =
+                    (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
                 val ghosttyHostLibDir =
                     layout.buildDirectory.dir("ghostty-vt/host").get().asFile.absolutePath
                 val existingLibPath = System.getProperty("java.library.path").orEmpty()

@@ -170,6 +170,14 @@ def set_build_version_env_main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    if os.environ.get("PUBLISH_RELEASE") == "false":
+        print(
+            "Skipping per-run build version env for non-publishing build; "
+            f"using Gradle default {major_minor} (versionCode=1)",
+            flush=True,
+        )
+        return 0
+
     missing: List[str] = []
     github_sha = os.environ.get("GITHUB_SHA", "")
     run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
