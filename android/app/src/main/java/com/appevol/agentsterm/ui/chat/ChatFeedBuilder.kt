@@ -447,10 +447,12 @@ private fun appendAssistantStatusAndFooter(
     appendAssistantOutcome(items, tabContext, message, isStreaming, isLatestMessage)
     if (!isStreaming) {
         val baseUsageSummary = formatUsage(message.usage)
-        val hasFooterContent =
+        val timestampMs = resolveAssistantMessageTimestampMs(message)
+        val hasContentOrUsage =
             message.text.isNotBlank() || baseUsageSummary != null || message.exitCode != null
+        val hasFooterContent = hasContentOrUsage || timestampMs > 0L
         if (hasFooterContent) {
-            val nonEmptyRate = rate?.ifEmpty { null }
+            val nonEmptyRate = if (hasContentOrUsage) rate?.ifEmpty { null } else null
             val usageSummary =
                 when {
                     baseUsageSummary != null && nonEmptyRate != null ->
@@ -465,6 +467,7 @@ private fun appendAssistantStatusAndFooter(
                     text = message.text,
                     usageSummary = usageSummary,
                     exitCode = message.exitCode,
+                    timestampMs = timestampMs,
                 ),
             )
         }
