@@ -59,11 +59,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       binary_changed: ${{ steps.detect.outputs.binary_changed }}
+      docs_only: ${{ steps.detect.outputs.docs_only }}
       run_rust_daemon_build: ${{ steps.detect.outputs.run_rust_daemon_build }}
       run_rust_daemon_fuzz: ${{ steps.detect.outputs.run_rust_daemon_fuzz }}
       run_daemon_vm_e2e: ${{ steps.detect.outputs.run_daemon_vm_e2e }}
       run_installer_tests: ${{ steps.detect.outputs.run_installer_tests }}
       run_android_build: ${{ steps.detect.outputs.run_android_build }}
+      run_android_e2e: ${{ steps.detect.outputs.run_android_e2e }}
+      run_android_benchmarks: ${{ steps.detect.outputs.run_android_benchmarks }}
 
     steps:
       - name: Checkout repository
@@ -89,7 +92,11 @@ jobs:
         run: python3 -W error::ResourceWarning -m infra change-check
 
       - name: Upload verified cached daemon binaries (when unchanged)
-        if: steps.detect.outputs.binary_changed == 'false'
+        if: >-
+          steps.detect.outputs.binary_changed == 'false' &&
+          (steps.detect.outputs.run_android_e2e == 'true' ||
+           steps.detect.outputs.run_daemon_vm_e2e == 'true' ||
+           steps.detect.outputs.run_android_build == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: daemon-binaries
@@ -155,12 +162,12 @@ jobs:
   android-e2e:
     name: End-to-End Android Instrumented Tests
     runs-on: ubuntu-latest
-    needs: [change-check, android-build-and-unit, rust-daemon-build-and-test]
+    needs: [change-check, rust-daemon-build-and-test]
     if: >-
       always() &&
       !cancelled() &&
       needs.change-check.result == 'success' &&
-      needs.android-build-and-unit.result == 'success' &&
+      needs.change-check.outputs.run_android_e2e == 'true' &&
       (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
     timeout-minutes: 30
 
@@ -179,25 +186,57 @@ jobs:
           with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          set-build-version-env: 'true'
           extra-report-artifact-name: android-e2e-test-report
           extra-report-path: android/app/build/ci-test-attempts/android-e2e/
 
-  android-release-and-benchmarks:
-    name: Android Release & Benchmarks
-    needs: [change-check, android-build-and-unit, rust-daemon-build-and-test]
+  release-apk-e2e:
+    name: Release APK E2E (R8-Minified, Non-Debuggable)
+    runs-on: ubuntu-latest
+    needs: [change-check, rust-daemon-build-and-test]
     if: >-
       always() &&
       !cancelled() &&
       needs.change-check.result == 'success' &&
-      needs.android-build-and-unit.result == 'success' &&
+      needs.change-check.outputs.run_android_e2e == 'true' &&
       (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
-    uses: ./.github/workflows/_android-release-and-benchmarks.yml
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Release APK E2E suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: release-apk-e2e
+          allure-suite: release-apk-e2e
+          script: python3 -W error::ResourceWarning -m infra android-release-e2e
+          with-docker-vm: 'true'
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+
+  android-benchmarks:
+    name: Android Benchmarks
+    needs: [change-check]
+    if: needs.change-check.outputs.run_android_benchmarks == 'true'
+    uses: ./.github/workflows/_android-benchmarks.yml
+    with:
+      capture_micro_traces: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
 
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
-    needs: [verification-and-tooling, change-check, rust-daemon-build-and-test, rust-daemon-suites, android-build-and-unit, android-e2e, android-release-and-benchmarks]
+    needs:
+      - verification-and-tooling
+      - change-check
+      - rust-daemon-build-and-test
+      - rust-daemon-suites
+      - android-build-and-unit
+      - android-e2e
+      - release-apk-e2e
+      - android-benchmarks
     if: always() && !cancelled()
     timeout-minutes: 10
     outputs:
@@ -261,13 +300,15 @@ jobs:
 
   publish-pages:
     name: GitHub Pages
-    needs: [allure-report, android-release-and-benchmarks]
+    needs: [change-check, allure-report, android-benchmarks]
     if: >-
       always() &&
       !cancelled() &&
+      needs.change-check.result == 'success' &&
+      needs.change-check.outputs.run_android_build == 'true' &&
       needs.allure-report.result == 'success' &&
       needs.allure-report.outputs.has_report == 'true' &&
-      (needs.android-release-and-benchmarks.result == 'success' || needs.android-release-and-benchmarks.result == 'skipped') &&
+      (needs.android-benchmarks.result == 'success' || needs.android-benchmarks.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
@@ -277,8 +318,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/_pages.yml
     with:
-      download_microbenchmarks: ${{ needs.android-release-and-benchmarks.result == 'success' }}
-      download_macrobenchmarks: ${{ needs.android-release-and-benchmarks.result == 'success' }}
+      download_microbenchmarks: ${{ needs.android-benchmarks.result == 'success' }}
+      download_macrobenchmarks: ${{ needs.android-benchmarks.result == 'success' }}
 
   ci-gate:
     name: All Required CI Checks
@@ -291,7 +332,8 @@ jobs:
       - rust-daemon-suites
       - android-build-and-unit
       - android-e2e
-      - android-release-and-benchmarks
+      - release-apk-e2e
+      - android-benchmarks
       - allure-report
     if: always()
     timeout-minutes: 5
@@ -314,9 +356,12 @@ jobs:
           RUST_DAEMON_SUITES: ${{ needs.rust-daemon-suites.result }}
           ANDROID_BUILD_AND_UNIT: ${{ needs.android-build-and-unit.result }}
           ANDROID_E2E: ${{ needs.android-e2e.result }}
-          ANDROID_RELEASE_AND_BENCHMARKS: ${{ needs.android-release-and-benchmarks.result }}
+          RELEASE_APK_E2E: ${{ needs.release-apk-e2e.result }}
+          ANDROID_BENCHMARKS: ${{ needs.android-benchmarks.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.change-check.outputs.run_android_build }}
+          RUN_ANDROID_E2E: ${{ needs.change-check.outputs.run_android_e2e }}
+          RUN_ANDROID_BENCHMARKS: ${{ needs.change-check.outputs.run_android_benchmarks }}
           RUN_RUST_DAEMON_BUILD: ${{ needs.change-check.outputs.run_rust_daemon_build }}
           RUN_RUST_DAEMON_FUZZ: ${{ needs.change-check.outputs.run_rust_daemon_fuzz }}
           RUN_DAEMON_VM_E2E: ${{ needs.change-check.outputs.run_daemon_vm_e2e }}
@@ -349,7 +394,8 @@ jobs:
       - rust-daemon-suites
       - android-build-and-unit
       - android-e2e
-      - android-release-and-benchmarks
+      - release-apk-e2e
+      - android-benchmarks
       - allure-report
       - publish-pages
       - ci-gate

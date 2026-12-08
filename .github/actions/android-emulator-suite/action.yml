@@ -9,8 +9,12 @@ inputs:
     description: Short suite identifier used in trace paths and artifact names.
     required: true
   allure-suite:
-    description: Suite identifier used for Allure results and emulator diagnostics.
+    description: Suite identifier used for local Allure results and emulator diagnostics paths.
     required: true
+  shard-id:
+    description: Optional matrix shard suffix appended to Allure and emulator-diagnostics artifact names.
+    required: false
+    default: ''
   script:
     description: Command to run inside the booted Android emulator step.
     required: true
@@ -42,10 +46,22 @@ inputs:
     description: Optional benchmark kind ('micro' or 'macro') to process and upload.
     required: false
     default: ''
+  raw-benchmark-artifact-name:
+    description: Optional raw benchmark JSON artifact name to upload on success (for sharded merge jobs).
+    required: false
+    default: ''
+  raw-benchmark-path:
+    description: Path or glob for raw benchmark JSON files uploaded under raw-benchmark-artifact-name.
+    required: false
+    default: ''
   upload-baseline-profile:
     description: Upload CI-generated Baseline Profile artifact on success.
     required: false
     default: 'false'
+  upload-app-traces:
+    description: Upload Android app Perfetto traces artifact on always().
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -138,8 +154,17 @@ runs:
         retention-days: 30
         if-no-files-found: error
 
+    - name: Upload raw benchmark JSON outputs
+      if: inputs.raw-benchmark-artifact-name != '' && inputs.raw-benchmark-path != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.raw-benchmark-artifact-name }}
+        path: ${{ inputs.raw-benchmark-path }}
+        retention-days: 7
+        if-no-files-found: error
+
     - name: Upload Android app Perfetto traces
-      if: always()
+      if: always() && inputs.upload-app-traces == 'true'
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: app-traces-${{ inputs.suite-id }}
@@ -168,7 +193,7 @@ runs:
       if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: allure-results-${{ inputs.allure-suite }}
+        name: allure-results-${{ inputs.allure-suite }}${{ inputs.shard-id != '' && format('-{0}', inputs.shard-id) || '' }}
         path: allure-results/${{ inputs.allure-suite }}/
         if-no-files-found: ignore
 
@@ -176,7 +201,7 @@ runs:
       if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: emulator-diagnostics-${{ inputs.allure-suite }}
+        name: emulator-diagnostics-${{ inputs.allure-suite }}${{ inputs.shard-id != '' && format('-{0}', inputs.shard-id) || '' }}
         path: emulator-diagnostics/${{ inputs.allure-suite }}/
         retention-days: 7
         if-no-files-found: ignore

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Sequence
+from typing import Dict, List, Sequence, Set, Tuple
 from unittest import mock
 
 from infra import REPO_ROOT
@@ -800,6 +801,120 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 (root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "recovered-1").exists()
             )
 
+    def test_sharded_class_filter_perfetto_retry_replaces_shard_class_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shard_cls = "com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark"
+            flaky_method = "tabStatusDetailBurst10Tabs"
+            passing_method = "workspaceFinishedTabIds10Tabs"
+            shard_arg = f"-Pandroid.testInstrumentationRunnerArguments.class={shard_cls}"
+            seen_cmds: list[list[str]] = []
+            run_index = {"n": 0}
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                seen_cmds.append(list(cmd))
+                run_index["n"] += 1
+                junit_dir = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR / "release"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                if run_index["n"] == 1:
+                    (junit_dir / "TEST-shard.xml").write_text(
+                        '<testsuite name="micro" tests="2" failures="1" errors="0" skipped="0">'
+                        f'<testcase name="{passing_method}" classname="{shard_cls}" time="1.0" />'
+                        f'<testcase name="{flaky_method}" classname="{shard_cls}" time="1.0">'
+                        '<failure message="Perfetto tracing failed to start.">Perfetto tracing failed to start.</failure>'
+                        "</testcase></testsuite>",
+                        encoding="utf-8",
+                    )
+                    log_text = "\n".join(
+                        [
+                            "Starting 2 tests on emulator-5554 - 15",
+                            "Finished 2 tests on emulator-5554 - 15",
+                            f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
+                            "> There were failing tests. See the report at: file:///report/index.html",
+                        ]
+                    )
+                    log_path.write_text(log_text, encoding="utf-8")
+                    return 1, log_text
+                (junit_dir / "TEST-shard.xml").write_text(
+                    '<testsuite name="micro" tests="1" failures="0" errors="0" skipped="0">'
+                    f'<testcase name="{flaky_method}" classname="{shard_cls}" time="1.0" />'
+                    "</testsuite>",
+                    encoding="utf-8",
+                )
+                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_path.write_text(log_text, encoding="utf-8")
+                return 0, log_text
+
+            pull_call = {"n": 0}
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                pull_call["n"] += 1
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                method = passing_method if pull_call["n"] == 1 else flaky_method
+                json_path = destination_dir / "microbenchmark-benchmarkData.json"
+                json_path.write_text(
+                    json.dumps(
+                        {
+                            "context": SAMPLE_JETPACK_JSON["context"],
+                            "benchmarks": [
+                                {
+                                    "name": method,
+                                    "className": shard_cls,
+                                    "metrics": {"timeNs": {"minimum": 100.0, "median": 110.0, "maximum": 120.0}},
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_path,), failed=())
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_microbenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+                )
+                stack.enter_context(mock.patch.object(android_microbenchmark, "capture_failure_diagnostics"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "reset_perfetto_on_device"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                rc = android_microbenchmark.run_android_microbenchmark(
+                    extra_gradle_args=(shard_arg,),
+                    repo_root=root,
+                    sleep_fn=lambda _: None,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_cmds), 3)
+            self.assertIn(shard_arg, seen_cmds[0])
+            for retry_cmd in seen_cmds[1:]:
+                class_args = [
+                    arg for arg in retry_cmd if arg.startswith("-Pandroid.testInstrumentationRunnerArguments.class=")
+                ]
+                self.assertEqual(
+                    class_args,
+                    [f"-Pandroid.testInstrumentationRunnerArguments.class={shard_cls}#{flaky_method}"],
+                )
+            report, _ = benchmarks.collect_benchmarks(
+                root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR
+            )
+            self.assertEqual(
+                [b["name"] for b in report["benchmarks"]],
+                [flaky_method, passing_method],
+            )
+
     def test_cli_subcommands_accept_help(self) -> None:
         for subcommand in (
             "android-microbenchmark",
@@ -1515,6 +1630,169 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             self.assertEqual(scroll_result["status"], "passed")
             self.assertEqual(scroll_result["statusDetails"], {"flaky": True})
 
+    def test_sharded_multi_target_class_filter_perfetto_retry_replaces_shard_class_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            startup_cls = "com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark"
+            scroll_cls = "com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark"
+            shard_arg = (
+                "-Pandroid.testInstrumentationRunnerArguments.class="
+                f"{startup_cls}#coldStartup,{scroll_cls}#heavyChatScroll"
+            )
+            seen_cmds: list[list[str]] = []
+            run_index = {"n": 0}
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                seen_cmds.append(list(cmd))
+                run_index["n"] += 1
+                junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmark"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                if run_index["n"] == 1:
+                    (junit_dir / "TEST-macro.xml").write_text(
+                        '<testsuite name="macro" tests="2" failures="1" errors="0" skipped="0">'
+                        f'<testcase name="coldStartup" classname="{startup_cls}" time="5.0" />'
+                        f'<testcase name="heavyChatScroll" classname="{scroll_cls}" time="6.0">'
+                        '<failure message="Failed to stop perfetto">IllegalStateException: Failed to stop perfetto</failure>'
+                        "</testcase></testsuite>",
+                        encoding="utf-8",
+                    )
+                    log_text = "\n".join(
+                        [
+                            "Starting 2 tests on emulator-5554 - 15",
+                            "Finished 2 tests on emulator-5554 - 15",
+                            f"Execution failed for task '{android_macrobenchmark.MACROBENCHMARK_TASK}'.",
+                            "> There were failing tests. See the report at: file:///report/index.html",
+                        ]
+                    )
+                    log_path.write_text(log_text, encoding="utf-8")
+                    return 1, log_text
+                (junit_dir / "TEST-macro.xml").write_text(
+                    '<testsuite name="macro" tests="1" failures="0" errors="0" skipped="0">'
+                    f'<testcase name="heavyChatScroll" classname="{scroll_cls}" time="6.0" />'
+                    "</testsuite>",
+                    encoding="utf-8",
+                )
+                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_path.write_text(log_text, encoding="utf-8")
+                return 0, log_text
+
+            pull_call = {"n": 0}
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                suffixes: object = None,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, suffixes, wait_fn
+                pull_call["n"] += 1
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                macro_entries = SAMPLE_MACRO_JSON["benchmarks"]
+                assert isinstance(macro_entries, list)
+                entry = macro_entries[0] if pull_call["n"] == 1 else macro_entries[1]
+                json_path = destination_dir / "macrobenchmark-benchmarkData.json"
+                json_path.write_text(
+                    json.dumps({"context": SAMPLE_MACRO_JSON["context"], "benchmarks": [entry]}),
+                    encoding="utf-8",
+                )
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_path,), failed=())
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+                )
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "reset_perfetto_on_device"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    extra_gradle_args=(shard_arg,),
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                    sleep_fn=lambda _: None,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_cmds), 3)
+            self.assertIn(shard_arg, seen_cmds[0])
+            self.assertFalse(any("notClass=" in arg for arg in seen_cmds[0]))
+            for retry_cmd in seen_cmds[1:]:
+                self.assertFalse(any("notClass=" in arg for arg in retry_cmd))
+                class_args = [
+                    arg for arg in retry_cmd if arg.startswith("-Pandroid.testInstrumentationRunnerArguments.class=")
+                ]
+                self.assertEqual(
+                    class_args,
+                    [f"-Pandroid.testInstrumentationRunnerArguments.class={scroll_cls}#heavyChatScroll"],
+                )
+
+    def test_process_ci_benchmarks_macro_merges_sharded_raw_dirs_and_staged_baseline_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw_root = root / "macrobenchmark-raw"
+            shard_a = raw_root / "macrobenchmark-raw-baseline-profile" / "benchmark"
+            shard_b_orig = raw_root / "macrobenchmark-raw-scroll-stream-pty-startup" / "benchmark" / "original"
+            shard_b_rec = raw_root / "macrobenchmark-raw-scroll-stream-pty-startup" / "benchmark" / "recovered-1"
+            for folder in (shard_a, shard_b_orig, shard_b_rec):
+                folder.mkdir(parents=True)
+
+            entries = SAMPLE_MACRO_JSON["benchmarks"]
+            assert isinstance(entries, list)
+            (shard_a / "com.appevol.agentsterm.macrobenchmark-benchmarkData.json").write_text(
+                json.dumps({"context": SAMPLE_MACRO_JSON["context"], "benchmarks": [entries[0]]}),
+                encoding="utf-8",
+            )
+            (shard_b_orig / "com.appevol.agentsterm.macrobenchmark-benchmarkData.json").write_text(
+                json.dumps({"context": SAMPLE_MACRO_JSON["context"], "benchmarks": [entries[0]]}),
+                encoding="utf-8",
+            )
+            (shard_b_rec / "com.appevol.agentsterm.macrobenchmark-benchmarkData.json").write_text(
+                json.dumps({"context": SAMPLE_MACRO_JSON["context"], "benchmarks": [entries[1]]}),
+                encoding="utf-8",
+            )
+
+            staged_profile = root / "android/app/build/generated/ci-baseline-profile"
+            staged_profile.mkdir(parents=True)
+            (staged_profile / "baseline-prof.txt").write_text(
+                "Lcom/appevol/agentsterm/MainActivity;\n", encoding="utf-8"
+            )
+            (staged_profile / "startup-prof.txt").write_text(
+                "PLcom/appevol/agentsterm/MainActivity;\n", encoding="utf-8"
+            )
+
+            out_dir = root / "macrobenchmark-results"
+            env = {
+                "BENCHMARK_INPUT_DIR": str(raw_root),
+                "BENCHMARK_OUTPUT_DIR": str(out_dir),
+                "GITHUB_SHA": "abc1234",
+                "GITHUB_REF": "refs/pull/1/merge",
+                "GITHUB_REF_NAME": "1/merge",
+                "GITHUB_EVENT_NAME": "pull_request",
+            }
+            with mock.patch.object(benchmarks, "fetch_remote_baseline", return_value=None):
+                rc = benchmarks.process_ci_benchmarks(env, repo_root=root, kind="macro")
+
+            self.assertEqual(rc, 0)
+            merged = json.loads((out_dir / "macrobenchmarks.json").read_text(encoding="utf-8"))
+            self.assertEqual(merged["benchmark_count"], 2)
+            self.assertEqual(
+                [b["name"] for b in merged["benchmarks"]],
+                ["heavyChatScroll", "coldStartup"],
+            )
+            self.assertEqual(len(list((out_dir / "raw").glob("*-benchmarkData.json"))), 3)
+            self.assertEqual(
+                sorted(p.name for p in (out_dir / "baseline-profile").iterdir()),
+                ["baseline-prof.txt", "startup-prof.txt"],
+            )
+
     def test_copy_baseline_profiles_exports_generated_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1831,3 +2109,185 @@ class AndroidBenchmarkOutputsTests(unittest.TestCase):
         self.assertEqual(seen_cmds[0][:2], ["adb", "shell"])
         self.assertEqual(len(seen_cmds[0]), 3)
         self.assertIn("/sdcard/Android/media/pkg", seen_cmds[0][2])
+
+
+def _strip_kotlin_comments(source: str) -> str:
+    without_block = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", without_block)
+
+
+def _discover_kotlin_benchmark_tests(src_dir: Path) -> Dict[str, List[str]]:
+    """Return ``{fqcn: [method_name, ...]}`` for all ``@Test`` methods under ``src_dir``."""
+    discovered: Dict[str, List[str]] = {}
+    test_re = re.compile(
+        r"@Test\b(?:\s*@\w+(?:\([^)]*\))?)*\s+(?:override\s+|suspend\s+)?fun\s+(\w+)\s*\(",
+    )
+    for kt_file in sorted(src_dir.rglob("*.kt")):
+        cleaned = _strip_kotlin_comments(kt_file.read_text(encoding="utf-8"))
+        pkg_match = re.search(r"^\s*package\s+([\w.]+)", cleaned, re.MULTILINE)
+        cls_match = re.search(r"^\s*(?:open\s+|final\s+)?class\s+(\w+)", cleaned, re.MULTILINE)
+        if not pkg_match or not cls_match:
+            continue
+        methods = test_re.findall(cleaned)
+        if not methods:
+            continue
+        fqcn = f"{pkg_match.group(1)}.{cls_match.group(1)}"
+        discovered[fqcn] = methods
+    return discovered
+
+
+def _parse_workflow_matrix_shards(workflow_path: Path, job_id: str) -> List[Dict[str, str]]:
+    """Parse ``strategy.matrix.shard`` key/value entries for ``job_id`` from a GitHub workflow YAML."""
+    lines = workflow_path.read_text(encoding="utf-8").splitlines()
+    job_header = f"  {job_id}:"
+    in_job = False
+    in_shard_list = False
+    shards: List[Dict[str, str]] = []
+    current: Dict[str, str] = {}
+
+    for line in lines:
+        if not in_job:
+            if line == job_header:
+                in_job = True
+            continue
+        if line and not line.startswith(" "):
+            break
+        if line.startswith("  ") and not line.startswith("    ") and line.rstrip().endswith(":"):
+            break
+        if not in_shard_list:
+            if line.strip() == "shard:":
+                in_shard_list = True
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= 8:
+            break
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            if current:
+                shards.append(current)
+            current = {}
+            stripped = stripped[2:].strip()
+        if ":" in stripped:
+            key, _, raw_val = stripped.partition(":")
+            val = raw_val.strip().strip("'\"")
+            current[key.strip()] = val
+
+    if current:
+        shards.append(current)
+    return shards
+
+
+class BenchmarkWorkflowShardingTests(unittest.TestCase):
+    WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "_android-benchmarks.yml"
+    MACRO_SRC_DIR = REPO_ROOT / "android" / "benchmarks" / "macro" / "src" / "main" / "java"
+    MICRO_SRC_DIR = REPO_ROOT / "android" / "benchmarks" / "micro" / "src" / "androidTest" / "java"
+
+    def test_macrobenchmark_shards_cover_all_tests_without_omissions_or_duplicates(self) -> None:
+        all_macro_tests = _discover_kotlin_benchmark_tests(self.MACRO_SRC_DIR)
+        self.assertIn(android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS, all_macro_tests)
+        expected_tests: Set[Tuple[str, str]] = {
+            (cls, method)
+            for cls, methods in all_macro_tests.items()
+            if cls != android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS
+            for method in methods
+        }
+        self.assertTrue(expected_tests, "Expected at least one macrobenchmark @Test method")
+
+        shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark")
+        self.assertGreaterEqual(len(shards), 2, "Expected macrobenchmarks to be sharded in _android-benchmarks.yml")
+
+        shard_ids = [s.get("id", "") for s in shards]
+        self.assertEqual(len(shard_ids), len(set(shard_ids)), f"Duplicate macrobenchmark shard IDs: {shard_ids}")
+        self.assertTrue(all(shard_ids), f"Empty macrobenchmark shard ID in {shards}")
+
+        profile_shards = [s for s in shards if s.get("skip_profile_gen") == "false"]
+        upload_profile_shards = [s for s in shards if s.get("upload_baseline_profile") == "true"]
+        self.assertEqual(len(profile_shards), 1, "Exactly one shard must run Phase 1 BaselineProfileGenerator")
+        self.assertEqual(
+            [s["id"] for s in profile_shards],
+            [s["id"] for s in upload_profile_shards],
+            "The Phase 1 profile-generating shard must upload the baseline-profile artifact",
+        )
+
+        covered_list: List[Tuple[str, str]] = []
+        covered_by_shard: Dict[str, Set[Tuple[str, str]]] = {}
+        for shard in shards:
+            raw_filter = shard.get("class_filter", "")
+            self.assertTrue(raw_filter, f"Shard {shard.get('id')} is missing class_filter")
+            shard_cases: Set[Tuple[str, str]] = set()
+            for token in (part.strip() for part in raw_filter.split(",") if part.strip()):
+                self.assertNotEqual(
+                    token.split("#", 1)[0],
+                    android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS,
+                    "BaselineProfileGenerator must run in Phase 1, not Phase 2 class_filter",
+                )
+                if "#" in token:
+                    cls, method = token.split("#", 1)
+                    self.assertIn(cls, all_macro_tests, f"Unknown macrobenchmark class {cls!r} in shard {shard['id']}")
+                    self.assertIn(
+                        method,
+                        all_macro_tests[cls],
+                        f"Unknown macrobenchmark method {cls}#{method} in shard {shard['id']}",
+                    )
+                    covered_list.append((cls, method))
+                    shard_cases.add((cls, method))
+                else:
+                    self.assertIn(
+                        token,
+                        all_macro_tests,
+                        f"Unknown macrobenchmark class {token!r} in shard {shard['id']}",
+                    )
+                    for method in all_macro_tests[token]:
+                        covered_list.append((token, method))
+                        shard_cases.add((token, method))
+            covered_by_shard[shard["id"]] = shard_cases
+
+        duplicates = [case for case in covered_list if covered_list.count(case) > 1]
+        self.assertEqual(duplicates, [], f"Duplicate macrobenchmark test(s) across shards: {sorted(set(duplicates))}")
+
+        covered_set = set(covered_list)
+        missing = expected_tests - covered_set
+        extra = covered_set - expected_tests
+        self.assertEqual(missing, set(), f"Macrobenchmark @Test method(s) missing from shards: {sorted(missing)}")
+        self.assertEqual(extra, set(), f"Unexpected macrobenchmark target(s) in shards: {sorted(extra)}")
+
+        # Every *WithBaselineProfile macrobenchmark requires the Phase 1 generated profile.
+        profile_shard_id = profile_shards[0]["id"]
+        for cls, method in expected_tests:
+            if "BaselineProfile" in method:
+                self.assertIn(
+                    (cls, method),
+                    covered_by_shard[profile_shard_id],
+                    f"{cls}#{method} must run in the baseline-profile shard ({profile_shard_id})",
+                )
+
+    def test_microbenchmark_shards_cover_all_classes_without_omissions_or_duplicates(self) -> None:
+        all_micro_tests = _discover_kotlin_benchmark_tests(self.MICRO_SRC_DIR)
+        expected_classes = set(all_micro_tests)
+        self.assertTrue(expected_classes, "Expected at least one microbenchmark test class")
+
+        shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-microbenchmark")
+        self.assertGreaterEqual(len(shards), 2, "Expected microbenchmarks to be sharded in _android-benchmarks.yml")
+
+        shard_ids = [s.get("id", "") for s in shards]
+        self.assertEqual(len(shard_ids), len(set(shard_ids)), f"Duplicate microbenchmark shard IDs: {shard_ids}")
+        self.assertTrue(all(shard_ids), f"Empty microbenchmark shard ID in {shards}")
+
+        covered_classes: List[str] = []
+        for shard in shards:
+            raw_filter = shard.get("class_filter", "")
+            self.assertTrue(raw_filter, f"Microbenchmark shard {shard.get('id')} is missing class_filter")
+            for token in (part.strip() for part in raw_filter.split(",") if part.strip()):
+                self.assertNotIn("#", token, f"Expected class-level microbenchmark shard filter, got {token!r}")
+                covered_classes.append(token)
+
+        duplicates = [cls for cls in covered_classes if covered_classes.count(cls) > 1]
+        self.assertEqual(duplicates, [], f"Duplicate microbenchmark class(es) across shards: {sorted(set(duplicates))}")
+
+        covered_set = set(covered_classes)
+        missing = expected_classes - covered_set
+        extra = covered_set - expected_classes
+        self.assertEqual(missing, set(), f"Microbenchmark class(es) missing from shards: {sorted(missing)}")
+        self.assertEqual(extra, set(), f"Unknown microbenchmark class(es) in shards: {sorted(extra)}")

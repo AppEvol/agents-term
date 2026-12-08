@@ -60,6 +60,7 @@ DEFAULT_APP_TRACE_DIR = Path("app-traces/macrobenchmark")
 DEFAULT_SUPPRESSED_ERRORS = "EMULATOR,LOW-BATTERY"
 
 _RUNNER_CLASS_ARG_PREFIX = "-Pandroid.testInstrumentationRunnerArguments.class="
+_RUNNER_NOT_CLASS_ARG_PREFIX = "-Pandroid.testInstrumentationRunnerArguments.notClass="
 
 
 def _remove_dir_if_exists(path: Path) -> None:
@@ -106,7 +107,11 @@ def build_baseline_profile_gradle_command(
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
     cmd.append(f"{_RUNNER_CLASS_ARG_PREFIX}{BASELINE_PROFILE_TEST_CLASS}")
-    cmd.extend(arg for arg in extra_gradle_args if not arg.startswith(_RUNNER_CLASS_ARG_PREFIX))
+    cmd.extend(
+        arg
+        for arg in extra_gradle_args
+        if not arg.startswith(_RUNNER_CLASS_ARG_PREFIX) and not arg.startswith(_RUNNER_NOT_CLASS_ARG_PREFIX)
+    )
     return cmd
 
 
