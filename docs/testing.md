@@ -171,7 +171,7 @@ gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.pbt.*' -Dpbt.seed=
 
 Uses `proptest` under `[dev-dependencies]` (zero release binary overhead; `failure_persistence: None` so CI never mutates the working tree):
 
-- **`daemon/src/store/pbt_tests.rs`:** `StateStore` CRUD, pagination (`before`/`after` cursors, `has_more`), queued skills cleanup, save+reload round-trips, and throughput metrics.
+- **`daemon/src/store/pbt_tests.rs`:** `StateStore` CRUD, pagination (`before`/`after` cursors, `has_more`), message pinning (`set_message_pinned`, pin preservation across `replace_turn_message`, and `pinned_messages` pagination/reload invariants), queued skills cleanup, save+reload round-trips, and throughput metrics.
 - **`daemon/src/runner/pbt_tests.rs`:** `AgentRunner` turn/queue state machine (enqueue, edit/remove, interrupt, `finalize_turn`, idle notifications, stale-turn isolation) plus stream filter/splitter chunk-equivalence (`BoundedLineSplitter`, `ShellOutputTracker`, `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`).
 - **`daemon/src/harnesses/turn_pbt_tests.rs`:** `union_interval_ms`, `cumulative_delta`, `truncate_chars`, `BlockBreaks`, and randomized JSONL turn streams into `ClaudeTurn`, `CodexTurn`, and `AgyTurn`.
 - **`daemon/src/harnesses/security_pbt_tests.rs` & `daemon/src/security_pbt_tests.rs`:** Security invariants for harness CLI flag-injection & sandbox enforcement (`Claude`, `Codex`, `Agy`), model/session validators, TOML string escaping, host/username/tab-ID validation, systemd unit & crontab escaping, curl `-K` config escaping, `http_client` CRLF/NUL prevention, and `0700`/`0600` filesystem permission & symlink guards (paired with the exhaustive router-wide HTTP/WS sweep in `daemon/tests/security_invariants.rs`).
