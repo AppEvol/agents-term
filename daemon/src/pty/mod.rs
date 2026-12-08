@@ -106,6 +106,7 @@ impl PtyRingBuffer {
         self.next_seq
     }
 
+    #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn len(&self) -> usize {
         self.buffer.len()
     }

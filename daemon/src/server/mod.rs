@@ -36,12 +36,15 @@ use crate::sys::trace;
 use crate::sys::util::lock_or_recover;
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 
+pub(crate) use auth::token_digest;
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) use auth::{
     check_browser_origin_headers, is_authorized_request, is_json_content_type,
-    reject_non_json_content_type, token_digest,
+    reject_non_json_content_type,
 };
 use auth::{reject_browser_origin, require_bearer_auth};
 
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) use debug_dumps::sanitize_dump_segment;
 #[cfg(test)]
 pub(crate) use debug_dumps::save_debug_dump_in;

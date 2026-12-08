@@ -10,13 +10,26 @@ description = "Single-binary VM daemon and live app-debugging CLI for AgentsTerm
 name = "agentsterm-daemon"
 path = "src/main.rs"
 
+[features]
+default = []
+# Exposes `fuzz_targets` for `daemon/fuzz/` libFuzzer targets and `tests/fuzz_corpus_replay.rs`.
+fuzzing = []
+# Exposes `bench_support` for `daemon/benches/*.rs` benchmarks.
+bench-support = []
+
+[[test]]
+name = "fuzz_corpus_replay"
+required-features = ["fuzzing"]
+
 [[bench]]
 name = "streaming_perf"
 harness = false
+required-features = ["bench-support"]
 
 [[bench]]
 name = "tab_status_broadcast"
 harness = false
+required-features = ["bench-support"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
@@ -44,6 +57,7 @@ schemars = { version = "1", default-features = false, features = ["derive", "std
 [[bench]]
 name = "runtime_blocking"
 harness = false
+required-features = ["bench-support"]
 
 [profile.release]
 opt-level = "s"

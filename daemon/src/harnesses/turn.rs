@@ -6,16 +6,20 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) use crate::protocol::SessionUsageBaseline;
+#[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+use crate::protocol::ToolCallStatus;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, PermissionMode, TabRecord, ToolCallItem,
-    ToolCallStatus, UsageStats,
+    AgentSessionRef, ChatMessage, DeniedAction, PermissionMode, TabRecord, ToolCallItem, UsageStats,
 };
 use crate::runner::AgentRunner as Runner;
+#[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
 use crate::store::{apply_message_delta, apply_tool_call_upsert};
 use crate::sys::util::{
-    block_separator, is_finite_number, json_compact, json_pretty, json_scalar_string, now_ms,
-    rand_hex, summarize_tool_input, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
+    block_separator, is_finite_number, json_compact, json_pretty, json_scalar_string,
+    summarize_tool_input, MutexExt,
 };
+#[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+use crate::sys::util::{now_ms, rand_hex, TaskSummaryStreamFilter, WorkDoneStreamFilter};
 
 /// Tool output longer than this many characters is truncated in the chat.
 pub(crate) const MAX_TOOL_OUTPUT: usize = 12_000;
@@ -152,6 +156,7 @@ enum TurnSinkBackend {
         runner: Runner,
         tab_id: String,
     },
+    #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
     InMemory {
         summary_filter: Mutex<TaskSummaryStreamFilter>,
         done_filter: Mutex<WorkDoneStreamFilter>,
@@ -175,6 +180,7 @@ impl TurnSink {
     /// Lightweight, zero-disk-I/O sink for in-memory fuzzing and parser benchmarks.
     /// Still runs `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`, `apply_message_delta`,
     /// and tool-call upserts so the full streaming pipeline is exercised.
+    #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
     pub(crate) fn in_memory(message: Arc<Mutex<ChatMessage>>) -> Self {
         Self {
             backend: TurnSinkBackend::InMemory {
@@ -214,6 +220,7 @@ impl TurnSink {
             TurnSinkBackend::Live { runner, tab_id } => {
                 runner.emit_delta(tab_id, &self.message, text, thinking, bypass_filters);
             }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory {
                 summary_filter,
                 done_filter,
@@ -249,6 +256,7 @@ impl TurnSink {
             TurnSinkBackend::Live { runner, tab_id } => {
                 runner.upsert_tool_call(tab_id, &self.message, tool_call);
             }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory { .. } => {
                 let mut m = self.message.lock_recovered();
                 apply_tool_call_upsert(&mut m, tool_call, now_ms());
@@ -274,6 +282,7 @@ impl TurnSink {
                     input,
                 );
             }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory { .. } => {
                 let tool_id = raw_id
                     .filter(|v| !v.is_null())
@@ -314,6 +323,7 @@ impl TurnSink {
             TurnSinkBackend::Live { runner, tab_id } => {
                 runner.persist_session_ref(tab_id, current, kind, value);
             }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory { .. } => {
                 if validate_session_id(value).is_err() {
                     return;
@@ -332,14 +342,22 @@ impl TurnSink {
     }
 
     pub(crate) fn set_status_detail(&self, detail: &str) {
-        if let TurnSinkBackend::Live { runner, tab_id } = &self.backend {
-            runner.set_status_detail(tab_id, detail);
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.set_status_detail(tab_id, detail);
+            }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+            TurnSinkBackend::InMemory { .. } => {}
         }
     }
 
     pub(crate) fn running_status(&self, name: &str, summary: &str) {
-        if let TurnSinkBackend::Live { runner, tab_id } = &self.backend {
-            runner.running_status(tab_id, name, summary);
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.running_status(tab_id, name, summary);
+            }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+            TurnSinkBackend::InMemory { .. } => {}
         }
     }
 }

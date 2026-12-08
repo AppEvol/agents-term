@@ -30,6 +30,7 @@ struct WorkspaceFile<'a> {
 }
 
 /// Distinguishes atomic whole-file writes from append-only JSONL appends in `StoreIo` hooks.
+#[cfg(any(test, feature = "bench-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WriteOp {
     Atomic,
@@ -55,8 +56,10 @@ impl StoreIo for RealStoreIo {
     }
 }
 
+#[cfg(any(test, feature = "bench-support"))]
 pub(super) struct FnStoreIo<F>(pub(super) F);
 
+#[cfg(any(test, feature = "bench-support"))]
 impl<F> StoreIo for FnStoreIo<F>
 where
     F: Fn(&Path, &[u8], u32) -> io::Result<()> + Send,
@@ -70,8 +73,10 @@ where
     }
 }
 
+#[cfg(any(test, feature = "bench-support"))]
 pub(super) struct HookStoreIo<F>(pub(super) F);
 
+#[cfg(any(test, feature = "bench-support"))]
 impl<F> StoreIo for HookStoreIo<F>
 where
     F: Fn(WriteOp, &Path, &[u8], u32) -> io::Result<()> + Send,

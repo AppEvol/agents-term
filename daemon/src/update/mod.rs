@@ -32,6 +32,7 @@ use verify::{
     compute_file_sha256, read_installed_binary_hash, resolve_release_urls_with_base,
     resolve_release_verifying_key, ED25519_SPKI_PREFIX, RELEASE_SIGNATURE_DOMAIN_PREFIX,
 };
+#[cfg(any(test, feature = "fuzzing"))]
 pub use verify::{
     extract_embedded_build_hash_from_bytes, parse_ed25519_public_key, parse_sha256_file_for_asset,
     validate_build_hash, validate_release_base_url, validate_version_tag, verify_sha256_signature,
@@ -118,6 +119,7 @@ pub(super) struct LastUpdateError {
     recorded_at: i64,
 }
 
+#[cfg(any(test, feature = "fuzzing"))]
 pub use crate::protocol::WhenBusy;
 
 #[derive(Clone, Debug, thiserror::Error)]
