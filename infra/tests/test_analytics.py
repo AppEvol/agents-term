@@ -18,9 +18,7 @@ from infra.runners.cargo_runner import parse_cargo_test_output
 class AnalyticsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-analytics-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_format_duration_ms(self) -> None:
         self.assertEqual(format_duration_ms(250), "250ms")

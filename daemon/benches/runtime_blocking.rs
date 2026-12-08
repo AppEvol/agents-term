@@ -113,7 +113,23 @@ where
     )
 }
 
-fn make_temp_dir(prefix: &str) -> PathBuf {
+struct TempBenchRoot(PathBuf);
+
+impl std::ops::Deref for TempBenchRoot {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TempBenchRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn make_temp_dir(prefix: &str) -> TempBenchRoot {
     let dir = std::env::temp_dir().join(format!(
         "{prefix}-{}-{}",
         std::process::id(),
@@ -123,15 +139,15 @@ fn make_temp_dir(prefix: &str) -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(&dir).unwrap();
-    dir
+    TempBenchRoot(dir)
 }
 
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke");
 
     let temp_root = make_temp_dir("agentsterm-bench-328");
-    let agentsterm_home = temp_root.join("home");
-    let work_dir = temp_root.join("work");
+    let agentsterm_home = temp_root.0.join("home");
+    let work_dir = temp_root.0.join("work");
     fs::create_dir_all(&agentsterm_home).unwrap();
     fs::create_dir_all(&work_dir).unwrap();
     // SAFETY: set once at process startup before constructing the Tokio runtime or spawning threads.
@@ -363,5 +379,5 @@ fn main() {
     });
 
     drop(rt);
-    let _ = fs::remove_dir_all(&temp_root);
+    drop(temp_root);
 }

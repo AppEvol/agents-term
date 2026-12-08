@@ -50,12 +50,20 @@ ensure_jar() {
   mv "$tmp" "$jar_path"
 }
 
+current_metadir=""
+cleanup_metadir() {
+  if [ -n "${current_metadir:-}" ]; then
+    rm -rf "$current_metadir"
+    current_metadir=""
+  fi
+}
+trap cleanup_metadir INT TERM EXIT
+
 run_tlc() {
   local spec_file="$1"
   local cfg_file="$2"
   local extra_lib="${3:-}"
-  local metadir
-  metadir="$(mktemp -d)"
+  current_metadir="$(mktemp -d)"
   local lib_path="${repo_root}/specs/tla"
   if [ -n "$extra_lib" ]; then
     lib_path="${extra_lib}:${lib_path}"
@@ -67,10 +75,10 @@ run_tlc() {
     tlc2.TLC \
     -workers auto \
     -cleanup \
-    -metadir "$metadir" \
+    -metadir "$current_metadir" \
     -config "$cfg_file" \
     "$spec_file" || status=$?
-  rm -rf "$metadir"
+  cleanup_metadir
   return "$status"
 }
 

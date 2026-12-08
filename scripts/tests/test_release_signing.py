@@ -20,9 +20,7 @@ INSTALL_SCRIPT = REPO_ROOT / "daemon" / "installer" / "install.sh"
 class ReleaseSigningTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-signing-test-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_keygen_sign_verify_and_tamper_rejection(self) -> None:
         priv_path = self.tmp / "release.pem"

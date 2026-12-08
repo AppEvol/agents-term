@@ -51,7 +51,6 @@ fn open_tab_limit_preserves_existing_tabs_and_allows_one_create_in_the_last_slot
     assert_eq!(msgs[0]["role"], "user");
     assert_eq!(msgs[0]["text"], "Saved conversation");
     drop(daemon);
-    fs::remove_dir_all(home).unwrap();
 }
 
 #[test]

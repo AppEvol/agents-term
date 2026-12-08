@@ -208,7 +208,7 @@ impl TestDaemon {
 
     /// Starts an isolated scratch daemon in a fresh temp directory that is cleaned up on drop.
     pub fn start_scratch(prefix: &str) -> Self {
-        let home = super::make_temp_dir(prefix);
+        let home = super::make_temp_dir(prefix).into_path();
         let app_home = home.join(".agents-term");
         DaemonBuilder::new(&home)
             .app_home(app_home)

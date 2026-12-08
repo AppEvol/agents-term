@@ -35,6 +35,7 @@ def _extract_const(script_text: str, name: str) -> str:
 class InstallDepsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-install-deps-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.script_text = INSTALL_DEPS_SH.read_text(encoding="utf-8")
         self.gradle_version = _extract_const(self.script_text, "GRADLE_VERSION")
         self.android_platform = _extract_const(self.script_text, "ANDROID_PLATFORM")

@@ -1928,16 +1928,11 @@ mod persistence_tests;
 #[cfg(test)]
 mod tab_id_security_tests {
     use super::*;
-    use crate::sys::config::next_atomic_seq;
     use serde_json::json;
 
     #[test]
     fn load_rejects_unsafe_persisted_tab_ids_in_tabs_jsonl() {
-        let root = std::env::temp_dir().join(format!(
-            "agentsterm-unsafe-tabid-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
+        let root = crate::sys::util::TempDirGuard::uncreated("agentsterm-unsafe-tabid");
         let tabs_dir = root.join("agents_tabs");
         fs::create_dir_all(&tabs_dir).unwrap();
 
@@ -1968,7 +1963,7 @@ mod tab_id_security_tests {
         )
         .unwrap();
 
-        let store = StateStore::open_in(root.clone());
+        let store = StateStore::open_in(root.0.clone());
         let snap = store.list_tabs();
         assert_eq!(snap.tabs.len(), 1);
         assert_eq!(snap.tabs[0].id, "tab_safe_1");
@@ -1984,8 +1979,5 @@ mod tab_id_security_tests {
             has_quarantine,
             "expected tampered tabs.jsonl to be quarantined"
         );
-
-        drop(store);
-        let _ = fs::remove_dir_all(&root);
     }
 }

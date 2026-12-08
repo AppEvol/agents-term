@@ -1457,12 +1457,7 @@ mod tests {
 
     #[test]
     fn ensure_dir_0700_creates_atomically_tightens_and_rejects_symlink_or_wrong_uid() {
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-dir0700-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&base).unwrap();
+        let base = crate::sys::util::TempDirGuard::new("agentsterm-dir0700-test");
 
         // Nested creation sets mode 0700 on every newly created intermediate directory.
         let nested = base.join("a/b/c");
@@ -1510,11 +1505,7 @@ mod tests {
 
     #[test]
     fn resolve_system_binary_prefers_system_dirs_over_user_package_dirs() {
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-sysbin-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
+        let base = crate::sys::util::TempDirGuard::uncreated("agentsterm-sysbin-test");
         let fake_home = base.join("home");
         let cargo_bin = fake_home.join(".cargo/bin");
         let local_bin = fake_home.join(".local/bin");
@@ -1626,12 +1617,7 @@ mod tests {
     #[test]
     fn is_daemon_lock_held_reflects_live_flock_state() {
         let _guard = failpoint::env_lock();
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-lock-held-test-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&base).unwrap();
+        let base = crate::sys::util::TempDirGuard::new("agentsterm-lock-held-test");
         let prev = env::var_os("AGENTSTERM_HOME");
         env::set_var("AGENTSTERM_HOME", &base);
 

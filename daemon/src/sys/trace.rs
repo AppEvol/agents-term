@@ -1021,12 +1021,8 @@ mod tests {
         decode(&out)
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "agentsterm-trace-{name}-{}-{}",
-            std::process::id(),
-            crate::sys::util::rand_hex(6)
-        ))
+    fn temp_dir(name: &str) -> crate::sys::util::TempDirGuard {
+        crate::sys::util::TempDirGuard::uncreated(&format!("agentsterm-trace-{name}"))
     }
 
     #[test]

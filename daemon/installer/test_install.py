@@ -49,6 +49,7 @@ class InstallScriptTest(unittest.TestCase):
         if platform.system() != "Linux":
             self.skipTest("daemon/installer/install.sh targets Linux")
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-install-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.release_dir = self.tmp / "release"
@@ -83,6 +84,8 @@ class InstallScriptTest(unittest.TestCase):
             return handler_cls(*args, directory=str(self.release_dir), **kwargs)
 
         self.httpd = socketserver.TCPServer(("127.0.0.1", 0), make_handler)
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
         self.http_port = self.httpd.server_address[1]
         self.http_thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.http_thread.start()
@@ -94,11 +97,6 @@ class InstallScriptTest(unittest.TestCase):
             "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE": "1",
             "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY": self.signing_pubkey,
         }
-
-    def tearDown(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def publish_fake_binary(
         self,

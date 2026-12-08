@@ -49,7 +49,49 @@ pub fn free_port() -> u16 {
     port
 }
 
-pub fn make_temp_dir(prefix: &str) -> PathBuf {
+/// RAII guard for an integration-test scratch directory under `std::env::temp_dir()`.
+///
+/// Removes the directory automatically on drop (including on assertion panics). Declaring
+/// `let home = make_temp_dir(...)` before `TestDaemon::start(&home, ...)` ensures the daemon
+/// shuts down before `home` is removed.
+pub struct TempDir(Option<PathBuf>);
+
+impl TempDir {
+    /// Consumes the guard and returns the underlying path without deleting it on drop.
+    pub fn into_path(mut self) -> PathBuf {
+        self.0.take().expect("TempDir path already taken")
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().expect("TempDir path already taken")
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        self
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for TempDir {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.as_os_str()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+pub fn make_temp_dir(prefix: &str) -> TempDir {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -58,7 +100,7 @@ pub fn make_temp_dir(prefix: &str) -> PathBuf {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{seq}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    dir
+    TempDir(Some(dir))
 }
 
 /// Writes an executable file (mode `0755`).

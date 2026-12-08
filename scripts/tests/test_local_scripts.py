@@ -41,13 +41,11 @@ def _create_fake_ndk(path: Path, revision: str | None = None) -> Path:
 class LocalScriptsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-local-scripts-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _base_env(self, **extra: str) -> Dict[str, str]:
         env = {**os.environ, "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}"}

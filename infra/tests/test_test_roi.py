@@ -124,9 +124,7 @@ def _zip_bytes(entries: Dict[str, bytes]) -> bytes:
 class OutcomesExtractionTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-outcomes-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_parse_pr_number_handles_env_pull_ref_and_merge_queue(self) -> None:
         self.assertEqual(parse_pr_number("342"), 342)
@@ -562,9 +560,7 @@ class TestRoiStateMachineTest(unittest.TestCase):
 class SyncTestRoiCliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-roi-sync-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_sync_fetches_outcomes_backfills_allure_and_overlays_pages_bundle(self) -> None:
         # Build a test-outcomes zip for run 302 (PR fix commit) and an allure-results zip for run 301 (older PR fail).

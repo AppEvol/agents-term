@@ -32,9 +32,7 @@ def _write_executable(path: Path, content: str) -> None:
 class GithubFileHelpersTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-github-test-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_write_github_output_single_and_multiline_append(self) -> None:
         out_file = self.tmp / "github_output.txt"
@@ -101,11 +99,9 @@ class GithubFileHelpersTest(unittest.TestCase):
 class WaitForRunArtifactTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-wait-artifact-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_visible_immediately_with_zero_sleeps(self) -> None:
         endpoints: List[str] = []

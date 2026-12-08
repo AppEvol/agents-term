@@ -79,7 +79,8 @@ fn cli_version_pairing_and_rotate_token() {
 #[test]
 fn agents_term_home_env_isolates_config_without_touching_home_dot_dir() {
     let home = make_temp_dir("agentsterm-override-home");
-    let custom = make_temp_dir("agentsterm-custom-root").join("state");
+    let custom_root = make_temp_dir("agentsterm-custom-root");
+    let custom = custom_root.join("state");
 
     let p = Command::new(bin_path())
         .args(["pairing", "--host", "127.0.0.1", "--port", "7599"])
@@ -90,9 +91,6 @@ fn agents_term_home_env_isolates_config_without_touching_home_dot_dir() {
     assert!(p.status.success());
     assert!(custom.join("config.json").is_file());
     assert!(!home.join(".agents-term").exists());
-
-    let _ = fs::remove_dir_all(&home);
-    let _ = fs::remove_dir_all(custom.parent().unwrap());
 }
 
 #[test]

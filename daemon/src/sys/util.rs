@@ -34,6 +34,70 @@ impl<T> MutexExt<T> for Mutex<T> {
     }
 }
 
+/// RAII guard for a scratch directory under `std::env::temp_dir()` in unit tests.
+///
+/// Removes the directory automatically on drop (including on assertion panics). When stored in a
+/// test struct alongside a `StateStore` or `AgentRunner`, declare this field **last** so the store
+/// joins its writer thread before the directory is removed.
+#[cfg(test)]
+pub(crate) struct TempDirGuard(pub(crate) std::path::PathBuf);
+
+#[cfg(test)]
+impl TempDirGuard {
+    /// Creates a uniquely named scratch directory under `std::env::temp_dir()`.
+    pub(crate) fn new(prefix: &str) -> Self {
+        let guard = Self::uncreated(prefix);
+        std::fs::create_dir_all(&guard.0).expect("create test temp dir");
+        guard
+    }
+
+    /// Returns a uniquely named scratch path under `std::env::temp_dir()` without creating it yet.
+    pub(crate) fn uncreated(prefix: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), rand_hex(8)));
+        Self(dir)
+    }
+
+    /// Wraps an already chosen path so it is cleaned up on drop.
+    pub(crate) fn from_path(path: std::path::PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub(crate) fn as_path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for TempDirGuard {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl AsRef<std::path::Path> for TempDirGuard {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl AsRef<std::ffi::OsStr> for TempDirGuard {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub const TASK_SUMMARY_OPEN_TAG: &str = "<tab_task_summary>";
 pub const TASK_SUMMARY_CLOSE_TAG: &str = "</tab_task_summary>";
 pub const WORK_DONE_TOKEN: &str = "<this-work-is-done-172728>";

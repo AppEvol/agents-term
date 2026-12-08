@@ -46,11 +46,9 @@ class ProcessHelperTest(unittest.TestCase):
 class UnittestRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-allure-ut-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.tests_dir = self.tmp / "suite"
         self.tests_dir.mkdir()
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _write_sample_suite(self, *, include_failure: bool) -> None:
         fail_body = "self.assertEqual(1, 2)" if include_failure else "self.assertEqual(2, 2)"
@@ -232,9 +230,7 @@ class UnittestRunnerTest(unittest.TestCase):
 class CargoParserTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-allure-cargo-"))
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def test_parses_multi_target_show_output_including_failures_and_doctests(self) -> None:
         sample_log = """\

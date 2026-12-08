@@ -176,7 +176,7 @@ struct IsolatedEnv {
 
 impl IsolatedEnv {
     fn new(prefix: &str) -> Self {
-        let root = make_temp_dir(prefix);
+        let root = make_temp_dir(prefix).into_path();
         common::stub_host_clis(&root, None);
         let app_home = root.join("agents-term-home");
         fs::create_dir_all(app_home.join("bin")).unwrap();
@@ -229,6 +229,17 @@ impl Drop for IsolatedEnv {
                     }
                     killed_pids.push(pid);
                 }
+            }
+        }
+        // Also kill any detached process (e.g. `rollback-watch` or a re-exec'd daemon)
+        // still running with `AGENTSTERM_HOME=<self.app_home>` so it cannot write
+        // `update-last-error.json` back into `self.root` seconds after cleanup.
+        for pid in live_pids_for_home(&self.app_home) {
+            if pid != my_pid && !killed_pids.contains(&pid) {
+                unsafe {
+                    let _ = libc::kill(pid, libc::SIGKILL);
+                }
+                killed_pids.push(pid);
             }
         }
         // Wait briefly for SIGKILLed processes (e.g. re-exec'd daemon or rollback watchdog)
@@ -462,11 +473,16 @@ fn zombie_children_of(parent_pid: u32) -> Vec<String> {
     zombies
 }
 
-fn has_live_rollback_watch_for_home(app_home: &Path) -> bool {
+fn live_pids_for_home(app_home: &Path) -> Vec<i32> {
+    live_pids_for_home_filtered(app_home, None)
+}
+
+fn live_pids_for_home_filtered(app_home: &Path, required_arg: Option<&[u8]>) -> Vec<i32> {
     let Ok(rd) = fs::read_dir("/proc") else {
-        return false;
+        return Vec::new();
     };
     let needle = format!("AGENTSTERM_HOME={}", app_home.display());
+    let mut pids = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name();
         let Some(pid_str) = name.to_str() else {
@@ -475,14 +491,16 @@ fn has_live_rollback_watch_for_home(app_home: &Path) -> bool {
         if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let Ok(cmdline) = fs::read(entry.path().join("cmdline")) else {
+        let Ok(pid) = pid_str.parse::<i32>() else {
             continue;
         };
-        if !cmdline
-            .split(|&b| b == 0)
-            .any(|arg| arg == b"rollback-watch")
-        {
-            continue;
+        if let Some(arg_needle) = required_arg {
+            let Ok(cmdline) = fs::read(entry.path().join("cmdline")) else {
+                continue;
+            };
+            if !cmdline.split(|&b| b == 0).any(|arg| arg == arg_needle) {
+                continue;
+            }
         }
         let Ok(environ) = fs::read(entry.path().join("environ")) else {
             continue;
@@ -497,12 +515,16 @@ fn has_live_rollback_watch_for_home(app_home: &Path) -> bool {
                     .and_then(|s| s.split_whitespace().next())
                     .unwrap_or("");
                 if state != "Z" {
-                    return true;
+                    pids.push(pid);
                 }
             }
         }
     }
-    false
+    pids
+}
+
+fn has_live_rollback_watch_for_home(app_home: &Path) -> bool {
+    !live_pids_for_home_filtered(app_home, Some(b"rollback-watch")).is_empty()
 }
 
 fn spawn_installed_daemon(

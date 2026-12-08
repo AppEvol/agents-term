@@ -13,8 +13,7 @@ use crate::harnesses::usage::{escape_curl_config_value, validate_https_inputs};
 use crate::protocol::DebugDumpUploadRequest;
 use crate::server::{sanitize_dump_segment, save_debug_dump_in};
 use crate::sys::config::{
-    ensure_dir_0700, is_safe_tab_id, is_valid_host, next_atomic_seq, tab_attachments_dir, tab_dir,
-    tabs_root,
+    ensure_dir_0700, is_safe_tab_id, is_valid_host, tab_attachments_dir, tab_dir, tabs_root,
 };
 use crate::sys::http_client::{format_http_request_head, validate_request_parts};
 use crate::sys::install::{
@@ -463,12 +462,7 @@ proptest! {
         raw_att_id in arb_tab_or_id(),
         raw_dir_seg in "[a-zA-Z0-9_-]{1,20}",
     ) {
-        let base = std::env::temp_dir().join(format!(
-            "agentsterm-sec-fs-pbt-{}-{}",
-            std::process::id(),
-            next_atomic_seq()
-        ));
-        fs::create_dir_all(&base).unwrap();
+        let base = crate::sys::util::TempDirGuard::new("agentsterm-sec-fs-pbt");
 
         // 1. ensure_dir_0700 creates 0700 directories, tightens loose perms, and rejects symlinks.
         let nested = base.join("priv").join(&raw_dir_seg);

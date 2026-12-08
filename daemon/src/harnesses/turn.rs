@@ -590,21 +590,11 @@ pub(crate) fn test_request(
 }
 
 #[cfg(test)]
-struct TempDirGuard(std::path::PathBuf);
-
-#[cfg(test)]
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-#[cfg(test)]
 pub(crate) struct TestTurnEnv {
     pub sink: TurnSink,
     // Dropped last so `sink` -> `Runner` -> `StateStore` stops its writer thread
     // before the scratch directory is removed.
-    _cleanup: TempDirGuard,
+    _cleanup: crate::sys::util::TempDirGuard,
 }
 
 #[cfg(test)]
@@ -612,10 +602,9 @@ impl TestTurnEnv {
     pub(crate) fn new(agent: &str) -> Self {
         use crate::protocol::{MessageRole, MessageStatus};
         use crate::store::StateStore;
-        use crate::sys::util::rand_hex;
 
-        let root = std::env::temp_dir().join(format!("agentsterm-turn-test-{}", rand_hex(12)));
-        let store = StateStore::open_in(root.clone());
+        let cleanup = crate::sys::util::TempDirGuard::uncreated("agentsterm-turn-test");
+        let store = StateStore::open_in(cleanup.0.clone());
         let tab = store
             .create_tab(agent, None, None, None, None, None, None)
             .unwrap();
@@ -649,7 +638,7 @@ impl TestTurnEnv {
         let sink = TurnSink::new(runner, tab_id, Arc::new(Mutex::new(msg)));
         Self {
             sink,
-            _cleanup: TempDirGuard(root),
+            _cleanup: cleanup,
         }
     }
 }
