@@ -314,10 +314,17 @@ internal class ChatMarkdownCache(
     private var lastRetainedMessageIdList: List<String>? = null
 
     /**
+     * Per-tab holder for UI-derived render caches (link routing, built inline `AnnotatedString`s,
+     * code chips, table column widths, and shared horizontal scroll offsets).
+     */
+    val renderCache: MarkdownRenderCache = MarkdownRenderCache()
+
+    /**
      * Per-tab LRU cache of built inline `AnnotatedString`s reused across scroll recycling and tab
      * switches.
      */
-    val inlineTextCache: InlineTextCache = InlineTextCache()
+    val inlineTextCache: InlineTextCache
+        get() = renderCache.inlineTextCache
 
     /**
      * Per-tab cache of built `ChatFeedItem` lists (per settled message and per frozen `MdBlock` in
@@ -587,6 +594,7 @@ internal class ChatMarkdownCache(
         feedItemCache.retainMessages(activeMessageIds)
     }
 
+    /** Cancels in-flight background parses and clears per-tab feed and UI-derived render caches. */
     fun cancelAll() {
         pendingLaunches.clear()
         invalidateRetainedMessageIds()
@@ -597,6 +605,7 @@ internal class ChatMarkdownCache(
             session.cancel()
         }
         feedItemCache.clear()
+        renderCache.clear()
     }
 
     private class CachedDisplayBlocks(
@@ -636,10 +645,7 @@ internal class ChatMarkdownCacheStore(
                 eldest: MutableMap.MutableEntry<String, ChatMarkdownCache>?,
             ): Boolean {
                 if (size <= maxTabs) return false
-                eldest?.value?.let { evicted ->
-                    evicted.cancelAll()
-                    evicted.inlineTextCache.clear()
-                }
+                eldest?.value?.cancelAll()
                 return true
             }
         }
@@ -660,7 +666,6 @@ internal class ChatMarkdownCacheStore(
             val (tabId, cache) = iter.next()
             if (tabId !in activeTabIds) {
                 cache.cancelAll()
-                cache.inlineTextCache.clear()
                 iter.remove()
             }
         }
@@ -669,7 +674,6 @@ internal class ChatMarkdownCacheStore(
     fun cancelAll() {
         for (cache in caches.values) {
             cache.cancelAll()
-            cache.inlineTextCache.clear()
         }
         caches.clear()
     }

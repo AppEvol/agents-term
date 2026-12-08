@@ -71,16 +71,12 @@ class MarkdownSecurityFuzzTest {
                         "[click](<$target>)"
                     }
                 val captured = mutableListOf<Pair<String, Boolean>>()
-                val style =
-                    InlineTextStyle(
-                        codeColor = Color.Blue,
-                        linkColor = Color.Blue,
-                        linkHandler = MarkdownLinkHandler { t, w -> captured += t to w },
-                    )
+                val style = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue)
+                val linkHandler = MarkdownLinkHandler { t, w -> captured += t to w }
                 val blocks = MarkdownParser.parse(wrapped)
                 for (block in blocks) {
                     walkInlineRuns(block) { inlines ->
-                        val built = buildInlineText(inlines, style)
+                        val built = buildInlineText(inlines, style, linkHandler)
                         val annotations = built.getLinkAnnotations(0, built.length)
                         for (ann in annotations) {
                             when (val item = ann.item) {
@@ -192,15 +188,11 @@ class MarkdownSecurityFuzzTest {
         val finalized = stream.update(doc, isStreaming = false)
         assertEquals("Streaming finalized blocks must match parse()", blocks, finalized)
 
-        val style =
-            InlineTextStyle(
-                codeColor = Color.Blue,
-                linkColor = Color.Blue,
-                linkHandler = MarkdownLinkHandler { _, _ -> },
-            )
+        val style = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue)
+        val noOpHandler = MarkdownLinkHandler { _, _ -> }
         for (block in blocks) {
             walkInlineRuns(block) { inlines ->
-                val built: AnnotatedString = buildInlineText(inlines, style)
+                val built: AnnotatedString = buildInlineText(inlines, style, noOpHandler)
                 val clean = withoutLayoutOnlyChars(built.text)
                 assertTrue(clean.length <= built.text.length)
                 for (ann in built.getLinkAnnotations(0, built.length)) {

@@ -57,11 +57,37 @@ sealed interface MdBlock {
         val items: List<MdListItem>,
     ) : MdBlock
 
+    @Immutable
     data class Table(
         val alignments: List<MdAlign>,
         val header: MdTableRow,
         val rows: List<MdTableRow>,
-    ) : MdBlock
+    ) : MdBlock {
+        // Memoized structural hash (0 = uncomputed sentinel, matching java.lang.String.hashCode)
+        // so value-keyed table width caches stay O(1) on every scroll/measure frame.
+        private var cachedHashCode: Int = 0
+
+        override fun hashCode(): Int {
+            var h = cachedHashCode
+            if (h == 0) {
+                var result = alignments.hashCode()
+                result = 31 * result + header.hashCode()
+                result = 31 * result + rows.hashCode()
+                h = if (result == 0) 1 else result
+                cachedHashCode = h
+            }
+            return h
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Table) return false
+            val h1 = cachedHashCode
+            val h2 = other.cachedHashCode
+            if (h1 != 0 && h2 != 0 && h1 != h2) return false
+            return alignments == other.alignments && header == other.header && rows == other.rows
+        }
+    }
 
     data object Rule : MdBlock
 }

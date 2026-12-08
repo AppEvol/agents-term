@@ -103,6 +103,10 @@ internal class SharedHorizontalScrollStore(
     fun stateFor(key: String): SharedHorizontalScrollState =
         states.getOrPut(key) { SharedHorizontalScrollState() }
 
+    /** Number of tracked horizontal scroll states; exposed for tests. */
+    internal val entryCount: Int
+        get() = states.size
+
     fun clear() {
         states.clear()
     }

@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.markdown
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.text.TextStyle
@@ -7,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -166,16 +168,42 @@ class MarkdownTableLayoutTest {
     }
 
     @Test
-    fun columnWidthCacheMissesWhenKeyInputsChange() {
+    fun columnWidthCacheHitsEqualTablesAndPaintOnlyChangesAndMissesGeometryOrContentChanges() {
         val cache = MarkdownTableColumnWidthCache(maxEntries = 16)
         val tableA = sampleTable("Col1", "Col2")
         val tableAStructuralCopy = sampleTable("Col1", "Col2")
+        val tableDifferentContent = sampleTable("Col1", "Different")
         val style = sampleTableStyle()
+        val recoloredStyle =
+            style.copy(
+                headerBackground = Color.White,
+                borderColor = Color.Blue,
+                borderWidth = 2.dp,
+                cornerRadius = 16.dp,
+                headerTextStyle = style.headerTextStyle.copy(color = Color.Cyan),
+                bodyTextStyle = style.bodyTextStyle.copy(color = Color.Yellow),
+            )
         val resizedStyle =
             style.copy(layoutConfig = MarkdownTableLayoutConfig(maxColumnWidth = 180.dp))
         val largerFontStyle = style.copy(bodyTextStyle = style.bodyTextStyle.copy(fontSize = 18.sp))
+        val paddedStyle = style.copy(cellPadding = PaddingValues(horizontal = 20.dp))
 
-        cache.getOrCompute(tableA, 1000, 2.625f, 1f, style) { intArrayOf(100, 200) }
+        val initial = cache.getOrCompute(tableA, 1000, 2.625f, 1f, style) { intArrayOf(100, 200) }
+        // Recreated structurally equal MdBlock.Table hits the value-stable cache.
+        assertNotSame(tableA, tableAStructuralCopy)
+        val copyHit =
+            cache.getOrCompute(tableAStructuralCopy, 1000, 2.625f, 1f, style) {
+                intArrayOf(999, 999)
+            }
+        assertSame(initial, copyHit)
+
+        // Paint-only theme color changes hit via pure geometry TableMetricsKey.
+        val recolorHit =
+            cache.getOrCompute(tableA, 1000, 2.625f, 1f, recoloredStyle) { intArrayOf(888, 888) }
+        assertSame(initial, recolorHit)
+        assertEquals(2, cache.hitCount)
+        assertEquals(1, cache.missCount)
+
         // Different available width
         cache.getOrCompute(tableA, 600, 2.625f, 1f, style) { intArrayOf(90, 180) }
         // Different density
@@ -184,14 +212,16 @@ class MarkdownTableLayoutTest {
         cache.getOrCompute(tableA, 1000, 2.625f, 1.3f, style) { intArrayOf(130, 260) }
         // Different layoutConfig
         cache.getOrCompute(tableA, 1000, 2.625f, 1f, resizedStyle) { intArrayOf(100, 180) }
-        // Different text style
+        // Different text style geometry
         cache.getOrCompute(tableA, 1000, 2.625f, 1f, largerFontStyle) { intArrayOf(140, 280) }
-        // Different MdBlock.Table instance (keyed by identity)
-        cache.getOrCompute(tableAStructuralCopy, 1000, 2.625f, 1f, style) { intArrayOf(100, 200) }
+        // Different cell padding
+        cache.getOrCompute(tableA, 1000, 2.625f, 1f, paddedStyle) { intArrayOf(150, 300) }
+        // Different table content
+        cache.getOrCompute(tableDifferentContent, 1000, 2.625f, 1f, style) { intArrayOf(105, 250) }
 
-        assertEquals(7, cache.missCount)
-        assertEquals(0, cache.hitCount)
-        assertEquals(7, cache.size)
+        assertEquals(8, cache.missCount)
+        assertEquals(2, cache.hitCount)
+        assertEquals(8, cache.size)
     }
 
     @Test

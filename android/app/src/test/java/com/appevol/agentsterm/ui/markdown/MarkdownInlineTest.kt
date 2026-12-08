@@ -2,6 +2,9 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -33,8 +36,7 @@ import org.robolectric.annotation.Config
 class MarkdownInlineTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val style =
-        InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+    private val style = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue)
 
     private fun parse(text: String): AnnotatedString {
         val paragraph = MarkdownParser.parse(text).single() as MdBlock.Paragraph
@@ -129,10 +131,7 @@ class MarkdownInlineTest {
     @Test
     fun nonFileSchemeAndCommandLinksRenderAsPlainNonClickableText() {
         val captured = mutableListOf<Pair<String, Boolean>>()
-        val handlerStyle =
-            style.copy(
-                linkHandler = MarkdownLinkHandler { target, isWeb -> captured += target to isWeb },
-            )
+        val linkHandler = MarkdownLinkHandler { target, isWeb -> captured += target to isWeb }
 
         for (md in
             listOf(
@@ -143,7 +142,7 @@ class MarkdownInlineTest {
                 "[Inject](file:///bin/sh%20-c%20id)",
             )) {
             val paragraph = MarkdownParser.parse(md).single() as MdBlock.Paragraph
-            val built = buildInlineText(paragraph.content, handlerStyle)
+            val built = buildInlineText(paragraph.content, style, linkHandler)
             assertTrue("Expected no clickable links for $md", links(built).isEmpty())
             assertTrue("Link handler must not fire for $md", captured.isEmpty())
         }
@@ -363,15 +362,169 @@ class MarkdownInlineTest {
     }
 
     @Test
-    fun rememberMarkdownStylePrefersHoistedLocalMarkdownLinkHandler() {
-        val hoisted = MarkdownLinkHandler { _, _ -> }
-        lateinit var resolvedStyle: MarkdownStyle
+    fun inlineTextCacheHitsRecreatedEqualContentAndAvoidsRehashingOnScroll() {
+        val cache = InlineTextCache(maxEntries = 4)
+        val firstList =
+            (MarkdownParser.parse("Run `ls -la` and [docs](https://example.com)").single()
+                    as MdBlock.Paragraph)
+                .content
+        val recreatedList =
+            (MarkdownParser.parse("Run `ls -la` and [docs](https://example.com)").single()
+                    as MdBlock.Paragraph)
+                .content
+        assertNotSame(firstList, recreatedList)
+
+        val builtFirst = cache.getOrBuild(firstList, style)
+        val builtRecreated = cache.getOrBuild(recreatedList, style)
+        assertSame(
+            "Recreated structurally equal inline list should hit InlineTextCache",
+            builtFirst,
+            builtRecreated,
+        )
+        assertEquals(1, cache.buildCount)
+
+        // Repeated lookups with the same list reference must use the O(1) identity fast-path
+        // without re-hashing or walking the list.
+        val countingList = CountingInlineList(listOf(MdInline.Text("Scroll "), MdInline.Code("O1")))
+        val builtCounting = cache.getOrBuild(countingList, style)
+        assertEquals(1, countingList.hashCodeCalls)
+        assertEquals(0, countingList.equalsCalls)
+        repeat(50) {
+            assertSame(builtCounting, cache.getOrBuild(countingList, style))
+        }
+        assertEquals(
+            "Repeated scroll lookups must not re-hash cached inline list",
+            1,
+            countingList.hashCodeCalls,
+        )
+        assertEquals(
+            "Repeated scroll lookups must hit canonical key without structural equals",
+            0,
+            countingList.equalsCalls,
+        )
+    }
+
+    @Test
+    fun markdownLinkRouterAttachDetachGuardsIdentityAndNeverClobbersNewerHandler() {
+        val router = MarkdownLinkRouter()
+        val events = mutableListOf<String>()
+        val firstHandler = MarkdownLinkHandler { target, isWeb -> events += "h1:$target:$isWeb" }
+        val secondHandler = MarkdownLinkHandler { target, isWeb -> events += "h2:$target:$isWeb" }
+
+        assertFalse(router.isAttached)
+        router.dispatch("https://ignored.example", true)
+        assertTrue(events.isEmpty())
+
+        router.attach(firstHandler)
+        assertTrue(router.isAttached)
+        router.dispatch("https://a.example", true)
+        assertEquals(listOf("h1:https://a.example:true"), events)
+
+        // Overlapping mount/unmount: new composition attaches secondHandler before old disposes.
+        router.attach(secondHandler)
+        router.detach(firstHandler)
+        assertTrue(
+            "Detaching superseded handler must not clear the newly attached handler",
+            router.isAttached,
+        )
+        router.dispatch("src/Main.kt", false)
+        assertEquals(listOf("h1:https://a.example:true", "h2:src/Main.kt:false"), events)
+
+        router.detach(secondHandler)
+        assertFalse(router.isAttached)
+        router.dispatch("https://after-detach.example", true)
+        assertEquals(2, events.size)
+
+        router.attach(firstHandler)
+        assertTrue(router.isAttached)
+        router.clear()
+        assertFalse(router.isAttached)
+    }
+
+    @Test
+    fun recreatingLinkHandlerRoutesCachedLinksToNewHandlerWithZeroCacheMisses() {
+        val renderCache = MarkdownRenderCache()
+        val paragraph =
+            MarkdownParser.parse("Read [guide](https://example.com/guide) and `code_chip`.")
+                .single() as MdBlock.Paragraph
+        val firstOpened = mutableListOf<String>()
+        val secondOpened = mutableListOf<String>()
+        val firstUriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    firstOpened += uri
+                }
+            }
+        val secondUriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    secondOpened += uri
+                }
+            }
+        var activeUriHandler by mutableStateOf<UriHandler>(firstUriHandler)
+
         compose.setContent {
-            CompositionLocalProvider(LocalMarkdownLinkHandler provides hoisted) {
-                AgentsTermTheme { resolvedStyle = rememberMarkdownStyle(Color.White) }
+            CompositionLocalProvider(
+                LocalUriHandler provides activeUriHandler,
+                LocalMarkdownRenderCache provides renderCache,
+            ) {
+                AgentsTermTheme {
+                    AttachMarkdownLinkHandler(renderCache.linkRouter)
+                    val mdStyle = rememberMarkdownStyle(Color.White)
+                    MarkdownInlineText(
+                        content = paragraph.content,
+                        textStyle = mdStyle.body,
+                        style = mdStyle,
+                    )
+                }
             }
         }
         compose.waitForIdle()
-        assertSame(hoisted, resolvedStyle.inline.linkHandler)
+        val initialInlineBuilds = renderCache.inlineTextCache.buildCount
+        val initialChipBuilds = renderCache.inlineTextCache.chipBuildCount
+        assertEquals(1, initialInlineBuilds)
+        assertEquals(1, initialChipBuilds)
+
+        compose.onNodeWithText("guide", substring = true).performFirstLinkClick()
+        assertEquals(listOf("https://example.com/guide"), firstOpened)
+        assertTrue(secondOpened.isEmpty())
+
+        // Recreate rememberMarkdownLinkHandler() by swapping LocalUriHandler.
+        activeUriHandler = secondUriHandler
+        compose.waitForIdle()
+
+        assertEquals(
+            "Recreating link handler must not invalidate InlineTextCache",
+            initialInlineBuilds,
+            renderCache.inlineTextCache.buildCount,
+        )
+        assertEquals(
+            "Recreating link handler must not invalidate CodeChipCache",
+            initialChipBuilds,
+            renderCache.inlineTextCache.chipBuildCount,
+        )
+
+        compose.onNodeWithText("guide", substring = true).performFirstLinkClick()
+        assertEquals(listOf("https://example.com/guide"), firstOpened)
+        assertEquals(listOf("https://example.com/guide"), secondOpened)
+    }
+
+    private class CountingInlineList(private val delegate: List<MdInline>) :
+        List<MdInline> by delegate {
+        var hashCodeCalls: Int = 0
+            private set
+
+        var equalsCalls: Int = 0
+            private set
+
+        override fun hashCode(): Int {
+            hashCodeCalls++
+            return delegate.hashCode()
+        }
+
+        override fun equals(other: Any?): Boolean {
+            equalsCalls++
+            return delegate == other
+        }
     }
 }

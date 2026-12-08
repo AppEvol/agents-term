@@ -294,4 +294,28 @@ class MarkdownParserTest {
         assertEquals(MdTableRow(listOf(text("A"), text("B"))), headerOnly.header)
         assertEquals(emptyList<MdTableRow>(), headerOnly.rows)
     }
+
+    @Test
+    fun tableMemoizesHashCodeAndPreservesStructuralEquality() {
+        val md =
+            """
+            | Key | Value |
+            | :--- | ---: |
+            | alpha | `123` |
+            | beta | **456** |
+            """
+                .trimIndent()
+        val first = parse(md).single() as Table
+        val second = parse(md).single() as Table
+        val differentRow =
+            first.copy(rows = listOf(MdTableRow(listOf(text("alpha"), text("changed")))))
+        val differentAlign = first.copy(alignments = listOf(MdAlign.Center, MdAlign.End))
+
+        assertEquals(first, second)
+        val firstHash = first.hashCode()
+        assertEquals(firstHash, first.hashCode())
+        assertEquals(firstHash, second.hashCode())
+        assertTrue(first != differentRow)
+        assertTrue(first != differentAlign)
+    }
 }

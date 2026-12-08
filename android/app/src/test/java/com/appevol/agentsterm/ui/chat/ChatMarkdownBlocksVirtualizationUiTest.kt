@@ -8,12 +8,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.appevol.agentsterm.data.AgentKind
@@ -25,12 +28,10 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.NoMagnifier
 import com.appevol.agentsterm.ui.markdown.SelectionToolbarTestHarness
-import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -440,7 +441,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     }
 
     @Test
-    fun chatToPtyToChatWithHoistedLinkHandlerPreservesInlineTextAndChipCache() {
+    fun chatToPtyToChatWithoutHoistedLinkHandlerPreservesRenderCachesAndReattachesLinkRouter() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
             ChatMarkdownCacheStore(
@@ -455,23 +456,46 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                     tabId = tabA.id,
                     role = MessageRole.ASSISTANT,
                     text =
-                        "Inspect `InlineTextCache.kt` and [docs](https://example.com/perf) " +
-                            "with `CodeChip` preserved across PTY switches.",
+                        """
+                        Inspect `InlineTextCache.kt` and [docs](https://example.com/perf) with `CodeChip` preserved across PTY switches.
+
+                        | Stage | Cost |
+                        | :--- | ---: |
+                        | Cache | 0ms |
+                        """
+                            .trimIndent(),
                     status = MessageStatus.COMPLETE,
                 ),
             )
+        val openedFirst = mutableListOf<String>()
+        val openedSecond = mutableListOf<String>()
+        val firstUriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    openedFirst += uri
+                }
+            }
+        val secondUriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    openedSecond += uri
+                }
+            }
+        var activeUriHandler by mutableStateOf<UriHandler>(firstUriHandler)
         var showPty by mutableStateOf(false)
 
         try {
             composeRule.setContent {
                 AgentsTermTheme {
-                    val hoistedLinkHandler = rememberMarkdownLinkHandler()
                     if (showPty) {
                         Text("Simulated PTY Tab")
                     } else {
+                        // Intentionally no LocalMarkdownLinkHandler hoisting: ChatWorkspace
+                        // recreates rememberMarkdownLinkHandler() on every remount and attaches it
+                        // to MarkdownRenderCache.linkRouter.
                         CompositionLocalProvider(
                             LocalChatMarkdownCacheStore provides store,
-                            LocalMarkdownLinkHandler provides hoistedLinkHandler,
+                            LocalUriHandler provides activeUriHandler,
                         ) {
                             ChatWorkspace(
                                 tab = tabA,
@@ -485,31 +509,62 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             }
             composeRule.waitForIdle()
             val cacheA = store.cacheFor(tabA.id)
-            val initialBuilds = cacheA.inlineTextCache.buildCount
-            val initialChips = cacheA.inlineTextCache.chipBuildCount
+            val renderCacheA = cacheA.renderCache
+            val initialBuilds = renderCacheA.inlineTextCache.buildCount
+            val initialChips = renderCacheA.inlineTextCache.chipBuildCount
+            val initialTableMisses = renderCacheA.tableColumnWidthCache.missCount
             assertTrue("Expected initial inline build", initialBuilds >= 1)
             assertTrue("Expected initial code chip computation", initialChips >= 1)
+            assertEquals("Expected single table column-width measure", 1, initialTableMisses)
+            assertTrue(
+                "Expected linkRouter attached while mounted",
+                renderCacheA.linkRouter.isAttached,
+            )
 
-            // Switch to PTY tab (disposes ChatWorkspace) and back to Tab A.
+            // Frame-1 tap invokes the initial UriHandler.
+            composeRule.onNodeWithText("docs", substring = true).performFirstLinkClick()
+            assertEquals(listOf("https://example.com/perf"), openedFirst)
+
+            // Switch to PTY tab (disposes ChatWorkspace): handler detaches so no Context leaks.
             showPty = true
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Simulated PTY Tab").assertIsDisplayed()
+            assertFalse(
+                "Unmounting ChatWorkspace must detach linkRouter to avoid leaking Activity/Context",
+                renderCacheA.linkRouter.isAttached,
+            )
 
+            // Remount ChatWorkspace with a fresh UriHandler / recreated MarkdownLinkHandler.
+            activeUriHandler = secondUriHandler
             showPty = false
             composeRule.waitForIdle()
             composeRule.onNodeWithText("InlineTextCache.kt", substring = true).assertIsDisplayed()
+            assertTrue(
+                "Remounting ChatWorkspace must re-attach linkRouter",
+                renderCacheA.linkRouter.isAttached,
+            )
 
             assertSame(cacheA, store.cacheFor(tabA.id))
             assertEquals(
                 "Chat -> PTY -> Chat must reuse cached BuiltInlineText without rebuilding",
                 initialBuilds,
-                cacheA.inlineTextCache.buildCount,
+                renderCacheA.inlineTextCache.buildCount,
             )
             assertEquals(
                 "Chat -> PTY -> Chat must reuse cached CodeChips without recomputing",
                 initialChips,
-                cacheA.inlineTextCache.chipBuildCount,
+                renderCacheA.inlineTextCache.chipBuildCount,
             )
+            assertEquals(
+                "Chat -> PTY -> Chat must reuse cached table column widths without re-measuring",
+                initialTableMisses,
+                renderCacheA.tableColumnWidthCache.missCount,
+            )
+
+            // Tapping the cached link must dispatch to the newly attached handler, not the old one.
+            composeRule.onNodeWithText("docs", substring = true).performFirstLinkClick()
+            assertEquals(listOf("https://example.com/perf"), openedFirst)
+            assertEquals(listOf("https://example.com/perf"), openedSecond)
         } finally {
             store.cancelAll()
             storeScope.cancel()
