@@ -691,6 +691,14 @@ mod tests {
         assert!(err.contains("Bearer token"), "unexpected error: {err}");
     }
 
+    struct TempDirGuard(PathBuf);
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[tokio::test]
     async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
         let tmp = std::env::temp_dir().join(format!(
@@ -698,6 +706,7 @@ mod tests {
             std::process::id(),
             next_atomic_seq()
         ));
+        let _cleanup = TempDirGuard(tmp.clone());
         fs::create_dir_all(&tmp).unwrap();
         let store = StateStore::open_in(tmp.clone());
         let app_state = AppStateBroker::new();
@@ -784,8 +793,6 @@ mod tests {
         assert!(lock_or_recover(&state.ws_clients).contains_key(&fast_id));
         assert_eq!(app_state.status().connected_clients, 1);
         assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -870,6 +877,7 @@ mod tests {
             std::process::id(),
             next_atomic_seq()
         ));
+        let _cleanup = TempDirGuard(tmp.clone());
         fs::create_dir_all(&tmp).unwrap();
         let store = StateStore::open_in(tmp.clone());
         let app_state = AppStateBroker::new();
@@ -988,8 +996,6 @@ mod tests {
         .await;
         assert_eq!(clear_resp.status(), StatusCode::OK);
         assert_eq!(state.store.get_tab(&tab_id).unwrap().model, None);
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -1066,6 +1072,7 @@ mod tests {
             std::process::id(),
             next_atomic_seq()
         ));
+        let _cleanup = TempDirGuard(tmp.clone());
         fs::create_dir_all(&tmp).unwrap();
         let store = StateStore::open_in(tmp.clone());
         let app_state = AppStateBroker::new();
@@ -1219,7 +1226,5 @@ mod tests {
         .await;
         assert_eq!(int_resp.status(), StatusCode::OK);
         assert!(store.get_tab(&tab.id).unwrap().queued_messages.is_empty());
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -260,11 +260,12 @@ pub fn run_streaming_io_window(
 /// Prepared `StateStore` with a large history and no-op disk writer for measuring in-memory
 /// `StoreFiles::save` snapshot + serialization overhead and concurrent `get_tab()` reader stall.
 pub struct SaveSnapshotBench {
-    _dir: TempBenchDir,
     store: StateStore,
     tab_id: String,
     history_bytes: u64,
     last_bytes: Arc<AtomicU64>,
+    // Dropped last so `store` stops its writer thread before the temp dir is removed.
+    _dir: TempBenchDir,
 }
 
 impl SaveSnapshotBench {
@@ -468,10 +469,11 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
 /// Prepared `AgentRunner` + `StateStore` with a large in-flight `ChatMessage` for benchmarking
 /// `AgentRunner::upsert_tool_call`.
 pub struct ToolUpsertBench {
-    _dir: TempBenchDir,
     runner: AgentRunner,
     tab_id: String,
     msg_arc: Arc<Mutex<ChatMessage>>,
+    // Dropped last so `runner`'s `StateStore` stops its writer thread before cleanup.
+    _dir: TempBenchDir,
 }
 
 impl ToolUpsertBench {

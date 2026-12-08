@@ -68,6 +68,7 @@ fn issue_52_interrupt_kills_shell_child_process_group() {
         !work.join("finished").exists(),
         "Orphaned child process created 'finished' after interrupt (#52 regression)"
     );
+    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
 

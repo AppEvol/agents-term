@@ -590,9 +590,21 @@ pub(crate) fn test_request(
 }
 
 #[cfg(test)]
+struct TempDirGuard(std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
 pub(crate) struct TestTurnEnv {
-    root: std::path::PathBuf,
     pub sink: TurnSink,
+    // Dropped last so `sink` -> `Runner` -> `StateStore` stops its writer thread
+    // before the scratch directory is removed.
+    _cleanup: TempDirGuard,
 }
 
 #[cfg(test)]
@@ -635,14 +647,10 @@ impl TestTurnEnv {
         store.add_message(&tab_id, msg.clone());
         let runner = Runner::new(store, Arc::new(|_| {}));
         let sink = TurnSink::new(runner, tab_id, Arc::new(Mutex::new(msg)));
-        Self { root, sink }
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestTurnEnv {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        Self {
+            sink,
+            _cleanup: TempDirGuard(root),
+        }
     }
 }
 

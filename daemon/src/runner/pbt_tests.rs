@@ -450,14 +450,21 @@ proptest! {
     fn stateful_runner_queue_interrupt_and_finalize_invariants(
         actions in prop::collection::vec(arb_runner_action(), 4..20),
     ) {
+        struct TempDirGuard(std::path::PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root =
+            std::env::temp_dir().join(format!("agentsterm-runner-pbt-{}", rand_hex(10)));
+        let _cleanup = TempDirGuard(root.clone());
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("tokio runtime");
         rt.block_on(async move {
-            let root = std::env::temp_dir()
-                .join(format!("agentsterm-runner-pbt-{}", rand_hex(10)));
-            let store = StateStore::open_in(root.clone());
+            let store = StateStore::open_in(root);
             let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
             let idle_calls = Arc::new(AtomicUsize::new(0));
             let idle_counter = idle_calls.clone();
@@ -694,7 +701,6 @@ proptest! {
 
             runner.shutdown_active_turns("pbt_end").await;
             assert!(runner.active_tab_ids().is_empty());
-            let _ = std::fs::remove_dir_all(&root);
         });
     }
 }

@@ -1,9 +1,9 @@
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
@@ -165,6 +165,43 @@ pub async fn validate_working_dir_async(raw: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to validate working directory: {e}"))?
 }
 
+struct StoreWriter {
+    tx: Option<mpsc::SyncSender<SaveRequest>>,
+    flush_requested: Arc<AtomicBool>,
+    thread: OnceLock<std::thread::JoinHandle<()>>,
+    prune_task: OnceLock<tokio::task::AbortHandle>,
+}
+
+impl StoreWriter {
+    fn send(&self, request: SaveRequest) -> Result<(), mpsc::SendError<SaveRequest>> {
+        match &self.tx {
+            Some(tx) => tx.send(request),
+            None => Err(mpsc::SendError(request)),
+        }
+    }
+
+    fn try_send(&self, request: SaveRequest) -> Result<(), mpsc::TrySendError<SaveRequest>> {
+        match &self.tx {
+            Some(tx) => tx.try_send(request),
+            None => Err(mpsc::TrySendError::Disconnected(request)),
+        }
+    }
+}
+
+impl Drop for StoreWriter {
+    fn drop(&mut self) {
+        if let Some(abort) = self.prune_task.get() {
+            abort.abort();
+        }
+        // Close the channel first so the writer thread observes `Disconnected`,
+        // flushes any pending dirty state, and exits before `Drop` returns.
+        drop(self.tx.take());
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Lock-partitioned persistent daemon state store.
 ///
 /// Three independent lock domains eliminate global lock contention during streaming:
@@ -183,7 +220,7 @@ pub struct StateStore {
     index: Arc<Mutex<WorkspaceIndex>>,
     messages: Arc<TabMessageRegistry>,
     throughput: Arc<Mutex<ThroughputStore>>,
-    writer: mpsc::SyncSender<SaveRequest>,
+    writer: Arc<StoreWriter>,
     stream_epoch: Arc<String>,
     publish_lock: Arc<Mutex<()>>,
 }
@@ -239,12 +276,18 @@ impl StateStore {
     }
 
     fn open_io(files: StoreFiles, io_backend: impl StoreIo + 'static) -> Self {
-        let (writer, requests) = mpsc::sync_channel(1);
+        let (tx, requests) = mpsc::sync_channel(1);
+        let flush_requested = Arc::new(AtomicBool::new(false));
         let store = Self {
             index: Arc::default(),
             messages: Arc::default(),
             throughput: Arc::default(),
-            writer,
+            writer: Arc::new(StoreWriter {
+                tx: Some(tx),
+                flush_requested: Arc::clone(&flush_requested),
+                thread: OnceLock::new(),
+                prune_task: OnceLock::new(),
+            }),
             stream_epoch: Arc::new(rand_hex(8)),
             publish_lock: Arc::new(Mutex::new(())),
         };
@@ -252,26 +295,32 @@ impl StateStore {
         let index = Arc::clone(&store.index);
         let messages = Arc::clone(&store.messages);
         let throughput = Arc::clone(&store.throughput);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("store-writer".to_string())
             .spawn(move || {
                 persistence::run_writer(
                     requests,
+                    flush_requested,
                     || Self::next_due_at_parts(&index, &messages, &throughput),
                     |flush_all| files.save(&index, &messages, &throughput, &io_backend, flush_all),
                 )
             })
             .expect("failed to spawn the store writer thread");
+        let _ = store.writer.thread.set(thread);
         if recovered {
             if let Err(err) = store.save_now() {
                 log_error(&format!("Startup recovery save failed: {err}"));
             }
         }
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let prune_clone = store.clone();
-            handle.spawn(async move {
-                prune_clone.prune_loop().await;
+            let weak_index = Arc::downgrade(&store.index);
+            let weak_messages = Arc::downgrade(&store.messages);
+            let weak_throughput = Arc::downgrade(&store.throughput);
+            let weak_writer = Arc::downgrade(&store.writer);
+            let join = handle.spawn(async move {
+                Self::prune_loop(weak_index, weak_messages, weak_throughput, weak_writer).await;
             });
+            let _ = store.writer.prune_task.set(join.abort_handle());
         }
         store
     }
@@ -293,40 +342,53 @@ impl StateStore {
         earliest
     }
 
-    async fn prune_loop(&self) {
+    async fn prune_loop(
+        index: Weak<Mutex<WorkspaceIndex>>,
+        messages: Weak<TabMessageRegistry>,
+        throughput: Weak<Mutex<ThroughputStore>>,
+        writer: Weak<StoreWriter>,
+    ) {
         let mut interval = tokio::time::interval(PRUNE_INTERVAL);
         interval.tick().await;
         loop {
             interval.tick().await;
-            self.prune_expired_closed_tabs();
-            let dirty = {
-                let mut tp = lock_or_recover(&self.throughput);
+            let (Some(index), Some(messages), Some(throughput), Some(writer)) = (
+                index.upgrade(),
+                messages.upgrade(),
+                throughput.upgrade(),
+                writer.upgrade(),
+            ) else {
+                break;
+            };
+            let mut dirty = Self::prune_expired_closed_tabs_parts(&index, &messages);
+            {
+                let mut tp = lock_or_recover(&throughput);
                 if tp.throughput.prune(now_ms()) {
                     tp.mark_dirty();
-                    true
-                } else {
-                    false
+                    dirty = true;
                 }
-            };
-            if dirty {
-                self.schedule_save();
+            }
+            if dirty
+                && matches!(
+                    writer.try_send(SaveRequest::Wake),
+                    Err(mpsc::TrySendError::Disconnected(_))
+                )
+            {
+                break;
             }
         }
     }
 
-    pub fn prune_expired_closed_tabs(&self) -> bool {
-        let changed = {
-            let mut idx = lock_or_recover(&self.index);
-            let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
-            if !pruned.removed_ids.is_empty() {
-                self.messages.remove_tabs(&pruned.removed_ids);
-            }
-            pruned.changed
-        };
-        if changed {
-            self.schedule_save();
+    fn prune_expired_closed_tabs_parts(
+        index: &Mutex<WorkspaceIndex>,
+        messages: &TabMessageRegistry,
+    ) -> bool {
+        let mut idx = lock_or_recover(index);
+        let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
+        if !pruned.removed_ids.is_empty() {
+            messages.remove_tabs(&pruned.removed_ids);
         }
-        changed
+        pruned.changed
     }
 
     fn load(&self, files: &StoreFiles) -> bool {
@@ -695,16 +757,8 @@ impl StateStore {
     }
 
     pub fn flush_nonblocking(&self) {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let store = self.clone();
-            handle.spawn_blocking(move || {
-                if let Err(err) = store.save_now() {
-                    log_error(&format!("Immediate store flush failed: {err}"));
-                }
-            });
-        } else if let Err(err) = self.save_now() {
-            log_error(&format!("Immediate store flush failed: {err}"));
-        }
+        self.writer.flush_requested.store(true, Ordering::Release);
+        self.schedule_save();
     }
 
     pub fn throughput_rates(&self) -> Vec<ModelThroughput> {
@@ -1931,6 +1985,7 @@ mod tab_id_security_tests {
             "expected tampered tabs.jsonl to be quarantined"
         );
 
+        drop(store);
         let _ = fs::remove_dir_all(&root);
     }
 }

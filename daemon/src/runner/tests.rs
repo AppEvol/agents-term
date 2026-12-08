@@ -17,10 +17,20 @@ use crate::protocol::{
 use crate::store::StateStore;
 use crate::sys::util::{rand_hex, MutexExt};
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct ScratchRunner {
     root: PathBuf,
     store: StateStore,
     runner: AgentRunner,
+    // Dropped last so `runner` and `store` stop the writer thread before cleanup.
+    _cleanup: TempDirGuard,
 }
 
 impl ScratchRunner {
@@ -29,16 +39,11 @@ impl ScratchRunner {
         let store = StateStore::open_in(root.clone());
         let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
         Self {
+            _cleanup: TempDirGuard(root.clone()),
             root,
             store,
             runner,
         }
-    }
-}
-
-impl Drop for ScratchRunner {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -612,6 +617,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let root = std::env::temp_dir().join(format!("agentsterm-status-test-{}", rand_hex(12)));
+    let _cleanup = TempDirGuard(root.clone());
     fs::create_dir_all(&root).unwrap();
     let index_writes = Arc::new(AtomicUsize::new(0));
     let iw = Arc::clone(&index_writes);
@@ -757,8 +763,6 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
             WsServerEvent::TabUpdated { tab } if tab.status == TabStatus::Idle && tab.status_detail.is_none()
         ));
     }
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
@@ -930,6 +934,11 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
             Some(ShellMode::Command),
         )
         .unwrap();
+    let idle_notify = Arc::new(tokio::sync::Notify::new());
+    let idle_notify_cb = Arc::clone(&idle_notify);
+    env.runner.set_on_idle(Arc::new(move || {
+        idle_notify_cb.notify_one();
+    }));
     let r1 = env
         .runner
         .submit_message(
@@ -971,7 +980,11 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
         other => panic!("expected Immediate for active turn and retry, got {other:?}"),
     }
     assert_eq!(env.store.get_messages(&shell_tab.id).len(), 2);
+    // Wait until the short shell turn finishes `finalize_turn` (including `save_now_async`)
+    // and drops its spawned task's `AgentRunner`/`StateStore` clone before cleanup.
+    let _ = tokio::time::timeout(Duration::from_secs(2), idle_notify.notified()).await;
     env.runner.shutdown_active_turns("test_end").await;
+    tokio::task::yield_now().await;
 }
 
 #[tokio::test]
