@@ -234,7 +234,7 @@ fn closed_tab_retention_discards_after_one_day_and_beyond_last_50() {
             "expected per-tab folder for {discarded} to be deleted"
         );
     }
-    assert!(tabs_root.join("recent_50/messages.json").is_file());
+    assert!(tabs_root.join("recent_50/messages.jsonl").is_file());
 
     // Closing one more open tab pushes recent_50 out beyond the last 50.
     let (st, del) = daemon.api("DELETE", "/api/tabs/open_1", None);
@@ -341,7 +341,7 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     let custom_app_home = home.join("state-root");
     let orphan_dir = custom_app_home.join("agents_tabs/orphan_stale_tab");
     fs::create_dir_all(&orphan_dir).unwrap();
-    fs::write(orphan_dir.join("messages.json"), "[]").unwrap();
+    fs::write(orphan_dir.join("messages.jsonl"), "").unwrap();
     seed_split_workspace(&custom_app_home, None, &[], &[], &serde_json::Map::new());
 
     let daemon = TestDaemon::start_with_app_home(&home, Some(&custom_app_home), None);
@@ -378,7 +378,7 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
             .to_string()
     ));
 
-    // Create two tabs and run a shell turn in each so both have messages.json on disk.
+    // Create two tabs and run a shell turn in each so both have messages.jsonl on disk.
     let (st, t1) = daemon.api(
         "POST",
         "/api/tabs",
@@ -419,8 +419,8 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     }
 
     let tabs_root = custom_app_home.join("agents_tabs");
-    let tab_a_msgs = tabs_root.join(&tab_a).join("messages.json");
-    let tab_b_msgs = tabs_root.join(&tab_b).join("messages.json");
+    let tab_a_msgs = tabs_root.join(&tab_a).join("messages.jsonl");
+    let tab_b_msgs = tabs_root.join(&tab_b).join("messages.jsonl");
     let ws_file = tabs_root.join("workspace.json");
     let index_file = tabs_root.join("tabs.jsonl");
 
@@ -429,13 +429,33 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             if let Ok(raw) = fs::read_to_string(path) {
-                if let Ok(Value::Array(msgs)) = serde_json::from_str::<Value>(&raw) {
-                    let last_complete = msgs
+                let mut by_id = std::collections::HashMap::<String, Value>::new();
+                let mut order = Vec::<String>::new();
+                let mut ok = true;
+                for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+                    if let Ok(v) = serde_json::from_str::<Value>(line) {
+                        if let Some(id) = v.get("id").and_then(Value::as_str) {
+                            if !by_id.contains_key(id) {
+                                order.push(id.to_string());
+                            }
+                            by_id.insert(id.to_string(), v);
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok && order.len() >= min_count {
+                    let last_complete = order
                         .last()
+                        .and_then(|id| by_id.get(id))
                         .and_then(|m| m.get("status"))
                         .and_then(Value::as_str)
                         == Some("complete");
-                    if msgs.len() >= min_count && last_complete && raw.contains(expected_text) {
+                    if last_complete && raw.contains(expected_text) {
                         return;
                     }
                 }
@@ -466,7 +486,7 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     assert!(tab_b_msgs.is_file());
     assert!(!custom_app_home.join("state.json").exists());
 
-    // Check permissions: 0700 on agents_tabs & <tab_id>, 0600 on workspace.json, tabs.jsonl, messages.json.
+    // Check permissions: 0700 on agents_tabs & <tab_id>, 0600 on workspace.json, tabs.jsonl, messages.jsonl.
     assert_eq!(
         fs::metadata(&tabs_root).unwrap().permissions().mode() & 0o777,
         0o700
@@ -493,17 +513,18 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     );
 
     let ws_json: Value = serde_json::from_str(&fs::read_to_string(&ws_file).unwrap()).unwrap();
-    assert_eq!(ws_json["schemaVersion"].as_u64(), Some(1));
+    assert_eq!(ws_json["schemaVersion"].as_u64(), Some(2));
     assert_eq!(ws_json["activeTabId"].as_str(), Some(tab_b.as_str()));
 
-    // Updating Tab B must NOT rewrite Tab A's messages.json or workspace.json (atomic rename
-    // would change inode). Keep pre-update files open across the rename so freed inodes aren't
-    // reused.
+    // Updating Tab B must NOT touch Tab A's messages.jsonl or workspace.json, and should append
+    // in place to Tab B's messages.jsonl (same inode, growing length).
     let tab_a_file_before = fs::File::open(&tab_a_msgs).unwrap();
     let tab_b_file_before = fs::File::open(&tab_b_msgs).unwrap();
     let ws_file_before = fs::File::open(&ws_file).unwrap();
     let tab_a_ino_before = tab_a_file_before.metadata().unwrap().ino();
+    let tab_a_len_before = tab_a_file_before.metadata().unwrap().len();
     let tab_b_ino_before = tab_b_file_before.metadata().unwrap().ino();
+    let tab_b_len_before = tab_b_file_before.metadata().unwrap().len();
     let ws_ino_before = ws_file_before.metadata().unwrap().ino();
 
     assert_eq!(
@@ -535,12 +556,21 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     assert_eq!(
         fs::metadata(&tab_a_msgs).unwrap().ino(),
         tab_a_ino_before,
-        "Streaming updates in Tab B must not rewrite Tab A's messages.json"
+        "Streaming updates in Tab B must not rewrite Tab A's messages.jsonl"
     );
-    assert_ne!(
+    assert_eq!(
+        fs::metadata(&tab_a_msgs).unwrap().len(),
+        tab_a_len_before,
+        "Streaming updates in Tab B must not modify Tab A's messages.jsonl"
+    );
+    assert_eq!(
         fs::metadata(&tab_b_msgs).unwrap().ino(),
         tab_b_ino_before,
-        "Tab B's messages.json should have been atomically replaced"
+        "Tab B's messages.jsonl should have been appended in place"
+    );
+    assert!(
+        fs::metadata(&tab_b_msgs).unwrap().len() > tab_b_len_before,
+        "Tab B's messages.jsonl should have grown after appending new messages"
     );
     assert_eq!(
         fs::metadata(&ws_file).unwrap().ino(),
@@ -548,16 +578,21 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
         "Streaming updates in Tab B must not rewrite workspace.json"
     );
     let raw_b_msgs = fs::read_to_string(&tab_b_msgs).unwrap();
-    assert_eq!(
-        raw_b_msgs.trim_end().lines().count(),
-        1,
-        "messages.json should be written as compact single-line JSON"
+    assert!(
+        raw_b_msgs.ends_with('\n') && raw_b_msgs.lines().count() >= 4,
+        "messages.jsonl should be written as newline-delimited compact JSON objects, got:\n{raw_b_msgs}"
     );
+    for line in raw_b_msgs.lines() {
+        assert!(
+            serde_json::from_str::<Value>(line).is_ok(),
+            "each line in messages.jsonl must be valid compact JSON: {line}"
+        );
+    }
     drop(tab_a_file_before);
     drop(tab_b_file_before);
     drop(ws_file_before);
 
-    // Closing Tab A marks it state=closed in tabs.jsonl while keeping its messages.json for revive.
+    // Closing Tab A marks it state=closed in tabs.jsonl while keeping its messages.jsonl for revive.
     assert_eq!(
         daemon.api("DELETE", &format!("/api/tabs/{tab_a}"), None).0,
         200

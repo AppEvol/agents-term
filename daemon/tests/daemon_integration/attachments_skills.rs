@@ -542,13 +542,13 @@ printf '{{"type":"result","session_id":"sess-skill"}}\n'
         "skill instructions leaked to turn 2: {prompt2}"
     );
 
-    // Persisted messages.json keeps lightweight skills on turn 1, no instructions, and omits skills on turn 2.
-    let raw_messages_json =
-        fs::read_to_string(home.join(format!(".agents-term/agents_tabs/{tab_id}/messages.json")))
+    // Persisted messages.jsonl keeps lightweight skills on turn 1, no instructions, and omits skills on turn 2.
+    let raw_messages_jsonl =
+        fs::read_to_string(home.join(format!(".agents-term/agents_tabs/{tab_id}/messages.jsonl")))
             .unwrap();
     assert!(
-        !raw_messages_json.contains("Create a self-contained mobile HTML page"),
-        "stored messages.json must not persist skill instructions"
+        !raw_messages_jsonl.contains("Create a self-contained mobile HTML page"),
+        "stored messages.jsonl must not persist skill instructions"
     );
 
     drop(ws);

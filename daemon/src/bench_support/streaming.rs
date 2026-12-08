@@ -14,7 +14,7 @@ use crate::protocol::{
     TabRecord, TabStatus, ToolCallItem, ToolCallStatus,
 };
 use crate::runner::AgentRunner;
-use crate::store::StateStore;
+use crate::store::{append_to_file, StateStore, WriteOp};
 use crate::sys::config::write_atomic_file;
 use crate::sys::util::{now_ms, rand_hex};
 
@@ -96,17 +96,20 @@ pub struct StreamingIoStats {
     pub history_json_bytes: u64,
     pub mid_stream_messages_writes: u64,
     pub mid_stream_messages_bytes: u64,
+    pub mid_stream_compactions: u64,
     pub mid_stream_index_writes: u64,
     pub mid_stream_fsyncs: u64,
     pub total_messages_writes: u64,
     pub total_messages_bytes: u64,
+    pub total_compactions: u64,
     pub total_fsyncs: u64,
     pub total_write_io_us: u64,
     pub elapsed_ms: u64,
 }
 
-/// Benchmarks real `StateStore` atomic writes and fsyncs while streaming deltas and periodic
-/// `update_tab(status_detail)` updates into a tab with realistic message history.
+/// Benchmarks real `StateStore` writes (`messages.jsonl` appends vs compactions) and fsyncs
+/// while streaming deltas and periodic `update_tab(status_detail)` updates into a tab with
+/// realistic message history.
 pub fn run_streaming_io_window(
     history_msgs: usize,
     msg_payload_bytes: usize,
@@ -116,25 +119,45 @@ pub fn run_streaming_io_window(
     let dir = TempBenchDir::new("stream-io");
     let messages_writes = Arc::new(AtomicU64::new(0));
     let messages_bytes = Arc::new(AtomicU64::new(0));
+    let compactions = Arc::new(AtomicU64::new(0));
     let index_writes = Arc::new(AtomicU64::new(0));
     let total_fsyncs = Arc::new(AtomicU64::new(0));
     let write_io_ns = Arc::new(AtomicU64::new(0));
 
     let mw = Arc::clone(&messages_writes);
     let mb = Arc::clone(&messages_bytes);
+    let cmp = Arc::clone(&compactions);
     let iw = Arc::clone(&index_writes);
     let fsyncs = Arc::clone(&total_fsyncs);
     let io_ns = Arc::clone(&write_io_ns);
 
-    let store = StateStore::open_with_writer(dir.0.clone(), move |path, bytes, mode| {
+    let store = StateStore::open_with_hooks(dir.0.clone(), move |op, path, bytes, mode| {
         let t0 = Instant::now();
-        write_atomic_file(path, bytes, mode)?;
+        let op_fsyncs = match op {
+            WriteOp::Atomic => {
+                write_atomic_file(path, bytes, mode)?;
+                // write_atomic_file calls f.sync_all() + sync_dir(parent) = 2 fsyncs.
+                2
+            }
+            WriteOp::Append => {
+                let existed = path.exists();
+                append_to_file(path, bytes, mode)?;
+                // append_to_file calls f.sync_all(), plus sync_dir only on initial file creation.
+                if existed {
+                    1
+                } else {
+                    2
+                }
+            }
+        };
         io_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        // write_atomic_file calls f.sync_all() + sync_dir(parent) = 2 fsyncs per atomic write.
-        fsyncs.fetch_add(2, Ordering::Relaxed);
-        if path.ends_with("messages.json") {
+        fsyncs.fetch_add(op_fsyncs, Ordering::Relaxed);
+        if path.ends_with("messages.jsonl") {
             mw.fetch_add(1, Ordering::Relaxed);
             mb.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            if op == WriteOp::Atomic {
+                cmp.fetch_add(1, Ordering::Relaxed);
+            }
         } else if path.ends_with("tabs.jsonl") {
             iw.fetch_add(1, Ordering::Relaxed);
         }
@@ -170,7 +193,7 @@ pub fn run_streaming_io_window(
         dir.0
             .join("agents_tabs")
             .join(&tab_id)
-            .join("messages.json"),
+            .join("messages.jsonl"),
     )
     .map(|m| m.len())
     .unwrap_or(0);
@@ -178,6 +201,7 @@ pub fn run_streaming_io_window(
     // Reset counters before measuring the streaming window.
     messages_writes.store(0, Ordering::SeqCst);
     messages_bytes.store(0, Ordering::SeqCst);
+    compactions.store(0, Ordering::SeqCst);
     index_writes.store(0, Ordering::SeqCst);
     total_fsyncs.store(0, Ordering::SeqCst);
     write_io_ns.store(0, Ordering::SeqCst);
@@ -210,6 +234,7 @@ pub fn run_streaming_io_window(
 
     let mid_stream_messages_writes = messages_writes.load(Ordering::SeqCst);
     let mid_stream_messages_bytes = messages_bytes.load(Ordering::SeqCst);
+    let mid_stream_compactions = compactions.load(Ordering::SeqCst);
     let mid_stream_index_writes = index_writes.load(Ordering::SeqCst);
     let mid_stream_fsyncs = total_fsyncs.load(Ordering::SeqCst);
 
@@ -220,10 +245,12 @@ pub fn run_streaming_io_window(
         history_json_bytes,
         mid_stream_messages_writes,
         mid_stream_messages_bytes,
+        mid_stream_compactions,
         mid_stream_index_writes,
         mid_stream_fsyncs,
         total_messages_writes: messages_writes.load(Ordering::SeqCst),
         total_messages_bytes: messages_bytes.load(Ordering::SeqCst),
+        total_compactions: compactions.load(Ordering::SeqCst),
         total_fsyncs: total_fsyncs.load(Ordering::SeqCst),
         total_write_io_us: write_io_ns.load(Ordering::SeqCst) / 1_000,
         elapsed_ms,
@@ -231,11 +258,12 @@ pub fn run_streaming_io_window(
 }
 
 /// Prepared `StateStore` with a large history and no-op disk writer for measuring in-memory
-/// `StoreFiles::save` snapshot + serialization overhead and `StoreInner` mutex stall latency.
+/// `StoreFiles::save` snapshot + serialization overhead and concurrent `get_tab()` reader stall.
 pub struct SaveSnapshotBench {
     _dir: TempBenchDir,
     store: StateStore,
     tab_id: String,
+    history_bytes: u64,
     last_bytes: Arc<AtomicU64>,
 }
 
@@ -244,8 +272,8 @@ impl SaveSnapshotBench {
         let dir = TempBenchDir::new("save-snap");
         let last_bytes = Arc::new(AtomicU64::new(0));
         let lb = Arc::clone(&last_bytes);
-        let store = StateStore::open_with_writer(dir.0.clone(), move |path, bytes, _mode| {
-            if path.ends_with("messages.json") {
+        let store = StateStore::open_with_hooks(dir.0.clone(), move |_op, path, bytes, _mode| {
+            if path.ends_with("messages.jsonl") {
                 lb.store(bytes.len() as u64, Ordering::Relaxed);
             }
             Ok(())
@@ -275,12 +303,18 @@ impl SaveSnapshotBench {
             make_populated_message("active_1", &tab_id, 64, 0, 0, 0, MessageStatus::Streaming),
         );
         store.save_now().expect("seed save_now");
+        let history_bytes = last_bytes.load(Ordering::Relaxed);
         Self {
             _dir: dir,
             store,
             tab_id,
+            history_bytes,
             last_bytes,
         }
+    }
+
+    pub fn history_bytes(&self) -> u64 {
+        self.history_bytes
     }
 
     pub fn messages_json_bytes(&self) -> u64 {
@@ -521,10 +555,14 @@ mod tests {
         assert!(io.history_json_bytes > 0);
         assert_eq!(io.mid_stream_messages_writes, 0);
         assert_eq!(io.total_messages_writes, 1);
+        assert_eq!(io.total_compactions, 0);
+        assert!(io.total_messages_bytes < io.history_json_bytes);
 
         let snap = SaveSnapshotBench::new(4, 1024);
         snap.run_one_save();
+        assert!(snap.history_bytes() > 0);
         assert!(snap.messages_json_bytes() > 0);
+        assert!(snap.messages_json_bytes() < snap.history_bytes());
 
         let lines = build_stream_delta_lines(20, 20, "chunk ");
         for agent in ["claude", "agy"] {

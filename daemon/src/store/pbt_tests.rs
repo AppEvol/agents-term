@@ -6,8 +6,7 @@ use proptest::prelude::*;
 
 use super::throughput::Throughput;
 use super::*;
-use crate::protocol::ToolCallStatus;
-use crate::protocol::{HtmlArtifact, MessageSkillInput};
+use crate::protocol::{HtmlArtifact, MessageRole, MessageSkillInput, ToolCallStatus};
 
 const THROUGHPUT_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
 const THROUGHPUT_RETENTION_MS: i64 = 48 * 60 * 60 * 1000;
@@ -347,8 +346,8 @@ fn assert_store_invariants(store: &StateStore, model_msgs: &HashMap<String, Vec<
     }
 
     // Verify no leaked skill instruction entries remain outside live queued messages.
-    let inner = lock_or_recover(&store.inner);
-    for key in inner.queued_skill_instructions.keys() {
+    let idx = lock_or_recover(&store.index);
+    for key in idx.queued_skill_instructions.keys() {
         assert!(
             live_queued_ids.contains(key),
             "leaked queued_skill_instructions key {key}"
@@ -722,6 +721,10 @@ fn run_store_actions(actions: &[StoreAction]) {
                 }
             }
             StoreAction::SaveAndReload => {
+                let pre_reload_msgs: HashMap<String, Vec<ChatMessage>> = open_tabs
+                    .iter()
+                    .map(|t| (t.id.clone(), store.get_messages(&t.id)))
+                    .collect();
                 store.save_now().expect("save_now");
                 let reloaded = StateStore::open_in(scratch.root.clone());
                 let resp = reloaded.list_tabs();
@@ -731,12 +734,24 @@ fn run_store_actions(actions: &[StoreAction]) {
                         TabStatus::Working,
                         "reloaded tab must not remain working"
                     );
-                    for msg in reloaded.get_messages(&tab.id) {
+                    let msgs = reloaded.get_messages(&tab.id);
+                    for msg in &msgs {
                         assert_ne!(
                             msg.status,
                             MessageStatus::Streaming,
                             "reloaded message must not remain streaming"
                         );
+                    }
+                    if let Some(before) = pre_reload_msgs.get(&tab.id) {
+                        assert_eq!(msgs.len(), before.len(), "reload message count mismatch");
+                        for (after_m, before_m) in msgs.iter().zip(before.iter()) {
+                            assert_eq!(after_m.id, before_m.id);
+                            assert_eq!(after_m.text, before_m.text);
+                            assert_eq!(after_m.thinking, before_m.thinking);
+                            assert_eq!(after_m.tool_calls, before_m.tool_calls);
+                            assert_eq!(after_m.segments, before_m.segments);
+                            assert_eq!(after_m.artifacts, before_m.artifacts);
+                        }
                     }
                 }
                 // Sync model statuses for restarted messages.

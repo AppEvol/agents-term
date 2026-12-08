@@ -1,6 +1,9 @@
+use super::index::{finish_dirty_slot, take_if_due, touch_dirty, DirtyState};
+use super::SAVE_DEBOUNCE;
 use crate::protocol::{AgentKind, ModelThroughput};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 const SCHEMA_VERSION: u32 = 2;
 const WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
@@ -111,6 +114,33 @@ impl Throughput {
             }
         }
         rates
+    }
+}
+
+/// Lock domain 3: independent leaf lock for model throughput samples and dirty state.
+#[derive(Default)]
+pub(super) struct ThroughputStore {
+    pub(super) throughput: Throughput,
+    revision: u64,
+    pub(super) dirty: Option<DirtyState>,
+}
+
+impl ThroughputStore {
+    pub(super) fn mark_dirty(&mut self) -> bool {
+        self.revision += 1;
+        touch_dirty(&mut self.dirty, self.revision, SAVE_DEBOUNCE)
+    }
+
+    pub(super) fn next_due_at(&self) -> Option<Instant> {
+        self.dirty.map(|s| s.due_at)
+    }
+
+    pub(super) fn take_due(&mut self, flush_all: bool, now: Instant) -> Option<(u64, Throughput)> {
+        take_if_due(&mut self.dirty, flush_all, now).map(|rev| (rev, self.throughput.clone()))
+    }
+
+    pub(super) fn finish_dirty(&mut self, saved_rev: u64) {
+        finish_dirty_slot(&mut self.dirty, saved_rev);
     }
 }
 

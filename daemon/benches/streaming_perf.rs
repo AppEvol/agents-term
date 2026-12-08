@@ -78,17 +78,19 @@ fn main() {
     };
     println!(
         "[1a] store_streaming_io_window (history={} KiB, window={} ms): \
-         mid_stream_msg_writes={}, mid_stream_msg_bytes={} KiB, mid_stream_index_writes={}, \
-         mid_stream_fsyncs={}, total_msg_writes={}, total_msg_bytes={} KiB, total_fsyncs={}, \
+         mid_stream_msg_writes={} (compactions={}), mid_stream_msg_bytes={} B, mid_stream_index_writes={}, \
+         mid_stream_fsyncs={}, total_msg_writes={} (compactions={}), total_msg_bytes={} B, total_fsyncs={}, \
          write_io={} us",
         io_stats.history_json_bytes / 1024,
         io_stats.elapsed_ms,
         io_stats.mid_stream_messages_writes,
-        io_stats.mid_stream_messages_bytes / 1024,
+        io_stats.mid_stream_compactions,
+        io_stats.mid_stream_messages_bytes,
         io_stats.mid_stream_index_writes,
         io_stats.mid_stream_fsyncs,
         io_stats.total_messages_writes,
-        io_stats.total_messages_bytes / 1024,
+        io_stats.total_compactions,
+        io_stats.total_messages_bytes,
         io_stats.total_fsyncs,
         io_stats.total_write_io_us,
     );
@@ -101,6 +103,7 @@ fn main() {
     let mut save_times_us = Vec::with_capacity(snap_iters);
     let mut save_alloc_calls = 0usize;
     let mut save_alloc_bytes = 0usize;
+    let mut last_append_bytes = 0u64;
     for i in 0..snap_iters {
         let t0 = Instant::now();
         let (_, allocs) = measure_allocs(|| snap_bench.run_one_save());
@@ -108,16 +111,18 @@ fn main() {
         if i == snap_iters / 2 {
             save_alloc_calls = allocs.calls;
             save_alloc_bytes = allocs.bytes;
+            last_append_bytes = snap_bench.messages_json_bytes();
         }
     }
     let (max_reader_stall_us, reader_ops) = snap_bench.measure_reader_stall_us(stall_iters);
     println!(
-        "[1b] store_save_snapshot (~{} KiB history): median_save={} us, alloc_calls={}, \
-         alloc_bytes={} KiB, max_concurrent_get_tab_stall={} us (reader_ops={})",
-        snap_bench.messages_json_bytes() / 1024,
+        "[1b] store_save_snapshot (~{} KiB history, append={} B): median_save={} us, alloc_calls={}, \
+         alloc_bytes={} B, max_concurrent_get_tab_stall={} us (reader_ops={})",
+        snap_bench.history_bytes() / 1024,
+        last_append_bytes,
         median_us(&mut save_times_us),
         save_alloc_calls,
-        save_alloc_bytes / 1024,
+        save_alloc_bytes,
         max_reader_stall_us,
         reader_ops,
     );

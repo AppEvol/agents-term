@@ -1,10 +1,20 @@
 use super::*;
+use crate::protocol::MessageRole;
 use crate::protocol::ToolCallItem;
 use crate::protocol::ToolCallStatus;
+use crate::sys::config::write_atomic_file;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+fn real_io(op: WriteOp, path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    match op {
+        WriteOp::Atomic => write_atomic_file(path, bytes, mode),
+        WriteOp::Append => append_to_file(path, bytes, mode),
+    }
+}
 
 struct TestHome(PathBuf);
 
@@ -64,12 +74,12 @@ fn failed_message_and_partial_index_retry_without_another_mutation() {
     let fail_writes = Arc::new(AtomicBool::new(true));
     let failing = fail_writes.clone();
     let (saved, retried) = mpsc::channel();
-    let store = StateStore::open(home.files(), move |path, bytes, mode| {
-        let target = path.ends_with("messages.json") || path.ends_with("tabs.jsonl");
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        let target = path.ends_with("messages.jsonl") || path.ends_with("tabs.jsonl");
         if target && failing.load(Ordering::SeqCst) {
             return Err(io::Error::other("injected write failure"));
         }
-        write_atomic_file(path, bytes, mode)?;
+        real_io(op, path, bytes, mode)?;
         if target {
             saved.send(path.to_owned()).unwrap();
         }
@@ -88,7 +98,7 @@ fn failed_message_and_partial_index_retry_without_another_mutation() {
         .collect();
     assert!(paths.contains(&home.files().messages_path(&id).unwrap()));
     assert!(paths.contains(&home.files().index_path()));
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(reopened.get_messages(&id), [message]);
 }
 
@@ -99,12 +109,12 @@ fn mutation_during_snapshot_write_survives_following_flush() {
     let pause_writer = pause.clone();
     let (started, writing) = mpsc::channel();
     let (release, resume) = mpsc::channel();
-    let store = StateStore::open(home.files(), move |path, bytes, mode| {
-        if path.ends_with("messages.json") && pause_writer.swap(false, Ordering::SeqCst) {
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        if path.ends_with("messages.jsonl") && pause_writer.swap(false, Ordering::SeqCst) {
             started.send(()).unwrap();
             resume.recv_timeout(TIMEOUT).unwrap();
         }
-        write_atomic_file(path, bytes, mode)
+        real_io(op, path, bytes, mode)
     });
     let id = create_tab(&store);
     store.save_now().unwrap();
@@ -116,7 +126,7 @@ fn mutation_during_snapshot_write_survives_following_flush() {
     store.add_message(&id, second.clone());
     release.send(()).unwrap();
     store.save_now().unwrap();
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(reopened.get_messages(&id), [first, second]);
 }
 
@@ -130,7 +140,7 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
     );
 
     let test_home = TestHome::new();
-    let store = StateStore::open(test_home.files(), write_atomic_file);
+    let store = StateStore::open(test_home.files());
     let tab_id = create_tab(&store);
     assert!(store.pop_next_queued_message(&tab_id).is_none());
 
@@ -162,7 +172,7 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
 #[test]
 fn model_throughput_survives_restart_without_tab_history() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let rates = store
         .record_throughput("codex", "example", 120, 2000)
         .expect("throughput sample should be recorded");
@@ -171,7 +181,7 @@ fn model_throughput_survives_restart_without_tab_history() {
     assert!(home.files().root.join("model-throughput.json").is_file());
     assert!(!home.files().workspace_path().exists());
     assert!(!home.files().index_path().exists());
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     let rates = reopened.throughput_rates();
     assert_eq!(rates.len(), 1);
     assert_eq!(rates[0].model, "example");
@@ -188,7 +198,7 @@ fn legacy_v1_throughput_file_is_discarded_and_rewritten_on_open() {
         r#"{"claude":{"old-model":[{"at":1795830000000,"tokens":100,"duration_ms":2000000}]}}"#,
     )
     .unwrap();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     assert!(store.throughput_rates().is_empty());
     store.save_now().unwrap();
     let rewritten: Value =
@@ -199,7 +209,7 @@ fn legacy_v1_throughput_file_is_discarded_and_rewritten_on_open() {
 #[test]
 fn concurrent_queue_mutations_do_not_lose_messages() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
 
     let per_worker = MAX_QUEUED_MESSAGES_PER_TAB / 8;
@@ -248,7 +258,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
 #[tokio::test]
 async fn append_message_delta_mutates_in_place_and_persists_async() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     let msg = ChatMessage {
         id: "m_stream".to_string(),
@@ -294,7 +304,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
     assert_eq!(store.get_messages(&tab_id)[0].updated_at, 20);
     store.save_now_async().await.unwrap();
 
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     let msgs = reopened.get_messages(&tab_id);
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].text, "\n\nHello world");
@@ -314,8 +324,8 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
     let home = TestHome::new();
     let written = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let written_cb = Arc::clone(&written);
-    let store = StateStore::open(home.files(), move |path, bytes, mode| {
-        write_atomic_file(path, bytes, mode)?;
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        real_io(op, path, bytes, mode)?;
         written_cb.lock().unwrap().push(path.to_owned());
         Ok(())
     });
@@ -407,9 +417,9 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
 }
 
 #[test]
-fn compact_messages_json_roundtrips_and_reads_legacy_pretty_files() {
+fn compact_messages_jsonl_roundtrips_and_migrates_legacy_pretty_v1_files() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     let msg = sample_msg("m1", "compact payload");
     store.add_message(&tab_id, msg.clone());
@@ -421,24 +431,29 @@ fn compact_messages_json_roundtrips_and_reads_legacy_pretty_files() {
     assert_eq!(
         raw.trim_end().lines().count(),
         1,
-        "messages.json should be compact single-line JSON, got:\n{raw}"
+        "messages.jsonl should write 1 compact JSON object per line, got:\n{raw}"
     );
 
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(reopened.get_messages(&tab_id), std::slice::from_ref(&msg));
+    drop(reopened);
 
-    // Legacy pretty-printed messages.json still deserializes identically.
+    // Legacy pretty-printed v1 messages.json migrates seamlessly to messages.jsonl.
+    fs::remove_file(&mpath).unwrap();
+    let legacy_path = home.files().legacy_messages_path(&tab_id).unwrap();
     let legacy_pretty = format!("{}\n", serde_json::to_string_pretty(&[&msg]).unwrap());
     assert!(legacy_pretty.lines().count() > 5);
-    fs::write(&mpath, legacy_pretty).unwrap();
-    let reopened_legacy = StateStore::open(home.files(), write_atomic_file);
+    fs::write(&legacy_path, legacy_pretty).unwrap();
+    let reopened_legacy = StateStore::open(home.files());
     assert_eq!(reopened_legacy.get_messages(&tab_id), [msg]);
+    assert!(mpath.is_file());
+    assert!(!legacy_path.exists());
 }
 
 #[test]
 fn startup_recovery_heals_stale_workspace_json() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     store.save_now().unwrap();
     drop(store);
@@ -450,7 +465,7 @@ fn startup_recovery_heals_stale_workspace_json() {
     )
     .unwrap();
 
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(
         reopened.list_tabs().active_tab_id.as_deref(),
         Some(tab_id.as_str())
@@ -458,12 +473,13 @@ fn startup_recovery_heals_stale_workspace_json() {
     let ws: Value =
         serde_json::from_slice(&fs::read(home.files().workspace_path()).unwrap()).unwrap();
     assert_eq!(ws["activeTabId"].as_str(), Some(tab_id.as_str()));
+    assert_eq!(ws["schemaVersion"].as_u64(), Some(2));
 }
 
 #[test]
 fn message_count_and_last_message_id_stay_synced_across_persistence_and_revive() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     let initial = store.get_tab(&tab_id).unwrap();
     assert_eq!(initial.message_count, 0);
@@ -478,7 +494,7 @@ fn message_count_and_last_message_id_stay_synced_across_persistence_and_revive()
     store.save_now().unwrap();
     drop(store);
 
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     let reloaded = reopened.get_tab(&tab_id).unwrap();
     assert_eq!(reloaded.message_count, 2);
     assert_eq!(reloaded.last_message_id.as_deref(), Some("m2"));
@@ -492,7 +508,7 @@ fn message_count_and_last_message_id_stay_synced_across_persistence_and_revive()
 #[test]
 fn messages_page_supports_limit_before_after_and_unknown_anchor_fallback() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     for i in 1..=25 {
         store.add_message(&tab_id, sample_msg(&format!("m{i}"), &format!("msg {i}")));
@@ -559,7 +575,7 @@ fn messages_page_supports_limit_before_after_and_unknown_anchor_fallback() {
 #[test]
 fn get_tool_call_returns_full_details_while_wire_summary_strips_them() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     let mut msg = sample_msg("m1", "ran command");
     msg.tool_calls.push(ToolCallItem {
@@ -596,8 +612,8 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
     let home = TestHome::new();
     let written = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let written_cb = Arc::clone(&written);
-    let store = StateStore::open(home.files(), move |path, bytes, mode| {
-        write_atomic_file(path, bytes, mode)?;
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        real_io(op, path, bytes, mode)?;
         written_cb.lock().unwrap().push(path.to_owned());
         Ok(())
     });
@@ -665,18 +681,18 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
         let log = written.lock().unwrap();
         assert!(
             !log.contains(&tab_a_msgs_path),
-            "streaming tab's messages.json must not be flushed early by 250ms structural saves: {log:?}"
+            "streaming tab's messages.jsonl must not be flushed early by 250ms structural saves: {log:?}"
         );
     }
 
-    // Immediate turn-end flush persists Tab A's streamed text, thinking, and tool call atomically.
+    // Immediate turn-end flush persists Tab A's streamed text, thinking, and tool call.
     assert!(store
         .append_message_delta(&tab_a, "m_stream", Some("world"), Some("more"), 12)
         .is_some());
     store.save_now().unwrap();
     assert!(written.lock().unwrap().contains(&tab_a_msgs_path));
 
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     let reloaded = reopened.get_messages(&tab_a);
     assert_eq!(reloaded.len(), 1);
     assert_eq!(reloaded[0].text, "hello world");
@@ -696,7 +712,7 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
 #[test]
 fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     let mut msg = sample_msg("m1", "initial text");
     msg.thinking = Some("initial thought".to_string());
@@ -753,7 +769,7 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
     );
 
     store.save_now().unwrap();
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(reopened.get_messages(&tab_id), current);
 }
 
@@ -762,19 +778,19 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
     let home = TestHome::new();
     let pause = Arc::new(AtomicBool::new(false));
     let pause_writer = pause.clone();
-    let msg_writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let msg_writes = Arc::new(AtomicUsize::new(0));
     let msg_writes_cb = msg_writes.clone();
     let (started, writing) = mpsc::channel();
     let (release, resume) = mpsc::channel();
-    let store = StateStore::open(home.files(), move |path, bytes, mode| {
-        if path.ends_with("messages.json") {
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        if path.ends_with("messages.jsonl") {
             msg_writes_cb.fetch_add(1, Ordering::SeqCst);
             if pause_writer.swap(false, Ordering::SeqCst) {
                 started.send(()).unwrap();
                 resume.recv_timeout(TIMEOUT).unwrap();
             }
         }
-        write_atomic_file(path, bytes, mode)
+        real_io(op, path, bytes, mode)
     });
 
     let tab_id = create_tab(&store);
@@ -804,7 +820,7 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
 
     // Explicit flush still persists the mid-write delta cleanly.
     store.save_now().unwrap();
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     assert_eq!(reopened.get_messages(&tab_id)[0].text, "seed mid-write");
 }
 
@@ -812,7 +828,7 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
 async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
     let home = TestHome::new();
     fs::create_dir_all(&home.0).unwrap();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     assert_eq!(store.open_tab_count(), 0);
 
     let dir_str = home.0.to_string_lossy().into_owned();
@@ -862,7 +878,7 @@ async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
 #[test]
 fn tab_pinned_persists_across_reload_and_clears_on_close_revive() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
     assert!(!store.get_tab(&tab_id).unwrap().pinned);
 
@@ -891,7 +907,7 @@ fn tab_pinned_persists_across_reload_and_clears_on_close_revive() {
     assert_eq!(renamed.title, "Important Agent");
 
     store.save_now().unwrap();
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     let reloaded = reopened.get_tab(&tab_id).unwrap();
     assert!(reloaded.pinned);
     assert_eq!(reloaded.title, "Important Agent");
@@ -905,7 +921,7 @@ fn tab_pinned_persists_across_reload_and_clears_on_close_revive() {
 #[test]
 fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
     let tab_id = create_tab(&store);
 
     let mut u1 = sample_msg("u1", "hello");
@@ -931,7 +947,7 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
 
     // Reload from disk (simulating daemon restart) and verify dedup table is rebuilt,
     // including additional merged mutation IDs from combined queued prompts.
-    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reopened = StateStore::open(home.files());
     for expected_mut in ["mut-turn-1", "mut-turn-merged-2"] {
         match reopened.resolve_mutation_send_response(&tab_id, expected_mut) {
             Some(crate::protocol::SendMessageResponse::Immediate {
@@ -984,7 +1000,7 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
 #[test]
 fn startup_load_sanitizes_legacy_assistant_tags_and_previews_without_rewriting_clean_store() {
     let home = TestHome::new();
-    let store = StateStore::open(home.files(), write_atomic_file);
+    let store = StateStore::open(home.files());
 
     let legacy_tab = store
         .create_tab("claude", None, None, None, Some("sonnet"), None, None)
@@ -1070,9 +1086,9 @@ fn startup_load_sanitizes_legacy_assistant_tags_and_previews_without_rewriting_c
     // First reopen sanitizes legacy persisted messages + previews and persists the cleaned state.
     let writes_on_migration = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let w_mig = Arc::clone(&writes_on_migration);
-    let migrated = StateStore::open(home.files(), move |path, bytes, mode| {
+    let migrated = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
         w_mig.lock().unwrap().push(path.to_owned());
-        write_atomic_file(path, bytes, mode)
+        real_io(op, path, bytes, mode)
     });
 
     let loaded_legacy = migrated.get_tab(&legacy_tab.id).unwrap();
@@ -1134,12 +1150,234 @@ fn startup_load_sanitizes_legacy_assistant_tags_and_previews_without_rewriting_c
     // Second reopen sees already-clean data and performs zero disk rewrites.
     let writes_on_clean = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
     let w_clean = Arc::clone(&writes_on_clean);
-    let _clean = StateStore::open(home.files(), move |path, bytes, mode| {
+    let _clean = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
         w_clean.lock().unwrap().push(path.to_owned());
-        write_atomic_file(path, bytes, mode)
+        real_io(op, path, bytes, mode)
     });
     assert!(
         writes_on_clean.lock().unwrap().is_empty(),
         "clean reopen should not mark index or messages dirty"
     );
+}
+
+#[test]
+fn append_only_saves_write_only_dirty_messages_and_compact_on_thresholds() {
+    let home = TestHome::new();
+    let events = Arc::new(Mutex::new(Vec::<(WriteOp, usize)>::new()));
+    let ev_cb = Arc::clone(&events);
+    let store = StateStore::open_hooks(home.files(), move |op, path, bytes, mode| {
+        real_io(op, path, bytes, mode)?;
+        if path.ends_with("messages.jsonl") {
+            ev_cb.lock().unwrap().push((op, bytes.len()));
+        }
+        Ok(())
+    });
+
+    let tab_id = create_tab(&store);
+    for i in 0..20 {
+        store.add_message(&tab_id, sample_msg(&format!("h_{i}"), &"x".repeat(4096)));
+    }
+    let mut active = sample_msg("active", "seed");
+    active.status = MessageStatus::Streaming;
+    store.add_message(&tab_id, active);
+    store.save_now().unwrap();
+
+    let mpath = home.files().messages_path(&tab_id).unwrap();
+    let seed_size = fs::metadata(&mpath).unwrap().len() as usize;
+    let seed_ino = fs::metadata(&mpath).unwrap().ino();
+    assert!(seed_size > 80 * 1024);
+
+    // 15 streaming checkpoints must be tiny in-place appends (same inode, <2 KiB per save).
+    events.lock().unwrap().clear();
+    for i in 1..=15 {
+        store.append_message_delta(&tab_id, "active", Some(" delta"), None, i);
+        store.save_now().unwrap();
+    }
+    {
+        let log = events.lock().unwrap();
+        assert_eq!(log.len(), 15);
+        for (op, bytes) in log.iter() {
+            assert_eq!(*op, WriteOp::Append);
+            assert!(
+                *bytes < 4096,
+                "append should write only dirty active message, got {bytes} B"
+            );
+        }
+    }
+    assert_eq!(
+        fs::metadata(&mpath).unwrap().ino(),
+        seed_ino,
+        "append-only writes must keep the same inode"
+    );
+
+    // 16th update crosses dead_records >= 16 -> triggers atomic compaction (new inode, shrinks file).
+    let pre_compact_size = fs::metadata(&mpath).unwrap().len();
+    events.lock().unwrap().clear();
+    store.append_message_delta(&tab_id, "active", Some(" compact"), None, 16);
+    store.save_now().unwrap();
+    {
+        let log = events.lock().unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, WriteOp::Atomic);
+    }
+    let post_compact_size = fs::metadata(&mpath).unwrap().len();
+    assert!(
+        post_compact_size < pre_compact_size,
+        "compaction should reclaim superseded lines ({post_compact_size} < {pre_compact_size})"
+    );
+
+    // Reload verifies exact history + updated active message in original order.
+    let expected = store.get_messages(&tab_id);
+    drop(store);
+    let reopened = StateStore::open(home.files());
+    let reloaded = reopened.get_messages(&tab_id);
+    assert_eq!(reloaded.len(), 21);
+    assert_eq!(reloaded[0].id, "h_0");
+    assert_eq!(reloaded[20].id, "active");
+    assert_eq!(reloaded[20].text, expected[20].text);
+
+    // Byte-ratio compaction threshold: single 70 KiB message updated once triggers compaction
+    // because dead_bytes >= 64 KiB and projected log_bytes >= 2 * live_bytes.
+    let big_tab = create_tab(&reopened);
+    reopened.add_message(&big_tab, sample_msg("big", &"B".repeat(70 * 1024)));
+    reopened.save_now().unwrap();
+    let big_path = home.files().messages_path(&big_tab).unwrap();
+    let big_len_before = fs::metadata(&big_path).unwrap().len();
+    reopened.append_message_delta(&big_tab, "big", Some("!"), None, 2);
+    reopened.save_now().unwrap();
+    let big_len_after = fs::metadata(&big_path).unwrap().len();
+    assert!(
+        big_len_after < big_len_before + 1024,
+        "byte-ratio threshold should compact single 70 KiB message instead of doubling file ({big_len_before} -> {big_len_after})"
+    );
+}
+
+#[test]
+fn upsert_by_id_preserves_first_seen_order_across_appends_and_reload() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
+    let tab_id = create_tab(&store);
+    store.add_message(&tab_id, sample_msg("m1", "first"));
+    store.add_message(&tab_id, sample_msg("m2", "second"));
+    store.add_message(&tab_id, sample_msg("m3", "third"));
+    store.save_now().unwrap();
+
+    // Mutate m1 so its updated record is appended after m3 in messages.jsonl.
+    store.append_message_delta(&tab_id, "m1", Some(" updated"), None, 50);
+    store.save_now().unwrap();
+
+    let raw = fs::read_to_string(home.files().messages_path(&tab_id).unwrap()).unwrap();
+    assert_eq!(
+        raw.lines().count(),
+        4,
+        "expected 3 initial + 1 appended line"
+    );
+
+    drop(store);
+    let reopened = StateStore::open(home.files());
+    let msgs = reopened.get_messages(&tab_id);
+    assert_eq!(
+        msgs.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        vec!["m1", "m2", "m3"]
+    );
+    assert_eq!(msgs[0].text, "first updated");
+}
+
+#[test]
+fn lock_partitioning_streaming_ops_never_block_on_workspace_index_and_tabs_run_concurrently() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
+    let tab_a = create_tab(&store);
+    let tab_b = create_tab(&store);
+    store.add_message(&tab_a, sample_msg("ma", ""));
+    store.add_message(&tab_b, sample_msg("mb", ""));
+
+    // Proof 1: Holding WorkspaceIndex lock must NOT block hot streaming ops on any tab.
+    {
+        let _idx_guard = lock_or_recover(&store.index);
+        let store_bg = store.clone();
+        let tab_a_bg = tab_a.clone();
+        let handle = std::thread::spawn(move || {
+            let s1 = store_bg
+                .append_message_delta(&tab_a_bg, "ma", Some("nonblocking"), None, 10)
+                .expect("append_message_delta must succeed while WorkspaceIndex is locked");
+            let s2 = store_bg
+                .upsert_tool_call(
+                    &tab_a_bg,
+                    "ma",
+                    ToolCallItem {
+                        id: "tc_nb".to_string(),
+                        name: "Bash".to_string(),
+                        input_summary: "echo ok".to_string(),
+                        input_json: None,
+                        output: None,
+                        status: ToolCallStatus::Running,
+                        duration_ms: None,
+                        has_details: false,
+                    },
+                    11,
+                )
+                .expect("upsert_tool_call must succeed while WorkspaceIndex is locked");
+            (s1, s2)
+        });
+        let (s1, s2) = handle.join().expect("streaming thread must not deadlock");
+        assert!(s2 > s1);
+    }
+
+    // Proof 2: Concurrent streaming on Tab A + Tab B + concurrent metadata reads/writes + saves.
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
+    let reader_store = store.clone();
+    let tab_a_r = tab_a.clone();
+    let tab_b_r = tab_b.clone();
+    let reader = std::thread::spawn(move || {
+        let mut prev_a = 0u64;
+        let mut prev_b = 0u64;
+        while !reader_stop.load(Ordering::Relaxed) {
+            let ta = reader_store.get_tab(&tab_a_r).unwrap();
+            let tb = reader_store.get_tab(&tab_b_r).unwrap();
+            assert!(ta.seq >= prev_a, "tab_a seq regressed");
+            assert!(tb.seq >= prev_b, "tab_b seq regressed");
+            prev_a = ta.seq;
+            prev_b = tb.seq;
+            let _ = reader_store.set_tab_status_detail(&tab_a_r, Some(format!("seq {prev_a}")));
+            let _ = reader_store.list_tabs();
+            let snap = reader_store
+                .get_tab_messages_page(&tab_b_r, None, None, Some(5))
+                .unwrap();
+            assert_eq!(snap.tab.seq, snap.seq);
+        }
+    });
+
+    let s_a = store.clone();
+    let t_a = tab_a.clone();
+    let writer_a = std::thread::spawn(move || {
+        for i in 0..100 {
+            s_a.append_message_delta(&t_a, "ma", Some("a"), None, i);
+        }
+    });
+    let s_b = store.clone();
+    let t_b = tab_b.clone();
+    let writer_b = std::thread::spawn(move || {
+        for i in 0..100 {
+            s_b.append_message_delta(&t_b, "mb", Some("b"), None, i);
+            if i % 25 == 0 {
+                s_b.save_now().unwrap();
+            }
+        }
+    });
+
+    writer_a.join().unwrap();
+    writer_b.join().unwrap();
+    stop.store(true, Ordering::Relaxed);
+    reader.join().unwrap();
+
+    store.save_now().unwrap();
+    drop(store);
+    let reopened = StateStore::open(home.files());
+    assert_eq!(
+        reopened.get_messages(&tab_a)[0].text,
+        format!("nonblocking{}", "a".repeat(100))
+    );
+    assert_eq!(reopened.get_messages(&tab_b)[0].text, "b".repeat(100));
 }

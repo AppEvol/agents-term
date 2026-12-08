@@ -45,7 +45,7 @@ pub(crate) fn seed_split_workspace(
     fs::create_dir_all(&tabs_root).unwrap();
     fs::write(
         tabs_root.join("workspace.json"),
-        json!({ "schemaVersion": 1, "activeTabId": active_tab_id }).to_string(),
+        json!({ "schemaVersion": 2, "activeTabId": active_tab_id }).to_string(),
     )
     .unwrap();
     let mut lines = String::new();
@@ -69,7 +69,14 @@ pub(crate) fn seed_split_workspace(
     for (tab_id, msgs) in messages_by_tab {
         let tdir = tabs_root.join(tab_id);
         fs::create_dir_all(&tdir).unwrap();
-        fs::write(tdir.join("messages.json"), msgs.to_string()).unwrap();
+        let mut jsonl = String::new();
+        if let Some(arr) = msgs.as_array() {
+            for msg in arr {
+                jsonl.push_str(&msg.to_string());
+                jsonl.push('\n');
+            }
+        }
+        fs::write(tdir.join("messages.jsonl"), jsonl).unwrap();
     }
 }
 

@@ -1,37 +1,50 @@
 use serde_json::Value;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
+mod index;
+mod migration;
 mod persistence;
+mod tab_messages;
 mod throughput;
-use persistence::{SaveRequest, StoreFiles};
 
-use crate::content::attachments::normalize_attachments;
-use crate::content::skills::{normalize_persisted_skills, skill_summaries};
+use index::{
+    normalize_queued_messages, prune_closed_tabs_locked, sync_tab_message_meta, trim_non_empty,
+    WorkspaceIndex,
+};
+use migration::load_tab_messages;
+pub(crate) use persistence::{append_to_file, WriteOp};
+use persistence::{FnStoreIo, HookStoreIo, RealStoreIo, SaveRequest, StoreFiles, StoreIo};
+pub use tab_messages::MutationOutcome;
+use tab_messages::{TabMessageRegistry, TabMessageSlot, TabMutationDedup};
+use throughput::ThroughputStore;
+
+use crate::content::skills::skill_summaries;
 use crate::protocol::{
-    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageRole, MessageSegment,
+    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment,
     MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput, PermissionMode,
     QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord, TabStatus, TabsResponse,
     ToolCallItem,
 };
 use crate::sys::config::{
     agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
-    write_atomic_file,
+    tab_dir_under,
 };
 use crate::sys::failpoint;
 use crate::sys::log::{log_error, log_warn};
 use crate::sys::util::{
     derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex,
-    sanitize_persisted_assistant_text, strip_work_done_token,
+    sanitize_persisted_assistant_text,
 };
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
-pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
+pub const WORKSPACE_SCHEMA_VERSION: u32 = 2;
 pub const MAX_OPEN_TABS: usize = 10;
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_QUEUED_MESSAGES_PER_TAB: usize = 32;
@@ -41,6 +54,7 @@ pub const DEFAULT_MESSAGES_PAGE_LIMIT: usize = 20;
 pub const MAX_MESSAGES_PAGE_LIMIT: usize = 200;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 const STREAMING_SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
+const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 /// Result of a paginated or incremental query against a tab's append-only message list.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,8 +66,7 @@ pub struct MessagesPage {
     pub prev_message_id: Option<String>,
 }
 
-/// Atomic snapshot of a tab record, its requested message page, and the sequence metadata
-/// captured under a single `StoreInner` lock acquisition.
+/// Atomic snapshot of a tab record, its requested message page, and the sequence metadata.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabMessagesSnapshot {
     pub tab: TabRecord,
@@ -61,20 +74,6 @@ pub struct TabMessagesSnapshot {
     pub seq: u64,
     pub stream_epoch: String,
 }
-
-fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[Arc<ChatMessage>]) {
-    if let Some(tab) = tabs.iter_mut().find(|t| t.id == tab_id) {
-        tab.message_count = msgs.len();
-        tab.last_message_id = msgs.last().map(|m| m.id.clone());
-    }
-}
-
-fn bump_tab_seq_locked(tabs: &mut [TabRecord], tab_id: &str) -> Option<u64> {
-    let tab = tabs.iter_mut().find(|t| t.id == tab_id)?;
-    tab.seq = tab.seq.saturating_add(1);
-    Some(tab.seq)
-}
-const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabStatusUpdate {
@@ -116,178 +115,6 @@ pub fn default_agent_label(agent: &str) -> &str {
         AgentKind::SHELL => "Shell",
         other => other,
     }
-}
-
-fn trim_non_empty(s: Option<&str>) -> Option<String> {
-    s.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn sanitize_persisted_assistant_message(msg: &mut ChatMessage) -> bool {
-    if msg.role != MessageRole::Assistant {
-        return false;
-    }
-    let mut modified = false;
-    if let Some(cleaned) = sanitize_persisted_assistant_text(&msg.text) {
-        if cleaned != msg.text {
-            msg.text = cleaned;
-            modified = true;
-        }
-    }
-    let needs_segment_check = msg.segments.iter().any(|s| {
-        s.seg_type == MessageSegmentType::Text && s.text.as_deref().is_some_and(|t| t.contains('<'))
-    });
-    if needs_segment_check {
-        let mut saw_visible_text = false;
-        let mut new_segments = Vec::with_capacity(msg.segments.len());
-        let mut segs_modified = false;
-        for mut seg in std::mem::take(&mut msg.segments) {
-            if seg.seg_type == MessageSegmentType::Text {
-                if let Some(ref raw) = seg.text {
-                    let cleaned_opt = if !saw_visible_text {
-                        sanitize_persisted_assistant_text(raw)
-                    } else {
-                        strip_work_done_token(raw)
-                    };
-                    if let Some(cleaned) = cleaned_opt {
-                        if cleaned != *raw {
-                            segs_modified = true;
-                            if cleaned.is_empty() {
-                                continue;
-                            }
-                            if !cleaned.trim().is_empty() {
-                                saw_visible_text = true;
-                            }
-                            seg.text = Some(cleaned);
-                        } else if !raw.trim().is_empty() {
-                            saw_visible_text = true;
-                        }
-                    } else if !raw.trim().is_empty() {
-                        saw_visible_text = true;
-                    }
-                }
-            }
-            new_segments.push(seg);
-        }
-        msg.segments = new_segments;
-        if segs_modified {
-            modified = true;
-        }
-    }
-    modified
-}
-
-/// Recorded outcome for an idempotent prompt mutation (`clientMutationId`) on a tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MutationOutcome {
-    Queued {
-        queued_message_id: String,
-    },
-    Turn {
-        user_message_id: String,
-        assistant_message_id: String,
-    },
-    Removed,
-}
-
-#[derive(Default)]
-struct TabMutationDedup {
-    order: VecDeque<String>,
-    entries: HashMap<String, MutationOutcome>,
-}
-
-impl TabMutationDedup {
-    fn get(&self, id: &str) -> Option<&MutationOutcome> {
-        self.entries.get(id)
-    }
-
-    fn record(&mut self, id: String, outcome: MutationOutcome) {
-        if let Some(existing) = self.entries.get_mut(&id) {
-            *existing = outcome;
-            return;
-        }
-        while self.entries.len() >= MAX_MUTATIONS_PER_TAB {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            self.entries.remove(&oldest);
-        }
-        self.order.push_back(id.clone());
-        self.entries.insert(id, outcome);
-    }
-
-    fn rebuild(msgs: &[ChatMessage], queued: &[QueuedMessage]) -> Self {
-        let mut dedup = Self::default();
-        for (idx, msg) in msgs.iter().enumerate() {
-            if msg.role != MessageRole::User {
-                continue;
-            }
-            let mut_ids: Vec<String> = msg
-                .client_mutation_id
-                .as_deref()
-                .into_iter()
-                .chain(msg.merged_client_mutation_ids.iter().map(String::as_str))
-                .filter_map(|id| trim_non_empty(Some(id)))
-                .collect();
-            if mut_ids.is_empty() {
-                continue;
-            }
-            if let Some(assistant) = msgs[idx + 1..]
-                .iter()
-                .take_while(|m| m.role != MessageRole::User)
-                .find(|m| m.role == MessageRole::Assistant)
-            {
-                for mut_id in mut_ids {
-                    dedup.record(
-                        mut_id,
-                        MutationOutcome::Turn {
-                            user_message_id: msg.id.clone(),
-                            assistant_message_id: assistant.id.clone(),
-                        },
-                    );
-                }
-            }
-        }
-        for q in queued {
-            if let Some(mut_id) = trim_non_empty(q.client_mutation_id.as_deref()) {
-                dedup.record(
-                    mut_id,
-                    MutationOutcome::Queued {
-                        queued_message_id: q.id.clone(),
-                    },
-                );
-            }
-        }
-        dedup
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
-}
-
-fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
-    let mut out = Vec::with_capacity(items.len());
-    for mut item in items {
-        item.id = item.id.trim().to_string();
-        if item.id.is_empty() {
-            continue;
-        }
-        item.attachments = normalize_attachments(item.attachments);
-        item.skills = normalize_persisted_skills(item.skills);
-        item.text = item.text.trim().to_string();
-        if item.text.is_empty() && item.attachments.is_empty() {
-            continue;
-        }
-        item.client_mutation_id = trim_non_empty(item.client_mutation_id.as_deref());
-        if item.created_at <= 0 {
-            item.created_at = now_ms();
-        }
-        out.push(item);
-    }
-    out
 }
 
 pub fn resolve_abs_path(raw: &str) -> String {
@@ -338,212 +165,24 @@ pub async fn validate_working_dir_async(raw: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to validate working directory: {e}"))?
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct DirtyState {
-    pub(super) revision: u64,
-    pub(super) due_at: Instant,
-    /// Earliest `due_at` requested by mutations arriving while a save snapshot is in flight.
-    pub(super) post_snapshot_due_at: Option<Instant>,
-}
-
-#[derive(Default)]
-struct StoreInner {
-    throughput: throughput::Throughput,
-    tabs: Vec<TabRecord>,
-    closed_tabs: Vec<TabRecord>,
-    active_tab_id: Option<String>,
-    messages_by_tab: HashMap<String, Vec<Arc<ChatMessage>>>,
-    /// Per-message `updated_seq` in lockstep with `messages_by_tab` (in-memory only).
-    message_seq_by_tab: HashMap<String, Vec<u64>>,
-    /// In-memory full skill instructions for currently queued messages, keyed by `QueuedMessage.id`.
-    /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
-    queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
-    /// Per-tab bounded deduplication table for idempotent prompt mutations (`clientMutationId`).
-    mutation_dedup_by_tab: HashMap<String, TabMutationDedup>,
-    revision: u64,
-    workspace_dirty: Option<DirtyState>,
-    index_dirty: Option<DirtyState>,
-    throughput_dirty: Option<DirtyState>,
-    dirty_message_tabs: HashMap<String, DirtyState>,
-    deleted_tab_dirs: HashSet<String>,
-    deletions_due_at: Option<Instant>,
-}
-
-impl StoreInner {
-    fn next_revision(&mut self) -> u64 {
-        self.revision += 1;
-        self.revision
-    }
-
-    fn touch_dirty(slot: &mut Option<DirtyState>, revision: u64, delay: Duration) -> bool {
-        let target = Instant::now() + delay;
-        match slot {
-            Some(state) => {
-                let tightened = target < state.due_at;
-                state.revision = revision;
-                state.due_at = state.due_at.min(target);
-                state.post_snapshot_due_at = Some(
-                    state
-                        .post_snapshot_due_at
-                        .map_or(target, |prev| prev.min(target)),
-                );
-                tightened
-            }
-            None => {
-                *slot = Some(DirtyState {
-                    revision,
-                    due_at: target,
-                    post_snapshot_due_at: None,
-                });
-                true
-            }
-        }
-    }
-
-    fn mark_throughput_dirty(&mut self) -> bool {
-        let rev = self.next_revision();
-        Self::touch_dirty(&mut self.throughput_dirty, rev, SAVE_DEBOUNCE)
-    }
-
-    fn mark_workspace_dirty(&mut self) -> bool {
-        let rev = self.next_revision();
-        Self::touch_dirty(&mut self.workspace_dirty, rev, SAVE_DEBOUNCE)
-    }
-
-    fn set_active_tab_id(&mut self, next: Option<String>) {
-        if self.active_tab_id != next {
-            self.active_tab_id = next;
-            self.mark_workspace_dirty();
-        }
-    }
-
-    fn mark_index_dirty(&mut self) -> bool {
-        let rev = self.next_revision();
-        Self::touch_dirty(&mut self.index_dirty, rev, SAVE_DEBOUNCE)
-    }
-
-    fn mark_messages_dirty_with_delay(&mut self, tab_id: &str, delay: Duration) -> bool {
-        let rev = self.next_revision();
-        let target = Instant::now() + delay;
-        if let Some(state) = self.dirty_message_tabs.get_mut(tab_id) {
-            let tightened = target < state.due_at;
-            state.revision = rev;
-            state.due_at = state.due_at.min(target);
-            state.post_snapshot_due_at = Some(
-                state
-                    .post_snapshot_due_at
-                    .map_or(target, |prev| prev.min(target)),
-            );
-            tightened
-        } else {
-            self.dirty_message_tabs.insert(
-                tab_id.to_owned(),
-                DirtyState {
-                    revision: rev,
-                    due_at: target,
-                    post_snapshot_due_at: None,
-                },
-            );
-            true
-        }
-    }
-
-    fn mark_messages_dirty(&mut self, tab_id: &str) -> bool {
-        self.mark_messages_dirty_with_delay(tab_id, SAVE_DEBOUNCE)
-    }
-
-    fn mark_messages_dirty_streaming(&mut self, tab_id: &str) -> bool {
-        self.mark_messages_dirty_with_delay(tab_id, STREAMING_SAVE_DEBOUNCE)
-    }
-
-    fn queue_tab_dir_deletion(&mut self, tab_id: String) {
-        self.deleted_tab_dirs.insert(tab_id);
-        let target = Instant::now() + SAVE_DEBOUNCE;
-        self.deletions_due_at = Some(self.deletions_due_at.map_or(target, |d| d.min(target)));
-    }
-
-    pub(super) fn next_due_at(&self) -> Option<Instant> {
-        let mut earliest: Option<Instant> = None;
-        let mut consider = |t: Instant| {
-            earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
-        };
-        if let Some(s) = self.workspace_dirty {
-            consider(s.due_at);
-        }
-        if let Some(s) = self.index_dirty {
-            consider(s.due_at);
-        }
-        if let Some(s) = self.throughput_dirty {
-            consider(s.due_at);
-        }
-        for s in self.dirty_message_tabs.values() {
-            consider(s.due_at);
-        }
-        if !self.deleted_tab_dirs.is_empty() {
-            if let Some(at) = self.deletions_due_at {
-                consider(at);
-            }
-        }
-        earliest
-    }
-}
-
-struct PruneResult {
-    changed: bool,
-    removed_ids: Vec<String>,
-}
-
-fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
-    let open_ids: HashSet<String> = inner.tabs.iter().map(|t| t.id.clone()).collect();
-
-    inner
-        .closed_tabs
-        .sort_by_key(|a| std::cmp::Reverse(a.closed_at.unwrap_or(0)));
-
-    let before_len = inner.closed_tabs.len();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut kept: Vec<TabRecord> = Vec::with_capacity(inner.closed_tabs.len().min(MAX_CLOSED_TABS));
-    let mut discarded_ids: Vec<String> = Vec::new();
-
-    for tab in inner.closed_tabs.drain(..) {
-        let tab_id = tab.id.trim().to_string();
-        let closed_at = tab.closed_at.unwrap_or(0);
-        let expired = closed_at <= 0 || now.saturating_sub(closed_at) >= CLOSED_TAB_RETENTION_MS;
-        let keep = !tab_id.is_empty()
-            && !open_ids.contains(&tab_id)
-            && !expired
-            && kept.len() < MAX_CLOSED_TABS
-            && seen.insert(tab_id.clone());
-        if keep {
-            kept.push(tab);
-        } else if !tab_id.is_empty() {
-            discarded_ids.push(tab_id);
-        }
-    }
-
-    let changed = kept.len() != before_len;
-    inner.closed_tabs = kept;
-
-    discarded_ids.retain(|id| !open_ids.contains(id) && !seen.contains(id));
-    for id in &discarded_ids {
-        inner.messages_by_tab.remove(id);
-        inner.message_seq_by_tab.remove(id);
-        inner.mutation_dedup_by_tab.remove(id);
-        inner.dirty_message_tabs.remove(id);
-        inner.queue_tab_dir_deletion(id.clone());
-    }
-    if changed {
-        inner.mark_index_dirty();
-    }
-    PruneResult {
-        changed,
-        removed_ids: discarded_ids,
-    }
-}
-
+/// Lock-partitioned persistent daemon state store.
+///
+/// Three independent lock domains eliminate global lock contention during streaming:
+/// 1. `index` (`WorkspaceIndex`): open/closed tab records, active tab, queued skill instructions,
+///    and workspace/index/deletion dirty state.
+/// 2. `messages` (`TabMessageRegistry`): `RwLock<HashMap<tab_id, Arc<TabMessageSlot>>>` where each
+///    tab owns an independent `Mutex<TabMessageState>` plus an `AtomicU64` sequence counter.
+///    Hot streaming ops (`append_message_delta`, `upsert_tool_call`) acquire only that tab's slot
+///    and never lock `WorkspaceIndex`.
+/// 3. `throughput` (`ThroughputStore`): independent leaf lock.
+///
+/// Strict lock order:
+/// `submit_lock` -> `publish_lock` -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`.
 #[derive(Clone)]
 pub struct StateStore {
-    inner: Arc<Mutex<StoreInner>>,
+    index: Arc<Mutex<WorkspaceIndex>>,
+    messages: Arc<TabMessageRegistry>,
+    throughput: Arc<Mutex<ThroughputStore>>,
     writer: mpsc::SyncSender<SaveRequest>,
     stream_epoch: Arc<String>,
     publish_lock: Arc<Mutex<()>>,
@@ -551,7 +190,7 @@ pub struct StateStore {
 
 impl StateStore {
     pub fn new() -> Self {
-        Self::open(StoreFiles::new(agents_term_home()), write_atomic_file)
+        Self::open_io(StoreFiles::new(agents_term_home()), RealStoreIo)
     }
 
     pub fn stream_epoch(&self) -> String {
@@ -561,43 +200,65 @@ impl StateStore {
     /// Serializes sequenced store mutations + WS broadcasts (and WS Snapshot + client subscribe)
     /// so every connected WS client observes per-tab events in strict `seq` order without gaps.
     ///
-    /// Lock ordering: `publish_lock` -> `StoreInner` (released) -> `ws_clients` (released).
+    /// Lock ordering: `publish_lock` -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`
+    /// (all released) -> `ws_clients` (released).
     /// Never hold this guard across `.await` or disk I/O.
     pub fn lock_publish(&self) -> std::sync::MutexGuard<'_, ()> {
         lock_or_recover(&self.publish_lock)
     }
 
     pub(crate) fn open_in(root: std::path::PathBuf) -> Self {
-        Self::open(StoreFiles::new(root), write_atomic_file)
+        Self::open_io(StoreFiles::new(root), RealStoreIo)
     }
 
     pub(crate) fn open_with_writer(
         root: std::path::PathBuf,
         write: impl Fn(&Path, &[u8], u32) -> io::Result<()> + Send + 'static,
     ) -> Self {
-        Self::open(StoreFiles::new(root), write)
+        Self::open_io(StoreFiles::new(root), FnStoreIo(write))
     }
 
-    fn open(
-        files: StoreFiles,
-        write: impl Fn(&Path, &[u8], u32) -> io::Result<()> + Send + 'static,
+    pub(crate) fn open_with_hooks(
+        root: std::path::PathBuf,
+        hook: impl Fn(WriteOp, &Path, &[u8], u32) -> io::Result<()> + Send + 'static,
     ) -> Self {
+        Self::open_io(StoreFiles::new(root), HookStoreIo(hook))
+    }
+
+    #[cfg(test)]
+    fn open(files: StoreFiles) -> Self {
+        Self::open_io(files, RealStoreIo)
+    }
+
+    #[cfg(test)]
+    fn open_hooks(
+        files: StoreFiles,
+        hook: impl Fn(WriteOp, &Path, &[u8], u32) -> io::Result<()> + Send + 'static,
+    ) -> Self {
+        Self::open_io(files, HookStoreIo(hook))
+    }
+
+    fn open_io(files: StoreFiles, io_backend: impl StoreIo + 'static) -> Self {
         let (writer, requests) = mpsc::sync_channel(1);
         let store = Self {
-            inner: Arc::default(),
+            index: Arc::default(),
+            messages: Arc::default(),
+            throughput: Arc::default(),
             writer,
             stream_epoch: Arc::new(rand_hex(8)),
             publish_lock: Arc::new(Mutex::new(())),
         };
         let recovered = store.load(&files);
-        let inner = store.inner.clone();
+        let index = Arc::clone(&store.index);
+        let messages = Arc::clone(&store.messages);
+        let throughput = Arc::clone(&store.throughput);
         std::thread::Builder::new()
             .name("store-writer".to_string())
             .spawn(move || {
                 persistence::run_writer(
                     requests,
-                    || lock_or_recover(&inner).next_due_at(),
-                    |flush_all| files.save(&inner, &write, flush_all),
+                    || Self::next_due_at_parts(&index, &messages, &throughput),
+                    |flush_all| files.save(&index, &messages, &throughput, &io_backend, flush_all),
                 )
             })
             .expect("failed to spawn the store writer thread");
@@ -615,6 +276,23 @@ impl StateStore {
         store
     }
 
+    fn next_due_at_parts(
+        index: &Mutex<WorkspaceIndex>,
+        messages: &TabMessageRegistry,
+        throughput: &Mutex<ThroughputStore>,
+    ) -> Option<Instant> {
+        let mut earliest: Option<Instant> = None;
+        let mut consider = |t: Option<Instant>| {
+            if let Some(t) = t {
+                earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
+            }
+        };
+        consider(lock_or_recover(index).next_due_at());
+        consider(messages.next_due_at());
+        consider(lock_or_recover(throughput).next_due_at());
+        earliest
+    }
+
     async fn prune_loop(&self) {
         let mut interval = tokio::time::interval(PRUNE_INTERVAL);
         interval.tick().await;
@@ -622,9 +300,9 @@ impl StateStore {
             interval.tick().await;
             self.prune_expired_closed_tabs();
             let dirty = {
-                let mut inner = lock_or_recover(&self.inner);
-                if inner.throughput.prune(now_ms()) {
-                    inner.mark_throughput_dirty();
+                let mut tp = lock_or_recover(&self.throughput);
+                if tp.throughput.prune(now_ms()) {
+                    tp.mark_dirty();
                     true
                 } else {
                     false
@@ -638,8 +316,12 @@ impl StateStore {
 
     pub fn prune_expired_closed_tabs(&self) -> bool {
         let changed = {
-            let mut inner = lock_or_recover(&self.inner);
-            prune_closed_tabs_locked(&mut inner, now_ms()).changed
+            let mut idx = lock_or_recover(&self.index);
+            let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
+            if !pruned.removed_ids.is_empty() {
+                self.messages.remove_tabs(&pruned.removed_ids);
+            }
+            pruned.changed
         };
         if changed {
             self.schedule_save();
@@ -653,6 +335,7 @@ impl StateStore {
         let now = now_ms();
         // Clean up any leftover `.*.tmp.*` files from an earlier crash before loading.
         sweep_stale_tmp_files(&files.root, true);
+
         let (mut throughput, mut recovered_any) = match fs::read(files.throughput_path()) {
             Ok(raw) => match serde_json::from_slice::<throughput::Throughput>(&raw) {
                 Ok(parsed) => (parsed, false),
@@ -664,28 +347,33 @@ impl StateStore {
         };
         recovered_any |= throughput.prune(now);
         {
-            let mut inner = lock_or_recover(&self.inner);
-            inner.throughput = throughput;
+            let mut tp = lock_or_recover(&self.throughput);
+            tp.throughput = throughput;
             if recovered_any {
-                inner.mark_throughput_dirty();
+                tp.mark_dirty();
             }
         }
         if !index_path.exists() && !ws_path.exists() {
             return recovered_any;
         }
         let mut index_dirty = false;
-        let mut dirty_message_tabs: HashSet<String> = HashSet::new();
 
-        let saved_active_tab_id = fs::read_to_string(&ws_path)
+        let parsed_ws = fs::read_to_string(&ws_path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| {
-                v.get("activeTabId")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| is_safe_tab_id(s))
-                    .map(str::to_string)
-            });
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        let saved_schema_version = parsed_ws
+            .as_ref()
+            .and_then(|v| v.get("schemaVersion"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let saved_active_tab_id = parsed_ws.as_ref().and_then(|v| {
+            v.get("activeTabId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| is_safe_tab_id(s))
+                .map(str::to_string)
+        });
+
         let mut tabs: Vec<TabRecord> = Vec::new();
         let mut closed_tabs: Vec<TabRecord> = Vec::new();
         // Only sweep unrecognized tab directories when `tabs.jsonl` exists and parsed cleanly
@@ -815,14 +503,23 @@ impl StateStore {
             .filter(|id| tabs.iter().any(|t| t.id == **id))
             .cloned()
             .or_else(|| tabs.first().map(|t| t.id.clone()));
-        let workspace_dirty = saved_active_tab_id != active_tab_id;
-        if workspace_dirty {
-            recovered_any = true;
-        }
+        let mut workspace_dirty = saved_active_tab_id != active_tab_id
+            || (allow_orphan_dir_sweep && saved_schema_version != Some(WORKSPACE_SCHEMA_VERSION))
+            || (ws_path.exists() && saved_schema_version != Some(WORKSPACE_SCHEMA_VERSION));
 
         let mut known_ids: HashSet<String> = HashSet::new();
+        let mut open_ids: HashSet<String> = HashSet::new();
         let mut shell_tab_ids: HashSet<String> = HashSet::new();
-        for tab in tabs.iter().chain(closed_tabs.iter()) {
+        for tab in &tabs {
+            if !tab.id.is_empty() {
+                known_ids.insert(tab.id.clone());
+                open_ids.insert(tab.id.clone());
+                if tab.is_shell() {
+                    shell_tab_ids.insert(tab.id.clone());
+                }
+            }
+        }
+        for tab in &closed_tabs {
             if !tab.id.is_empty() {
                 known_ids.insert(tab.id.clone());
                 if tab.is_shell() {
@@ -831,80 +528,27 @@ impl StateStore {
             }
         }
 
-        let mut messages_by_tab: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+        let mut loaded_by_tab = HashMap::with_capacity(known_ids.len());
         let mut recovered_streaming_tabs: HashSet<String> = HashSet::new();
         for tab_id in &known_ids {
-            let Some(mpath) = files.messages_path(tab_id) else {
+            let Some(tab_dir) = tab_dir_under(&files.root, tab_id) else {
                 continue;
             };
-            if let Some(tab_dir) = mpath.parent() {
-                sweep_stale_tmp_files(tab_dir, true);
+            sweep_stale_tmp_files(&tab_dir, true);
+            let is_shell = shell_tab_ids.contains(tab_id);
+            let loaded = load_tab_messages(&tab_dir, tab_id, is_shell, now);
+            if loaded.recovered_streaming {
+                recovered_streaming_tabs.insert(tab_id.clone());
             }
-            if !mpath.exists() {
-                messages_by_tab.insert(tab_id.clone(), Vec::new());
-                continue;
+            if loaded.migrating_from_v1 {
+                workspace_dirty = true;
             }
-            let raw_msgs = match failpoint::check_io("store.read_messages", &mpath)
-                .and_then(|()| fs::read_to_string(&mpath))
-            {
-                Ok(raw) => raw,
-                Err(err) => {
-                    log_error(&format!(
-                        "Failed to read messages file {} ({err})",
-                        mpath.display()
-                    ));
-                    if err.kind() == io::ErrorKind::InvalidData {
-                        let _ = quarantine_corrupt_file(&mpath);
-                    }
-                    messages_by_tab.insert(tab_id.clone(), Vec::new());
-                    continue;
-                }
-            };
-            let Ok(mut msgs) = serde_json::from_str::<Vec<ChatMessage>>(&raw_msgs) else {
-                if let Some(backup) = quarantine_corrupt_file(&mpath) {
-                    log_warn(&format!(
-                        "Quarantined malformed messages file {} to {}",
-                        mpath.display(),
-                        backup.display()
-                    ));
-                } else {
-                    log_warn(&format!(
-                        "Ignoring malformed messages file at {}",
-                        mpath.display()
-                    ));
-                }
-                messages_by_tab.insert(tab_id.clone(), Vec::new());
-                continue;
-            };
-            let is_shell_tab = shell_tab_ids.contains(tab_id);
-            for msg in &mut msgs {
-                if msg.status == MessageStatus::Streaming {
-                    let has_err = msg
-                        .error
-                        .as_deref()
-                        .map(|s| !s.trim().is_empty())
-                        .unwrap_or(false);
-                    msg.status = MessageStatus::Interrupted;
-                    if !has_err {
-                        msg.error = Some(RESTART_INTERRUPTED_REASON.to_string());
-                    }
-                    msg.updated_at = now;
-                    log_warn(&format!(
-                        "Startup recovery: marked streaming message {} in tab {} as interrupted ({RESTART_INTERRUPTED_REASON})",
-                        msg.id, tab_id
-                    ));
-                    if !is_shell_tab {
-                        recovered_streaming_tabs.insert(tab_id.clone());
-                    }
-                    dirty_message_tabs.insert(tab_id.clone());
-                    recovered_any = true;
-                }
-                if !is_shell_tab && sanitize_persisted_assistant_message(msg) {
-                    dirty_message_tabs.insert(tab_id.clone());
-                    recovered_any = true;
-                }
-            }
-            messages_by_tab.insert(tab_id.clone(), msgs);
+            recovered_any |= loaded.recovered_any;
+            loaded_by_tab.insert(tab_id.clone(), loaded);
+        }
+
+        if workspace_dirty {
+            recovered_any = true;
         }
 
         for tab in tabs.iter_mut() {
@@ -920,8 +564,8 @@ impl StateStore {
         }
 
         for tab in tabs.iter_mut().chain(closed_tabs.iter_mut()) {
-            let msgs = messages_by_tab.get(&tab.id);
-            let count = msgs.map_or(0, Vec::len);
+            let msgs = loaded_by_tab.get(&tab.id).map(|l| l.messages.as_slice());
+            let count = msgs.map_or(0, |m| m.len());
             tab.message_count = count;
             tab.last_message_id = msgs.and_then(|m| m.last()).map(|m| m.id.clone());
             tab.seq = count as u64;
@@ -945,7 +589,7 @@ impl StateStore {
             let existing = trim_non_empty(tab.task_summary.as_deref());
             let summary = existing
                 .clone()
-                .or_else(|| msgs.and_then(|msgs| derive_task_summary_from_messages(msgs, 160)));
+                .or_else(|| msgs.and_then(|m| derive_task_summary_from_messages(m, 160)));
             if existing.is_none() && summary.is_some() {
                 index_dirty = true;
                 recovered_any = true;
@@ -970,48 +614,66 @@ impl StateStore {
             }
         }
 
-        let mut mutation_dedup_by_tab: HashMap<String, TabMutationDedup> = HashMap::new();
+        let mut slots: HashMap<String, Arc<TabMessageSlot>> =
+            HashMap::with_capacity(tabs.len() + closed_tabs.len());
         for tab in tabs.iter().chain(closed_tabs.iter()) {
-            let msgs = messages_by_tab.get(&tab.id).map_or(&[][..], Vec::as_slice);
-            let dedup = TabMutationDedup::rebuild(msgs, &tab.queued_messages);
-            if !dedup.entries.is_empty() {
-                mutation_dedup_by_tab.insert(tab.id.clone(), dedup);
-            }
+            let loaded = loaded_by_tab.remove(&tab.id);
+            let is_open = open_ids.contains(&tab.id);
+            let slot = match loaded {
+                Some(l) => {
+                    let dedup = TabMutationDedup::rebuild(&l.messages, &tab.queued_messages);
+                    TabMessageSlot::from_loaded(
+                        is_open,
+                        l.messages,
+                        dedup,
+                        l.log_stats,
+                        l.needs_compaction,
+                        l.migrating_from_v1,
+                        l.dirty_msg_ids,
+                    )
+                }
+                None => {
+                    let dedup = TabMutationDedup::rebuild(&[], &tab.queued_messages);
+                    TabMessageSlot::from_loaded(
+                        is_open,
+                        Vec::new(),
+                        dedup,
+                        Default::default(),
+                        false,
+                        false,
+                        Vec::new(),
+                    )
+                }
+            };
+            slots.insert(tab.id.clone(), Arc::new(slot));
         }
 
-        let mut inner = lock_or_recover(&self.inner);
-        inner.tabs = tabs;
-        inner.closed_tabs = closed_tabs;
-        inner.active_tab_id = active_tab_id;
-        inner.mutation_dedup_by_tab = mutation_dedup_by_tab;
-        inner.message_seq_by_tab = messages_by_tab
-            .iter()
-            .map(|(id, msgs)| (id.clone(), (1..=msgs.len() as u64).collect()))
-            .collect();
-        inner.messages_by_tab = messages_by_tab
-            .into_iter()
-            .map(|(id, msgs)| (id, msgs.into_iter().map(Arc::new).collect()))
-            .collect();
+        let mut idx = lock_or_recover(&self.index);
+        idx.tabs = tabs;
+        idx.closed_tabs = closed_tabs;
+        idx.active_tab_id = active_tab_id;
         if workspace_dirty {
-            inner.mark_workspace_dirty();
+            idx.mark_workspace_dirty();
         }
         if index_dirty {
-            inner.mark_index_dirty();
-        }
-        for id in dirty_message_tabs {
-            inner.mark_messages_dirty(&id);
+            idx.mark_index_dirty();
         }
         for dir_name in deleted_tab_dirs {
-            inner.queue_tab_dir_deletion(dir_name);
+            idx.queue_tab_dir_deletion(dir_name);
         }
-        if prune_closed_tabs_locked(&mut inner, now).changed {
+        self.messages.replace_all(slots);
+        let pruned = prune_closed_tabs_locked(&mut idx, now);
+        if !pruned.removed_ids.is_empty() {
+            self.messages.remove_tabs(&pruned.removed_ids);
+        }
+        if pruned.changed {
             recovered_any = true;
         }
         recovered_any
     }
 
     fn schedule_save(&self) {
-        // A queued wake already prompts the writer to re-check StoreInner deadlines.
+        // A queued wake already prompts the writer to re-check deadlines across all domains.
         if let Err(mpsc::TrySendError::Disconnected(_)) = self.writer.try_send(SaveRequest::Wake) {
             log_error("Store writer stopped");
         }
@@ -1046,8 +708,8 @@ impl StateStore {
     }
 
     pub fn throughput_rates(&self) -> Vec<ModelThroughput> {
-        let inner = lock_or_recover(&self.inner);
-        inner.throughput.rates(now_ms())
+        let tp = lock_or_recover(&self.throughput);
+        tp.throughput.rates(now_ms())
     }
 
     pub fn record_throughput(
@@ -1061,14 +723,12 @@ impl StateStore {
             return None;
         }
         let rates = {
-            let mut inner = lock_or_recover(&self.inner);
+            let mut tp = lock_or_recover(&self.throughput);
             let now = now_ms();
-            inner.throughput.prune(now);
-            inner
-                .throughput
-                .record(agent, model, now, tokens, duration_ms);
-            inner.mark_throughput_dirty();
-            inner.throughput.rates(now)
+            tp.throughput.prune(now);
+            tp.throughput.record(agent, model, now, tokens, duration_ms);
+            tp.mark_dirty();
+            tp.throughput.rates(now)
         };
         self.schedule_save();
         Some(rates)
@@ -1076,30 +736,33 @@ impl StateStore {
 
     /// Returns the number of currently open tabs without cloning tab records or pruning closed tabs.
     pub fn open_tab_count(&self) -> usize {
-        lock_or_recover(&self.inner).tabs.len()
+        lock_or_recover(&self.index).tabs.len()
     }
 
     pub fn list_tabs(&self) -> TabsResponse {
-        let (result, pruned) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now_ms()).changed;
-            let active = inner
+        let (mut result, pruned) = {
+            let mut idx = lock_or_recover(&self.index);
+            let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
+            if !pruned.removed_ids.is_empty() {
+                self.messages.remove_tabs(&pruned.removed_ids);
+            }
+            let active = idx
                 .active_tab_id
                 .clone()
-                .or_else(|| inner.tabs.first().map(|t| t.id.clone()));
+                .or_else(|| idx.tabs.first().map(|t| t.id.clone()));
+            let mut tabs = idx.tabs.clone();
+            self.messages.hydrate_tabs_seq(&mut tabs);
             (
                 TabsResponse {
-                    tabs: inner.tabs.clone(),
+                    tabs,
                     active_tab_id: active,
-                    closed_tabs: inner
-                        .closed_tabs
-                        .iter()
-                        .map(ClosedTabSummary::from)
-                        .collect(),
+                    closed_tabs: idx.closed_tabs.iter().map(ClosedTabSummary::from).collect(),
                 },
-                pruned,
+                pruned.changed,
             )
         };
+        // Avoid unused mut warning while keeping hydration clear.
+        let _ = &mut result;
         if pruned {
             self.schedule_save();
         }
@@ -1108,15 +771,14 @@ impl StateStore {
 
     pub fn list_closed_tabs(&self) -> Vec<ClosedTabSummary> {
         let (closed, pruned) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now_ms()).changed;
+            let mut idx = lock_or_recover(&self.index);
+            let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
+            if !pruned.removed_ids.is_empty() {
+                self.messages.remove_tabs(&pruned.removed_ids);
+            }
             (
-                inner
-                    .closed_tabs
-                    .iter()
-                    .map(ClosedTabSummary::from)
-                    .collect(),
-                pruned,
+                idx.closed_tabs.iter().map(ClosedTabSummary::from).collect(),
+                pruned.changed,
             )
         };
         if pruned {
@@ -1126,8 +788,12 @@ impl StateStore {
     }
 
     pub fn get_tab(&self, tab_id: &str) -> Option<TabRecord> {
-        let inner = lock_or_recover(&self.inner);
-        inner.tabs.iter().find(|t| t.id == tab_id).cloned()
+        let mut tab = {
+            let idx = lock_or_recover(&self.index);
+            idx.tabs.iter().find(|t| t.id == tab_id).cloned()?
+        };
+        self.messages.hydrate_tab_seq(&mut tab);
+        Some(tab)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1258,26 +924,25 @@ impl StateStore {
         };
 
         {
-            let mut inner = lock_or_recover(&self.inner);
-            if inner.tabs.len() >= MAX_OPEN_TABS {
+            let mut idx = lock_or_recover(&self.index);
+            if idx.tabs.len() >= MAX_OPEN_TABS {
                 return Err(CreateTabError::OpenTabLimitReached);
             }
-            inner.tabs.push(tab.clone());
-            inner.messages_by_tab.insert(tab_id.clone(), Vec::new());
-            inner.message_seq_by_tab.insert(tab_id.clone(), Vec::new());
-            inner.set_active_tab_id(Some(tab_id.clone()));
-            inner.mark_index_dirty();
-            inner.mark_messages_dirty(&tab_id);
-            inner.deleted_tab_dirs.remove(&tab_id);
+            idx.tabs.push(tab.clone());
+            self.messages
+                .insert(tab_id.clone(), Arc::new(TabMessageSlot::new_open(0, true)));
+            idx.set_active_tab_id(Some(tab_id.clone()));
+            idx.mark_index_dirty();
+            idx.deleted_tab_dirs.remove(&tab_id);
         }
         self.schedule_save();
         Ok(tab)
     }
 
     pub fn update_tab(&self, tab_id: &str, patch: TabPatch) -> Option<TabRecord> {
-        let updated = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        let mut updated = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             if let Some(title) = patch.title {
                 tab.title = title;
             }
@@ -1322,9 +987,10 @@ impl StateStore {
             }
             tab.updated_at = now_ms();
             let cloned = tab.clone();
-            inner.mark_index_dirty();
+            idx.mark_index_dirty();
             cloned
         };
+        self.messages.hydrate_tab_seq(&mut updated);
         self.schedule_save();
         Some(updated)
     }
@@ -1337,8 +1003,8 @@ impl StateStore {
         tab_id: &str,
         detail: Option<String>,
     ) -> Option<TabStatusUpdate> {
-        let mut inner = lock_or_recover(&self.inner);
-        let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        let mut idx = lock_or_recover(&self.index);
+        let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
         if tab.status_detail == detail {
             return None;
         }
@@ -1363,8 +1029,8 @@ impl StateStore {
         detail: Option<String>,
     ) -> Option<TabStatusUpdate> {
         let (update, persist) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             let status_changed = tab.status != status;
             let detail_changed = tab.status_detail != detail;
             if !status_changed && !detail_changed {
@@ -1383,7 +1049,7 @@ impl StateStore {
                 updated_at,
             };
             if status_changed {
-                inner.mark_index_dirty();
+                idx.mark_index_dirty();
             }
             (update, status_changed)
         };
@@ -1411,9 +1077,9 @@ impl StateStore {
             skills: skill_summaries(skills),
             client_mutation_id: trim_non_empty(client_mutation_id),
         };
-        let updated = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
+        let mut updated = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx
                 .tabs
                 .iter_mut()
                 .find(|t| t.id == tab_id)
@@ -1426,25 +1092,23 @@ impl StateStore {
             tab.updated_at = now_ms();
             let cloned = tab.clone();
             if !skills.is_empty() {
-                inner
-                    .queued_skill_instructions
+                idx.queued_skill_instructions
                     .insert(item.id.clone(), skills.to_vec());
             }
             if let Some(ref mut_id) = item.client_mutation_id {
-                inner
-                    .mutation_dedup_by_tab
-                    .entry(tab_id.to_string())
-                    .or_default()
-                    .record(
-                        mut_id.clone(),
-                        MutationOutcome::Queued {
-                            queued_message_id: item.id.clone(),
-                        },
-                    );
+                let slot = self.messages.get_or_insert_open(tab_id);
+                let mut state = lock_or_recover(&slot.state);
+                state.mutation_dedup.record(
+                    mut_id.clone(),
+                    MutationOutcome::Queued {
+                        queued_message_id: item.id.clone(),
+                    },
+                );
             }
-            inner.mark_index_dirty();
+            idx.mark_index_dirty();
             cloned
         };
+        self.messages.hydrate_tab_seq(&mut updated);
         self.schedule_save();
         Ok((updated, item))
     }
@@ -1454,12 +1118,9 @@ impl StateStore {
         tab_id: &str,
         client_mutation_id: &str,
     ) -> Option<MutationOutcome> {
-        let inner = lock_or_recover(&self.inner);
-        inner
-            .mutation_dedup_by_tab
-            .get(tab_id)
-            .and_then(|d| d.get(client_mutation_id))
-            .cloned()
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        state.mutation_dedup.get(client_mutation_id).cloned()
     }
 
     /// Resolves a previously recorded `clientMutationId` on `tab_id` into the idempotent
@@ -1469,24 +1130,21 @@ impl StateStore {
         tab_id: &str,
         client_mutation_id: &str,
     ) -> Option<SendMessageResponse> {
-        let inner = lock_or_recover(&self.inner);
-        let outcome = inner
-            .mutation_dedup_by_tab
-            .get(tab_id)
-            .and_then(|d| d.get(client_mutation_id))?
-            .clone();
+        let idx = lock_or_recover(&self.index);
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        let outcome = state.mutation_dedup.get(client_mutation_id)?.clone();
         match outcome {
             MutationOutcome::Turn {
                 user_message_id,
                 assistant_message_id,
             } => {
-                let msgs = inner.messages_by_tab.get(tab_id);
-                let user_msg = msgs
-                    .and_then(|list| list.iter().rev().find(|m| m.id == user_message_id))
-                    .map(|m| m.to_wire_summary());
-                let assistant_msg = msgs
-                    .and_then(|list| list.iter().rev().find(|m| m.id == assistant_message_id))
-                    .map(|m| m.to_wire_summary());
+                let user_msg = state
+                    .find_msg_pos(&user_message_id)
+                    .map(|p| state.messages[p].to_wire_summary());
+                let assistant_msg = state
+                    .find_msg_pos(&assistant_message_id)
+                    .map(|p| state.messages[p].to_wire_summary());
                 match (user_msg, assistant_msg) {
                     (Some(u), Some(a)) => Some(SendMessageResponse::Immediate {
                         user_message: Box::new(u),
@@ -1496,7 +1154,8 @@ impl StateStore {
                 }
             }
             MutationOutcome::Queued { queued_message_id } => {
-                let tab = inner.tabs.iter().find(|t| t.id == tab_id);
+                let seq = slot.seq_load();
+                let tab = idx.tabs.iter().find(|t| t.id == tab_id);
                 let queued = tab.and_then(|t| {
                     t.queued_messages
                         .iter()
@@ -1504,11 +1163,15 @@ impl StateStore {
                         .cloned()
                 });
                 match (tab, queued) {
-                    (Some(t), Some(q)) => Some(SendMessageResponse::Queued {
-                        queued: true,
-                        queued_message: Box::new(q),
-                        tab: Box::new(t.clone()),
-                    }),
+                    (Some(t), Some(q)) => {
+                        let mut tab_copy = t.clone();
+                        tab_copy.seq = seq;
+                        Some(SendMessageResponse::Queued {
+                            queued: true,
+                            queued_message: Box::new(q),
+                            tab: Box::new(tab_copy),
+                        })
+                    }
                     _ => Some(SendMessageResponse::NotQueued { queued: false }),
                 }
             }
@@ -1527,14 +1190,13 @@ impl StateStore {
         if mutation_ids.is_empty() {
             return;
         }
-        let mut inner = lock_or_recover(&self.inner);
-        let dedup = inner
-            .mutation_dedup_by_tab
-            .entry(tab_id.to_string())
-            .or_default();
+        let Some(slot) = self.messages.get(tab_id) else {
+            return;
+        };
+        let mut state = lock_or_recover(&slot.state);
         for mut_id in mutation_ids {
             if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {
-                dedup.record(
+                state.mutation_dedup.record(
                     trimmed,
                     MutationOutcome::Turn {
                         user_message_id: user_message_id.to_string(),
@@ -1550,30 +1212,30 @@ impl StateStore {
         if mutation_ids.is_empty() {
             return;
         }
-        let mut inner = lock_or_recover(&self.inner);
-        let dedup = inner
-            .mutation_dedup_by_tab
-            .entry(tab_id.to_string())
-            .or_default();
+        let Some(slot) = self.messages.get(tab_id) else {
+            return;
+        };
+        let mut state = lock_or_recover(&slot.state);
         for mut_id in mutation_ids {
             if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {
-                dedup.record(trimmed, MutationOutcome::Removed);
+                state
+                    .mutation_dedup
+                    .record(trimmed, MutationOutcome::Removed);
             }
         }
     }
 
     #[cfg(test)]
     pub fn mutation_dedup_len(&self, tab_id: &str) -> usize {
-        lock_or_recover(&self.inner)
-            .mutation_dedup_by_tab
+        self.messages
             .get(tab_id)
-            .map_or(0, TabMutationDedup::len)
+            .map_or(0, |slot| lock_or_recover(&slot.state).mutation_dedup.len())
     }
 
     pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
-        let updated = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        let mut updated = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             let removed_mut_ids: Vec<String> = tab
                 .queued_messages
                 .iter()
@@ -1583,19 +1245,21 @@ impl StateStore {
             tab.queued_messages.retain(|m| m.id != queued_id);
             tab.updated_at = now_ms();
             let cloned = tab.clone();
-            inner.queued_skill_instructions.remove(queued_id);
+            idx.queued_skill_instructions.remove(queued_id);
             if !removed_mut_ids.is_empty() {
-                let dedup = inner
-                    .mutation_dedup_by_tab
-                    .entry(tab_id.to_string())
-                    .or_default();
-                for mut_id in removed_mut_ids {
-                    dedup.record(mut_id, MutationOutcome::Removed);
+                if let Some(slot) = self.messages.get(tab_id) {
+                    let mut state = lock_or_recover(&slot.state);
+                    for mut_id in removed_mut_ids {
+                        state
+                            .mutation_dedup
+                            .record(mut_id, MutationOutcome::Removed);
+                    }
                 }
             }
-            inner.mark_index_dirty();
+            idx.mark_index_dirty();
             cloned
         };
+        self.messages.hydrate_tab_seq(&mut updated);
         self.schedule_save();
         Some(updated)
     }
@@ -1604,24 +1268,25 @@ impl StateStore {
         &self,
         tab_id: &str,
     ) -> Option<(TabRecord, QueuedMessage, Vec<MessageSkillInput>)> {
-        let result = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        let (mut updated_tab, item, item_skills) = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             if tab.queued_messages.is_empty() {
                 return None;
             }
             let item = tab.queued_messages.remove(0);
             tab.updated_at = now_ms();
             let updated_tab = tab.clone();
-            let item_skills = inner
+            let item_skills = idx
                 .queued_skill_instructions
                 .remove(&item.id)
                 .unwrap_or_default();
-            inner.mark_index_dirty();
+            idx.mark_index_dirty();
             (updated_tab, item, item_skills)
         };
+        self.messages.hydrate_tab_seq(&mut updated_tab);
         self.schedule_save();
-        Some(result)
+        Some((updated_tab, item, item_skills))
     }
 
     #[allow(clippy::type_complexity)]
@@ -1629,9 +1294,9 @@ impl StateStore {
         &self,
         tab_id: &str,
     ) -> Option<(TabRecord, Vec<(QueuedMessage, Vec<MessageSkillInput>)>)> {
-        let (updated, popped, mutated) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        let (mut updated, popped, mutated) = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             if tab.queued_messages.is_empty() {
                 (tab.clone(), Vec::new(), false)
             } else {
@@ -1640,16 +1305,17 @@ impl StateStore {
                 let cloned = tab.clone();
                 let mut popped_with_skills = Vec::with_capacity(raw_popped.len());
                 for item in raw_popped {
-                    let item_skills = inner
+                    let item_skills = idx
                         .queued_skill_instructions
                         .remove(&item.id)
                         .unwrap_or_default();
                     popped_with_skills.push((item, item_skills));
                 }
-                inner.mark_index_dirty();
+                idx.mark_index_dirty();
                 (cloned, popped_with_skills, true)
             }
         };
+        self.messages.hydrate_tab_seq(&mut updated);
         if mutated {
             self.schedule_save();
         }
@@ -1658,51 +1324,61 @@ impl StateStore {
 
     pub fn delete_tab(&self, tab_id: &str) -> Option<(ClosedTabSummary, Vec<String>)> {
         let archived = {
-            let mut inner = lock_or_recover(&self.inner);
-            let pos = inner.tabs.iter().position(|t| t.id == tab_id)?;
-            let mut tab = inner.tabs.remove(pos);
-            if inner.active_tab_id.as_deref() == Some(tab_id) {
-                let next_active = inner.tabs.last().map(|t| t.id.clone());
-                inner.set_active_tab_id(next_active);
+            let mut idx = lock_or_recover(&self.index);
+            let pos = idx.tabs.iter().position(|t| t.id == tab_id)?;
+            let mut tab = idx.tabs.remove(pos);
+            if idx.active_tab_id.as_deref() == Some(tab_id) {
+                let next_active = idx.tabs.last().map(|t| t.id.clone());
+                idx.set_active_tab_id(next_active);
             }
             let now = now_ms();
-            let mut interrupted_any = false;
-            {
-                let StoreInner {
-                    messages_by_tab,
-                    message_seq_by_tab,
-                    ..
-                } = &mut *inner;
-                if let Some(msgs) = messages_by_tab.get_mut(tab_id) {
-                    let msgs_len = msgs.len();
-                    let seqs = message_seq_by_tab
-                        .entry(tab_id.to_string())
-                        .or_insert_with(|| (1..=msgs_len as u64).collect());
-                    if seqs.len() < msgs_len {
-                        seqs.resize(msgs_len, tab.seq);
-                    }
-                    for (idx, msg_arc) in msgs.iter_mut().enumerate() {
-                        if msg_arc.status == MessageStatus::Streaming {
-                            let msg = Arc::make_mut(msg_arc);
-                            let has_err = msg
-                                .error
-                                .as_deref()
-                                .map(|s| !s.trim().is_empty())
-                                .unwrap_or(false);
-                            msg.status = MessageStatus::Interrupted;
-                            if !has_err {
-                                msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
-                            }
-                            msg.updated_at = now;
-                            tab.seq = tab.seq.saturating_add(1);
-                            seqs[idx] = tab.seq;
-                            interrupted_any = true;
-                        }
-                    }
+            let mut removed_mut_ids = Vec::new();
+            for q in tab.queued_messages.drain(..) {
+                idx.queued_skill_instructions.remove(&q.id);
+                if let Some(mut_id) = q.client_mutation_id {
+                    removed_mut_ids.push(mut_id);
                 }
             }
-            if interrupted_any {
-                inner.mark_messages_dirty(tab_id);
+            if let Some(slot) = self.messages.get(tab_id) {
+                let mut state = lock_or_recover(&slot.state);
+                state.is_open = false;
+                let msgs_len = state.messages.len();
+                if state.message_seqs.len() < msgs_len {
+                    let cur_seq = slot.seq_load();
+                    state.message_seqs.resize(msgs_len, cur_seq);
+                }
+                let mut dirty_ids = Vec::new();
+                for msg_idx in 0..msgs_len {
+                    if state.messages[msg_idx].status == MessageStatus::Streaming {
+                        let msg = Arc::make_mut(&mut state.messages[msg_idx]);
+                        let has_err = msg
+                            .error
+                            .as_deref()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false);
+                        msg.status = MessageStatus::Interrupted;
+                        if !has_err {
+                            msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
+                        }
+                        msg.updated_at = now;
+                        let msg_id = msg.id.clone();
+                        let seq = slot.bump_seq_locked(&state);
+                        state.message_seqs[msg_idx] = seq;
+                        dirty_ids.push(msg_id);
+                    }
+                }
+                if !dirty_ids.is_empty() {
+                    for msg_id in dirty_ids {
+                        state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
+                    }
+                    slot.set_dirty_hint(true);
+                }
+                for mut_id in removed_mut_ids {
+                    state
+                        .mutation_dedup
+                        .record(mut_id, MutationOutcome::Removed);
+                }
+                tab.seq = slot.seq_load();
             }
             if tab.status == TabStatus::Working {
                 tab.status = TabStatus::Idle;
@@ -1711,28 +1387,15 @@ impl StateStore {
             tab.unread = false;
             tab.pinned = false;
             tab.interrupted_by_restart = false;
-            let mut removed_mut_ids = Vec::new();
-            for q in tab.queued_messages.drain(..) {
-                inner.queued_skill_instructions.remove(&q.id);
-                if let Some(mut_id) = q.client_mutation_id {
-                    removed_mut_ids.push(mut_id);
-                }
-            }
-            if !removed_mut_ids.is_empty() {
-                let dedup = inner
-                    .mutation_dedup_by_tab
-                    .entry(tab_id.to_string())
-                    .or_default();
-                for mut_id in removed_mut_ids {
-                    dedup.record(mut_id, MutationOutcome::Removed);
-                }
-            }
             tab.closed_at = Some(now);
-            inner.closed_tabs.retain(|t| t.id != tab_id);
+            idx.closed_tabs.retain(|t| t.id != tab_id);
             let summary = ClosedTabSummary::from(&tab);
-            inner.closed_tabs.insert(0, tab);
-            inner.mark_index_dirty();
-            let pruned = prune_closed_tabs_locked(&mut inner, now);
+            idx.closed_tabs.insert(0, tab);
+            idx.mark_index_dirty();
+            let pruned = prune_closed_tabs_locked(&mut idx, now);
+            if !pruned.removed_ids.is_empty() {
+                self.messages.remove_tabs(&pruned.removed_ids);
+            }
             (summary, pruned.removed_ids)
         };
         self.schedule_save();
@@ -1742,23 +1405,26 @@ impl StateStore {
     pub fn revive_tab(&self, tab_id: &str) -> Result<TabRecord, ReviveTabError> {
         let now = now_ms();
         let outcome = {
-            let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now).changed;
-            let Some(pos) = inner.closed_tabs.iter().position(|t| t.id == tab_id) else {
-                drop(inner);
-                if pruned {
+            let mut idx = lock_or_recover(&self.index);
+            let pruned = prune_closed_tabs_locked(&mut idx, now);
+            if !pruned.removed_ids.is_empty() {
+                self.messages.remove_tabs(&pruned.removed_ids);
+            }
+            let Some(pos) = idx.closed_tabs.iter().position(|t| t.id == tab_id) else {
+                drop(idx);
+                if pruned.changed {
                     self.schedule_save();
                 }
                 return Err(ReviveTabError::NotFound);
             };
-            if inner.tabs.len() >= MAX_OPEN_TABS {
-                drop(inner);
-                if pruned {
+            if idx.tabs.len() >= MAX_OPEN_TABS {
+                drop(idx);
+                if pruned.changed {
                     self.schedule_save();
                 }
                 return Err(ReviveTabError::OpenTabLimitReached);
             }
-            let mut tab = inner.closed_tabs.remove(pos);
+            let mut tab = idx.closed_tabs.remove(pos);
             tab.closed_at = None;
             if tab.status == TabStatus::Working {
                 tab.status = TabStatus::Idle;
@@ -1769,42 +1435,40 @@ impl StateStore {
             tab.interrupted_by_restart = false;
             let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
-                inner.queued_skill_instructions.remove(&q.id);
+                idx.queued_skill_instructions.remove(&q.id);
                 if let Some(mut_id) = q.client_mutation_id {
                     removed_mut_ids.push(mut_id);
                 }
             }
-            if !removed_mut_ids.is_empty() {
-                let dedup = inner
-                    .mutation_dedup_by_tab
-                    .entry(tab_id.to_string())
-                    .or_default();
-                for mut_id in removed_mut_ids {
-                    dedup.record(mut_id, MutationOutcome::Removed);
-                }
-            }
             tab.updated_at = now;
-            let msgs_len = {
-                let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
-                tab.message_count = msgs.len();
-                tab.last_message_id = msgs.last().map(|m| m.id.clone());
-                msgs.len()
-            };
-            if tab.seq == 0 && msgs_len > 0 {
-                tab.seq = msgs_len as u64;
+            let slot = self.messages.get_or_insert_open(tab_id);
+            {
+                let mut state = lock_or_recover(&slot.state);
+                state.is_open = true;
+                for mut_id in removed_mut_ids {
+                    state
+                        .mutation_dedup
+                        .record(mut_id, MutationOutcome::Removed);
+                }
+                let msgs_len = state.messages.len();
+                tab.message_count = msgs_len;
+                tab.last_message_id = state.messages.last().map(|m| m.id.clone());
+                let mut cur_seq = slot.seq_load();
+                if cur_seq == 0 && msgs_len > 0 {
+                    cur_seq = msgs_len as u64;
+                    slot.seq.store(cur_seq, Ordering::Release);
+                }
+                if state.message_seqs.len() != msgs_len {
+                    state.message_seqs = (1..=msgs_len as u64).collect();
+                    cur_seq = cur_seq.max(msgs_len as u64);
+                    slot.seq.store(cur_seq, Ordering::Release);
+                }
+                tab.seq = cur_seq;
             }
-            let seqs = inner
-                .message_seq_by_tab
-                .entry(tab_id.to_string())
-                .or_insert_with(|| (1..=msgs_len as u64).collect());
-            if seqs.len() != msgs_len {
-                *seqs = (1..=msgs_len as u64).collect();
-                tab.seq = tab.seq.max(msgs_len as u64);
-            }
-            inner.tabs.push(tab.clone());
-            inner.set_active_tab_id(Some(tab_id.to_string()));
-            inner.mark_index_dirty();
-            inner.deleted_tab_dirs.remove(tab_id);
+            idx.tabs.push(tab.clone());
+            idx.set_active_tab_id(Some(tab_id.to_string()));
+            idx.mark_index_dirty();
+            idx.deleted_tab_dirs.remove(tab_id);
             Ok(tab)
         };
         if outcome.is_ok() {
@@ -1814,12 +1478,11 @@ impl StateStore {
     }
 
     pub fn get_messages(&self, tab_id: &str) -> Vec<ChatMessage> {
-        let inner = lock_or_recover(&self.inner);
-        inner
-            .messages_by_tab
-            .get(tab_id)
-            .map(|msgs| msgs.iter().map(|m| (**m).clone()).collect())
-            .unwrap_or_default()
+        let Some(slot) = self.messages.get(tab_id) else {
+            return Vec::new();
+        };
+        let state = lock_or_recover(&slot.state);
+        state.messages.iter().map(|m| (**m).clone()).collect()
     }
 
     /// Queries a tab's append-only message list with optional incremental (`after_seq`),
@@ -1832,45 +1495,7 @@ impl StateStore {
         before: Option<&str>,
         limit: Option<usize>,
     ) -> MessagesPage {
-        let inner = lock_or_recover(&self.inner);
-        let tab_seq = inner
-            .tabs
-            .iter()
-            .find(|t| t.id == tab_id)
-            .map_or(0, |t| t.seq);
-        Self::get_messages_page_locked(&inner, tab_id, tab_seq, after_seq, before, limit)
-    }
-
-    /// Atomically reads a tab record, its requested message page, and the sequence metadata
-    /// under a single `StoreInner` lock acquisition.
-    pub fn get_tab_messages_page(
-        &self,
-        tab_id: &str,
-        after_seq: Option<u64>,
-        before: Option<&str>,
-        limit: Option<usize>,
-    ) -> Option<TabMessagesSnapshot> {
-        let inner = lock_or_recover(&self.inner);
-        let tab = inner.tabs.iter().find(|t| t.id == tab_id)?.clone();
-        let page =
-            Self::get_messages_page_locked(&inner, tab_id, tab.seq, after_seq, before, limit);
-        Some(TabMessagesSnapshot {
-            seq: tab.seq,
-            tab,
-            page,
-            stream_epoch: self.stream_epoch(),
-        })
-    }
-
-    fn get_messages_page_locked(
-        inner: &StoreInner,
-        tab_id: &str,
-        tab_seq: u64,
-        after_seq: Option<u64>,
-        before: Option<&str>,
-        limit: Option<usize>,
-    ) -> MessagesPage {
-        let Some(all) = inner.messages_by_tab.get(tab_id) else {
+        let Some(slot) = self.messages.get(tab_id) else {
             return MessagesPage {
                 messages: Vec::new(),
                 has_more: false,
@@ -1879,102 +1504,53 @@ impl StateStore {
                 prev_message_id: None,
             };
         };
-        let clone_slice = |slice: &[Arc<ChatMessage>]| -> Vec<ChatMessage> {
-            slice.iter().map(|m| (**m).clone()).collect()
+        let state = lock_or_recover(&slot.state);
+        let tab_seq = slot.seq_load();
+        state.get_messages_page(tab_seq, after_seq, before, limit)
+    }
+
+    /// Atomically reads a tab record, its requested message page, and the sequence metadata
+    /// obeying strict lock order `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`.
+    pub fn get_tab_messages_page(
+        &self,
+        tab_id: &str,
+        after_seq: Option<u64>,
+        before: Option<&str>,
+        limit: Option<usize>,
+    ) -> Option<TabMessagesSnapshot> {
+        let idx = lock_or_recover(&self.index);
+        let mut tab = idx.tabs.iter().find(|t| t.id == tab_id)?.clone();
+        let slot = self.messages.get(tab_id);
+        let (page, seq) = match slot {
+            Some(slot) => {
+                let state = lock_or_recover(&slot.state);
+                // Release WorkspaceIndex once both TabRecord and TabMessageSlot are pinned.
+                drop(idx);
+                let seq = slot.seq_load();
+                let page = state.get_messages_page(seq, after_seq, before, limit);
+                (page, seq)
+            }
+            None => {
+                drop(idx);
+                (
+                    MessagesPage {
+                        messages: Vec::new(),
+                        has_more: false,
+                        total_count: 0,
+                        incremental: false,
+                        prev_message_id: None,
+                    },
+                    tab.seq,
+                )
+            }
         };
-        let total_count = all.len();
-        let clamped_limit = limit.map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT));
-
-        if let Some(after_seq) = after_seq {
-            if after_seq == tab_seq {
-                return MessagesPage {
-                    messages: Vec::new(),
-                    has_more: false,
-                    total_count,
-                    incremental: true,
-                    prev_message_id: all.last().map(|m| m.id.clone()),
-                };
-            }
-            if after_seq < tab_seq {
-                let seqs = inner.message_seq_by_tab.get(tab_id);
-                let first_pos = seqs.and_then(|s| s.iter().position(|&v| v > after_seq));
-                match first_pos {
-                    None => {
-                        // Only a tab-level artifact (or non-message mutation) bumped `tab_seq`.
-                        return MessagesPage {
-                            messages: Vec::new(),
-                            has_more: false,
-                            total_count,
-                            incremental: true,
-                            prev_message_id: all.last().map(|m| m.id.clone()),
-                        };
-                    }
-                    Some(pos) => {
-                        let max_inc = clamped_limit.unwrap_or(MAX_MESSAGES_PAGE_LIMIT);
-                        if total_count - pos <= max_inc {
-                            return MessagesPage {
-                                messages: clone_slice(&all[pos..]),
-                                has_more: pos > 0,
-                                total_count,
-                                incremental: true,
-                                prev_message_id: pos.checked_sub(1).map(|i| all[i].id.clone()),
-                            };
-                        }
-                    }
-                }
-            }
-            // Too many changed messages (or out-of-range afterSeq): fall back to latest page.
-            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
-            let start = total_count.saturating_sub(page_size);
-            return MessagesPage {
-                messages: clone_slice(&all[start..]),
-                has_more: start > 0,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
-            };
-        }
-
-        if let Some(before_id) = before.map(str::trim).filter(|s| !s.is_empty()) {
-            let Some(pos) = all.iter().position(|m| m.id == before_id) else {
-                return MessagesPage {
-                    messages: Vec::new(),
-                    has_more: false,
-                    total_count,
-                    incremental: false,
-                    prev_message_id: None,
-                };
-            };
-            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
-            let start = pos.saturating_sub(page_size);
-            return MessagesPage {
-                messages: clone_slice(&all[start..pos]),
-                has_more: start > 0,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
-            };
-        }
-
-        match clamped_limit {
-            Some(page_size) => {
-                let start = total_count.saturating_sub(page_size);
-                MessagesPage {
-                    messages: clone_slice(&all[start..]),
-                    has_more: start > 0,
-                    total_count,
-                    incremental: false,
-                    prev_message_id: None,
-                }
-            }
-            None => MessagesPage {
-                messages: clone_slice(all),
-                has_more: false,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
-            },
-        }
+        tab.seq = seq;
+        Some(TabMessagesSnapshot {
+            seq,
+            tab,
+            page,
+            stream_epoch: self.stream_epoch(),
+        })
     }
 
     pub fn get_tool_call(
@@ -1983,38 +1559,44 @@ impl StateStore {
         message_id: &str,
         tool_call_id: &str,
     ) -> Option<ToolCallItem> {
-        let inner = lock_or_recover(&self.inner);
-        let msgs = inner.messages_by_tab.get(tab_id)?;
-        let msg = msgs.iter().rev().find(|m| m.id == message_id)?;
-        let tc = msg.tool_calls.iter().find(|t| t.id == tool_call_id)?;
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        let pos = state.find_msg_pos(message_id)?;
+        let tc = state.messages[pos]
+            .tool_calls
+            .iter()
+            .find(|t| t.id == tool_call_id)?;
         Some(tc.with_resolved_has_details())
     }
 
     /// Increments the monotonic sequence number for an open tab (for non-message tab history
     /// mutations such as `artifact_created` / `artifact_updated`).
     pub fn bump_tab_seq(&self, tab_id: &str) -> Option<u64> {
-        let mut inner = lock_or_recover(&self.inner);
-        bump_tab_seq_locked(&mut inner.tabs, tab_id)
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        if !state.is_open {
+            return None;
+        }
+        Some(slot.bump_seq_locked(&state))
     }
 
     pub fn add_message(&self, tab_id: &str, msg: ChatMessage) -> Option<u64> {
         let (seq, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
-            let StoreInner {
-                tabs,
-                messages_by_tab,
-                message_seq_by_tab,
-                ..
-            } = &mut *inner;
-            let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
-            let seqs = message_seq_by_tab
-                .entry(tab_id.to_string())
-                .or_insert_with(|| vec![0; msgs.len()]);
-            msgs.push(Arc::new(msg));
-            seqs.push(seq);
-            sync_tab_message_meta(tabs, tab_id, msgs);
-            let wake = inner.mark_messages_dirty(tab_id);
+            let mut idx = lock_or_recover(&self.index);
+            if !idx.tabs.iter().any(|t| t.id == tab_id) {
+                return None;
+            }
+            let slot = self.messages.get_or_insert_open(tab_id);
+            let mut state = lock_or_recover(&slot.state);
+            let seq = slot.bump_seq_locked(&state);
+            let msg_id = msg.id.clone();
+            state.push_message(msg, seq);
+            sync_tab_message_meta(&mut idx.tabs, tab_id, &state.messages);
+            if let Some(tab) = idx.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.seq = seq;
+            }
+            let wake = state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
             (seq, wake)
         };
         if should_wake {
@@ -2023,6 +1605,8 @@ impl StateStore {
         Some(seq)
     }
 
+    /// Hot streaming op: acquires ONLY the target tab's `TabMessageSlot` (after a read-lock
+    /// `Arc` clone from `TabMessageRegistry`) and NEVER locks `WorkspaceIndex`.
     pub fn append_message_delta(
         &self,
         tab_id: &str,
@@ -2031,34 +1615,27 @@ impl StateStore {
         thinking_delta: Option<&str>,
         updated_at: i64,
     ) -> Option<u64> {
+        let slot = self.messages.get(tab_id)?;
         let (seq, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
                 return None;
             }
-            let pos = inner
-                .messages_by_tab
-                .get(tab_id)
-                .and_then(|msgs| msgs.iter().rposition(|m| m.id == msg_id))?;
-            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
-            if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                apply_message_delta(
-                    Arc::make_mut(&mut msgs[pos]),
-                    text_delta,
-                    thinking_delta,
-                    updated_at,
-                );
-                let len = msgs.len();
-                let seqs = inner
-                    .message_seq_by_tab
-                    .entry(tab_id.to_string())
-                    .or_insert_with(|| vec![0; len]);
-                if seqs.len() < len {
-                    seqs.resize(len, 0);
-                }
-                seqs[pos] = seq;
+            let pos = state.find_msg_pos(msg_id)?;
+            let seq = slot.bump_seq_locked(&state);
+            apply_message_delta(
+                Arc::make_mut(&mut state.messages[pos]),
+                text_delta,
+                thinking_delta,
+                updated_at,
+            );
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
             }
-            let wake = inner.mark_messages_dirty_streaming(tab_id);
+            state.message_seqs[pos] = seq;
+            let wake = state.mark_msg_dirty(msg_id.to_string(), STREAMING_SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
             (seq, wake)
         };
         if should_wake {
@@ -2067,6 +1644,8 @@ impl StateStore {
         Some(seq)
     }
 
+    /// Hot streaming op: acquires ONLY the target tab's `TabMessageSlot` (after a read-lock
+    /// `Arc` clone from `TabMessageRegistry`) and NEVER locks `WorkspaceIndex`.
     pub fn upsert_tool_call(
         &self,
         tab_id: &str,
@@ -2074,29 +1653,26 @@ impl StateStore {
         tool_call: ToolCallItem,
         updated_at: i64,
     ) -> Option<u64> {
+        let slot = self.messages.get(tab_id)?;
         let (seq, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
                 return None;
             }
-            let pos = inner
-                .messages_by_tab
-                .get(tab_id)
-                .and_then(|msgs| msgs.iter().rposition(|m| m.id == msg_id))?;
-            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
-            if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                apply_tool_call_upsert(Arc::make_mut(&mut msgs[pos]), tool_call, updated_at);
-                let len = msgs.len();
-                let seqs = inner
-                    .message_seq_by_tab
-                    .entry(tab_id.to_string())
-                    .or_insert_with(|| vec![0; len]);
-                if seqs.len() < len {
-                    seqs.resize(len, 0);
-                }
-                seqs[pos] = seq;
+            let pos = state.find_msg_pos(msg_id)?;
+            let seq = slot.bump_seq_locked(&state);
+            apply_tool_call_upsert(
+                Arc::make_mut(&mut state.messages[pos]),
+                tool_call,
+                updated_at,
+            );
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
             }
-            let wake = inner.mark_messages_dirty_streaming(tab_id);
+            state.message_seqs[pos] = seq;
+            let wake = state.mark_msg_dirty(msg_id.to_string(), STREAMING_SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
             (seq, wake)
         };
         if should_wake {
@@ -2107,31 +1683,21 @@ impl StateStore {
 
     pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) -> Option<u64> {
         let (seq, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
-            let StoreInner {
-                tabs,
-                messages_by_tab,
-                message_seq_by_tab,
-                ..
-            } = &mut *inner;
-            let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
-            let seqs = message_seq_by_tab
-                .entry(tab_id.to_string())
-                .or_insert_with(|| vec![0; msgs.len()]);
-            if seqs.len() < msgs.len() {
-                seqs.resize(msgs.len(), 0);
+            let mut idx = lock_or_recover(&self.index);
+            if !idx.tabs.iter().any(|t| t.id == tab_id) {
+                return None;
             }
-            let updated = Arc::new(updated);
-            if let Some(pos) = msgs.iter().rposition(|m| m.id == updated.id) {
-                msgs[pos] = updated;
-                seqs[pos] = seq;
-            } else {
-                msgs.push(updated);
-                seqs.push(seq);
+            let slot = self.messages.get_or_insert_open(tab_id);
+            let mut state = lock_or_recover(&slot.state);
+            let seq = slot.bump_seq_locked(&state);
+            let msg_id = updated.id.clone();
+            state.replace_or_push(updated, seq);
+            sync_tab_message_meta(&mut idx.tabs, tab_id, &state.messages);
+            if let Some(tab) = idx.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.seq = seq;
             }
-            sync_tab_message_meta(tabs, tab_id, msgs);
-            let wake = inner.mark_messages_dirty(tab_id);
+            let wake = state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
             (seq, wake)
         };
         if should_wake {
@@ -2148,41 +1714,31 @@ impl StateStore {
         message_id: &str,
         artifact: crate::protocol::HtmlArtifact,
     ) -> Option<(ChatMessage, u64)> {
+        let slot = self.messages.get(tab_id)?;
         let (updated, seq, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
                 return None;
             }
-            let pos = inner
-                .messages_by_tab
-                .get(tab_id)?
-                .iter()
-                .position(|m| m.id == message_id)?;
-            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            let pos = state.messages.iter().position(|m| m.id == message_id)?;
+            let seq = slot.bump_seq_locked(&state);
             let cloned = {
-                let msgs = inner.messages_by_tab.get_mut(tab_id)?;
-                let cloned = {
-                    let msg = Arc::make_mut(&mut msgs[pos]);
-                    if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
-                        *existing = artifact;
-                    } else {
-                        msg.artifacts.push(artifact);
-                    }
-                    msg.updated_at = now_ms();
-                    msg.clone()
-                };
-                let len = msgs.len();
-                let seqs = inner
-                    .message_seq_by_tab
-                    .entry(tab_id.to_string())
-                    .or_insert_with(|| vec![0; len]);
-                if seqs.len() < len {
-                    seqs.resize(len, 0);
+                let msg = Arc::make_mut(&mut state.messages[pos]);
+                if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
+                    *existing = artifact;
+                } else {
+                    msg.artifacts.push(artifact);
                 }
-                seqs[pos] = seq;
-                cloned
+                msg.updated_at = now_ms();
+                msg.clone()
             };
-            let wake = inner.mark_messages_dirty(tab_id);
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
+            }
+            state.message_seqs[pos] = seq;
+            let wake = state.mark_msg_dirty(cloned.id.clone(), SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
             (cloned, seq, wake)
         };
         if should_wake {
@@ -2198,61 +1754,54 @@ impl StateStore {
         tab_id: &str,
         artifact: &crate::protocol::HtmlArtifact,
     ) -> Vec<(ChatMessage, u64)> {
+        let Some(slot) = self.messages.get(tab_id) else {
+            return Vec::new();
+        };
         let (changed, should_wake) = {
-            let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
                 return Vec::new();
             }
-            let matching_indices: Vec<usize> = match inner.messages_by_tab.get(tab_id) {
-                Some(msgs) => msgs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, m)| {
-                        m.artifacts
-                            .iter()
-                            .any(|a| a.id == artifact.id && a != artifact)
-                            .then_some(i)
-                    })
-                    .collect(),
-                None => return Vec::new(),
-            };
+            let matching_indices: Vec<usize> = state
+                .messages
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| {
+                    m.artifacts
+                        .iter()
+                        .any(|a| a.id == artifact.id && a != artifact)
+                        .then_some(i)
+                })
+                .collect();
             if matching_indices.is_empty() {
                 return Vec::new();
             }
             let now = now_ms();
             let mut changed = Vec::with_capacity(matching_indices.len());
-            for pos in matching_indices {
-                let Some(seq) = bump_tab_seq_locked(&mut inner.tabs, tab_id) else {
-                    break;
-                };
-                if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                    let cloned = {
-                        let msg = Arc::make_mut(&mut msgs[pos]);
-                        for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
-                            if existing != artifact {
-                                *existing = artifact.clone();
-                            }
-                        }
-                        msg.updated_at = now;
-                        msg.clone()
-                    };
-                    let len = msgs.len();
-                    changed.push((cloned, seq));
-                    let seqs = inner
-                        .message_seq_by_tab
-                        .entry(tab_id.to_string())
-                        .or_insert_with(|| vec![0; len]);
-                    if seqs.len() < len {
-                        seqs.resize(len, 0);
-                    }
-                    seqs[pos] = seq;
-                }
+            let mut wake = false;
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
             }
-            let wake = if !changed.is_empty() {
-                inner.mark_messages_dirty(tab_id)
-            } else {
-                false
-            };
+            for pos in matching_indices {
+                let seq = slot.bump_seq_locked(&state);
+                let cloned = {
+                    let msg = Arc::make_mut(&mut state.messages[pos]);
+                    for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
+                        if existing != artifact {
+                            *existing = artifact.clone();
+                        }
+                    }
+                    msg.updated_at = now;
+                    msg.clone()
+                };
+                state.message_seqs[pos] = seq;
+                wake |= state.mark_msg_dirty(cloned.id.clone(), SAVE_DEBOUNCE);
+                changed.push((cloned, seq));
+            }
+            if !changed.is_empty() {
+                slot.set_dirty_hint(true);
+            }
             (changed, wake)
         };
         if should_wake {
@@ -2361,7 +1910,7 @@ mod tab_id_security_tests {
         fs::write(tabs_dir.join("tabs.jsonl"), index_body).unwrap();
         fs::write(
             tabs_dir.join("workspace.json"),
-            json!({ "schemaVersion": 1, "activeTabId": "../escape" }).to_string(),
+            json!({ "schemaVersion": 2, "activeTabId": "../escape" }).to_string(),
         )
         .unwrap();
 
