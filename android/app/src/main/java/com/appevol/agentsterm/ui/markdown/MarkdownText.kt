@@ -205,8 +205,8 @@ internal fun MdBlock.contentType(): String =
     }
 
 /**
- * Renders a single top-level [MdBlock] inside a `LazyColumn` hosted within a single shared
- * [MarkdownSelectionContainer] so scrolling does not allocate a SelectionContainer per block.
+ * Renders a single top-level [MdBlock] directly inside the chat `LazyColumn` without per-block
+ * selection registration; text selection is provided on demand via `ChatMessageSelectionSheet`.
  */
 @Composable
 internal fun VirtualizedMarkdownBlock(

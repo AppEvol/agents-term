@@ -188,6 +188,10 @@ object AppIcons {
     val Security: ImageVector
         get() = _security ?: buildSecurity().also { _security = it }
 
+    private var _selectAll: ImageVector? = null
+    val SelectAll: ImageVector
+        get() = _selectAll ?: buildSelectAll().also { _selectAll = it }
+
     private var _shield: ImageVector? = null
     val Shield: ImageVector
         get() = _shield ?: buildShield().also { _shield = it }

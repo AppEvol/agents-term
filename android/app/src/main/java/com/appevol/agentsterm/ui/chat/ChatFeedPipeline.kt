@@ -131,14 +131,30 @@ internal data class ChatFeedSnapshot(
 }
 
 /**
+ * Read-only lookup into a tab's committed parsed Markdown blocks so on-demand UI (such as
+ * [ChatMessageSelectionSheet]) reuses cached `MdBlock`s without mutating pipeline state.
+ */
+@Stable
+internal interface ChatSelectionBlocksLookup {
+    fun peekDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock>?
+
+    fun peekCommittedTextBlocks(
+        message: ChatMessage,
+        blockIndex: Int,
+        markdown: String,
+    ): List<MdBlock>?
+}
+
+/**
  * Atomically pairs the currently active chat tab's [ChatFeedSnapshot] with its per-tab
- * [MarkdownRenderCache].
+ * [MarkdownRenderCache] and read-only [ChatSelectionBlocksLookup].
  */
 @Immutable
 internal data class ActiveChatFeedState(
     val tabId: String? = null,
     val snapshot: ChatFeedSnapshot = ChatFeedSnapshot.Empty,
     val renderCache: MarkdownRenderCache? = null,
+    val selectionBlocksLookup: ChatSelectionBlocksLookup? = null,
 ) {
     companion object {
         val Empty: ActiveChatFeedState = ActiveChatFeedState()
@@ -188,6 +204,19 @@ internal class ChatTabFeedPipeline(
 
     internal val feedItemCache: ChatFeedItemCache =
         ChatFeedItemCache(onNewMessageCached = ::invalidateRetainedMessageIds)
+
+    internal val selectionBlocksLookup: ChatSelectionBlocksLookup =
+        object : ChatSelectionBlocksLookup {
+            override fun peekDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock>? =
+                this@ChatTabFeedPipeline.peekDisplayBlocks(message)
+
+            override fun peekCommittedTextBlocks(
+                message: ChatMessage,
+                blockIndex: Int,
+                markdown: String,
+            ): List<MdBlock>? =
+                this@ChatTabFeedPipeline.peekCommittedTextBlocks(message, blockIndex, markdown)
+        }
 
     val commitVersion: Long
         get() = parseStore.commitVersion
@@ -255,6 +284,26 @@ internal class ChatTabFeedPipeline(
 
     internal fun displayBlocksFor(message: ChatMessage): List<AssistantDisplayBlock> =
         displayBlockEntryFor(message).blocks
+
+    internal fun peekDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock>? {
+        if (closed) return null
+        return displayBlockCache[message.id]?.takeIf { it.matchesFast(message) }?.blocks
+    }
+
+    internal fun peekCommittedTextBlocks(
+        message: ChatMessage,
+        blockIndex: Int,
+        markdown: String,
+    ): List<MdBlock>? {
+        if (closed) return null
+        val entry = displayBlockCache[message.id]
+        if (
+            entry != null && blockIndex in entry.textSessions.indices && entry.matchesFast(message)
+        ) {
+            return entry.textSessions[blockIndex]?.committedBlocksFor(markdown)
+        }
+        return parseStore.peekCommittedBlocks("${message.id}:text:$blockIndex", markdown)
+    }
 
     /**
      * Pre-warms uncached segments from newest to oldest within a single synchronous character
@@ -707,6 +756,7 @@ internal constructor(
                                 tabId = tabId,
                                 snapshot = snapshot,
                                 renderCache = created.renderCache,
+                                selectionBlocksLookup = created.pipeline.selectionBlocksLookup,
                             )
                     }
                 },
@@ -734,6 +784,7 @@ internal constructor(
                 tabId = tabId,
                 snapshot = snapshot,
                 renderCache = entry.renderCache,
+                selectionBlocksLookup = entry.pipeline.selectionBlocksLookup,
             )
         _activeFeed.value = state
         return state
@@ -931,6 +982,7 @@ internal constructor(
                 tabId = activeTab.id,
                 snapshot = snapshot,
                 renderCache = entry.renderCache,
+                selectionBlocksLookup = entry.pipeline.selectionBlocksLookup,
             )
     }
 

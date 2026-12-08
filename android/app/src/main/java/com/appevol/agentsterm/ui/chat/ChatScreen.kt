@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -33,6 +32,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -40,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,7 +75,6 @@ import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
 import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
-import com.appevol.agentsterm.ui.markdown.MarkdownSelectionContainer
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import kotlinx.coroutines.flow.StateFlow
@@ -104,6 +105,7 @@ internal class ChatIconPainters(
     val toolStatus: ToolStatusIconPainters,
     val errorBannerOutline: Painter,
     val permissionShield: Painter,
+    val selectAll: Painter? = null,
 )
 
 /**
@@ -127,6 +129,7 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
     val statusBuild = rememberVectorPainter(Icons.Rounded.Build)
     val errorBannerOutline = rememberVectorPainter(AppIcons.ErrorOutline)
     val permissionShield = rememberVectorPainter(AppIcons.Shield)
+    val selectAll = rememberVectorPainter(AppIcons.SelectAll)
     val toolStatus =
         remember(checkCircle, statusErrorOutline, statusShield, statusBuild) {
             ToolStatusIconPainters(
@@ -146,6 +149,7 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
         toolStatus,
         errorBannerOutline,
         permissionShield,
+        selectAll,
     ) {
         ChatIconPainters(
             agent = agentPainter,
@@ -157,6 +161,7 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
             toolStatus = toolStatus,
             errorBannerOutline = errorBannerOutline,
             permissionShield = permissionShield,
+            selectAll = selectAll,
         )
     }
 }
@@ -243,6 +248,7 @@ fun ChatWorkspace(
         skills = skills,
         draft = draft,
         keyboard = keyboard,
+        selectionBlocksLookup = standaloneFeed.selectionBlocksLookup,
     )
 }
 
@@ -307,6 +313,7 @@ private fun rememberStandaloneChatFeed(
         tabId = tab.id,
         snapshot = snapshot,
         renderCache = entry.renderCache,
+        selectionBlocksLookup = entry.pipeline.selectionBlocksLookup,
     )
 }
 
@@ -329,6 +336,7 @@ internal fun ChatWorkspaceContent(
     skills: ComposerSkills? = null,
     draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
+    selectionBlocksLookup: ChatSelectionBlocksLookup? = null,
 ) {
     val listState =
         rememberSaveable(tab.id, saver = LazyListState.Saver) {
@@ -424,6 +432,41 @@ internal fun ChatWorkspaceContent(
         previousFirstMessageId = curFirstId
     }
 
+    val hapticState = rememberUpdatedState(LocalHapticFeedback.current)
+    val latestFeedSnapshotState = rememberUpdatedState(feedSnapshot)
+    val latestHeaderItemCountState = rememberUpdatedState(headerItemCount)
+    val latestSelectionBlocksLookupState = rememberUpdatedState(selectionBlocksLookup)
+    var selectionSheetTarget by
+        remember(tab.id) { mutableStateOf<ChatMessageSelectionTarget?>(null) }
+
+    val openSelectionForMessage: (ChatMessage) -> Unit =
+        remember(tab.id) {
+            { message ->
+                if (hasSelectableText(message)) {
+                    selectionSheetTarget =
+                        buildSelectionSheetTarget(
+                            message = message,
+                            blocksLookup = latestSelectionBlocksLookupState.value,
+                        )
+                }
+            }
+        }
+    val openSelectionByMessageId: (String) -> Unit =
+        remember(tab.id) {
+            { messageId ->
+                latestFeedSnapshotState.value.messages
+                    .lastOrNull { it.id == messageId }
+                    ?.let(openSelectionForMessage)
+            }
+        }
+    val onLongPressSelectMessage: (ChatMessage) -> Unit =
+        remember(tab.id) {
+            { message ->
+                hapticState.value.performHapticFeedback(HapticFeedbackType.LongPress)
+                openSelectionForMessage(message)
+            }
+        }
+
     Column(
         modifier = modifier.fillMaxSize().imePadding(),
     ) {
@@ -437,93 +480,101 @@ internal fun ChatWorkspaceContent(
                 LocalChatIconPainters provides chatIconPainters,
                 LocalToolCallDetailsFlow provides toolCallDetailsFlow,
             ) {
-                MarkdownSelectionContainer {
-                    LazyColumn(
-                        state = listState,
-                        modifier =
-                            Modifier.fillMaxSize()
-                                .nestedScroll(autoScroll.nestedScrollConnection)
-                                .testTag("chat_message_list"),
-                        contentPadding =
-                            PaddingValues(
-                                start = 16.dp,
-                                top = 14.dp,
-                                end = 16.dp,
-                                bottom =
-                                    if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp,
-                            ),
-                        verticalArrangement = Arrangement.Top,
-                    ) {
-                        if (showHistoryBanner) {
-                            item(
-                                key = "history_sync_error_banner",
-                                contentType = "history_banner",
-                            ) {
-                                DisableSelection {
-                                    HistorySyncErrorBanner(
-                                        isMissingEarlierHistory = !historyState.isSynced,
-                                        errorDetail = historyState.historyError,
-                                        onRetry = actions.onRetryHistory,
-                                    )
-                                }
-                            }
+                LazyColumn(
+                    state = listState,
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .nestedScroll(autoScroll.nestedScrollConnection)
+                            .chatFeedLongPressToSelect(
+                                listState = listState,
+                                headerItemCountProvider = { latestHeaderItemCountState.value },
+                                feedSnapshotProvider = { latestFeedSnapshotState.value },
+                                onLongPressMessage = onLongPressSelectMessage,
+                            )
+                            .testTag("chat_message_list"),
+                    contentPadding =
+                        PaddingValues(
+                            start = 16.dp,
+                            top = 14.dp,
+                            end = 16.dp,
+                            bottom = if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp,
+                        ),
+                    verticalArrangement = Arrangement.Top,
+                ) {
+                    if (showHistoryBanner) {
+                        item(
+                            key = "history_sync_error_banner",
+                            contentType = "history_banner",
+                        ) {
+                            HistorySyncErrorBanner(
+                                isMissingEarlierHistory = !historyState.isSynced,
+                                errorDetail = historyState.historyError,
+                                onRetry = actions.onRetryHistory,
+                            )
                         }
-                        if (showLoadEarlierHeader) {
-                            item(key = "load_earlier_messages", contentType = "load_earlier") {
-                                DisableSelection {
-                                    LoadEarlierMessagesHeader(
-                                        isLoadingOlder = historyState.isLoadingOlder,
-                                        errorDetail = historyState.olderPageError,
-                                        onLoadOlder = actions.onLoadOlderMessages,
-                                    )
-                                }
-                            }
+                    }
+                    if (showLoadEarlierHeader) {
+                        item(key = "load_earlier_messages", contentType = "load_earlier") {
+                            LoadEarlierMessagesHeader(
+                                isLoadingOlder = historyState.isLoadingOlder,
+                                errorDetail = historyState.olderPageError,
+                                onLoadOlder = actions.onLoadOlderMessages,
+                            )
                         }
-                        itemsIndexed(
-                            items = feedItems,
-                            key = { _, item -> item.key },
-                            contentType = { _, item -> item.contentType },
-                        ) { index, item ->
-                            val topSpacing =
-                                when {
-                                    index == 0 -> 0.dp
-                                    item.addMessageGap -> 16.dp
-                                    item is ChatFeedItem.MarkdownListItem &&
-                                        item.tight &&
-                                        !item.isFirstInList -> 4.dp
-                                    item is ChatFeedItem.MarkdownTableRow &&
-                                        !item.spec.isFirstRow -> 0.dp
-                                    item is ChatFeedItem.CodeBlockChunk -> 0.dp
-                                    else -> 10.dp
-                                }
+                    }
+                    itemsIndexed(
+                        items = feedItems,
+                        key = { _, item -> item.key },
+                        contentType = { _, item -> item.contentType },
+                    ) { index, item ->
+                        val topSpacing =
+                            when {
+                                index == 0 -> 0.dp
+                                item.addMessageGap -> 16.dp
+                                item is ChatFeedItem.MarkdownListItem &&
+                                    item.tight &&
+                                    !item.isFirstInList -> 4.dp
+                                item is ChatFeedItem.MarkdownTableRow && !item.spec.isFirstRow ->
+                                    0.dp
+                                item is ChatFeedItem.CodeBlockChunk -> 0.dp
+                                else -> 10.dp
+                            }
+                        Box(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .then(
+                                        if (topSpacing > 0.dp) Modifier.padding(top = topSpacing)
+                                        else Modifier,
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Box(
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .then(
-                                            if (topSpacing > 0.dp)
-                                                Modifier.padding(top = topSpacing)
-                                            else Modifier,
-                                        ),
-                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
-                                ) {
-                                    ChatFeedItemContent(
-                                        item = item,
-                                        markdownStyle = markdownStyle,
-                                        actions = actions,
-                                        activeStatusDetailFlow = activeStatusDetailFlow,
-                                    )
-                                }
-                            }
-                        }
-                        if (feedItems.isNotEmpty()) {
-                            item(key = CHAT_BOTTOM_SENTINEL_KEY, contentType = "bottom_sentinel") {
-                                Spacer(Modifier.height(17.dp))
+                                ChatFeedItemContent(
+                                    item = item,
+                                    markdownStyle = markdownStyle,
+                                    actions = actions,
+                                    activeStatusDetailFlow = activeStatusDetailFlow,
+                                    onSelectMessage = openSelectionForMessage,
+                                    onSelectMessageById = openSelectionByMessageId,
+                                )
                             }
                         }
                     }
+                    if (feedItems.isNotEmpty()) {
+                        item(key = CHAT_BOTTOM_SENTINEL_KEY, contentType = "bottom_sentinel") {
+                            Spacer(Modifier.height(17.dp))
+                        }
+                    }
+                }
+
+                selectionSheetTarget?.let { target ->
+                    ChatMessageSelectionSheet(
+                        target = target,
+                        markdownStyle = markdownStyle,
+                        onDismiss = { selectionSheetTarget = null },
+                    )
                 }
             }
 

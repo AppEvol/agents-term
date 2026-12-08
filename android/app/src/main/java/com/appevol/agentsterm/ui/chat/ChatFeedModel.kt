@@ -19,6 +19,8 @@ internal sealed interface ChatFeedItem {
     val key: String
     val contentType: String
     val addMessageGap: Boolean
+    val selectableMessageId: String?
+        get() = null
 
     @Immutable
     data class UserMessage(
@@ -33,6 +35,9 @@ internal sealed interface ChatFeedItem {
     ) : ChatFeedItem {
         override val contentType: String
             get() = "user_message"
+
+        override val selectableMessageId: String?
+            get() = messageId.takeIf { message.text.isNotBlank() }
     }
 
     @Immutable
@@ -64,6 +69,7 @@ internal sealed interface ChatFeedItem {
     @Immutable
     data class MarkdownBlock(
         override val key: String,
+        val messageId: String,
         val block: MdBlock,
         val isFirstInSegment: Boolean,
     ) : ChatFeedItem {
@@ -72,11 +78,15 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val selectableMessageId: String?
+            get() = if (block is MdBlock.Rule) null else messageId
     }
 
     @Immutable
     data class MarkdownListItem(
         override val key: String,
+        val messageId: String,
         val item: MdListItem,
         val ordered: Boolean,
         val number: Int,
@@ -89,11 +99,15 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val selectableMessageId: String
+            get() = messageId
     }
 
     @Immutable
     data class MarkdownTableRow(
         override val key: String,
+        val messageId: String,
         val spec: VirtualizedTableRowSpec,
     ) : ChatFeedItem {
         override val contentType: String
@@ -101,6 +115,9 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val selectableMessageId: String
+            get() = messageId
     }
 
     @Immutable
@@ -119,6 +136,7 @@ internal sealed interface ChatFeedItem {
     @Immutable
     data class CodeBlockChunk(
         override val key: String,
+        val messageId: String,
         val spec: VirtualizedCodeBlockChunkSpec,
     ) : ChatFeedItem {
         override val contentType: String
@@ -126,6 +144,9 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val selectableMessageId: String
+            get() = messageId
     }
 
     @Immutable
@@ -624,6 +645,7 @@ internal class StreamingTextBlockCache {
             } else {
                 val built =
                     buildMdBlockFeedItems(
+                        messageId = messageId,
                         blockKeyPrefix = "$messageId:text:$blockIndex:md:$mdIndex",
                         mdBlock = mdBlock,
                         isFirstInSegment = mdIndex == 0,

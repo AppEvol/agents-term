@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AssistChip
@@ -48,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
 import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.isShell
@@ -170,6 +169,7 @@ private fun UserMessageBubble(
     item: ChatFeedItem.UserMessage,
     onRetryPending: (String) -> Unit,
     onDismissPending: (String) -> Unit,
+    onSelectMessage: ((ChatMessage) -> Unit)? = null,
 ) {
     val message = item.message
     val isSending = item.deliveryState == OutgoingDeliveryState.SENDING
@@ -218,6 +218,7 @@ private fun UserMessageBubble(
             isFailed = isFailed,
             onRetryPending = onRetryPending,
             onDismissPending = onDismissPending,
+            onSelectMessage = onSelectMessage,
         )
     }
 }
@@ -229,6 +230,7 @@ private fun UserMessageFooterRow(
     isFailed: Boolean,
     onRetryPending: (String) -> Unit,
     onDismissPending: (String) -> Unit,
+    onSelectMessage: ((ChatMessage) -> Unit)? = null,
 ) {
     val mutId = item.clientMutationId
     val hasCopy = item.message.text.isNotBlank()
@@ -278,7 +280,16 @@ private fun UserMessageFooterRow(
             )
         }
         if (hasCopy) {
-            MessageCopyButton(item.message.text, stringResource(R.string.action_copy_command))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onSelectMessage != null) {
+                    MessageSelectTextButton(
+                        messageId = item.messageId,
+                        contentDescription = stringResource(R.string.action_select_text),
+                        onClick = { onSelectMessage(item.message) },
+                    )
+                }
+                MessageCopyButton(item.message.text, stringResource(R.string.action_copy_command))
+            }
         }
     }
 }
@@ -289,6 +300,8 @@ internal fun ChatFeedItemContent(
     markdownStyle: MarkdownStyle,
     actions: ChatWorkspaceActions,
     activeStatusDetailFlow: StateFlow<String?>? = null,
+    onSelectMessage: ((ChatMessage) -> Unit)? = null,
+    onSelectMessageById: ((String) -> Unit)? = null,
 ) {
     when (item) {
         is ChatFeedItem.MarkdownBlock ->
@@ -317,12 +330,10 @@ internal fun ChatFeedItemContent(
             )
 
         is ChatFeedItem.CodeBlockHeader ->
-            DisableSelection {
-                VirtualizedCodeBlockHeader(
-                    language = item.language,
-                    fullCode = item.fullCode,
-                )
-            }
+            VirtualizedCodeBlockHeader(
+                language = item.language,
+                fullCode = item.fullCode,
+            )
 
         is ChatFeedItem.CodeBlockChunk ->
             VirtualizedCodeBlockChunk(
@@ -330,115 +341,92 @@ internal fun ChatFeedItemContent(
             )
 
         is ChatFeedItem.UserMessage ->
-            DisableSelection {
-                UserMessageBubble(
-                    item = item,
-                    onRetryPending = actions.onRetryPendingOutgoing,
-                    onDismissPending = actions.onDismissPendingOutgoing,
-                )
-            }
+            UserMessageBubble(
+                item = item,
+                onRetryPending = actions.onRetryPendingOutgoing,
+                onDismissPending = actions.onDismissPendingOutgoing,
+                onSelectMessage = onSelectMessage,
+            )
 
         is ChatFeedItem.AssistantHeader ->
-            DisableSelection {
-                AssistantMessageHeader(
-                    agent = item.agent,
-                    agentLabel = item.agentLabel,
-                    rate = item.rate,
-                    isStreaming = item.isStreaming,
-                )
-            }
+            AssistantMessageHeader(
+                agent = item.agent,
+                agentLabel = item.agentLabel,
+                rate = item.rate,
+                isStreaming = item.isStreaming,
+            )
 
         is ChatFeedItem.AssistantThinking ->
-            DisableSelection {
-                ThinkingAccordionCard(
-                    thinking = item.thinking,
-                    isStreaming = item.isStreaming,
-                )
-            }
+            ThinkingAccordionCard(
+                thinking = item.thinking,
+                isStreaming = item.isStreaming,
+            )
 
         is ChatFeedItem.ToolRun ->
-            DisableSelection {
-                ToolCallRunCard(
-                    tabId = item.tabId,
-                    messageId = item.messageId,
-                    toolCalls = item.toolCalls,
-                    isLive = item.isLive,
-                    onLoadToolDetails = actions.onLoadToolDetails,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            ToolCallRunCard(
+                tabId = item.tabId,
+                messageId = item.messageId,
+                toolCalls = item.toolCalls,
+                isLive = item.isLive,
+                onLoadToolDetails = actions.onLoadToolDetails,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
         is ChatFeedItem.StreamingActivity ->
-            DisableSelection {
-                AssistantStreamingActivity(
-                    fallbackStatusDetail = item.statusDetail,
-                    activeStatusDetailFlow = activeStatusDetailFlow,
-                )
-            }
+            AssistantStreamingActivity(
+                fallbackStatusDetail = item.statusDetail,
+                activeStatusDetailFlow = activeStatusDetailFlow,
+            )
 
         is ChatFeedItem.EmptyAssistantResponse ->
-            DisableSelection {
-                Text(
-                    text = stringResource(R.string.assistant_empty_response),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = stringResource(R.string.assistant_empty_response),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
         is ChatFeedItem.BlockedPermissions ->
-            DisableSelection {
-                BlockedPermissionCard(
-                    agent = item.agent,
-                    deniedActions = item.deniedActions,
-                    deniedUnderFullAccess = item.deniedUnderFullAccess,
-                    canRetryWithFullAccess = item.canRetryWithFullAccess,
-                    onRetryFullAccess = actions.onRetryFullAccess,
-                )
-            }
+            BlockedPermissionCard(
+                agent = item.agent,
+                deniedActions = item.deniedActions,
+                deniedUnderFullAccess = item.deniedUnderFullAccess,
+                canRetryWithFullAccess = item.canRetryWithFullAccess,
+                onRetryFullAccess = actions.onRetryFullAccess,
+            )
 
         is ChatFeedItem.SignInRequired ->
-            DisableSelection {
-                SignInRequiredCard(
-                    agentName = item.agentLabel,
-                    command = item.command,
-                    canAct = item.canAct,
-                    onSignIn = actions.onSignIn,
-                    onRetry = actions.onRetryLastPrompt,
-                )
-            }
+            SignInRequiredCard(
+                agentName = item.agentLabel,
+                command = item.command,
+                canAct = item.canAct,
+                onSignIn = actions.onSignIn,
+                onRetry = actions.onRetryLastPrompt,
+            )
 
-        is ChatFeedItem.AssistantError ->
-            DisableSelection {
-                AssistantErrorBanner(error = item.error)
-            }
+        is ChatFeedItem.AssistantError -> AssistantErrorBanner(error = item.error)
 
         is ChatFeedItem.AssistantInterrupted ->
-            DisableSelection {
-                Text(
-                    text = stringResource(R.string.status_interrupted),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppTheme.colors.warning,
-                )
-            }
+            Text(
+                text = stringResource(R.string.status_interrupted),
+                style = MaterialTheme.typography.labelSmall,
+                color = AppTheme.colors.warning,
+            )
 
         is ChatFeedItem.AssistantFooter ->
-            DisableSelection {
-                AssistantMessageFooter(
-                    messageId = item.messageId,
-                    text = item.text,
-                    usageSummary = item.usageSummary,
-                    exitCode = item.exitCode,
-                )
-            }
+            AssistantMessageFooter(
+                messageId = item.messageId,
+                text = item.text,
+                usageSummary = item.usageSummary,
+                exitCode = item.exitCode,
+                onSelectMessageById = onSelectMessageById,
+            )
 
         is ChatFeedItem.ArtifactCard ->
-            DisableSelection {
-                HtmlArtifactCard(
-                    artifact = item.artifact,
-                    onOpen = { actions.onOpenArtifact(item.artifact) },
-                    onShare = { actions.onShareArtifact(item.artifact) },
-                )
-            }
+            HtmlArtifactCard(
+                artifact = item.artifact,
+                onOpen = { actions.onOpenArtifact(item.artifact) },
+                onShare = { actions.onShareArtifact(item.artifact) },
+            )
     }
 }
 
@@ -573,6 +561,7 @@ private fun AssistantMessageFooter(
     text: String,
     usageSummary: String?,
     exitCode: Int? = null,
+    onSelectMessageById: ((String) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -580,6 +569,7 @@ private fun AssistantMessageFooter(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -595,14 +585,44 @@ private fun AssistantMessageFooter(
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            } else if (exitCode == null) {
-                Spacer(Modifier.width(1.dp))
             }
         }
         if (text.isNotBlank()) {
-            MessageCopyButton(text, stringResource(R.string.action_copy_message))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onSelectMessageById != null) {
+                    MessageSelectTextButton(
+                        messageId = messageId,
+                        contentDescription = stringResource(R.string.action_select_text),
+                        onClick = { onSelectMessageById(messageId) },
+                    )
+                }
+                MessageCopyButton(text, stringResource(R.string.action_copy_message))
+            }
         }
+    }
+}
+
+@Composable
+private fun MessageSelectTextButton(
+    messageId: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.testTag("select_text_button_$messageId"),
+    ) {
+        val painter =
+            LocalChatIconPainters.current?.selectAll ?: rememberVectorPainter(AppIcons.SelectAll)
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
