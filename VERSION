@@ -5,4 +5,4 @@
 #   profileable release APK. Main builds publish one while it equals `version`;
 #   it may lag behind `version` but never lead it.
 version=0.6
-official_release=0.5
+official_release=0.6
