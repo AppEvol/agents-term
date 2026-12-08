@@ -20,6 +20,7 @@ import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.updates.AppReleaseFetcher
 import com.appevol.agentsterm.updates.GitHubAppReleaseFetcher
 import kotlinx.coroutines.CoroutineDispatcher
@@ -44,6 +45,7 @@ interface AppContainer {
     val appReleaseFetcher: AppReleaseFetcher
     val debugPlatform: DebugPlatform
     val ioDispatcher: CoroutineDispatcher
+    val defaultDispatcher: CoroutineDispatcher
     val mainDispatcher: CoroutineDispatcher
     val clockMs: () -> Long
     val autoStartSideEffects: Boolean
@@ -52,6 +54,8 @@ interface AppContainer {
     fun createRepository(onOperationalError: (String) -> Unit): AgentsTermRepository
 
     fun createPtySessionManager(): PtySessionManager
+
+    fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore
 
     fun createAttachmentImageStore(readConfig: () -> ConnectionConfig): AttachmentImageStore
 
@@ -99,6 +103,8 @@ class DefaultAppContainer(
 
     override val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
+    override val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+
     override val mainDispatcher: CoroutineDispatcher = Dispatchers.Main
 
     override val clockMs: () -> Long = { System.currentTimeMillis() }
@@ -126,6 +132,14 @@ class DefaultAppContainer(
         PtySessionManager(
             socketClient = ptySocketClient,
             debugRecorder = debugRecorder,
+        )
+
+    override fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore =
+        ChatFeedStore(
+            scope = scope,
+            ownerDispatcher = mainDispatcher,
+            parseDispatcher = defaultDispatcher,
+            clockMs = clockMs,
         )
 
     override fun createAttachmentImageStore(

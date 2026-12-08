@@ -33,8 +33,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,12 +67,9 @@ import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceContent
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.icons.AppIcons
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
-import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -216,20 +211,6 @@ internal fun WorkspaceScaffold(
                 formatModelChipLabel(activeTab.model, models, defaultModel)
             }
         }
-    val markdownCacheScope = rememberCoroutineScope()
-    val parseDispatcher = LocalMarkdownParseDispatcher.current
-    val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
-    val markdownCacheStore =
-        remember(markdownCacheScope, parseDispatcher, syncParseThreshold) {
-            ChatMarkdownCacheStore(
-                scope = markdownCacheScope,
-                parseDispatcher = parseDispatcher,
-                syncThresholdChars = syncParseThreshold,
-            )
-        }
-    DisposableEffect(markdownCacheStore) { onDispose { markdownCacheStore.cancelAll() } }
-    val tabIds = remember(state.tabs) { state.tabs.mapTo(HashSet(state.tabs.size)) { it.id } }
-    LaunchedEffect(markdownCacheStore, tabIds) { markdownCacheStore.retainTabs(tabIds) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
@@ -319,23 +300,18 @@ internal fun WorkspaceScaffold(
                 )
             }
         } else {
-            CompositionLocalProvider(
-                LocalChatMarkdownCacheStore provides markdownCacheStore,
-            ) {
-                ActiveTabChatContent(
-                    tab = activeTab,
-                    state = state,
-                    draft = requireNotNull(activeDraft),
-                    modelLabel = activeModelInfo,
-                    onOpenModelPicker =
-                        if (!activeTab.agent.isShell) actions.onChangeModel else null,
-                    tabContent = tabContent,
-                    chatActions = chatActions,
-                    attachments = composerAttachments,
-                    skills = composerSkills,
-                    modifier = Modifier.padding(innerPadding),
-                )
-            }
+            ActiveTabChatContent(
+                tab = activeTab,
+                state = state,
+                draft = requireNotNull(activeDraft),
+                modelLabel = activeModelInfo,
+                onOpenModelPicker = if (!activeTab.agent.isShell) actions.onChangeModel else null,
+                tabContent = tabContent,
+                chatActions = chatActions,
+                attachments = composerAttachments,
+                skills = composerSkills,
+                modifier = Modifier.padding(innerPadding),
+            )
         }
     }
 
@@ -367,11 +343,6 @@ private fun ActiveTabChatContent(
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
 ) {
-    val messages by tabContent.messages.collectAsStateWithLifecycle()
-    val pendingOutgoing by tabContent.pendingOutgoing.collectAsStateWithLifecycle()
-    val artifacts by tabContent.artifacts.collectAsStateWithLifecycle()
-    val historyState by tabContent.history.collectAsStateWithLifecycle()
-    val throughput = rememberThroughputLabels(state.throughput, tab.agent)
     val workspaceChatActions =
         remember(tab.agent, onOpenModelPicker, chatActions) {
             ChatWorkspaceActions(
@@ -393,26 +364,60 @@ private fun ActiveTabChatContent(
                 onLoadToolDetails = chatActions.onLoadToolDetails,
             )
         }
-    ChatWorkspace(
-        throughput = throughput,
-        tab = tab,
-        agentLabel = tab.agentLabel(state.serverInfo),
-        draft = draft,
-        messages = messages,
-        pendingOutgoing = pendingOutgoing,
-        artifacts = artifacts,
-        activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
-        isLoading = historyState.isLoading,
-        historyState = historyState,
-        toolCallDetailsFlow = tabContent.toolCallDetails,
-        isConnected = state.connectionState == ConnectionState.CONNECTED,
-        modifier = modifier,
-        actions = workspaceChatActions,
-        modelLabel = modelLabel,
-        hasCustomModel = !tab.model.isNullOrBlank(),
-        attachments = attachments,
-        skills = skills,
-    )
+    val activeFeedFlow = tabContent.activeChatFeed
+    if (activeFeedFlow != null) {
+        val activeFeed by activeFeedFlow.collectAsStateWithLifecycle()
+        val historyState by tabContent.history.collectAsStateWithLifecycle()
+        val renderCache = activeFeed.renderCache
+        if (activeFeed.tabId != tab.id || renderCache == null) {
+            Box(modifier = modifier.fillMaxSize())
+            return
+        }
+        ChatWorkspaceContent(
+            tab = tab,
+            feedSnapshot = activeFeed.snapshot,
+            renderCache = renderCache,
+            isLoading = historyState.isLoading,
+            isConnected = state.connectionState == ConnectionState.CONNECTED,
+            modifier = modifier,
+            agentLabel = tab.agentLabel(state.serverInfo),
+            actions = workspaceChatActions,
+            activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
+            historyState = historyState,
+            toolCallDetailsFlow = tabContent.toolCallDetails,
+            modelLabel = modelLabel,
+            hasCustomModel = !tab.model.isNullOrBlank(),
+            attachments = attachments,
+            skills = skills,
+            draft = draft,
+        )
+    } else {
+        val messages by tabContent.messages.collectAsStateWithLifecycle()
+        val pendingOutgoing by tabContent.pendingOutgoing.collectAsStateWithLifecycle()
+        val artifacts by tabContent.artifacts.collectAsStateWithLifecycle()
+        val historyState by tabContent.history.collectAsStateWithLifecycle()
+        val throughput = rememberThroughputLabels(state.throughput, tab.agent)
+        ChatWorkspace(
+            throughput = throughput,
+            tab = tab,
+            agentLabel = tab.agentLabel(state.serverInfo),
+            draft = draft,
+            messages = messages,
+            pendingOutgoing = pendingOutgoing,
+            artifacts = artifacts,
+            activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
+            isLoading = historyState.isLoading,
+            historyState = historyState,
+            toolCallDetailsFlow = tabContent.toolCallDetails,
+            isConnected = state.connectionState == ConnectionState.CONNECTED,
+            modifier = modifier,
+            actions = workspaceChatActions,
+            modelLabel = modelLabel,
+            hasCustomModel = !tab.model.isNullOrBlank(),
+            attachments = attachments,
+            skills = skills,
+        )
+    }
 }
 
 @Composable

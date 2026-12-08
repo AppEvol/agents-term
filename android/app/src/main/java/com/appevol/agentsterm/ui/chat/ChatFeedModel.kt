@@ -7,9 +7,7 @@ import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.PermissionMode
-import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.MdListItem
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
@@ -247,7 +245,7 @@ internal sealed interface ChatFeedItem {
 }
 
 /**
- * Per-tab cache of immutable [ChatFeedItem] lists owned by [ChatMarkdownCache].
+ * Per-tab cache of immutable [ChatFeedItem] lists owned by [ChatTabFeedPipeline].
  *
  * Settled messages (user messages and non-streaming assistant messages) reuse their entire
  * `List<ChatFeedItem>` by reference across frames. Actively streaming assistant messages reuse
@@ -291,7 +289,7 @@ internal class ChatFeedItemCache(
 
     fun getAssistantItems(
         message: ChatMessage,
-        tab: TabRecord,
+        agent: AgentKind,
         agentLabel: String,
         addMessageGap: Boolean,
         rate: String?,
@@ -303,7 +301,7 @@ internal class ChatFeedItemCache(
         val matched =
             cached.matches(
                 message = message,
-                tab = tab,
+                agent = agent,
                 agentLabel = agentLabel,
                 addMessageGap = addMessageGap,
                 rate = rate,
@@ -316,7 +314,7 @@ internal class ChatFeedItemCache(
 
     fun putAssistantItems(
         message: ChatMessage,
-        tab: TabRecord,
+        agent: AgentKind,
         agentLabel: String,
         addMessageGap: Boolean,
         rate: String?,
@@ -330,7 +328,7 @@ internal class ChatFeedItemCache(
         settledEntries[message.id] =
             CachedMessageFeed.Assistant(
                 message = message,
-                tab = tab,
+                agent = agent,
                 agentLabel = agentLabel,
                 addMessageGap = addMessageGap,
                 rate = rate,
@@ -393,7 +391,7 @@ internal class ChatFeedItemCache(
 
         class Assistant(
             private val message: ChatMessage,
-            tab: TabRecord,
+            private val agent: AgentKind,
             private val agentLabel: String,
             private val addMessageGap: Boolean,
             private val rate: String?,
@@ -402,12 +400,11 @@ internal class ChatFeedItemCache(
             private val parseVersion: Long,
             override val items: List<ChatFeedItem>,
         ) : CachedMessageFeed {
-            private val agent: AgentKind = tab.agent
             private var lastMessageRef: ChatMessage = message
 
             fun matches(
                 message: ChatMessage,
-                tab: TabRecord,
+                agent: AgentKind,
                 agentLabel: String,
                 addMessageGap: Boolean,
                 rate: String?,
@@ -417,7 +414,7 @@ internal class ChatFeedItemCache(
             ): Boolean {
                 if (
                     !matchesContext(
-                        tab,
+                        agent,
                         agentLabel,
                         addMessageGap,
                         rate,
@@ -437,7 +434,7 @@ internal class ChatFeedItemCache(
             }
 
             private fun matchesContext(
-                tab: TabRecord,
+                agent: AgentKind,
                 agentLabel: String,
                 addMessageGap: Boolean,
                 rate: String?,
@@ -450,7 +447,7 @@ internal class ChatFeedItemCache(
                     this.canAct == canAct &&
                     this.rate == rate &&
                     this.effectivePermissionMode == effectivePermissionMode &&
-                    this.agent == tab.agent &&
+                    this.agent == agent &&
                     this.agentLabel == agentLabel
         }
     }
@@ -472,13 +469,13 @@ internal class StreamingMessageFeed {
     fun headerFor(
         messageId: String,
         addMessageGap: Boolean,
-        tab: TabRecord,
+        agent: AgentKind,
         agentLabel: String,
         rate: String?,
     ): ChatFeedItem.AssistantHeader {
         val prev = cachedHeader
         if (prev != null && prev.addMessageGap == addMessageGap && prev.rate == rate) {
-            if (prev.agent == tab.agent && prev.agentLabel == agentLabel) {
+            if (prev.agent == agent && prev.agentLabel == agentLabel) {
                 return prev
             }
         }
@@ -486,7 +483,7 @@ internal class StreamingMessageFeed {
                 key = "$messageId:header",
                 addMessageGap = addMessageGap,
                 isStreaming = true,
-                agent = tab.agent,
+                agent = agent,
                 agentLabel = agentLabel,
                 rate = rate,
             )

@@ -28,7 +28,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -67,13 +67,12 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.AttachMarkdownLinkHandler
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
-import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
+import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.MarkdownSelectionContainer
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
@@ -189,6 +188,11 @@ data class ChatWorkspaceActions(
         null,
 )
 
+/**
+ * Standalone entry point for previews, Robolectric UI tests, and callers without a ViewModel-backed
+ * [ChatFeedStore]. Creates a local [ChatTabFeedPipeline] and [MarkdownRenderCache] scoped to this
+ * composable and drives updates outside composition via [LaunchedEffect].
+ */
 @Composable
 fun ChatWorkspace(
     tab: TabRecord,
@@ -211,34 +215,126 @@ fun ChatWorkspace(
     throughput: Map<String, String> = emptyMap(),
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
 ) {
+    val standaloneFeed =
+        rememberStandaloneChatFeed(
+            tab = tab,
+            messages = messages,
+            pendingOutgoing = pendingOutgoing,
+            artifacts = artifacts,
+            throughput = throughput,
+            agentLabel = agentLabel,
+            useLiveStatusDetailFlow = activeStatusDetailFlow != null,
+        )
+    ChatWorkspaceContent(
+        tab = tab,
+        feedSnapshot = standaloneFeed.snapshot,
+        renderCache = requireNotNull(standaloneFeed.renderCache),
+        isLoading = isLoading,
+        isConnected = isConnected,
+        modifier = modifier,
+        agentLabel = agentLabel,
+        actions = actions,
+        activeStatusDetailFlow = activeStatusDetailFlow,
+        historyState = historyState,
+        toolCallDetailsFlow = toolCallDetailsFlow,
+        modelLabel = modelLabel,
+        hasCustomModel = hasCustomModel,
+        attachments = attachments,
+        skills = skills,
+        draft = draft,
+        keyboard = keyboard,
+    )
+}
+
+@Composable
+private fun rememberStandaloneChatFeed(
+    tab: TabRecord,
+    messages: List<ChatMessage>,
+    pendingOutgoing: List<PendingOutgoingMessage>,
+    artifacts: List<HtmlArtifact>,
+    throughput: Map<String, String>,
+    agentLabel: String,
+    useLiveStatusDetailFlow: Boolean,
+): ActiveChatFeedState {
+    val scope = rememberCoroutineScope()
+    val parseDispatcher = LocalMarkdownParseDispatcher.current
+    val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
+    val input =
+        ChatFeedInput.fromTab(
+            tab = tab,
+            messages = messages,
+            pendingOutgoing = pendingOutgoing,
+            tabArtifacts = artifacts,
+            throughput = throughput,
+            agentLabel = agentLabel,
+            useLiveStatusDetailFlow = useLiveStatusDetailFlow,
+        )
+    if (LocalInspectionMode.current) {
+        val previewCache = remember(tab.id) { MarkdownRenderCache() }
+        val previewSnapshot =
+            remember(tab.id, input) {
+                val previewPipeline =
+                    ChatTabFeedPipeline(
+                        tabId = tab.id,
+                        scope = scope,
+                        parseDispatcher = parseDispatcher,
+                        syncThresholdChars = Int.MAX_VALUE,
+                    )
+                previewPipeline.update(input).also { previewPipeline.close() }
+            }
+        return ActiveChatFeedState(
+            tabId = tab.id,
+            snapshot = previewSnapshot,
+            renderCache = previewCache,
+        )
+    }
+    val entry =
+        remember(tab.id, scope, parseDispatcher, syncParseThreshold) {
+            ChatTabFeedEntry(
+                pipeline =
+                    ChatTabFeedPipeline(
+                        tabId = tab.id,
+                        scope = scope,
+                        parseDispatcher = parseDispatcher,
+                        syncThresholdChars = syncParseThreshold,
+                    ),
+            )
+        }
+    DisposableEffect(entry) { onDispose { entry.close() } }
+    LaunchedEffect(entry, input) { entry.pipeline.update(input) }
+    val snapshot by entry.pipeline.snapshot.collectAsStateWithLifecycle()
+    return ActiveChatFeedState(
+        tabId = tab.id,
+        snapshot = snapshot,
+        renderCache = entry.renderCache,
+    )
+}
+
+@Composable
+internal fun ChatWorkspaceContent(
+    tab: TabRecord,
+    feedSnapshot: ChatFeedSnapshot,
+    renderCache: MarkdownRenderCache,
+    isLoading: Boolean,
+    isConnected: Boolean,
+    modifier: Modifier = Modifier,
+    agentLabel: String = tab.agentLabel(emptyList()),
+    actions: ChatWorkspaceActions = ChatWorkspaceActions(),
+    activeStatusDetailFlow: StateFlow<String?>? = null,
+    historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
+    toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
+    modelLabel: String? = null,
+    hasCustomModel: Boolean = false,
+    attachments: ComposerAttachments? = null,
+    skills: ComposerSkills? = null,
+    draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
+    keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
+) {
     val listState =
         rememberSaveable(tab.id, saver = LazyListState.Saver) {
             LazyListState()
         }
-    val cacheStore = LocalChatMarkdownCacheStore.current
-    val scope = rememberCoroutineScope()
-    val parseDispatcher = LocalMarkdownParseDispatcher.current
-    val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
-    val ownedMarkdownCache =
-        remember(cacheStore, tab.id, scope, parseDispatcher, syncParseThreshold) {
-            if (cacheStore == null) {
-                ChatMarkdownCache(
-                    scope = scope,
-                    parseDispatcher = parseDispatcher,
-                    syncThresholdChars = syncParseThreshold,
-                )
-            } else {
-                null
-            }
-        }
-    DisposableEffect(ownedMarkdownCache) {
-        onDispose { ownedMarkdownCache?.cancelAll() }
-    }
-    val markdownCache =
-        remember(cacheStore, tab.id, ownedMarkdownCache) {
-            cacheStore?.cacheFor(tab.id) ?: requireNotNull(ownedMarkdownCache)
-        }
-    AttachMarkdownLinkHandler(markdownCache.renderCache.linkRouter)
+    AttachMarkdownLinkHandler(renderCache.linkRouter)
     val textMeasurer = rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
@@ -247,6 +343,10 @@ fun ChatWorkspace(
             textColor = MaterialTheme.colorScheme.onSurface,
             measurer = textMeasurer,
         )
+    val messages = feedSnapshot.messages
+    val pendingOutgoing = feedSnapshot.pendingOutgoing
+    val artifacts = feedSnapshot.artifacts
+    val feedItems = feedSnapshot.items
     val pendingFeedMessages =
         remember(pendingOutgoing) {
             if (pendingOutgoing.isEmpty()) emptyList()
@@ -265,33 +365,6 @@ fun ChatWorkspace(
                 }
             }
         }
-    val feedItems =
-        remember(
-            markdownCache,
-            messages,
-            pendingFeedMessages,
-            artifacts,
-            tab.agent,
-            agentLabel,
-            tab.status,
-            if (activeStatusDetailFlow == null) tab.statusDetail else null,
-            tab.permissionMode,
-            throughput,
-            markdownCache.commitVersion,
-        ) {
-            buildChatFeedItems(
-                tab = tab,
-                messages = messages,
-                tabArtifacts = artifacts,
-                throughput = throughput,
-                markdownCache = markdownCache,
-                pendingOutgoing = pendingFeedMessages,
-                agentLabel = agentLabel,
-            )
-        }
-    SideEffect {
-        markdownCache.flushPending(messages)
-    }
     val isWorking = tab.status == TabStatus.WORKING
     val showShellStdinControls = tab.agent.isShell && isWorking && actions.onSendStdin != null
     var shellComposerMode by remember(tab.id) { mutableStateOf(ShellComposerMode.QUEUE) }
@@ -323,7 +396,7 @@ fun ChatWorkspace(
             messages = messages,
             artifacts = artifacts,
             feedItemCount = headerItemCount + feedItems.size,
-            markdownCommitVersion = markdownCache.commitVersion,
+            markdownCommitVersion = feedSnapshot.commitVersion,
         )
 
     // Keep the viewport anchored to the previous top message when older pages are prepended.
@@ -358,7 +431,7 @@ fun ChatWorkspace(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             CompositionLocalProvider(
-                LocalMarkdownRenderCache provides markdownCache.renderCache,
+                LocalMarkdownRenderCache provides renderCache,
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,

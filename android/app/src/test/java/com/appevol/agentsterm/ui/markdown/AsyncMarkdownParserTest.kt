@@ -1,8 +1,12 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.ui.chat.ChatFeedInput
+import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -90,10 +94,37 @@ class AsyncMarkdownParserTest {
     }
 
     @Test
-    fun chatMarkdownCachePrepareFrameFastSkipsIdleMessagesAndRespectsStreamingCap() = runTest {
+    fun asyncSessionReportsCommittedAndIdleInsideFinalOnAsyncCommit() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val cache =
-            ChatMarkdownCache(
+        val largeDoc = (1..12).joinToString("\n\n") { "Paragraph $it " + "x".repeat(40) }
+        var idleDuringCommit = false
+        lateinit var session: AsyncMarkdownSession
+        session =
+            AsyncMarkdownSession(
+                scope = this,
+                parseDispatcher = bgDispatcher,
+                syncThresholdChars = 0,
+                onAsyncCommit = { idleDuringCommit = session.isCommittedAndIdle(largeDoc, false) },
+            )
+
+        session.requestBlocks(largeDoc, isStreaming = false)
+        session.launchIfNeeded()
+        advanceUntilIdle()
+
+        assertTrue(
+            "Session must clear workerActive before final onAsyncCommit so listeners see idle",
+            idleDuringCommit,
+        )
+        assertEquals(MarkdownParser.parse(largeDoc), session.blocks)
+    }
+
+    @Test
+    fun chatTabFeedPipelinePrepareFrameFastSkipsIdleMessagesAndRespectsStreamingCap() = runTest {
+        val bgDispatcher = StandardTestDispatcher(testScheduler)
+        val tab = TabRecord(id = "tab1", title = "Tab 1", agent = AgentKind.Claude, cwd = "/tmp")
+        val pipeline =
+            ChatTabFeedPipeline(
+                tabId = tab.id,
                 scope = this,
                 parseDispatcher = bgDispatcher,
                 syncThresholdChars = 4_096,
@@ -126,41 +157,39 @@ class AsyncMarkdownParserTest {
         val initialList = idleMessages + initialStreamingMsg
 
         // First frame parses all 6 idle messages and the initial streaming frame synchronously.
-        cache.prepareFrame(initialList)
-        assertEquals(0, cache.prepareFrameFastSkipCount)
-        assertEquals(7, cache.prepareFrameSessionChecks)
+        pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = initialList))
+        assertEquals(0, pipeline.prepareFrameFastSkipCount)
+        assertEquals(7, pipeline.prepareFrameSessionChecks)
         val initialStreamBlocks =
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = initialStreamingMsg,
                 blockIndex = 0,
                 markdown = initialStreamingMsg.text,
                 isStreaming = true,
             )
         assertEquals(MarkdownParser.parse(initialTable), initialStreamBlocks)
-        cache.flushPending(initialList.mapTo(HashSet()) { it.id })
 
         // Growing the streaming non-fence tail past streamingSyncThresholdChars (256) offloads
         // onto parseDispatcher while fast-skipping all 6 committed idle messages.
         val streamingMsg = initialStreamingMsg.copy(text = largeStreamingTable)
         val expandedList = idleMessages + streamingMsg
-        cache.prepareFrame(expandedList)
-        assertEquals(6, cache.prepareFrameFastSkipCount)
-        assertEquals(8, cache.prepareFrameSessionChecks)
+        pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = expandedList))
+        assertEquals(6, pipeline.prepareFrameFastSkipCount)
+        assertEquals(8, pipeline.prepareFrameSessionChecks)
         assertEquals(
             "Streaming re-parse exceeding streamingSyncThresholdChars should defer off-UI",
             initialStreamBlocks,
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = streamingMsg,
                 blockIndex = 0,
                 markdown = streamingMsg.text,
                 isStreaming = true,
             ),
         )
-        cache.flushPending(expandedList.mapTo(HashSet()) { it.id })
         advanceUntilIdle()
         assertEquals(
             MarkdownParser.parse(largeStreamingTable),
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = streamingMsg,
                 blockIndex = 0,
                 markdown = streamingMsg.text,
@@ -172,28 +201,29 @@ class AsyncMarkdownParserTest {
         // the active streaming message.
         var growingText = largeStreamingTable
         repeat(5) { step ->
-            val skipsBefore = cache.prepareFrameFastSkipCount
-            val checksBefore = cache.prepareFrameSessionChecks
+            val skipsBefore = pipeline.prepareFrameFastSkipCount
+            val checksBefore = pipeline.prepareFrameSessionChecks
             growingText += "\n| extra_$step | value_$step |"
             val updated = idleMessages + streamingMsg.copy(text = growingText)
-            cache.prepareFrame(updated)
-            assertEquals(6, cache.prepareFrameFastSkipCount - skipsBefore)
-            assertEquals(1, cache.prepareFrameSessionChecks - checksBefore)
-            cache.flushPending(updated.mapTo(HashSet()) { it.id })
+            pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = updated))
+            assertEquals(6, pipeline.prepareFrameFastSkipCount - skipsBefore)
+            assertEquals(1, pipeline.prepareFrameSessionChecks - checksBefore)
         }
         advanceUntilIdle()
 
         // Mutating an idle message invalidates its fast-skip entry and re-parses the new text.
         val editedIdle = idleMessages[1].copy(text = "Edited **content**.")
-        val withEdit = idleMessages.toMutableList().apply { set(1, editedIdle) } + streamingMsg
-        val skipsBeforeEdit = cache.prepareFrameFastSkipCount
-        val checksBeforeEdit = cache.prepareFrameSessionChecks
-        cache.prepareFrame(withEdit)
-        assertEquals(5, cache.prepareFrameFastSkipCount - skipsBeforeEdit)
-        assertEquals(2, cache.prepareFrameSessionChecks - checksBeforeEdit)
+        val withEdit =
+            idleMessages.toMutableList().apply { set(1, editedIdle) } +
+                streamingMsg.copy(text = growingText)
+        val skipsBeforeEdit = pipeline.prepareFrameFastSkipCount
+        val checksBeforeEdit = pipeline.prepareFrameSessionChecks
+        pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = withEdit))
+        assertEquals(5, pipeline.prepareFrameFastSkipCount - skipsBeforeEdit)
+        assertEquals(2, pipeline.prepareFrameSessionChecks - checksBeforeEdit)
         assertEquals(
             MarkdownParser.parse("Edited **content**."),
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = editedIdle,
                 blockIndex = 0,
                 markdown = editedIdle.text,
@@ -202,15 +232,15 @@ class AsyncMarkdownParserTest {
         )
 
         // Finalizing the streaming message (streaming -> complete) runs once, then all 7 messages
-        // fast-skip on the following frame.
+        // fast-skip on the following prepareFrame.
         val finalizedMsg = streamingMsg.copy(text = growingText, status = MessageStatus.COMPLETE)
         val allComplete = withEdit.dropLast(1) + finalizedMsg
-        val checksBeforeFinalize = cache.prepareFrameSessionChecks
-        cache.prepareFrame(allComplete)
-        assertEquals(1, cache.prepareFrameSessionChecks - checksBeforeFinalize)
+        val checksBeforeFinalize = pipeline.prepareFrameSessionChecks
+        pipeline.prepareFrame(allComplete)
+        assertEquals(1, pipeline.prepareFrameSessionChecks - checksBeforeFinalize)
         assertEquals(
             MarkdownParser.parse(growingText),
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = finalizedMsg,
                 blockIndex = 0,
                 markdown = finalizedMsg.text,
@@ -218,11 +248,11 @@ class AsyncMarkdownParserTest {
             ),
         )
 
-        val skipsAfterFinalize = cache.prepareFrameFastSkipCount
-        val checksAfterFinalize = cache.prepareFrameSessionChecks
-        cache.prepareFrame(allComplete)
-        assertEquals(7, cache.prepareFrameFastSkipCount - skipsAfterFinalize)
-        assertEquals(0, cache.prepareFrameSessionChecks - checksAfterFinalize)
+        val skipsAfterFinalize = pipeline.prepareFrameFastSkipCount
+        val checksAfterFinalize = pipeline.prepareFrameSessionChecks
+        pipeline.prepareFrame(allComplete)
+        assertEquals(7, pipeline.prepareFrameFastSkipCount - skipsAfterFinalize)
+        assertEquals(0, pipeline.prepareFrameSessionChecks - checksAfterFinalize)
 
         // Replacing messages with a same-size set of new IDs evicts old cached entries cleanly.
         val replacement =
@@ -235,11 +265,10 @@ class AsyncMarkdownParserTest {
                     status = MessageStatus.COMPLETE,
                 )
             }
-        cache.prepareFrame(replacement)
-        cache.flushPending(replacement.mapTo(HashSet()) { it.id })
+        pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = replacement))
         assertEquals(
             MarkdownParser.parse("Fresh 0"),
-            cache.textBlocksFor(
+            pipeline.textBlocksFor(
                 message = replacement[0],
                 blockIndex = 0,
                 markdown = replacement[0].text,

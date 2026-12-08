@@ -25,8 +25,8 @@ import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
 import com.appevol.agentsterm.terminal.TerminalThemePalette
-import com.appevol.agentsterm.ui.chat.buildChatFeedItems
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.chat.ChatFeedInput
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.markdown.InlineTextCache
 import com.appevol.agentsterm.ui.markdown.InlineTextStyle
 import com.appevol.agentsterm.ui.markdown.MdInline
@@ -418,8 +418,8 @@ class ResourceLeakSoakTest {
     @Test
     fun markdownAndFeedCacheSoakBoundsEntriesAndCancelsWorkersAcross150Tabs() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cacheStore =
-            ChatMarkdownCacheStore(
+        val feedStore =
+            ChatFeedStore(
                 scope = this,
                 parseDispatcher = dispatcher,
                 syncThresholdChars = 64,
@@ -435,7 +435,7 @@ class ResourceLeakSoakTest {
         for (i in 1..150) {
             val tabId = "tab_md_$i"
             val tab = TabRecord(id = tabId, title = "MD $i", agent = AgentKind.Claude, cwd = "/tmp")
-            val cache = cacheStore.cacheFor(tabId)
+            val entry = feedStore.entryFor(tabId)
             val msgId = "msg_md_$i"
             val text = buildString {
                 append("## Heading $i\n\n")
@@ -451,41 +451,37 @@ class ResourceLeakSoakTest {
                     status = MessageStatus.STREAMING,
                 )
             val items =
-                buildChatFeedItems(
-                    tab = tab,
-                    messages = listOf(msg),
-                    tabArtifacts = emptyList(),
-                    throughput = emptyMap(),
-                    markdownCache = cache,
-                )
+                entry.pipeline
+                    .update(ChatFeedInput.fromTab(tab = tab, messages = listOf(msg)))
+                    .items
             assertTrue("expected rendered feed items for $tabId", items.isNotEmpty())
-            cache.flushPending(listOf(msg))
-            cache.inlineTextCache.getOrBuild(
+            entry.renderCache.inlineTextCache.getOrBuild(
                 content = listOf(MdInline.Text("Run "), MdInline.Code("cmd_$i")),
                 style = inlineStyle,
             )
             // LRU cap must hold continuously throughout the soak.
             assertTrue(
-                "ChatMarkdownCacheStore exceeded 6-tab LRU cap: ${cacheStore.cachedTabCount}",
-                cacheStore.cachedTabCount <= 6,
+                "ChatFeedStore exceeded 6-tab LRU cap: ${feedStore.cachedTabCount}",
+                feedStore.cachedTabCount <= 6,
             )
         }
         advanceUntilIdle()
 
         // Churn > DEFAULT_MAX_ENTRIES inline builds inside a single tab and assert bounded size.
-        val heavyCache = cacheStore.cacheFor("tab_inline_heavy")
+        val heavyEntry = feedStore.entryFor("tab_inline_heavy")
         for (i in 1..(InlineTextCache.DEFAULT_MAX_ENTRIES + 250)) {
-            heavyCache.inlineTextCache.getOrBuild(
+            heavyEntry.renderCache.inlineTextCache.getOrBuild(
                 content = listOf(MdInline.Text("Line $i "), MdInline.Code("k_$i")),
                 style = inlineStyle,
             )
         }
         assertTrue(
-            "InlineTextCache exceeded DEFAULT_MAX_ENTRIES: ${heavyCache.inlineTextCache.entryCount}",
-            heavyCache.inlineTextCache.entryCount <= InlineTextCache.DEFAULT_MAX_ENTRIES,
+            "InlineTextCache exceeded DEFAULT_MAX_ENTRIES: ${heavyEntry.renderCache.inlineTextCache.entryCount}",
+            heavyEntry.renderCache.inlineTextCache.entryCount <=
+                InlineTextCache.DEFAULT_MAX_ENTRIES,
         )
 
-        // Churn 150 distinct messages in one tab and verify flushPending evicts inactive messages.
+        // Churn 150 distinct messages in one tab and verify update() evicts inactive messages.
         val singleTab =
             TabRecord(
                 id = "tab_inline_heavy",
@@ -503,23 +499,18 @@ class ResourceLeakSoakTest {
                     text = "Reply $i with `code_$i`",
                     status = MessageStatus.COMPLETE,
                 )
-            buildChatFeedItems(
-                tab = singleTab,
-                messages = listOf(msg),
-                tabArtifacts = emptyList(),
-                throughput = emptyMap(),
-                markdownCache = heavyCache,
+            heavyEntry.pipeline.update(
+                ChatFeedInput.fromTab(tab = singleTab, messages = listOf(msg)),
             )
-            heavyCache.flushPending(listOf(msg))
             lastMsg = msg
         }
-        assertEquals(1, heavyCache.feedItemCache.cachedMessageCount)
-        assertTrue(heavyCache.feedItemCache.containsMessage(lastMsg!!.id))
+        assertEquals(1, heavyEntry.pipeline.feedItemCache.cachedMessageCount)
+        assertTrue(heavyEntry.pipeline.feedItemCache.containsMessage(lastMsg!!.id))
 
         // Evict all tabs and verify zero cached tabs or active parse coroutines remain.
-        cacheStore.retainTabs(emptySet())
+        feedStore.retainTabs(emptySet())
         advanceUntilIdle()
-        assertEquals(0, cacheStore.cachedTabCount)
+        assertEquals(0, feedStore.cachedTabCount)
     }
 
     @Test

@@ -31,6 +31,8 @@ import com.appevol.agentsterm.di.AppContainer
 import com.appevol.agentsterm.skills.SkillController
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.TabHistoryController
+import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.workspace.AgentUsageController
@@ -177,6 +179,8 @@ class MainViewModel(
             clockMs = container.clockMs,
         )
     val ptySessions = container.createPtySessionManager()
+    internal val chatFeedStore: ChatFeedStore = container.createChatFeedStore(viewModelScope)
+    internal val activeChatFeed: StateFlow<ActiveChatFeedState> = chatFeedStore.activeFeed
     val createTabError: StateFlow<String?> = newTabController.error
     val isCreatingTab: StateFlow<Boolean> = newTabController.isCreating
 
@@ -206,6 +210,10 @@ class MainViewModel(
         debugController.initialize()
         repo.initializeAutoConnect()
         ptySessions.observeWorkspace(viewModelScope, repo.chromeState)
+        chatFeedStore.observeWorkspace(
+            chromeState = repo.chromeState,
+            tabStoreFor = repo::tabStore,
+        )
         if (container.autoStartSideEffects) {
             appUpdateController.checkIfDue()
             viewModelScope.launch(container.ioDispatcher) {
@@ -229,6 +237,7 @@ class MainViewModel(
 
     override fun onCleared() {
         debugController.onCleared()
+        chatFeedStore.close()
         ptySessions.closeAll()
         repo.close()
         super.onCleared()
@@ -334,7 +343,10 @@ class MainViewModel(
         repo.connect()
     }
 
-    fun selectTab(tabId: String) = repo.selectTab(tabId)
+    fun selectTab(tabId: String) {
+        repo.selectTab(tabId)
+        chatFeedStore.syncNow()
+    }
 
     fun renameTab(tabId: String, newTitle: String) {
         viewModelScope.launch { repo.updateTab(tabId, UpdateTabRequest(title = newTitle)) }
@@ -383,7 +395,9 @@ class MainViewModel(
         viewModelScope.launch {
             repo.deleteTab(tabId).onSuccess { archived ->
                 ptySessions.remove(tabId)
+                chatFeedStore.removeTab(tabId)
                 skills.clear(tabId)
+                chatFeedStore.syncNow()
                 onDeleted?.invoke(archived)
             }
         }
@@ -422,12 +436,14 @@ class MainViewModel(
             for (tabId in finishedIds) {
                 repo.deleteTab(tabId).onSuccess { closedTab ->
                     ptySessions.remove(tabId)
+                    chatFeedStore.removeTab(tabId)
                     skills.clear(tabId)
                     if (closedTab != null) {
                         archived += closedTab
                     }
                 }
             }
+            chatFeedStore.syncNow()
             if (archived.isNotEmpty()) {
                 onClosed?.invoke(archived)
             }

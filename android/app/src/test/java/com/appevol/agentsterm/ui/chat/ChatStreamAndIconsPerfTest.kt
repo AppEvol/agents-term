@@ -15,7 +15,6 @@ import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -77,7 +76,8 @@ class ChatStreamAndIconsPerfTest {
     @Test
     fun buildChatFeedItemsKeepsUnchangedItemsStableAcrossStreamingAndThroughputUpdates() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val cache = ChatMarkdownCache(scope = this, parseDispatcher = bgDispatcher)
+        val pipeline =
+            ChatTabFeedPipeline(tabId = testTab.id, scope = this, parseDispatcher = bgDispatcher)
         val completedMsg =
             ChatMessage(
                 id = "m1",
@@ -99,25 +99,29 @@ class ChatStreamAndIconsPerfTest {
             )
 
         val items1 =
-            buildChatFeedItems(
-                tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 1L),
-                messages = listOf(completedMsg, streamingBase),
-                tabArtifacts = emptyList(),
-                throughput = mapOf("claude-sonnet" to "42 tok/s"),
-                markdownCache = cache,
-            )
-        val items2 =
-            buildChatFeedItems(
-                tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 2L),
-                messages =
-                    listOf(
-                        completedMsg,
-                        streamingBase.copy(text = streamingBase.text + "growing."),
+            pipeline
+                .update(
+                    ChatFeedInput.fromTab(
+                        tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 1L),
+                        messages = listOf(completedMsg, streamingBase),
+                        throughput = mapOf("claude-sonnet" to "42 tok/s"),
                     ),
-                tabArtifacts = emptyList(),
-                throughput = mapOf("claude-sonnet" to "58 tok/s"),
-                markdownCache = cache,
-            )
+                )
+                .items
+        val items2 =
+            pipeline
+                .update(
+                    ChatFeedInput.fromTab(
+                        tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 2L),
+                        messages =
+                            listOf(
+                                completedMsg,
+                                streamingBase.copy(text = streamingBase.text + "growing."),
+                            ),
+                        throughput = mapOf("claude-sonnet" to "58 tok/s"),
+                    ),
+                )
+                .items
 
         // Completed message header stays identical (rate stays null) and all its markdown blocks
         // keep exact equality and MdBlock reference identity.

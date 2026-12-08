@@ -3,9 +3,14 @@ package com.appevol.agentsterm.ui.markdown
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.ui.chat.ChatFeedInput
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
+import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -415,81 +420,79 @@ class StreamingMarkdownParserTest {
     }
 
     @Test
-    fun chatMarkdownCachePrepareFrameParsesNewestWithinBudgetAndDefersOlderOffUiThread() = runTest {
-        val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val cache =
-            ChatMarkdownCache(
-                scope = this,
-                parseDispatcher = bgDispatcher,
-                syncThresholdChars = 220,
+    fun chatTabFeedPipelinePrepareFrameParsesNewestWithinBudgetAndDefersOlderOffUiThread() =
+        runTest {
+            val bgDispatcher = StandardTestDispatcher(testScheduler)
+            val tab =
+                TabRecord(id = "tab1", title = "Tab 1", agent = AgentKind.Claude, cwd = "/tmp")
+            val pipeline =
+                ChatTabFeedPipeline(
+                    tabId = tab.id,
+                    scope = this,
+                    parseDispatcher = bgDispatcher,
+                    syncThresholdChars = 220,
+                )
+            val messages =
+                (1..5).map { idx ->
+                    ChatMessage(
+                        id = "m$idx",
+                        tabId = "tab1",
+                        role = MessageRole.ASSISTANT,
+                        text = "Message $idx: " + "a".repeat(88),
+                        status = MessageStatus.COMPLETE,
+                    )
+                }
+
+            // Total ~500 chars across 5 messages; budget=220 should sync-parse newest two (m5, m4)
+            // only and immediately launch off-UI parses for m1..m3.
+            pipeline.update(ChatFeedInput.fromTab(tab = tab, messages = messages))
+
+            assertTrue(
+                "Newest message m5 should parse synchronously",
+                pipeline
+                    .textBlocksFor(messages[4], 0, messages[4].text, isStreaming = false)
+                    .isNotEmpty(),
             )
-        val messages =
-            (1..5).map { idx ->
-                ChatMessage(
-                    id = "m$idx",
-                    tabId = "tab1",
-                    role = MessageRole.ASSISTANT,
-                    text = "Message $idx: " + "a".repeat(88),
-                    status = MessageStatus.COMPLETE,
+            assertTrue(
+                "Second newest message m4 should fit in remaining sync budget",
+                pipeline
+                    .textBlocksFor(messages[3], 0, messages[3].text, isStreaming = false)
+                    .isNotEmpty(),
+            )
+            for (idx in 0..2) {
+                assertTrue(
+                    "Older message m${idx + 1} should defer off-UI until background dispatcher drains",
+                    pipeline
+                        .textBlocksFor(messages[idx], 0, messages[idx].text, isStreaming = false)
+                        .isEmpty(),
                 )
             }
 
-        // Total ~500 chars across 5 messages; budget=220 should sync-parse newest two (m5, m4)
-        // only.
-        cache.prepareFrame(messages)
+            val commitBefore = pipeline.commitVersion
+            advanceUntilIdle()
 
-        assertTrue(
-            "Newest message m5 should parse synchronously",
-            cache
-                .blocksFor("m5:text:0", messages[4].text, isStreaming = false, maxSyncChars = 0)
-                .isNotEmpty(),
-        )
-        assertTrue(
-            "Second newest message m4 should fit in remaining sync budget",
-            cache
-                .blocksFor("m4:text:0", messages[3].text, isStreaming = false, maxSyncChars = 0)
-                .isNotEmpty(),
-        )
-        for (idx in 0..2) {
             assertTrue(
-                "Older message m${idx + 1} should defer off-UI until background dispatcher drains",
-                cache
-                    .blocksFor(
-                        "m${idx + 1}:text:0",
+                "Background commits should bump commitVersion",
+                pipeline.commitVersion > commitBefore,
+            )
+            for (idx in messages.indices) {
+                assertEquals(
+                    MarkdownParser.parse(messages[idx].text),
+                    pipeline.textBlocksFor(
+                        messages[idx],
+                        0,
                         messages[idx].text,
                         isStreaming = false,
-                        maxSyncChars = 0,
-                    )
-                    .isEmpty(),
-            )
+                    ),
+                )
+            }
         }
-
-        val commitBefore = cache.commitVersion
-        cache.flushPending(messages.mapTo(HashSet()) { it.id })
-        advanceUntilIdle()
-
-        assertTrue(
-            "Background commits should bump commitVersion",
-            cache.commitVersion > commitBefore,
-        )
-        for (idx in messages.indices) {
-            assertEquals(
-                MarkdownParser.parse(messages[idx].text),
-                cache.blocksFor(
-                    "m${idx + 1}:text:0",
-                    messages[idx].text,
-                    isStreaming = false,
-                    maxSyncChars = 0,
-                ),
-            )
-        }
-    }
 
     @Test
-    fun chatMarkdownCacheStoreRetainsLruTabsAndClearsEvictedOrClosedTabs() = runTest {
+    fun chatFeedStoreRetainsLruTabsAndClearsEvictedOrClosedTabs() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
         val store =
-            ChatMarkdownCacheStore(
+            ChatFeedStore(
                 scope = this,
                 parseDispatcher = bgDispatcher,
                 syncThresholdChars = 0,
@@ -508,14 +511,15 @@ class StreamingMarkdownParserTest {
                 borderColor = Color.Gray,
             )
 
-        val cache1 = store.cacheFor("t1")
-        val cache2 = store.cacheFor("t2")
-        val cache3 = store.cacheFor("t3")
+        val entry1 = store.entryFor("t1")
+        val entry2 = store.entryFor("t2")
+        val entry3 = store.entryFor("t3")
         assertEquals(3, store.cachedTabCount)
 
-        // Populate all sub-caches in cache2's renderCache and touch t1 so t2 becomes LRU.
-        val builtBeforeEvict = cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle)
-        cache2.renderCache.tableColumnWidthCache.getOrCompute(
+        // Populate all sub-caches in entry2's renderCache and touch t1 so t2 becomes LRU.
+        val builtBeforeEvict =
+            entry2.renderCache.inlineTextCache.getOrBuild(sampleInlines, inlineStyle)
+        entry2.renderCache.tableColumnWidthCache.getOrCompute(
             table = sampleTable,
             availableWidthPx = 800,
             density = 2f,
@@ -524,41 +528,41 @@ class StreamingMarkdownParserTest {
         ) {
             intArrayOf(100, 120)
         }
-        cache2.renderCache.horizontalScrollStore.stateFor("table_1").apply {
+        entry2.renderCache.horizontalScrollStore.stateFor("table_1").apply {
             updateBounds(contentWidthPx = 600, viewportWidthPx = 300)
             scrollToPx(120f)
         }
-        cache2.renderCache.linkRouter.attach(MarkdownLinkHandler { _, _ -> })
-        assertSame(cache1, store.cacheFor("t1"))
+        entry2.renderCache.linkRouter.attach(MarkdownLinkHandler { _, _ -> })
+        assertSame(entry1, store.entryFor("t1"))
 
         // Adding t4 evicts t2 and clears its entire renderCache deterministically.
-        val cache4 = store.cacheFor("t4")
+        val entry4 = store.entryFor("t4")
         assertEquals(3, store.cachedTabCount)
-        assertEquals(0, cache2.renderCache.tableColumnWidthCache.size)
-        assertEquals(0, cache2.renderCache.horizontalScrollStore.entryCount)
-        assertFalse(cache2.renderCache.linkRouter.isAttached)
+        assertEquals(0, entry2.renderCache.tableColumnWidthCache.size)
+        assertEquals(0, entry2.renderCache.horizontalScrollStore.entryCount)
+        assertFalse(entry2.renderCache.linkRouter.isAttached)
         assertNotSame(
             builtBeforeEvict,
-            cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle),
+            entry2.renderCache.inlineTextCache.getOrBuild(sampleInlines, inlineStyle),
         )
-        assertSame(cache1, store.cacheFor("t1"))
-        assertSame(cache3, store.cacheFor("t3"))
-        assertSame(cache4, store.cacheFor("t4"))
+        assertSame(entry1, store.entryFor("t1"))
+        assertSame(entry3, store.entryFor("t3"))
+        assertSame(entry4, store.entryFor("t4"))
 
-        // Requesting t2 again allocates a fresh cache (evicting t1, now LRU).
-        val cache2Reloaded = store.cacheFor("t2")
-        assertNotSame(cache2, cache2Reloaded)
+        // Requesting t2 again allocates a fresh entry (evicting t1, now LRU).
+        val entry2Reloaded = store.entryFor("t2")
+        assertNotSame(entry2, entry2Reloaded)
 
-        // retainTabs drops closed tabs; cancelAll clears everything.
-        cache4.renderCache.horizontalScrollStore.stateFor("table_4")
+        // retainTabs drops closed tabs; close() clears everything.
+        entry4.renderCache.horizontalScrollStore.stateFor("table_4")
         store.retainTabs(setOf("t4"))
         assertEquals(1, store.cachedTabCount)
-        assertSame(cache4, store.cacheFor("t4"))
-        assertEquals(1, cache4.renderCache.horizontalScrollStore.entryCount)
+        assertSame(entry4, store.entryFor("t4"))
+        assertEquals(1, entry4.renderCache.horizontalScrollStore.entryCount)
 
-        store.cancelAll()
+        store.close()
         assertEquals(0, store.cachedTabCount)
-        assertEquals(0, cache4.renderCache.horizontalScrollStore.entryCount)
+        assertEquals(0, entry4.renderCache.horizontalScrollStore.entryCount)
     }
 
     private class ManualDispatcher : CoroutineDispatcher() {
