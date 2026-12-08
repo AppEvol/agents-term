@@ -37,6 +37,10 @@ internal fun CommonExtension.configureAgentsTermAndroidDefaults() {
     lint.apply {
         warningsAsErrors = true
         abortOnError = true
+        // `lintAllDebug` already runs full Android Lint across all modules with
+        // `warningsAsErrors = true`, making `lintVital` a redundant fatal-only subset that added
+        // 3.5-5.4 min in `Build APK & Unit Tests` and ~2 min in `Macrobenchmarks`.
+        checkReleaseBuilds = false
         disable += AgentsTermSdk.DISABLED_LINT_CHECKS
     }
 }

@@ -192,30 +192,52 @@ class ReleaseVersionTest(unittest.TestCase):
     def test_format_app_version_and_set_build_version_env_main(self) -> None:
         self.assertEqual(version.format_app_version("0.3", "101", "feedface9999"), "0.3.101-feedfac")
 
-        github_env = self.tmp / "github_env.txt"
-        github_env.write_text("", encoding="utf-8")
-        rc, _out, err = _run_in_process(
+        for extra_env in ({}, {"PUBLISH_RELEASE": "true"}):
+            with self.subTest(extra_env=extra_env):
+                github_env = self.tmp / "github_env.txt"
+                github_env.write_text("", encoding="utf-8")
+                rc, _out, err = _run_in_process(
+                    version.set_build_version_env_main,
+                    [],
+                    cwd=self.tmp,
+                    env={
+                        "APP_MAJOR_MINOR": "0.3",
+                        "GITHUB_SHA": "feedface9999",
+                        "GITHUB_RUN_NUMBER": "101",
+                        "GITHUB_ENV": str(github_env),
+                        **extra_env,
+                    },
+                )
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(
+                    github_env.read_text(encoding="utf-8").splitlines(),
+                    ["APP_VERSION_CODE=101", "APP_VERSION_NAME=0.3.101-feedfac"],
+                )
+
+        # Non-publishing builds skip per-run version env so Gradle keeps stable cache defaults.
+        github_env_nonpub = self.tmp / "github_env_nonpub.txt"
+        github_env_nonpub.write_text("", encoding="utf-8")
+        rc_nonpub, out_nonpub, err_nonpub = _run_in_process(
             version.set_build_version_env_main,
             [],
             cwd=self.tmp,
             env={
                 "APP_MAJOR_MINOR": "0.3",
-                "GITHUB_SHA": "feedface9999",
-                "GITHUB_RUN_NUMBER": "101",
-                "GITHUB_ENV": str(github_env),
+                "PUBLISH_RELEASE": "false",
+                "GITHUB_ENV": str(github_env_nonpub),
             },
         )
-        self.assertEqual(rc, 0, msg=err)
-        self.assertEqual(
-            github_env.read_text(encoding="utf-8").splitlines(),
-            ["APP_VERSION_CODE=101", "APP_VERSION_NAME=0.3.101-feedfac"],
-        )
+        self.assertEqual(rc_nonpub, 0, msg=err_nonpub)
+        self.assertEqual(github_env_nonpub.read_text(encoding="utf-8"), "")
+        self.assertIn("0.3", out_nonpub)
 
+        github_env_missing = self.tmp / "github_env_missing.txt"
+        github_env_missing.write_text("", encoding="utf-8")
         rc_missing, _out, err_missing = _run_in_process(
             version.set_build_version_env_main,
             [],
             cwd=self.tmp,
-            env={"APP_MAJOR_MINOR": "0.3", "GITHUB_RUN_NUMBER": "101", "GITHUB_ENV": str(github_env)},
+            env={"APP_MAJOR_MINOR": "0.3", "GITHUB_RUN_NUMBER": "101", "GITHUB_ENV": str(github_env_missing)},
         )
         self.assertEqual(rc_missing, 1)
         self.assertIn("GITHUB_SHA is required", err_missing)
@@ -673,7 +695,11 @@ class BuildAndroidTest(unittest.TestCase):
         }
 
     def test_build_android_unit_sets_version_and_daemon_url(self) -> None:
-        capture_file = self.tmp / "gradle_capture.json"
+        self.assertEqual(
+            build_android.GRADLE_BUILD_AND_UNIT_TASKS,
+            ("lintAllDebug", ":app:assembleDebug", "--stacktrace"),
+        )
+        capture_file = self.tmp / "gradle_capture.jsonl"
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -687,38 +713,59 @@ class BuildAndroidTest(unittest.TestCase):
                     (reports / "TEST-Smoke.xml").write_text(
                         '<testsuite tests="1"><testcase classname="Smoke" name="run"/></testsuite>'
                     )
-                with open({str(capture_file)!r}, "w", encoding="utf-8") as fh:
-                    json.dump({{
+                with open({str(capture_file)!r}, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({{
                         "args": sys.argv[1:],
+                        "APP_VERSION_CODE": os.environ.get("APP_VERSION_CODE"),
                         "APP_VERSION_NAME": os.environ.get("APP_VERSION_NAME"),
                         "AGENTSTERM_DAEMON_RELEASE_BASE_URL": os.environ.get("AGENTSTERM_DAEMON_RELEASE_BASE_URL"),
                         "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG": os.environ.get(
                             "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"
                         ),
-                    }}, fh)
+                    }}) + "\\n")
                 """
             ),
         )
 
         cases = [
-            ("false", None, None),
+            # Non-publishing builds drop per-run APP_VERSION_CODE/APP_VERSION_NAME so Gradle uses
+            # stable defaults (versionCode=1, versionName=<major>.<minor>) and preserves build caches.
+            (
+                "false",
+                {"APP_VERSION_CODE": "55", "APP_VERSION_NAME": "0.3.55-stale", "GITHUB_SHA_FULL": "1234567890abcdef"},
+                None,
+                None,
+                None,
+                None,
+            ),
+            ("false", {}, None, None, None, None),
             (
                 "true",
+                {"APP_VERSION_CODE": "55", "GITHUB_SHA_FULL": "1234567890abcdef"},
+                "55",
+                "0.3.55-1234567",
                 "https://github.com/AppEvol/agents-term/releases/download/v0.3.55-1234567",
                 "v0.3.55-1234567",
             ),
         ]
-        for pub_rel, expected_url, expected_tag in cases:
-            with self.subTest(pub_rel=pub_rel):
+        for pub_rel, version_env, expected_code, expected_name, expected_url, expected_tag in cases:
+            with self.subTest(pub_rel=pub_rel, version_env=version_env):
+                capture_file.write_text("", encoding="utf-8")
                 env = self._base_env(
                     APP_MAJOR_MINOR="0.3",
-                    APP_VERSION_CODE="55",
-                    GITHUB_SHA_FULL="1234567890abcdef",
                     PUBLISH_RELEASE=pub_rel,
                     GITHUB_REPOSITORY="AppEvol/agents-term",
+                    **version_env,
                 )
-                env.pop("AGENTSTERM_DAEMON_RELEASE_BASE_URL", None)
-                env.pop("AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG", None)
+                for key in (
+                    "APP_VERSION_CODE",
+                    "APP_VERSION_NAME",
+                    "GITHUB_SHA_FULL",
+                    "AGENTSTERM_DAEMON_RELEASE_BASE_URL",
+                    "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG",
+                ):
+                    if key not in version_env:
+                        env.pop(key, None)
                 rc, _out, err = _run_in_process(
                     build_android.build_android_unit_main,
                     [],
@@ -726,11 +773,37 @@ class BuildAndroidTest(unittest.TestCase):
                     env=env,
                 )
                 self.assertEqual(rc, 0, msg=err)
-                captured = json.loads(capture_file.read_text(encoding="utf-8"))
-                self.assertEqual(captured["APP_VERSION_NAME"], "0.3.55-1234567")
-                self.assertEqual(captured["AGENTSTERM_DAEMON_RELEASE_BASE_URL"], expected_url)
-                self.assertEqual(captured["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"], expected_tag)
-                self.assertIn(":app:testDebugUnitTest", captured["args"])
+                invocations = [
+                    json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
+                ]
+                self.assertEqual(len(invocations), 2)
+                self.assertEqual(invocations[0]["args"], ["lintAllDebug", ":app:assembleDebug", "--stacktrace"])
+                self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
+                for captured in invocations:
+                    self.assertEqual(captured["APP_VERSION_CODE"], expected_code)
+                    self.assertEqual(captured["APP_VERSION_NAME"], expected_name)
+                    self.assertEqual(captured["AGENTSTERM_DAEMON_RELEASE_BASE_URL"], expected_url)
+                    self.assertEqual(captured["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"], expected_tag)
+
+        # Publishing runs still require version code, commit SHA, and repository.
+        for missing_key in ("APP_VERSION_CODE", "GITHUB_SHA_FULL", "GITHUB_REPOSITORY"):
+            with self.subTest(missing_key=missing_key):
+                env = self._base_env(
+                    APP_MAJOR_MINOR="0.3",
+                    APP_VERSION_CODE="55",
+                    GITHUB_SHA_FULL="1234567890abcdef",
+                    PUBLISH_RELEASE="true",
+                    GITHUB_REPOSITORY="AppEvol/agents-term",
+                )
+                env.pop(missing_key, None)
+                rc_missing, _out_m, err_m = _run_in_process(
+                    build_android.build_android_unit_main,
+                    [],
+                    cwd=self.work,
+                    env=env,
+                )
+                self.assertEqual(rc_missing, 1)
+                self.assertIn(f"{missing_key} is required", err_m)
 
     def test_build_official_release_apk_passes_baseline_profile_and_verifies_apk(self) -> None:
         profile_dir = self.work / "baseline-profile"
@@ -743,6 +816,7 @@ class BuildAndroidTest(unittest.TestCase):
         mapping_path = self.work / "android/app/build/outputs/mapping/release/mapping.txt"
         keystore_capture = self.tmp / "captured-keystore.bin"
         keystore_mode_capture = self.tmp / "captured-keystore-mode.txt"
+        release_env_capture = self.tmp / "captured-release-env.json"
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -753,6 +827,17 @@ class BuildAndroidTest(unittest.TestCase):
 
                 with open({str(self.log_file)!r}, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(sys.argv[1:]) + "\\n")
+                Path({str(release_env_capture)!r}).write_text(
+                    json.dumps({{
+                        "APP_VERSION_CODE": os.environ.get("APP_VERSION_CODE"),
+                        "APP_VERSION_NAME": os.environ.get("APP_VERSION_NAME"),
+                        "AGENTSTERM_DAEMON_RELEASE_BASE_URL": os.environ.get("AGENTSTERM_DAEMON_RELEASE_BASE_URL"),
+                        "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG": os.environ.get(
+                            "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"
+                        ),
+                    }}),
+                    encoding="utf-8",
+                )
                 keystore_path = Path(os.environ["KEYSTORE_PATH"])
                 Path({str(keystore_capture)!r}).write_bytes(keystore_path.read_bytes())
                 Path({str(keystore_mode_capture)!r}).write_text(
@@ -825,6 +910,17 @@ class BuildAndroidTest(unittest.TestCase):
         invocations = [json.loads(line) for line in self.log_file.read_text(encoding="utf-8").splitlines() if line]
         self.assertEqual(len(invocations), 1)
         self.assertIn(f"-Pagentsterm.baselineProfileDir={profile_dir}", invocations[0])
+        repo_version = _repo_version_setting("version")
+        expected_version = f"{repo_version}.42-abcdef1"
+        expected_tag = f"v{expected_version}"
+        captured_release_env = json.loads(release_env_capture.read_text(encoding="utf-8"))
+        self.assertEqual(captured_release_env["APP_VERSION_CODE"], "42")
+        self.assertEqual(captured_release_env["APP_VERSION_NAME"], expected_version)
+        self.assertEqual(
+            captured_release_env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"],
+            f"https://github.com/AppEvol/agents-term/releases/download/{expected_tag}",
+        )
+        self.assertEqual(captured_release_env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"], expected_tag)
         self.assertIn("Verified packaged Baseline Profile", out)
         self.assertIn("Verified release APK signature", out)
         self.assertIn("Verified hardened release manifest", out)
