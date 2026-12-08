@@ -21,7 +21,7 @@ Our testing strategy is built around three core principles:
 | Chrome visual goldens | Pixel-diff Roborazzi snapshots of the theme-dependent app chrome in every theme (`ChromeGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*'` | `android-build-and-unit` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `android-build-and-unit` |
-| Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
+| Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --features fuzzing --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `android-build-and-unit` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon/src/`, `daemon/tests/`) and POSIX `install.sh` tests (`daemon/installer/test_install.py`) | `cargo test --manifest-path daemon/Cargo.toml` & `python3 -m unittest discover -s daemon/installer` | `rust-daemon-build-and-test`, `installer-tests` |
@@ -202,7 +202,7 @@ gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'
 
 Because a panic in `agentsterm-daemon` terminates every active coding agent session on the VM, parser and untrusted-input boundaries in `daemon/` are protected by a hybrid fuzzing architecture:
 
-- **Zero-overhead library facade:** `daemon/src/lib.rs` exposes a `#[doc(hidden)] pub mod fuzz_targets` facade (stripped by release LTO for 0 bytes release size overhead) with 9 pure, deterministic entrypoints:
+- **Feature-gated library facade:** `daemon/src/lib.rs` gates `#[doc(hidden)] pub mod fuzz_targets` behind `#[cfg(any(test, feature = "fuzzing"))]` so production daemon builds never compile fuzz scaffolding, while `daemon/fuzz/` and `fuzz_corpus_replay` enable the `fuzzing` feature to exercise 9 pure, deterministic entrypoints:
   1. `harness_codex_turn` — Codex JSONL turns, sign-out detection, usage/RPC parsers
   2. `harness_agy_turn` — Antigravity JSONL turns, ANSI model list parser, usage parser
   3. `harness_claude_turn` — Claude JSONL turns, usage parser, interval union math
@@ -212,13 +212,13 @@ Because a panic in `agentsterm-daemon` terminates every active coding agent sess
   7. `pty_ring_and_proc` — `PtyStreamState` ring-buffer wraparound/replay, `/proc/<pid>/stat` parsing, incremental shell UTF-8 decoding
   8. `artifacts_and_attachments` — HTML title extraction, Gist URL parsing, image magic-byte sniffing, path-traversal guards
   9. `security_boundaries` — Harness `prepare_turn` flag-injection/sandbox invariants, model/session/host/username/tab-ID validators, HTTP Origin/Auth/Content-Type guards, systemd/crontab/curl `-K` escapers, and HTTP client CRLF/NUL prevention
-- **Stable deterministic corpus replay (`daemon/tests/fuzz_corpus_replay.rs`):** Runs automatically inside standard stable `cargo test` in `<100ms`, replaying every seed and regression input committed under `daemon/fuzz/corpus/<target>/`.
+- **Stable deterministic corpus replay (`daemon/tests/fuzz_corpus_replay.rs`):** Runs in CI under stable `cargo test --features fuzzing` in `<100ms`, replaying every seed and regression input committed under `daemon/fuzz/corpus/<target>/`.
 - **Nightly libFuzzer + ASan CI job (`rust-daemon-fuzz`):** Runs in CI whenever daemon code, daemon tests, or `daemon/fuzz/` change (skipped on Android-only or docs-only PRs). Builds all 9 targets with pinned nightly Rust + `cargo-fuzz` (SanitizerCoverage + ASan + overflow checks), runs time-bounded fuzzing (`FUZZ_SECONDS_PER_TARGET`, default 15s/target), uploads crash artifacts under `daemon/fuzz/artifacts/` on failure, and hard-blocks PR merges via `ci-gate`.
 - **Turning a crash into a permanent regression test:** Copy the minimized crash reproducer file from `daemon/fuzz/artifacts/<target>/` into `daemon/fuzz/corpus/<target>/` with a descriptive filename and commit it alongside the fix. Both `cargo test` and nightly `cargo-fuzz` will replay it forever.
 
 ```bash
 # Fast deterministic corpus replay (stable Rust, no nightly needed)
-cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay
+cargo test --manifest-path daemon/Cargo.toml --features fuzzing --test fuzz_corpus_replay
 
 # Full coverage-guided fuzzing locally (requires optional nightly + cargo-fuzz from install_deps.sh)
 python3 -m infra rust-fuzz                          # all 9 targets
@@ -280,7 +280,7 @@ See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for target details a
 
 ### Android Emulator Instrumented E2E (`android/app/src/androidTest/`)
 
-The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
+The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`ConnectAndBootstrapE2ETest`, `AgentChatAndTabsE2ETest`, `AppInspectionAndControlE2ETest`, `DaemonUpdateAndRollbackE2ETest`, `WorkspaceFeaturesE2ETest`, `FakeAgentsTermDaemonContractTest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`), sharing harness infrastructure via `AgentsTermE2EHarness`.
 
 ### Release APK E2E — R8-Minified, Non-Debuggable (`e2e/release-apk/`, `android/release-e2e/`)
 

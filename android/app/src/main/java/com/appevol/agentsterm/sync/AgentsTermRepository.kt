@@ -193,45 +193,6 @@ private fun computeReconnectDelayMs(
     attempt: Int,
 ): Long = (baseDelayMs * (1 shl attempt.coerceAtMost(4))).coerceAtMost(maxDelayMs)
 
-private fun applyBenchmarkDeltaBufferedLocked(
-    pendingDeltas: PendingDeltaBuffer,
-    store: WorkspaceStore,
-    event: WsServerEvent,
-    flushNow: Boolean,
-    onScheduledFlush: () -> Unit,
-) {
-    if (event !is WsServerEvent.MessageDelta) {
-        pendingDeltas.prepareStoreForEvent(store, event)
-        store.applyEvent(event)
-        return
-    }
-    val tabId = event.tabId
-    if (flushNow) {
-        pendingDeltas.cancelScheduledFlush()
-        pendingDeltas.recordDelta(
-            event = event,
-            activeTabId = null,
-            flushNow = {},
-            onScheduledFlush = {},
-        )
-        appTrace(AppTrace.WS_FLUSH_DELTAS) {
-            pendingDeltas.applyToStore(store, tabId = tabId, consume = true)
-        }
-        pendingDeltas.markActiveFlushed()
-    } else {
-        pendingDeltas.recordDelta(
-            event = event,
-            activeTabId = store.chromeState.value.activeTab?.id,
-            flushNow = { id ->
-                appTrace(AppTrace.WS_FLUSH_DELTAS) {
-                    pendingDeltas.applyToStore(store, tabId = id, consume = true)
-                }
-            },
-            onScheduledFlush = onScheduledFlush,
-        )
-    }
-}
-
 private fun flushPendingDeltasForActiveTabLocked(
     pendingDeltas: PendingDeltaBuffer,
     store: WorkspaceStore,
@@ -598,15 +559,6 @@ class AgentsTermRepository(
             store = store,
             showBanner = ::showBanner,
             onOperationalError = onOperationalError,
-        )
-
-    internal val benchmark: RepositoryBenchmarkBridge =
-        RepositoryBenchmarkBridge(
-            socketLock = socketLock,
-            store = store,
-            pendingDeltas = pendingDeltas,
-            tabMessageSync = tabMessageSync,
-            flushActiveDeltas = { flushActiveTabDeltas(expectedGeneration = null) },
         )
 
     /** Answers app state inspection requests from the VM; null disables the feature entirely. */
@@ -1517,39 +1469,4 @@ private fun sendMessageDebugPayload(
 ): String? {
     val tab = chrome.tabs.firstOrNull { it.id == tabId }
     return if (tab == null || tab.agent.isShell) null else text.take(500)
-}
-
-internal class RepositoryBenchmarkBridge(
-    private val socketLock: Any,
-    private val store: WorkspaceStore,
-    private val pendingDeltas: PendingDeltaBuffer,
-    private val tabMessageSync: TabMessageSyncTracker,
-    private val flushActiveDeltas: () -> Unit,
-) {
-    fun replaceState(state: WorkspaceState) {
-        synchronized(socketLock) {
-            pendingDeltas.clear()
-            tabMessageSync.onSocketResetLocked(clearCachedSync = true)
-            store.replaceFromSnapshot(state)
-        }
-    }
-
-    fun applyEvent(event: WsServerEvent) {
-        synchronized(socketLock) {
-            pendingDeltas.prepareStoreForEvent(store, event)
-            store.applyEvent(event)
-        }
-    }
-
-    fun applyDeltaBuffered(event: WsServerEvent, flushNow: Boolean = false) {
-        synchronized(socketLock) {
-            applyBenchmarkDeltaBufferedLocked(
-                pendingDeltas = pendingDeltas,
-                store = store,
-                event = event,
-                flushNow = flushNow,
-                onScheduledFlush = flushActiveDeltas,
-            )
-        }
-    }
 }

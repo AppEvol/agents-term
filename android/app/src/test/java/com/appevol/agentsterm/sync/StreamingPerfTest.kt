@@ -858,7 +858,7 @@ class StreamingPerfTest {
     }
 
     @Test
-    fun benchmarkBufferedDeltaHelperFlushesThroughPendingDeltaBuffer() = runTest {
+    fun liveMessageDeltasFlushThroughPendingDeltaBufferWithoutChromeEmissions() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var nowMs = 5_000L
         val api = FakeApi()
@@ -877,66 +877,81 @@ class StreamingPerfTest {
                 agent = AgentKind.Agy,
                 cwd = "/tmp",
                 status = TabStatus.WORKING,
+                seq = 1L,
             )
-        repo.benchmark.replaceState(
-            WorkspaceState(
+        val streamingMsg =
+            ChatMessage(
+                id = "m1",
+                tabId = "t1",
+                role = MessageRole.ASSISTANT,
+                text = "",
+                status = MessageStatus.STREAMING,
+            )
+        repo.connect(testConfig)
+        val socket = api.sockets.single()
+        socket.emitOpen()
+        socket.emitEvent(
+            WsServerEvent.Snapshot(
                 tabs = listOf(tab),
-                selectedTabId = "t1",
-                messagesByTab =
-                    mapOf(
-                        "t1" to
-                            listOf(
-                                ChatMessage(
-                                    id = "m1",
-                                    tabId = "t1",
-                                    role = MessageRole.ASSISTANT,
-                                    text = "",
-                                    status = MessageStatus.STREAMING,
-                                ),
-                            ),
-                    ),
+                activeTabId = "t1",
+                streamEpoch = "epoch-1",
             ),
         )
+        socket.emitEvent(
+            WsServerEvent.TabSync(
+                tabId = "t1",
+                tab = tab,
+                mode = com.appevol.agentsterm.data.TabSyncMode.RESET,
+                messages = listOf(streamingMsg),
+                totalCount = 1,
+                seq = 1L,
+                streamEpoch = "epoch-1",
+                syncId = 1L,
+            ),
+        )
+        runCurrent()
 
         var chromeEmissions = 0
         val chromeJob = launch(dispatcher) { repo.chromeState.collect { chromeEmissions++ } }
         runCurrent()
         chromeEmissions = 0
 
-        repo.benchmark.applyDeltaBuffered(
+        socket.emitEvent(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "first ",
+                seq = 2L,
             ),
-            flushNow = false,
         )
         assertEquals("first ", repo.activeMessages.value.single().text)
 
         nowMs += 10L
-        repo.benchmark.applyDeltaBuffered(
+        socket.emitEvent(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "second ",
+                seq = 3L,
             ),
-            flushNow = false,
         )
-        // Buffered within 60ms window until flushNow or timer.
+        // Buffered within 60ms window until the throttle window expires.
         assertEquals("first ", repo.activeMessages.value.single().text)
 
-        repo.benchmark.applyDeltaBuffered(
+        nowMs += 60L
+        socket.emitEvent(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "third",
+                seq = 4L,
             ),
-            flushNow = true,
         )
         assertEquals("first second third", repo.activeMessages.value.single().text)
         assertEquals(0, chromeEmissions)
 
         chromeJob.cancel()
+        repo.close()
     }
 
     @Test

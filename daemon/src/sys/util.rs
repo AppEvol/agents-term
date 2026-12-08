@@ -454,6 +454,7 @@ pub fn sanitize_persisted_assistant_text(text: &str) -> Option<String> {
     }
 }
 
+#[cfg(any(test, feature = "fuzzing"))]
 pub fn is_task_finished_response(text: Option<&str>) -> bool {
     let Some(t) = text else {
         return false;

@@ -1,9 +1,9 @@
 //! Zero-dependency benchmark for #186 (daemon `statusDetail` WebSocket broadcast & store overhead).
 //!
 //! Run full measurements:
-//!   cargo bench --manifest-path daemon/Cargo.toml --bench tab_status_broadcast
+//!   cargo bench --manifest-path daemon/Cargo.toml --features bench-support --bench tab_status_broadcast
 //! Run quick CI smoke check:
-//!   cargo bench --manifest-path daemon/Cargo.toml --bench tab_status_broadcast -- --smoke
+//!   cargo bench --manifest-path daemon/Cargo.toml --features bench-support --bench tab_status_broadcast -- --smoke
 
 use agentsterm_daemon::bench_support::tab_status::{
     run_realistic_burst_7_tabs, run_steady_updates_7_tabs, BroadcastBenchStats,

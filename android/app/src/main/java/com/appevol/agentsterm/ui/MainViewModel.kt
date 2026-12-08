@@ -88,8 +88,6 @@ class MainViewModel(
         MutableStateFlow<AppRoute>(
             if (settings.loadConnection().isValid) AppRoute.Workspace else AppRoute.Connect(),
         )
-    internal val mutableRoute: MutableStateFlow<AppRoute>
-        get() = _route
 
     val route: StateFlow<AppRoute> = _route.asStateFlow()
 

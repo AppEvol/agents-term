@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4.13"
 
 [dependencies.agentsterm-daemon]
 path = ".."
+features = ["fuzzing"]
 
 [workspace]
 members = ["."]

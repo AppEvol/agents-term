@@ -18,8 +18,11 @@ use index::{
     WorkspaceIndex,
 };
 use migration::load_tab_messages;
+#[cfg(any(test, feature = "bench-support"))]
 pub(crate) use persistence::{append_to_file, WriteOp};
-use persistence::{FnStoreIo, HookStoreIo, RealStoreIo, SaveRequest, StoreFiles, StoreIo};
+#[cfg(any(test, feature = "bench-support"))]
+use persistence::{FnStoreIo, HookStoreIo};
+use persistence::{RealStoreIo, SaveRequest, StoreFiles, StoreIo};
 pub use tab_messages::MutationOutcome;
 use tab_messages::{TabMessageRegistry, TabMessageSlot, TabMutationDedup};
 use throughput::ThroughputStore;
@@ -244,10 +247,12 @@ impl StateStore {
         lock_or_recover(&self.publish_lock)
     }
 
+    #[cfg(any(test, feature = "bench-support"))]
     pub(crate) fn open_in(root: std::path::PathBuf) -> Self {
         Self::open_io(StoreFiles::new(root), RealStoreIo)
     }
 
+    #[cfg(any(test, feature = "bench-support"))]
     pub(crate) fn open_with_writer(
         root: std::path::PathBuf,
         write: impl Fn(&Path, &[u8], u32) -> io::Result<()> + Send + 'static,
@@ -255,6 +260,7 @@ impl StateStore {
         Self::open_io(StoreFiles::new(root), FnStoreIo(write))
     }
 
+    #[cfg(feature = "bench-support")]
     pub(crate) fn open_with_hooks(
         root: std::path::PathBuf,
         hook: impl Fn(WriteOp, &Path, &[u8], u32) -> io::Result<()> + Send + 'static,
@@ -850,6 +856,7 @@ impl StateStore {
         Some(tab)
     }
 
+    #[cfg(any(test, feature = "bench-support"))]
     #[allow(clippy::too_many_arguments)]
     pub fn create_tab(
         &self,

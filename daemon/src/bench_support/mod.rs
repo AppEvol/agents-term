@@ -1,8 +1,7 @@
 //! Internal benchmark facades for `daemon/benches/*.rs`.
 //!
-//! Exposed under `#[doc(hidden)]` like `fuzz_targets` so integration benches can drive
-//! internal daemon types without making them part of a public API. Release LTO strips
-//! unused items from `agentsterm-daemon`.
+//! Feature-gated behind `bench-support` (enabled via `required-features` on `[[bench]]` targets)
+//! so production daemon builds never compile benchmark scaffolding.
 
 pub mod runtime_blocking;
 pub mod streaming;

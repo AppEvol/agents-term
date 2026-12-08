@@ -1,33 +1,19 @@
 package com.appevol.agentsterm
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.ComposeTimeoutException
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.printToString
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageItem
@@ -39,7 +25,6 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.debug.appWindowRoots
-import com.appevol.agentsterm.storage.SettingsStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,201 +32,60 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 
 @RunWith(AndroidJUnit4::class)
 class WorkspaceFeaturesE2ETest {
 
     @get:Rule(order = 0)
-    val windowFocusDiagnostics = TestRule { base, _ ->
-        object : Statement() {
-            override fun evaluate() {
-                try {
-                    base.evaluate()
-                } catch (err: AssertionError) {
-                    if ("[window focus at failure]" in err.message.orEmpty()) throw err
-                    val focus = queryWindowFocusDiagnostics()
-                    throw AssertionError("${err.message}\n[window focus at failure] $focus", err)
-                }
-            }
-        }
-    }
+    val windowFocusDiagnostics = AgentsTermE2EHarness.windowFocusDiagnosticsRule()
 
     @get:Rule(order = 1) val composeRule = createEmptyComposeRule()
 
-    private var scenario: ActivityScenario<MainActivity>? = null
-    private var daemon: FakeAgentsTermDaemon? = null
+    private lateinit var harness: AgentsTermE2EHarness
 
     @Before
     fun setUp() {
-        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context
-            .getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context
-            .getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+        harness = AgentsTermE2EHarness(composeRule)
+        harness.setUp()
     }
 
     @After
     fun tearDown() {
-        scenario?.close()
-        scenario = null
-        daemon?.close()
-        daemon = null
+        harness.tearDown()
     }
 
-    private fun shell(command: String): String {
-        val fd =
-            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
-    }
+    private fun closeSoftKeyboard() = harness.closeSoftKeyboard()
 
-    private fun queryWindowFocusDiagnostics(): String = runCatching {
-        val lines =
-            sequenceOf("dumpsys window displays", "dumpsys window")
-                .map { shell(it) }
-                .map { output ->
-                    output
-                        .lineSequence()
-                        .filter {
-                            "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it
-                        }
-                        .map { it.trim() }
-                        .distinct()
-                        .toList()
-                }
-                .firstOrNull { it.isNotEmpty() }
-                .orEmpty()
-        if (lines.isEmpty()) "(none found)" else lines.joinToString(" | ")
-    }
-        .getOrElse { "unavailable: $it" }
-
-    private fun closeSoftKeyboard() {
-        scenario?.onActivity { activity ->
-            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            for (root in appWindowRoots(activity).asReversed()) {
-                val focused = root.findFocus()
-                val token = focused?.windowToken ?: root.windowToken
-                focused?.clearFocus()
-                WindowCompat.getInsetsController(activity.window, root)
-                    .hide(WindowInsetsCompat.Type.ime())
-                imm?.hideSoftInputFromWindow(token, 0)
-            }
-        }
-        composeRule.waitUntil(timeoutMillis = 3_000L) {
-            var imeVisible = false
-            scenario?.onActivity { activity ->
-                imeVisible =
-                    appWindowRoots(activity).any { root ->
-                        ViewCompat.getRootWindowInsets(root)
-                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                    }
-            }
-            !imeVisible
-        }
-        composeRule.waitForIdle()
-    }
-
-    private fun launchWithPairingUri(activeDaemon: FakeAgentsTermDaemon) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
-                setClass(context, MainActivity::class.java)
-            }
-        scenario = ActivityScenario.launch(deepLink)
-        // Connect deep links only pre-fill the Connect screen; the user must tap Connect.
-        waitForTag("connect_button")
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("connect_button")
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-    }
-
-    private fun formatTimeoutDiagnostics(header: String): String {
-        val focus = queryWindowFocusDiagnostics()
-        val reqs = daemon?.recordedRequests?.joinToString("\n  ") ?: "(no daemon)"
-        val roots = runCatching {
-            composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)
-        }
-            .getOrElse { it.toString() }
-        return "$header\n" +
-            "[window focus at failure] $focus\n" +
-            "Daemon requests:\n  $reqs\n" +
-            "Compose roots:\n$roots"
-    }
+    private fun launchWithPairingUri(activeDaemon: FakeAgentsTermDaemon) =
+        harness.launchWithPairingUri(activeDaemon)
 
     private fun waitForCondition(
         description: String,
         timeoutMs: Long = 10_000L,
         condition: () -> Boolean,
-    ) {
-        try {
-            composeRule.waitUntil(timeoutMillis = timeoutMs, condition = condition)
-        } catch (err: ComposeTimeoutException) {
-            throw AssertionError(
-                formatTimeoutDiagnostics("Timed out waiting for $description."),
-                err,
-            )
-        }
-    }
+    ) = harness.waitForCondition(description, timeoutMs, condition)
 
-    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000L) {
-        waitForCondition("text='$text' (substring=$substring)", timeoutMs) {
-            composeRule
-                .onAllNodesWithText(text, substring = substring)
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-    }
+    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000L) =
+        harness.waitForText(text, substring = substring, timeoutMs = timeoutMs)
 
     private fun waitForTag(
         tag: String,
         timeoutMs: Long = 10_000L,
         useUnmergedTree: Boolean = false,
-    ) {
-        waitForCondition("tag='$tag'", timeoutMs) {
-            composeRule
-                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-    }
+    ) = harness.waitForTag(tag, timeoutMs = timeoutMs, useUnmergedTree = useUnmergedTree)
 
     private fun waitForTagGone(
         tag: String,
         timeoutMs: Long = 10_000L,
         useUnmergedTree: Boolean = false,
-    ) {
-        waitForCondition("tag='$tag' to disappear", timeoutMs) {
-            composeRule
-                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
-                .fetchSemanticsNodes()
-                .isEmpty()
-        }
-    }
+    ) = harness.waitForTagGone(tag, timeoutMs = timeoutMs, useUnmergedTree = useUnmergedTree)
 
-    private fun scrollSettingsTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
-        waitForTag("settings_list")
-        composeRule.onNodeWithTag("settings_list").performScrollToKey(sectionKey)
-        waitForTag(tag)
-        return composeRule.onNodeWithTag(tag).performScrollTo()
-    }
+    private fun scrollSettingsTo(sectionKey: String, tag: String) =
+        harness.scrollSettingsTo(sectionKey, tag)
 
-    private fun scrollNewTabTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
-        waitForTag("new_tab_sheet_list")
-        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey(sectionKey)
-        waitForTag(tag)
-        return composeRule.onNodeWithTag(tag).performScrollTo()
-    }
+    private fun scrollNewTabTo(sectionKey: String, tag: String) =
+        harness.scrollNewTabTo(sectionKey, tag)
 
     private fun enableAppControl(activeDaemon: FakeAgentsTermDaemon) {
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
@@ -261,7 +105,7 @@ class WorkspaceFeaturesE2ETest {
     }
 
     private fun appCommand(command: String, argsJson: String): Map<*, *> {
-        val response = checkNotNull(daemon).requestAppState(command, argsJson)
+        val response = checkNotNull(harness.daemon).requestAppState(command, argsJson)
         composeRule.waitForIdle()
         assertEquals("$command failed: $response", true, response["ok"])
         return response["result"] as Map<*, *>
@@ -269,35 +113,37 @@ class WorkspaceFeaturesE2ETest {
 
     @Test
     fun controlBackHidesNewTabSheetKeyboardAndKeepsSheetOpen() {
-        val activeDaemon =
-            FakeAgentsTermDaemon().also {
-                daemon = it
-                it.start()
-            }
+        val activeDaemon = harness.registerDaemon(FakeAgentsTermDaemon().also { it.start() })
         launchWithPairingUri(activeDaemon)
         waitForTag("empty_new_tab_button")
         enableAppControl(activeDaemon)
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForTag("new_tab_sheet_list")
 
-        val setting = shell("settings get secure show_ime_with_hard_keyboard").trim()
+        val setting =
+            AgentsTermE2EHarness.shell("settings get secure show_ime_with_hard_keyboard").trim()
         try {
-            shell("settings put secure show_ime_with_hard_keyboard 1")
+            AgentsTermE2EHarness.shell("settings put secure show_ime_with_hard_keyboard 1")
             scrollNewTabTo("tab_name", "new_tab_name_input").performClick()
             waitForSheetIme(true)
             assertEquals("keyboard_hidden", appCommand("key", """{"key":"back"}""")["outcome"])
             waitForSheetIme(false)
             composeRule.onNodeWithTag("new_tab_name_input").assertIsDisplayed()
         } finally {
-            if (setting == "null") shell("settings delete secure show_ime_with_hard_keyboard")
-            else shell("settings put secure show_ime_with_hard_keyboard $setting")
+            if (setting == "null") {
+                AgentsTermE2EHarness.shell("settings delete secure show_ime_with_hard_keyboard")
+            } else {
+                AgentsTermE2EHarness.shell(
+                    "settings put secure show_ime_with_hard_keyboard $setting",
+                )
+            }
         }
     }
 
     private fun waitForSheetIme(visible: Boolean) {
         waitForCondition("sheet window IME visible=$visible") {
             var matches = false
-            checkNotNull(scenario).onActivity { activity ->
+            checkNotNull(harness.scenario).onActivity { activity ->
                 val sheet =
                     appWindowRoots(activity).lastOrNull {
                         it !== activity.window.decorView && it.hasWindowFocus()
@@ -342,15 +188,14 @@ class WorkspaceFeaturesE2ETest {
                 )
             }
         val activeDaemon =
-            FakeAgentsTermDaemon(
-                    initialTabs = listOf(liveTab),
-                    initialMessages = mapOf("tab_live" to listOf(liveMsg)),
-                    initialClosedTabs = olderClosed,
-                )
-                .also {
-                    it.start()
-                    daemon = it
-                }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(
+                        initialTabs = listOf(liveTab),
+                        initialMessages = mapOf("tab_live" to listOf(liveMsg)),
+                        initialClosedTabs = olderClosed,
+                    )
+                    .also { it.start() },
+            )
 
         launchWithPairingUri(activeDaemon)
         waitForText("Transcript preserved after revive")
@@ -401,10 +246,9 @@ class WorkspaceFeaturesE2ETest {
                 status = TabStatus.IDLE,
             )
         val activeDaemon =
-            FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
-                it.start()
-                daemon = it
-            }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(initialTabs = listOf(tab)).also { it.start() },
+            )
 
         launchWithPairingUri(activeDaemon)
         waitForTag("composer_input")
@@ -445,10 +289,9 @@ class WorkspaceFeaturesE2ETest {
                 status = TabStatus.IDLE,
             )
         val activeDaemon =
-            FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
-                it.start()
-                daemon = it
-            }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(initialTabs = listOf(tab)).also { it.start() },
+            )
 
         launchWithPairingUri(activeDaemon)
         waitForTag("overflow_menu_button")
@@ -463,8 +306,7 @@ class WorkspaceFeaturesE2ETest {
         composeRule.onNodeWithTag("theme_option_midnight").assertIsSelected()
 
         // Cold-restart MainActivity and verify Midnight stays selected.
-        scenario?.close()
-        scenario = ActivityScenario.launch(MainActivity::class.java)
+        harness.launchMainActivity()
         waitForTag("overflow_menu_button")
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
@@ -503,14 +345,13 @@ class WorkspaceFeaturesE2ETest {
                 status = MessageStatus.COMPLETE,
             )
         val activeDaemon =
-            FakeAgentsTermDaemon(
-                    initialTabs = listOf(alpha, beta),
-                    initialMessages = mapOf("tab_alpha" to listOf(alphaMsg)),
-                )
-                .also {
-                    it.start()
-                    daemon = it
-                }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(
+                        initialTabs = listOf(alpha, beta),
+                        initialMessages = mapOf("tab_alpha" to listOf(alphaMsg)),
+                    )
+                    .also { it.start() },
+            )
 
         launchWithPairingUri(activeDaemon)
         waitForText("Hello from Alpha")
@@ -585,15 +426,14 @@ class WorkspaceFeaturesE2ETest {
                         ),
                     ),
             )
-        return FakeAgentsTermDaemon(
-                initialTabs = listOf(tab),
-                extraModelsByAgent = mapOf(AgentKind.Claude to extraClaudeModels),
-                agentUsageByType = mapOf(AgentKind.Claude to claudeUsage),
-            )
-            .also {
-                it.start()
-                daemon = it
-            }
+        return harness.registerDaemon(
+            FakeAgentsTermDaemon(
+                    initialTabs = listOf(tab),
+                    extraModelsByAgent = mapOf(AgentKind.Claude to extraClaudeModels),
+                    agentUsageByType = mapOf(AgentKind.Claude to claudeUsage),
+                )
+                .also { it.start() },
+        )
     }
 
     @Test
@@ -690,18 +530,17 @@ class WorkspaceFeaturesE2ETest {
                 status = MessageStatus.COMPLETE,
             )
         val activeDaemon =
-            FakeAgentsTermDaemon(
-                    initialTabs = listOf(alpha, empty, beta),
-                    initialMessages =
-                        mapOf(
-                            "tab_alpha" to listOf(alphaMsg),
-                            "tab_beta" to listOf(betaMsg),
-                        ),
-                )
-                .also {
-                    it.start()
-                    daemon = it
-                }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(
+                        initialTabs = listOf(alpha, empty, beta),
+                        initialMessages =
+                            mapOf(
+                                "tab_alpha" to listOf(alphaMsg),
+                                "tab_beta" to listOf(betaMsg),
+                            ),
+                    )
+                    .also { it.start() },
+            )
 
         launchWithPairingUri(activeDaemon)
         waitForText("Hello from Alpha")
@@ -773,10 +612,9 @@ class WorkspaceFeaturesE2ETest {
     @Test
     fun creatingFirstTabInEmptyWorkspaceOpensWithoutLoadingSpinner() {
         val activeDaemon =
-            FakeAgentsTermDaemon(initialTabs = emptyList()).also {
-                it.start()
-                daemon = it
-            }
+            harness.registerDaemon(
+                FakeAgentsTermDaemon(initialTabs = emptyList()).also { it.start() },
+            )
         activeDaemon.pauseAllTabMessagesFetches()
 
         launchWithPairingUri(activeDaemon)

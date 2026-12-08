@@ -25,6 +25,7 @@ runs:
       run: |
         cargo fmt --check
         cargo clippy --all-targets -- -D warnings
+        cargo clippy --all-targets --all-features -- -D warnings
 
     - name: Run Rust daemon unit and integration tests
       shell: bash
@@ -37,7 +38,7 @@ runs:
         --output allure-results/rust-daemon
         --parent-suite "Rust VM Daemon"
         --tag rust-daemon
-        -- cargo test --no-fail-fast -- --show-output
+        -- cargo test --features fuzzing --no-fail-fast -- --show-output
 
     - name: Upload daemon Perfetto traces (Rust integration tests)
       if: always()

@@ -19,6 +19,7 @@ pub type BroadcastFn = Arc<dyn Fn(WsServerEvent) + Send + Sync>;
 pub type OnIdleFn = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) use status::STATUS_DETAIL_THROTTLE;
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) use stream::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
 
 use crate::protocol::{MessageAttachment, MessageSkillInput, PermissionMode};

@@ -25,20 +25,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.appevol.agentsterm.AgentsTermApplication
 import com.appevol.agentsterm.data.MessageStatus
-import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
-import com.appevol.agentsterm.ui.applyOfflineBenchmarkDeltaBuffered
-import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
-import com.appevol.agentsterm.ui.injectOfflinePtyBenchmarkOutput
-import com.appevol.agentsterm.ui.loadOfflineBenchmarkState
-import com.appevol.agentsterm.ui.seedOfflinePtyBenchmarkSession
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,22 +45,25 @@ import kotlinx.coroutines.launch
 /**
  * Benchmark-only entry activity (excluded from `debug` and `release` builds).
  *
- * Seeds [MainViewModel] with a deterministic, zero-network workspace before composing
- * [AgentsTermApp] so Jetpack Macrobenchmark can measure Compose scrolling, Markdown layout/drawing,
- * tool-call runs, tab switching, and live 60 ms-batched streaming replies without a live VM daemon.
+ * Wires a [BenchmarkAppContainer] with offline WebSocket and PTY socket clients so Jetpack
+ * Macrobenchmark exercises the real `AgentsTermRepository`, `PendingDeltaBuffer`, `ChatFeedStore`,
+ * Ghostty VT engine, and `TerminalGridCanvas` pipelines with zero network I/O and zero benchmark
+ * hooks in `src/main`.
  */
 class BenchmarkActivity : ComponentActivity() {
+    private val sessionHolder: BenchmarkSessionHolder by viewModels {
+        val mode = intent?.getStringExtra(EXTRA_MODE) ?: BenchmarkWorkloads.MODE_HEAVY_SCROLL
+        BenchmarkSessionHolder.Factory(application, mode)
+    }
+
     override val defaultViewModelProviderFactory: ViewModelProvider.Factory
-        get() = MainViewModel.Factory((application as AgentsTermApplication).container)
+        get() = MainViewModel.Factory(sessionHolder.container)
 
     private val viewModel: MainViewModel by viewModels()
     private val streamStarted = MutableStateFlow(false)
     private val streamDispatchedComplete = MutableStateFlow(false)
     private val ptyStarted = MutableStateFlow(false)
     private val ptyCompleted = MutableStateFlow(false)
-    private var streamingPlan: StreamingReplyPlan? = null
-    private var useBufferedStreamingDeltas: Boolean = false
-    private var ptyPlan: PtyOutputPlan? = null
     private var streamJob: Job? = null
     private var ptyJob: Job? = null
 
@@ -80,7 +78,7 @@ class BenchmarkActivity : ComponentActivity() {
         val isPtyMode = mode == BenchmarkWorkloads.MODE_PTY_TERMINAL
         val autoStart = intent?.getBooleanExtra(EXTRA_AUTO_START, false) ?: false
 
-        configureBenchmarkMode(mode = mode, isPtyMode = isPtyMode)
+        seedOfflineWorkspace()
 
         setContent {
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
@@ -96,7 +94,7 @@ class BenchmarkActivity : ComponentActivity() {
                             StreamingBenchmarkOverlayHost(
                                 viewModel = viewModel,
                                 expectedMessageId =
-                                    streamingPlan?.messageId
+                                    sessionHolder.streamingPlan?.messageId
                                         ?: BenchmarkWorkloads.STREAMING_MESSAGE_ID,
                                 streamStarted = streamStarted,
                                 streamDispatchedComplete = streamDispatchedComplete,
@@ -125,46 +123,30 @@ class BenchmarkActivity : ComponentActivity() {
         }
     }
 
-    private fun configureBenchmarkMode(mode: String, isPtyMode: Boolean) {
+    private fun seedOfflineWorkspace() {
         streamJob?.cancel()
         ptyJob?.cancel()
         streamStarted.value = false
         streamDispatchedComplete.value = false
         ptyStarted.value = false
         ptyCompleted.value = false
-        // Pre-build replay plans during activity setup (outside Macrobenchmark measureBlock)
-        // so starting the replay does zero fixture allocation on the UI thread.
-        streamingPlan =
-            when (mode) {
-                BenchmarkWorkloads.MODE_STREAMING_REPLY -> BenchmarkWorkloads.streamingReplyPlan()
-                BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
-                    BenchmarkWorkloads.streamingHeavyReplyPlan()
-                BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
-                    BenchmarkWorkloads.streamingStatusChurnReplyPlan()
-                else -> null
-            }
-        useBufferedStreamingDeltas =
-            mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY ||
-                mode == BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN
-        ptyPlan = if (isPtyMode) BenchmarkWorkloads.ptyHighThroughputPlan() else null
-        viewModel.loadOfflineBenchmarkState(
-            when (mode) {
-                BenchmarkWorkloads.MODE_STREAMING_REPLY -> BenchmarkWorkloads.streamingWorkspace()
-                BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
-                    BenchmarkWorkloads.streamingHeavyWorkspace()
-                BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
-                    BenchmarkWorkloads.streamingStatusChurnWorkspace()
-                BenchmarkWorkloads.MODE_PTY_TERMINAL -> BenchmarkWorkloads.ptyWorkspace()
-                else -> BenchmarkWorkloads.heavyWorkspace()
-            },
-        )
-        // Seed the offline PTY shell tab so both PtyTerminalMacrobenchmark and Chat↔PTY
+
+        // Connect through the real repository WebSocket lifecycle backed by
+        // OfflineBenchmarkApiClient
+        // so the initial snapshot and active tab_sync populate synchronously before first frame.
+        viewModel.repo.connect(BENCHMARK_CONNECTION_CONFIG)
+        sessionHolder.container.offlineApi.deliverInitialSnapshot()
+        viewModel.chatFeedStore.syncNow()
+
+        // Pre-connect the offline PTY shell tab so both PtyTerminalMacrobenchmark and Chat↔PTY
         // tabSwitchingAndScroll render a populated terminal without any network connection.
-        val initialPtyBytes = ptyPlan?.initialVtOutput ?: BenchmarkWorkloads.ptyInitialScreenBytes()
-        viewModel.seedOfflinePtyBenchmarkSession(
-            tabId = BenchmarkWorkloads.TAB_PTY_SHELL_ID,
-            initialVtOutput = initialPtyBytes,
-        )
+        viewModel.ptySessions
+            .getOrCreate(
+                tabId = BenchmarkWorkloads.TAB_PTY_SHELL_ID,
+                config = BENCHMARK_CONNECTION_CONFIG,
+                palette = TerminalThemePalette.Dark,
+            )
+            .ensureConnected()
     }
 
     override fun onDestroy() {
@@ -176,7 +158,7 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private fun startPtyReplay() {
-        val plan = ptyPlan ?: return
+        val plan = sessionHolder.ptyPlan ?: return
         if (!ptyStarted.compareAndSet(false, true)) return
         ptyJob =
             lifecycleScope.launch(Dispatchers.Default) {
@@ -185,12 +167,7 @@ class BenchmarkActivity : ComponentActivity() {
                     val targetMs = startMs + (idx + 1) * plan.chunkIntervalMs
                     val waitMs = targetMs - SystemClock.elapsedRealtime()
                     if (waitMs > 0L) delay(waitMs)
-                    val isLast = idx == plan.outputChunks.lastIndex
-                    viewModel.injectOfflinePtyBenchmarkOutput(
-                        tabId = plan.tabId,
-                        vtBytes = chunk,
-                        flushImmediately = isLast,
-                    )
+                    sessionHolder.container.offlinePtyClient.emitOutput(plan.tabId, chunk)
                 }
                 delay(plan.chunkIntervalMs * 2)
                 ptyCompleted.value = true
@@ -198,39 +175,87 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private fun startStreamingReplay() {
-        val plan = streamingPlan ?: return
+        val plan = sessionHolder.streamingPlan ?: return
         if (!streamStarted.compareAndSet(false, true)) return
         streamJob =
             lifecycleScope.launch(Dispatchers.Default) {
-                viewModel.applyOfflineBenchmarkEvent(plan.tabWorkingEvent)
-                viewModel.applyOfflineBenchmarkEvent(plan.messageCreatedEvent)
+                val api = sessionHolder.container.offlineApi
+                api.emitEvent(plan.tabWorkingEvent)
+                api.emitEvent(plan.messageCreatedEvent)
                 val startMs = SystemClock.elapsedRealtime()
                 plan.deltaEvents.forEachIndexed { idx, deltaEvent ->
                     val targetMs = startMs + (idx + 1) * plan.deltaIntervalMs
                     val waitMs = targetMs - SystemClock.elapsedRealtime()
                     if (waitMs > 0L) delay(waitMs)
-                    dispatchBenchmarkStreamEvent(deltaEvent)
+                    api.emitEvent(deltaEvent)
                 }
                 val finalizeTargetMs = startMs + (plan.deltaEvents.size + 1) * plan.deltaIntervalMs
                 val finalizeWaitMs = finalizeTargetMs - SystemClock.elapsedRealtime()
                 if (finalizeWaitMs > 0L) delay(finalizeWaitMs)
-                viewModel.applyOfflineBenchmarkEvent(plan.messageUpdatedEvent)
-                viewModel.applyOfflineBenchmarkEvent(plan.tabIdleEvent)
+                api.emitEvent(plan.messageUpdatedEvent)
+                api.emitEvent(plan.tabIdleEvent)
                 streamDispatchedComplete.value = true
             }
-    }
-
-    private fun dispatchBenchmarkStreamEvent(event: WsServerEvent) {
-        if (useBufferedStreamingDeltas && event is WsServerEvent.MessageDelta) {
-            viewModel.applyOfflineBenchmarkDeltaBuffered(event, flushNow = true)
-        } else {
-            viewModel.applyOfflineBenchmarkEvent(event)
-        }
     }
 
     companion object {
         const val EXTRA_MODE = "mode"
         const val EXTRA_AUTO_START = "auto_start"
+    }
+}
+
+private class BenchmarkSessionHolder(
+    val container: BenchmarkAppContainer,
+    val streamingPlan: StreamingReplyPlan?,
+    val ptyPlan: PtyOutputPlan?,
+) : ViewModel() {
+    class Factory(
+        private val application: android.app.Application,
+        private val mode: String,
+    ) : ViewModelProvider.Factory {
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val streamingPlan =
+                when (mode) {
+                    BenchmarkWorkloads.MODE_STREAMING_REPLY ->
+                        BenchmarkWorkloads.streamingReplyPlan()
+                    BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
+                        BenchmarkWorkloads.streamingHeavyReplyPlan()
+                    BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
+                        BenchmarkWorkloads.streamingStatusChurnReplyPlan()
+                    else -> null
+                }
+            val ptyPlan =
+                if (mode == BenchmarkWorkloads.MODE_PTY_TERMINAL) {
+                    BenchmarkWorkloads.ptyHighThroughputPlan()
+                } else {
+                    null
+                }
+            val initialWorkspace =
+                when (mode) {
+                    BenchmarkWorkloads.MODE_STREAMING_REPLY ->
+                        BenchmarkWorkloads.streamingWorkspace()
+                    BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
+                        BenchmarkWorkloads.streamingHeavyWorkspace()
+                    BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
+                        BenchmarkWorkloads.streamingStatusChurnWorkspace()
+                    BenchmarkWorkloads.MODE_PTY_TERMINAL -> BenchmarkWorkloads.ptyWorkspace()
+                    else -> BenchmarkWorkloads.heavyWorkspace()
+                }
+            val initialPtyBytes =
+                ptyPlan?.initialVtOutput ?: BenchmarkWorkloads.ptyInitialScreenBytes()
+            val container =
+                BenchmarkAppContainer(
+                    application = application,
+                    initialWorkspace = initialWorkspace,
+                    initialPtyBytesByTab =
+                        mapOf(BenchmarkWorkloads.TAB_PTY_SHELL_ID to initialPtyBytes),
+                    // Replay paces deltas at 60 ms intervals; flush immediately on receipt so
+                    // every delta emits a deterministic `Ws.flushDeltas` section.
+                    deltaFlushIntervalMs = 0L,
+                )
+            @Suppress("UNCHECKED_CAST")
+            return BenchmarkSessionHolder(container, streamingPlan, ptyPlan) as T
+        }
     }
 }
 

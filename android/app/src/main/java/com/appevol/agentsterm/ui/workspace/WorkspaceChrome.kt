@@ -222,7 +222,7 @@ internal fun WorkspaceScaffold(
         }
         previousActiveTabId = currentId
     }
-    val isImeVisible = uiState.imeVisibleOverride ?: WindowInsets.isImeVisible
+    val isImeVisible = WindowInsets.isImeVisible
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },

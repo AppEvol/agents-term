@@ -80,7 +80,13 @@ class NativeRetryTest(unittest.TestCase):
         self.assertNotIn("Isolated retry", proc.stdout)
         self.assertEqual(len(self.records()), 1)
 
-    def run_cargo_suite(self, extra_failed: int = 0, incomplete: bool = False) -> subprocess.CompletedProcess:
+    def run_cargo_suite(
+        self,
+        extra_failed: int = 0,
+        incomplete: bool = False,
+        feature_flags: Optional[List[str]] = None,
+    ) -> subprocess.CompletedProcess:
+        flags = list(feature_flags or [])
         # Model two targets with the same test name. A retry must select both the target and the case.
         cargo = self.root / "cargo"
         cargo.write_text(
@@ -88,13 +94,13 @@ class NativeRetryTest(unittest.TestCase):
                 f"""\
                 #!{sys.executable}
                 import sys
-                first = sys.argv[1:] == ["test", "--no-fail-fast", "--", "--show-output"]
+                first = sys.argv[1:] == ["test", *{flags!r}, "--no-fail-fast", "--", "--show-output"]
                 if first:
                     print("     Running unittests src/main.rs (target/debug/unit)")
                     print("running 1 test\\ntest duplicate ... ok")
                     print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
                 else:
-                    assert sys.argv[1:] == ["test", "--test", "integration", "--", "--exact", "duplicate", "--show-output"]
+                    assert sys.argv[1:] == ["test", *{flags!r}, "--test", "integration", "--", "--exact", "duplicate", "--show-output"], sys.argv[1:]
                 print("     Running tests/integration.rs (target/debug/integration)")
                 print("running 1 test")
                 print("test duplicate ... " + ("FAILED" if first else "ok"))
@@ -119,6 +125,7 @@ class NativeRetryTest(unittest.TestCase):
             "--",
             "cargo",
             "test",
+            *flags,
             "--no-fail-fast",
             "--",
             "--show-output",
@@ -133,6 +140,11 @@ class NativeRetryTest(unittest.TestCase):
             [label["value"] for case in self.records() for label in case["labels"] if label["name"] == "retryAttempt"],
             ["1", "2"],
         )
+
+    def test_cargo_forwards_feature_flags_to_initial_run_and_isolated_retries(self) -> None:
+        proc = self.run_cargo_suite(feature_flags=["--features", "fuzzing"])
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertEqual(len(self.records()), 4)
 
     def test_cargo_blocks_when_some_failures_could_not_be_parsed(self) -> None:
         proc = self.run_cargo_suite(extra_failed=1)

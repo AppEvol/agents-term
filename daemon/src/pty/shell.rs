@@ -365,6 +365,7 @@ impl PersistentShell {
         }
     }
 
+    #[cfg(feature = "bench-support")]
     pub async fn run_command<FOut, FErr>(
         &mut self,
         command: &str,

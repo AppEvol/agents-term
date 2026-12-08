@@ -257,7 +257,8 @@ run "ktfmt (Kotlin formatting, import order)" java -jar "$ktfmt" \
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" "${detekt_args[@]}"
 run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon/Cargo.toml --check
 run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Cargo.toml --check
-run "cargo clippy (Rust lints)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
+run "cargo clippy (Rust lints, default features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
+run "cargo clippy (Rust lints, all features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets --all-features -- -D warnings
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"
 
