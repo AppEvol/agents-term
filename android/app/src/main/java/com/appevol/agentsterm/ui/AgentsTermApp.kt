@@ -17,7 +17,7 @@ import com.appevol.agentsterm.ui.settings.SettingsDebugState
 import com.appevol.agentsterm.ui.settings.SettingsScreen
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.workspace.WorkspaceScreen
-import com.appevol.agentsterm.ui.workspace.rememberActiveDraft
+import com.appevol.agentsterm.ui.workspace.rememberTabDrafts
 import com.appevol.agentsterm.updates.DaemonUpdateActions
 import kotlinx.coroutines.flow.StateFlow
 
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 fun AgentsTermApp(viewModel: MainViewModel) {
     val state by viewModel.chromeState.collectAsStateWithLifecycle()
     // Keep per-tab drafts composed above route transitions so opening Settings preserves them.
-    val activeDraft = rememberActiveDraft(state)
+    val tabDrafts = rememberTabDrafts(state)
     val route by viewModel.route.collectAsStateWithLifecycle()
     val isTesting by viewModel.isTestingConnection.collectAsStateWithLifecycle()
     val pendingPairing by viewModel.pendingPairingConfig.collectAsStateWithLifecycle()
@@ -180,7 +180,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 sshProfile = sshProfile,
                 daemonUpdateUiState = daemonUpdateUiState,
                 daemonUpdateActions = daemonUpdateActions,
-                activeDraft = activeDraft,
+                tabDrafts = tabDrafts,
             )
     }
 }

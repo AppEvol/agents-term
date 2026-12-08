@@ -145,6 +145,7 @@ impl BenchHarness {
                     &[],
                     &[],
                     None,
+                    None,
                 );
             }
             if idx < 3 {

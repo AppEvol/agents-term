@@ -7,10 +7,11 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use crate::content::attachments::resolve_attachments_async;
+use crate::content::replies::{message_reply_ref, normalize_reply_to_message_id};
 use crate::content::skills::validate_skills;
-use crate::protocol::{MessageAttachment, MessageSkillInput, TabRecord};
+use crate::protocol::{MessageAttachment, MessageReplyRef, MessageSkillInput, TabRecord};
 use crate::store::{
-    CreateTabError, EnqueueMessageError, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
+    CreateTabError, EnqueueMessageError, StateStore, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
 
 use super::auth::error_status;
@@ -20,8 +21,8 @@ pub(super) use artifacts::{
     post_tab_artifact_publish_gist, put_tab_artifact,
 };
 pub(super) use messages::{
-    get_tab_attachment, get_tab_message_tool_call, get_tab_messages, post_tab_attachment,
-    post_tab_messages,
+    get_tab_attachment, get_tab_message_tool_call, get_tab_messages, patch_tab_message,
+    post_tab_attachment, post_tab_messages,
 };
 pub(super) use system::{
     delete_daemon_update, delete_debug_trace, get_app_status, get_daemon_update, get_dumps, get_fs,
@@ -56,6 +57,24 @@ fn message_skills(
         return Err("Shell tabs cannot use skills".to_string());
     }
     Ok(skills)
+}
+
+/// Validates and resolves an optional `replyToMessageId` against `tab`'s stored history.
+fn message_reply_to(
+    store: &StateStore,
+    tab: &TabRecord,
+    raw_message_id: Option<&str>,
+) -> Result<Option<MessageReplyRef>, String> {
+    let Some(message_id) = normalize_reply_to_message_id(raw_message_id)? else {
+        return Ok(None);
+    };
+    if tab.is_shell() {
+        return Err("Shell tabs do not support replying to messages".to_string());
+    }
+    let Some(target) = store.get_message(&tab.id, &message_id) else {
+        return Err("Replied message not found in this tab".to_string());
+    };
+    Ok(Some(message_reply_ref(&target)))
 }
 
 fn create_tab_error_response(err: CreateTabError) -> Response {

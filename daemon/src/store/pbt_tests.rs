@@ -75,6 +75,11 @@ enum StoreAction {
         tab_idx: usize,
         finalize: bool,
     },
+    SetMessagePinned {
+        tab_idx: usize,
+        msg_idx: usize,
+        pinned: bool,
+    },
     UpsertArtifact {
         tab_idx: usize,
         art_num: u8,
@@ -180,6 +185,13 @@ fn arb_store_action() -> impl Strategy<Value = StoreAction> {
             tab_idx,
             finalize,
         }),
+        3 => (0usize..12, 0usize..12, any::<bool>()).prop_map(|(tab_idx, msg_idx, pinned)| {
+            StoreAction::SetMessagePinned {
+                tab_idx,
+                msg_idx,
+                pinned,
+            }
+        }),
         2 => (0usize..12, 0u8..4, 0u8..5).prop_map(|(tab_idx, art_num, ver)| {
             StoreAction::UpsertArtifact {
                 tab_idx,
@@ -267,6 +279,9 @@ fn make_message(id: String, tab_id: &str, streaming: bool, has_tool: bool, ts: i
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     }
 }
 
@@ -342,6 +357,26 @@ fn assert_store_invariants(store: &StateStore, model_msgs: &HashMap<String, Vec<
         assert_eq!(
             collected, msgs,
             "backward pagination reconstruction mismatch"
+        );
+        // Pinned message summary list must match stored pinned messages regardless of page limit.
+        let mut expected_pinned: Vec<_> = msgs
+            .iter()
+            .filter(|m| m.pinned)
+            .map(crate::content::replies::message_pinned_summary)
+            .collect();
+        expected_pinned.sort_by(|a, b| {
+            b.pinned_at
+                .cmp(&a.pinned_at)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        let latest_snap = store
+            .get_tab_messages_page(&tab.id, None, None, Some(1))
+            .expect("tab exists");
+        assert_eq!(
+            latest_snap.pinned_messages, expected_pinned,
+            "pinned_messages mismatch under page limit=1 for tab {}",
+            tab.id
         );
     }
 
@@ -601,7 +636,44 @@ fn run_store_actions(actions: &[StoreAction]) {
                             last.status = MessageStatus::Complete;
                         }
                         last.text.push('!');
-                        store.replace_message(&tab.id, last.clone());
+                        // Simulate a turn finalization carrying stale pin metadata;
+                        // replace_turn_message must preserve the authoritative store pin state.
+                        let mut stale_copy = last.clone();
+                        stale_copy.pinned = false;
+                        stale_copy.pinned_at = None;
+                        let stored = store
+                            .replace_turn_message(&tab.id, stale_copy)
+                            .map(|(m, _)| m)
+                            .expect("message exists");
+                        assert_eq!(stored.pinned, last.pinned);
+                        assert_eq!(stored.pinned_at, last.pinned_at);
+                    }
+                }
+            }
+            StoreAction::SetMessagePinned {
+                tab_idx,
+                msg_idx,
+                pinned,
+            } => {
+                if let Some(tab) = open_tabs.get(tab_idx % open_tabs.len().max(1)) {
+                    if let Some(msgs) = model_msgs.get_mut(&tab.id) {
+                        if !msgs.is_empty() {
+                            let target_idx = msg_idx % msgs.len();
+                            let target = &mut msgs[target_idx];
+                            let prev_pinned = target.pinned;
+                            let (updated, changed_seq) = store
+                                .set_message_pinned(&tab.id, &target.id, *pinned, next_ts)
+                                .expect("message exists");
+                            assert_eq!(updated.pinned, *pinned);
+                            if prev_pinned == *pinned {
+                                assert!(changed_seq.is_none(), "no-op pin must not bump seq");
+                            } else {
+                                assert!(changed_seq.is_some(), "pin transition must bump seq");
+                                target.pinned = *pinned;
+                                target.pinned_at = updated.pinned_at;
+                                target.updated_at = updated.updated_at;
+                            }
+                        }
                     }
                 }
             }
@@ -674,6 +746,7 @@ fn run_store_actions(actions: &[StoreAction]) {
                         overrides[(*override_idx as usize) % overrides.len()],
                         &[],
                         &skills,
+                        None,
                         None,
                     );
                     if tab.queued_messages.len() >= MAX_QUEUED_MESSAGES_PER_TAB {
@@ -751,6 +824,9 @@ fn run_store_actions(actions: &[StoreAction]) {
                             assert_eq!(after_m.tool_calls, before_m.tool_calls);
                             assert_eq!(after_m.segments, before_m.segments);
                             assert_eq!(after_m.artifacts, before_m.artifacts);
+                            assert_eq!(after_m.pinned, before_m.pinned);
+                            assert_eq!(after_m.pinned_at, before_m.pinned_at);
+                            assert_eq!(after_m.reply_to, before_m.reply_to);
                         }
                     }
                 }

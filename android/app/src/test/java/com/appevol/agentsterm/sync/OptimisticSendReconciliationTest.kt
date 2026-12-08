@@ -121,6 +121,7 @@ class OptimisticSendReconciliationTest {
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
             clientMutationId: String?,
+            replyToMessageId: String?,
         ): SendMessageResponse {
             sentCalls.add(RecordedSend(tabId, text, clientMutationId, isInterrupt = false))
             val gate = pendingSendGates.removeFirst()
@@ -136,6 +137,7 @@ class OptimisticSendReconciliationTest {
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
             clientMutationId: String?,
+            replyToMessageId: String?,
         ): TabRecord? {
             sentCalls.add(RecordedSend(tabId, text.orEmpty(), clientMutationId, isInterrupt = true))
             val gate = pendingInterruptGates.removeFirst()

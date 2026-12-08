@@ -183,6 +183,24 @@ fn sample_skill() -> MessageSkill {
     }
 }
 
+fn sample_reply_ref() -> MessageReplyRef {
+    MessageReplyRef {
+        message_id: "msg_a0".to_string(),
+        role: MessageRole::Assistant,
+        preview: "Earlier summary to follow up on.".to_string(),
+    }
+}
+
+fn sample_pinned_summary() -> PinnedMessageSummary {
+    PinnedMessageSummary {
+        id: "msg_a1".to_string(),
+        role: MessageRole::Assistant,
+        preview: "Ran the suite. All checks passed.".to_string(),
+        created_at: 1_700_000_003_100,
+        pinned_at: 1_700_000_007_000,
+    }
+}
+
 fn sample_queued_message() -> QueuedMessage {
     QueuedMessage {
         id: "q_001".to_string(),
@@ -191,6 +209,7 @@ fn sample_queued_message() -> QueuedMessage {
         created_at: 1_700_000_005_000,
         attachments: vec![sample_attachment()],
         skills: vec![sample_skill()],
+        reply_to: Some(sample_reply_ref()),
         client_mutation_id: Some("550e8400-e29b-41d4-a716-446655440002".to_string()),
     }
 }
@@ -343,6 +362,9 @@ fn sample_user_message() -> ChatMessage {
         sign_in_command: None,
         client_mutation_id: Some("550e8400-e29b-41d4-a716-446655440000".to_string()),
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: Some(sample_reply_ref()),
     }
 }
 
@@ -387,6 +409,9 @@ fn sample_assistant_message() -> ChatMessage {
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: true,
+        pinned_at: Some(1_700_000_007_000),
+        reply_to: None,
     }
 }
 
@@ -486,6 +511,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
                 sample_assistant_message().to_wire_summary(),
             ],
             artifacts: vec![sample_artifact()],
+            pinned_messages: vec![sample_pinned_summary()],
             has_more: false,
             total_count: 2,
             seq: 5,
@@ -501,12 +527,19 @@ fn server_http_contract_fixtures_match_rust_serialization() {
                 sample_assistant_message().to_wire_summary(),
             ],
             artifacts: vec![sample_artifact()],
+            pinned_messages: vec![sample_pinned_summary()],
             has_more: false,
             total_count: 2,
             incremental: false,
             seq: 5,
             stream_epoch: "epoch_0123456789ab".to_string(),
             prev_message_id: None,
+        },
+    );
+    verify_or_update_fixture(
+        "single_message_response.json",
+        &SingleMessageResponse {
+            message: sample_assistant_message().to_wire_summary(),
         },
     );
     verify_or_update_fixture(
@@ -649,6 +682,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 tab: sample_open_tab(),
                 messages: vec![sample_assistant_message().to_wire_summary()],
                 artifacts: vec![sample_artifact()],
+                pinned_messages: vec![sample_pinned_summary()],
                 has_more: true,
                 total_count: 2,
                 seq: 5,
@@ -848,6 +882,11 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         send_msg.client_mutation_id.as_deref(),
         Some("550e8400-e29b-41d4-a716-446655440000")
     );
+    assert_eq!(send_msg.reply_to_message_id.as_deref(), Some("msg_a0"));
+
+    let update_msg: UpdateMessageRequest =
+        serde_json::from_value(root["updateMessage"].clone()).expect("updateMessage");
+    assert_eq!(update_msg.pinned, Some(true));
 
     let send_msg_skills: SendMessageRequest =
         serde_json::from_value(root["sendMessageWithSkills"].clone())

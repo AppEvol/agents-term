@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use super::{
     deserialize_opt_trimmed_enum, AgentKind, ChatMessage, ClosedTabSummary, HtmlArtifact,
-    MessageAttachment, MessageSkillInput, PatchOption, PermissionMode, QueuedMessage, ShellMode,
-    TabRecord, TabStatus, ToolCallItem, WhenBusy,
+    MessageAttachment, MessageSkillInput, PatchOption, PermissionMode, PinnedMessageSummary,
+    QueuedMessage, ShellMode, TabRecord, TabStatus, ToolCallItem, WhenBusy,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -157,7 +157,26 @@ pub struct SendMessageRequest {
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
     #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default)]
     pub client_mutation_id: Option<String>,
+}
+
+/// Body of `PATCH /api/tabs/:id/messages/:message`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateMessageRequest {
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+/// Response for single-message mutations such as `PATCH /api/tabs/:id/messages/:message`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleMessageResponse {
+    pub message: ChatMessage,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -195,6 +214,8 @@ pub struct InterruptTabRequest {
     pub attachments: Option<Vec<String>>,
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub client_mutation_id: Option<String>,
 }
@@ -251,6 +272,8 @@ pub struct ReviveTabResponse {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_messages: Vec<PinnedMessageSummary>,
     #[serde(default)]
     pub has_more: bool,
     #[serde(default)]
@@ -269,6 +292,8 @@ pub struct TabMessagesResponse {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_messages: Vec<PinnedMessageSummary>,
     #[serde(default)]
     pub has_more: bool,
     #[serde(default)]

@@ -311,6 +311,11 @@ async fn handle_tab_subscribe(
                         .collect()
                 },
                 artifacts: if is_up_to_date { Vec::new() } else { artifacts },
+                pinned_messages: if is_up_to_date {
+                    Vec::new()
+                } else {
+                    snap.pinned_messages
+                },
                 has_more: snap.page.has_more,
                 total_count: snap.page.total_count,
                 seq: snap.seq,

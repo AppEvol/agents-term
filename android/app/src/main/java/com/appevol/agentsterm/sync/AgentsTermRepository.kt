@@ -16,6 +16,7 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.OutgoingDeliveryState
@@ -23,6 +24,7 @@ import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabHistoryUiState
@@ -30,6 +32,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabStore
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.UpdateMessageRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
@@ -471,6 +474,33 @@ private suspend fun executeReviveClosedTab(
         }
 }
 
+private suspend fun executeSetMessagePinned(
+    api: AgentsTermApiClient,
+    debugRecorder: DebugRecorder?,
+    store: WorkspaceStore,
+    tabId: String,
+    messageId: String,
+    pinned: Boolean,
+    showBanner: (String) -> Unit,
+): Result<ChatMessage> {
+    val cfg = store.chromeState.value.config
+    debugRecorder?.record(
+        "ui",
+        "set_message_pinned",
+        "Updating tab=$tabId message=$messageId pinned=$pinned",
+    )
+    return runCatchingCancellable {
+        val updated =
+            api.updateMessage(cfg, tabId, messageId, UpdateMessageRequest(pinned = pinned))
+        store.applyMessagePinState(tabId, updated)
+        updated
+    }
+        .onFailure { err ->
+            val fallback = if (pinned) "Failed to pin message" else "Failed to unpin message"
+            showBanner(err.message ?: fallback)
+        }
+}
+
 class AgentsTermRepository(
     private val api: AgentsTermApiClient,
     private val settings: ConnectionSettings,
@@ -502,6 +532,7 @@ class AgentsTermRepository(
     val activeMessages: StateFlow<List<ChatMessage>> = store.activeMessages
     val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = store.activePendingOutgoing
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = store.activeArtifacts
+    val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> = store.activePinnedMessages
     val activeTabHistory: StateFlow<TabHistoryUiState> = store.activeHistory
 
     fun tabStore(tabId: String): TabStore? = store.tabStore(tabId)
@@ -1082,6 +1113,7 @@ class AgentsTermRepository(
         skills: List<MessageSkillInput> = emptyList(),
         attachments: List<MessageAttachment> = emptyList(),
         clientMutationId: String? = null,
+        replyTo: MessageReplyRef? = null,
     ): Result<Unit> =
         outgoingPrompts.sendMessage(
             tabId = tabId,
@@ -1091,7 +1123,15 @@ class AgentsTermRepository(
             skills = skills,
             attachments = attachments,
             clientMutationId = clientMutationId,
+            replyTo = replyTo,
         )
+
+    suspend fun setMessagePinned(
+        tabId: String,
+        messageId: String,
+        pinned: Boolean,
+    ): Result<ChatMessage> =
+        executeSetMessagePinned(api, debugRecorder, store, tabId, messageId, pinned, ::showBanner)
 
     suspend fun sendStdin(
         tabId: String,
@@ -1121,6 +1161,7 @@ class AgentsTermRepository(
         skills: List<MessageSkillInput> = emptyList(),
         attachments: List<MessageAttachment> = emptyList(),
         clientMutationId: String? = null,
+        replyTo: MessageReplyRef? = null,
     ) {
         outgoingPrompts.interruptTab(
             tabId = tabId,
@@ -1131,6 +1172,7 @@ class AgentsTermRepository(
             skills = skills,
             attachments = attachments,
             clientMutationId = clientMutationId,
+            replyTo = replyTo,
         )
     }
 
@@ -1211,11 +1253,13 @@ internal constructor(
         skills: List<MessageSkillInput> = emptyList(),
         attachments: List<MessageAttachment> = emptyList(),
         clientMutationId: String? = null,
+        replyTo: MessageReplyRef? = null,
     ): Result<Unit> {
         val chrome = store.chromeState.value
         val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
         val mutationId = normalizeOrCreateMutationId(clientMutationId)
         val existingPending = findPending(tabId, mutationId)
+        val effectiveReplyTo = replyTo ?: existingPending?.replyTo
         val target =
             existingPending?.target
                 ?: if (chrome.tabs.firstOrNull { it.id == tabId }?.status == TabStatus.WORKING) {
@@ -1232,6 +1276,7 @@ internal constructor(
                 attachments = resolvedAttachments,
                 skills = skills.map { MessageSkill(id = it.id, name = it.name) },
                 skillInputs = skills,
+                replyTo = effectiveReplyTo,
                 createdAt = existingPending?.createdAt ?: clockMs(),
                 target = target,
                 deliveryState = OutgoingDeliveryState.SENDING,
@@ -1242,7 +1287,7 @@ internal constructor(
         debugRecorder?.record(
             "ui",
             "send_message",
-            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode?.wireValue ?: "none"} skills=${skills.size}",
+            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode?.wireValue ?: "none"} skills=${skills.size} replyTo=${effectiveReplyTo?.messageId ?: "none"}",
             payload = sendMessageDebugPayload(chrome, tabId, text),
         )
         return runCatchingCancellable {
@@ -1255,6 +1300,7 @@ internal constructor(
                     attachmentIds = resolvedAttachments.map { it.id },
                     skills = skills,
                     clientMutationId = mutationId,
+                    replyToMessageId = effectiveReplyTo?.messageId,
                 )
             applySendMessageResponse(store, tabId, mutationId, resp)
             Unit
@@ -1273,12 +1319,15 @@ internal constructor(
         skills: List<MessageSkillInput>,
         attachments: List<MessageAttachment>,
         clientMutationId: String?,
+        replyTo: MessageReplyRef? = null,
     ) {
         val chrome = store.chromeState.value
         val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
         val trimmedText = text?.trim().orEmpty()
         val hasPrompt = trimmedText.isNotEmpty() || resolvedAttachments.isNotEmpty()
         val mutationId = if (hasPrompt) normalizeOrCreateMutationId(clientMutationId) else null
+        val effectiveReplyTo =
+            if (hasPrompt) replyTo ?: mutationId?.let { findPending(tabId, it)?.replyTo } else null
         if (mutationId != null) {
             upsertPendingInterrupt(
                 tabId = tabId,
@@ -1288,12 +1337,13 @@ internal constructor(
                 resolvedAttachments = resolvedAttachments,
                 skills = skills,
                 processQueue = processQueue,
+                replyTo = effectiveReplyTo,
             )
         }
         debugRecorder?.record(
             "ui",
             "interrupt_tab",
-            "Interrupting tab=$tabId processQueue=$processQueue hasText=${trimmedText.isNotEmpty()} mut=${mutationId ?: "none"} skills=${skills.size}",
+            "Interrupting tab=$tabId processQueue=$processQueue hasText=${trimmedText.isNotEmpty()} mut=${mutationId ?: "none"} skills=${skills.size} replyTo=${effectiveReplyTo?.messageId ?: "none"}",
         )
         runCatchingCancellable {
             val updated =
@@ -1306,6 +1356,7 @@ internal constructor(
                     attachmentIds = resolvedAttachments.map { it.id },
                     skills = skills,
                     clientMutationId = mutationId,
+                    replyToMessageId = effectiveReplyTo?.messageId,
                 )
             if (updated != null) {
                 // Interrupt with prompt targets the queue tray; once the daemon accepts it,
@@ -1338,6 +1389,7 @@ internal constructor(
                 skills = pending.skillInputs,
                 attachments = pending.attachments,
                 clientMutationId = pending.clientMutationId,
+                replyTo = pending.replyTo,
             )
         } else {
             sendMessage(
@@ -1348,6 +1400,7 @@ internal constructor(
                 skills = pending.skillInputs,
                 attachments = pending.attachments,
                 clientMutationId = pending.clientMutationId,
+                replyTo = pending.replyTo,
             )
         }
     }
@@ -1364,6 +1417,7 @@ internal constructor(
         resolvedAttachments: List<MessageAttachment>,
         skills: List<MessageSkillInput>,
         processQueue: Boolean,
+        replyTo: MessageReplyRef? = null,
     ) {
         val existingPending = findPending(tabId, mutationId)
         val pendingItem =
@@ -1375,6 +1429,7 @@ internal constructor(
                 attachments = resolvedAttachments,
                 skills = skills.map { MessageSkill(id = it.id, name = it.name) },
                 skillInputs = skills,
+                replyTo = replyTo ?: existingPending?.replyTo,
                 createdAt = existingPending?.createdAt ?: clockMs(),
                 target = OutgoingTarget.QUEUE,
                 isInterruptWithPrompt = true,

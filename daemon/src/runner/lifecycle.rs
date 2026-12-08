@@ -2,15 +2,16 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
+use crate::content::replies::{message_reply_excerpt, prompt_with_reply};
 use crate::content::skills::{prompt_with_skills, skill_summaries};
 use crate::harnesses;
 use crate::harnesses::turn::{
     validate_model_name, GenerationSample, SessionUsageBaseline, TurnOutcome as HarnessTurnOutcome,
 };
 use crate::protocol::{
-    AgentKind, AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageRole,
-    MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, PermissionMode,
-    SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
+    AgentKind, AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageReplyRef,
+    MessageRole, MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus,
+    PermissionMode, SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::pty::shell::signal_process_group;
 use crate::store::RESTART_INTERRUPTED_REASON;
@@ -110,10 +111,12 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            None,
             &[],
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start_turn_with_mutations(
         &self,
         tab: &TabRecord,
@@ -121,6 +124,7 @@ impl AgentRunner {
         override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        reply_to: Option<&MessageReplyRef>,
         mutation_ids: &[String],
     ) -> SendMessageResponse {
         let tab_id = tab.id.clone();
@@ -149,6 +153,16 @@ impl AgentRunner {
         }
         if !skills.is_empty() {
             user_message.skills = skill_summaries(skills);
+        }
+        let effective_reply = if !agent.is_shell() { reply_to } else { None };
+        let reply_excerpt = effective_reply.map(|r| {
+            self.store
+                .get_message(&tab_id, &r.message_id)
+                .map(|m| message_reply_excerpt(&m))
+                .unwrap_or_else(|| r.preview.clone())
+        });
+        if let Some(r) = effective_reply {
+            user_message.reply_to = Some(r.clone());
         }
         let mut distinct_muts: Vec<String> = Vec::with_capacity(mutation_ids.len());
         for id in mutation_ids {
@@ -253,9 +267,12 @@ impl AgentRunner {
             assistant_message: Box::new(msg_arc.lock_recovered().clone()),
         };
 
-        // Agents are handed the image file paths and any active per-message skill instructions in
-        // the prompt sent to the CLI while keeping the saved user message transcript clean.
-        let agent_prompt = prompt_with_attachments(prompt_text, attachments);
+        // Agents are handed any quoted reply excerpt, image file paths, and active per-message
+        // skill instructions in the prompt sent to the CLI while keeping the saved user message
+        // transcript clean.
+        let agent_prompt =
+            prompt_with_reply(prompt_text, effective_reply.zip(reply_excerpt.as_deref()));
+        let agent_prompt = prompt_with_attachments(&agent_prompt, attachments);
         let agent_prompt = prompt_with_skills(&agent_prompt, skills);
 
         log_info(&format!(
@@ -411,11 +428,13 @@ impl AgentRunner {
         ));
         let updated_tab = {
             let _pub_guard = self.store.lock_publish();
-            if let Some(seq) = self.store.replace_message(tab_id, final_msg.clone()) {
+            if let Some((merged_msg, seq)) =
+                self.store.replace_turn_message(tab_id, final_msg.clone())
+            {
                 (self.broadcast)(WsServerEvent::MessageUpdated {
                     tab_id: tab_id.to_string(),
                     seq,
-                    message: final_msg.to_wire_summary(),
+                    message: merged_msg.to_wire_summary(),
                 });
             }
             self.store.update_tab(
@@ -657,11 +676,13 @@ impl AgentRunner {
         }
         let updated_tab = {
             let _pub_guard = self.store.lock_publish();
-            if let Some(seq) = self.store.replace_message(tab_id, final_msg.clone()) {
+            if let Some((merged_msg, seq)) =
+                self.store.replace_turn_message(tab_id, final_msg.clone())
+            {
                 (self.broadcast)(WsServerEvent::MessageUpdated {
                     tab_id: tab_id.to_string(),
                     seq,
-                    message: final_msg.to_wire_summary(),
+                    message: merged_msg.to_wire_summary(),
                 });
             }
             if newer_turn_running {

@@ -161,6 +161,22 @@ internal fun resolveSelectableMessage(
     feedSnapshot: ChatFeedSnapshot,
 ): ChatMessage? {
     val messageId = hitItem.selectableMessageId ?: return null
+    return resolveMessageById(hitItem, messageId, feedSnapshot)
+}
+
+internal fun resolveActionMessage(
+    hitItem: ChatFeedItem,
+    feedSnapshot: ChatFeedSnapshot,
+): ChatMessage? {
+    val messageId = hitItem.actionMessageId ?: return null
+    return resolveMessageById(hitItem, messageId, feedSnapshot)
+}
+
+private fun resolveMessageById(
+    hitItem: ChatFeedItem,
+    messageId: String,
+    feedSnapshot: ChatFeedSnapshot,
+): ChatMessage? {
     val latest = feedSnapshot.messages.lastOrNull { it.id == messageId }
     if (latest != null) return latest
     if (hitItem is ChatFeedItem.UserMessage) {
@@ -185,7 +201,7 @@ internal fun resolveSelectableMessage(
 }
 
 /**
- * Single `LazyColumn`-level long-press detector that opens [ChatMessageSelectionSheet] for the hit
+ * Single `LazyColumn`-level long-press detector that opens the message action overlay for the hit
  * message without installing per-item pointer modifiers or registering selection controllers during
  * scrolling.
  *
@@ -198,9 +214,11 @@ internal fun Modifier.chatFeedLongPressToSelect(
     headerItemCountProvider: () -> Int,
     feedSnapshotProvider: () -> ChatFeedSnapshot,
     onLongPressMessage: (ChatMessage) -> Unit,
+    isEnabledProvider: () -> Boolean = { true },
 ): Modifier =
     pointerInput(listState) {
         detectChatFeedLongPress(
+            isEnabled = isEnabledProvider,
             isScrollInProgress = { listState.isScrollInProgress },
             resolveHitItem = { offset ->
                 findFeedItemAtY(
@@ -211,8 +229,8 @@ internal fun Modifier.chatFeedLongPressToSelect(
                 )
             },
             onLongPress = { hitItem ->
-                val message = resolveSelectableMessage(hitItem, feedSnapshotProvider())
-                if (message != null && hasSelectableText(message)) {
+                val message = resolveActionMessage(hitItem, feedSnapshotProvider())
+                if (message != null) {
                     onLongPressMessage(message)
                     true
                 } else {
@@ -223,21 +241,22 @@ internal fun Modifier.chatFeedLongPressToSelect(
     }
 
 private suspend fun PointerInputScope.detectChatFeedLongPress(
+    isEnabled: () -> Boolean,
     isScrollInProgress: () -> Boolean,
     resolveHitItem: (Offset) -> ChatFeedItem?,
     onLongPress: (ChatFeedItem) -> Boolean,
 ) {
     awaitEachGesture {
         // Use requireUnconsumed = false so a long-press starting on a Markdown LinkAnnotation
-        // (whose clickable consumes Down in Main pass) still opens Select Text, while ignoring
+        // (whose clickable consumes Down in Main pass) still opens message actions, while ignoring
         // touches that brake an active fling.
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-        if (isScrollInProgress()) return@awaitEachGesture
+        if (!isEnabled() || isScrollInProgress()) return@awaitEachGesture
         val hitItem = resolveHitItem(down.position) ?: return@awaitEachGesture
-        if (hitItem.selectableMessageId == null) return@awaitEachGesture
+        if (hitItem.actionMessageId == null) return@awaitEachGesture
 
         val cancelled = awaitLongPressCancellation(down)
-        if (!cancelled && onLongPress(hitItem)) {
+        if (!cancelled && isEnabled() && onLongPress(hitItem)) {
             consumeUntilAllPointersUp()
         }
     }

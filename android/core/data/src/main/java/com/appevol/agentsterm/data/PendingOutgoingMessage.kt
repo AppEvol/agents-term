@@ -25,6 +25,7 @@ data class PendingOutgoingMessage(
     val attachments: List<MessageAttachment> = emptyList(),
     val skills: List<MessageSkill> = emptyList(),
     val skillInputs: List<MessageSkillInput> = emptyList(),
+    val replyTo: MessageReplyRef? = null,
     val createdAt: Long = 0L,
     val target: OutgoingTarget = OutgoingTarget.MESSAGE,
     val isInterruptWithPrompt: Boolean = false,
@@ -53,6 +54,7 @@ data class PendingOutgoingMessage(
             attachments = attachments,
             skills = skills,
             clientMutationId = clientMutationId,
+            replyTo = replyTo,
         )
 
     fun toOptimisticQueuedMessage(): QueuedMessage =
@@ -63,6 +65,7 @@ data class PendingOutgoingMessage(
             createdAt = createdAt,
             attachments = attachments,
             skills = skills,
+            replyTo = replyTo,
             clientMutationId = clientMutationId,
         )
 }

@@ -52,6 +52,10 @@ object AppIcons {
         get() =
             _checkBoxOutlineBlank ?: buildCheckBoxOutlineBlank().also { _checkBoxOutlineBlank = it }
 
+    private var _checkCircleOutline: ImageVector? = null
+    val CheckCircleOutline: ImageVector
+        get() = _checkCircleOutline ?: buildCheckCircleOutline().also { _checkCircleOutline = it }
+
     private var _cloudUpload: ImageVector? = null
     val CloudUpload: ImageVector
         get() = _cloudUpload ?: buildCloudUpload().also { _cloudUpload = it }
@@ -104,6 +108,10 @@ object AppIcons {
     val Folder: ImageVector
         get() = _folder ?: buildFolder().also { _folder = it }
 
+    private var _forward: ImageVector? = null
+    val Forward: ImageVector
+        get() = _forward ?: buildForward().also { _forward = it }
+
     private var _history: ImageVector? = null
     val History: ImageVector
         get() = _history ?: buildHistory().also { _history = it }
@@ -115,6 +123,10 @@ object AppIcons {
     private var _image: ImageVector? = null
     val Image: ImageVector
         get() = _image ?: buildImage().also { _image = it }
+
+    private var _infoOutline: ImageVector? = null
+    val InfoOutline: ImageVector
+        get() = _infoOutline ?: buildInfoOutline().also { _infoOutline = it }
 
     private var _key: ImageVector? = null
     val Key: ImageVector
@@ -171,6 +183,10 @@ object AppIcons {
     private var _pushPinOutlined: ImageVector? = null
     val PushPinOutlined: ImageVector
         get() = _pushPinOutlined ?: buildPushPinOutlined().also { _pushPinOutlined = it }
+
+    private var _reply: ImageVector? = null
+    val Reply: ImageVector
+        get() = _reply ?: buildReply().also { _reply = it }
 
     private var _restartAlt: ImageVector? = null
     val RestartAlt: ImageVector

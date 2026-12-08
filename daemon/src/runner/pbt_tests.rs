@@ -412,6 +412,7 @@ proptest! {
                     created_at: i as i64 + 1,
                     attachments: Vec::new(),
                     skills: crate::content::skills::skill_summaries(&skills),
+                    reply_to: None,
                     client_mutation_id: None,
                 };
                 (q, skills)
@@ -563,6 +564,7 @@ proptest! {
                             override_permission_mode: None,
                             attachments: &[],
                             skills: &[],
+                            reply_to: None,
                             client_mutation_id: mut_id.as_deref(),
                         });
                     }

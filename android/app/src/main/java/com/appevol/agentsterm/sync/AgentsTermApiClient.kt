@@ -4,6 +4,7 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ArtifactsResponse
+import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
@@ -30,6 +31,7 @@ import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SingleArtifactResponse
+import com.appevol.agentsterm.data.SingleMessageResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
@@ -38,6 +40,7 @@ import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.UpdateMessageRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WhenBusy
@@ -509,8 +512,10 @@ open class AgentsTermApiClient(
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         clientMutationId: String? = null,
+        replyToMessageId: String? = null,
     ): SendMessageResponse {
         val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedReplyToId = replyToMessageId?.trim()?.takeIf { it.isNotEmpty() }
         return executeIdempotentPost(
             url = buildApiUrl(config, "api", "tabs", tabId, "messages"),
             config = config,
@@ -520,11 +525,26 @@ open class AgentsTermApiClient(
                     overridePermissionMode = overridePermissionMode,
                     attachments = attachmentIds.takeIf { it.isNotEmpty() },
                     skills = skills.takeIf { it.isNotEmpty() },
+                    replyToMessageId = normalizedReplyToId,
                     clientMutationId = normalizedMutationId,
                 ),
             allowRetry = normalizedMutationId != null,
         )
     }
+
+    open suspend fun updateMessage(
+        config: ConnectionConfig,
+        tabId: String,
+        messageId: String,
+        body: UpdateMessageRequest,
+    ): ChatMessage =
+        executeJsonWithBody<UpdateMessageRequest, SingleMessageResponse>(
+                url = buildApiUrl(config, "api", "tabs", tabId, "messages", messageId),
+                config = config,
+                method = "PATCH",
+                body = body,
+            )
+            .message
 
     open suspend fun sendStdin(
         config: ConnectionConfig,
@@ -743,8 +763,10 @@ open class AgentsTermApiClient(
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         clientMutationId: String? = null,
+        replyToMessageId: String? = null,
     ): TabRecord? {
         val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedReplyToId = replyToMessageId?.trim()?.takeIf { it.isNotEmpty() }
         return executeIdempotentPost<InterruptTabRequest, QueueActionResponse>(
                 url = buildApiUrl(config, "api", "tabs", tabId, "interrupt"),
                 config = config,
@@ -755,6 +777,7 @@ open class AgentsTermApiClient(
                         overridePermissionMode = overridePermissionMode,
                         attachments = attachmentIds.takeIf { it.isNotEmpty() },
                         skills = skills.takeIf { it.isNotEmpty() },
+                        replyToMessageId = normalizedReplyToId,
                         clientMutationId = normalizedMutationId,
                     ),
                 allowRetry = normalizedMutationId != null,

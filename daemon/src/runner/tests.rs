@@ -71,6 +71,9 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     };
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
@@ -137,6 +140,9 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     };
 
     // Turn 1: fresh Claude session, cumulative cost $0.01.
@@ -879,6 +885,7 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
             None,
             &[],
             &[],
+            None,
             Some("mut-model-1"),
         )
         .unwrap();
@@ -890,6 +897,7 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
             None,
             &[],
             &[],
+            None,
             Some("mut-model-1"),
         )
         .unwrap();
@@ -938,6 +946,7 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
             None,
             &[],
             &[],
+            None,
             Some("mut-shell-1"),
         )
         .unwrap();
@@ -949,6 +958,7 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
             None,
             &[],
             &[],
+            None,
             Some("mut-shell-1"),
         )
         .unwrap();
@@ -1006,7 +1016,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     // Enqueue mut-q-1, then fill remaining 31 slots to reach MAX_QUEUED_MESSAGES_PER_TAB (32).
     let q1 = env
         .runner
-        .submit_message(&tab, "first queued", None, &[], &[], Some("mut-q-1"))
+        .submit_message(&tab, "first queued", None, &[], &[], None, Some("mut-q-1"))
         .unwrap();
     let q1_id = match &q1 {
         SendMessageResponse::Queued {
@@ -1025,7 +1035,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
 
     let q2 = env
         .runner
-        .submit_message(&tab, "second queued", None, &[], &[], Some("mut-q-2"))
+        .submit_message(&tab, "second queued", None, &[], &[], None, Some("mut-q-2"))
         .unwrap();
     let q2_id = match &q2 {
         SendMessageResponse::Queued { queued_message, .. } => queued_message.id.clone(),
@@ -1035,7 +1045,15 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     for i in 2..crate::store::MAX_QUEUED_MESSAGES_PER_TAB {
         let mut_id = format!("mut-fill-{i}");
         env.runner
-            .submit_message(&tab, &format!("fill {i}"), None, &[], &[], Some(&mut_id))
+            .submit_message(
+                &tab,
+                &format!("fill {i}"),
+                None,
+                &[],
+                &[],
+                None,
+                Some(&mut_id),
+            )
             .unwrap();
     }
     assert_eq!(
@@ -1046,7 +1064,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     // Retrying mut-q-1 while queue is FULL must still succeed with the original Queued response.
     let retry_q1 = env
         .runner
-        .submit_message(&tab, "first queued", None, &[], &[], Some("mut-q-1"))
+        .submit_message(&tab, "first queued", None, &[], &[], None, Some("mut-q-1"))
         .unwrap();
     match retry_q1 {
         SendMessageResponse::Queued {
@@ -1060,7 +1078,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     // A brand-new mutation ID still fails with QueueFull and is NOT recorded.
     assert_eq!(
         env.runner
-            .submit_message(&tab, "overflow", None, &[], &[], Some("mut-overflow"))
+            .submit_message(&tab, "overflow", None, &[], &[], None, Some("mut-overflow"),)
             .unwrap_err(),
         crate::store::EnqueueMessageError::QueueFull
     );
@@ -1070,7 +1088,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     env.runner.remove_queued_message(&tab_id, &q2_id).await;
     let retry_removed = env
         .runner
-        .submit_message(&tab, "second queued", None, &[], &[], Some("mut-q-2"))
+        .submit_message(&tab, "second queued", None, &[], &[], None, Some("mut-q-2"))
         .unwrap();
     assert_eq!(
         retry_removed,
@@ -1108,10 +1126,10 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         ))),
     );
     env.runner
-        .submit_message(&combine_tab, "/model", None, &[], &[], Some("comb-1"))
+        .submit_message(&combine_tab, "/model", None, &[], &[], None, Some("comb-1"))
         .unwrap();
     env.runner
-        .submit_message(&combine_tab, "opus", None, &[], &[], Some("comb-2"))
+        .submit_message(&combine_tab, "opus", None, &[], &[], None, Some("comb-2"))
         .unwrap();
     env.runner.turns.clear_tab(&combine_tab.id);
 
@@ -1134,7 +1152,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     for id in ["comb-1", "comb-2"] {
         match env
             .runner
-            .submit_message(&combine_tab, "retry", None, &[], &[], Some(id))
+            .submit_message(&combine_tab, "retry", None, &[], &[], None, Some(id))
             .unwrap()
         {
             SendMessageResponse::Immediate {
@@ -1184,6 +1202,7 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
             override_permission_mode: None,
             attachments: &[],
             skills: &[],
+            reply_to: None,
             client_mutation_id: Some("mut-int-1"),
         })
         .unwrap();
@@ -1200,6 +1219,7 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
             override_permission_mode: None,
             attachments: &[],
             skills: &[],
+            reply_to: None,
             client_mutation_id: Some("mut-int-1"),
         })
         .unwrap();
@@ -1246,6 +1266,7 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
             override_permission_mode: None,
             attachments: &[],
             skills: &[],
+            reply_to: None,
             client_mutation_id: Some("mut-int-1"),
         })
         .unwrap();
@@ -1280,7 +1301,15 @@ async fn concurrent_submit_message_retries_create_single_turn() {
         handles.push(std::thread::spawn(move || {
             b.wait();
             runner
-                .submit_message(&tab_c, "/model opus", None, &[], &[], Some("mut-race-1"))
+                .submit_message(
+                    &tab_c,
+                    "/model opus",
+                    None,
+                    &[],
+                    &[],
+                    None,
+                    Some("mut-race-1"),
+                )
                 .unwrap()
         }));
     }
@@ -1339,6 +1368,9 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     };
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
@@ -1399,6 +1431,9 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     };
     env.store.add_message(&tab_id, msg2.clone());
     let msg2_arc = Arc::new(Mutex::new(msg2));
@@ -1469,6 +1504,9 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
             sign_in_command: None,
             client_mutation_id: None,
             merged_client_mutation_ids: Vec::new(),
+            pinned: false,
+            pinned_at: None,
+            reply_to: None,
         };
         if agent == "claude" {
             msg.model = Some("sonnet".to_string());
@@ -1507,6 +1545,7 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
         override_permission_mode: None,
         attachments: &[],
         skills: &[],
+        reply_to: None,
         client_mutation_id: None,
     });
     env.runner
@@ -1588,7 +1627,15 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
 
     // Enqueueing a message clears interrupted_by_restart.
     let (enqueued_tab, _) = reloaded
-        .enqueue_message(&active_agent.id, "continue", None, &[], &[], Some("mut-1"))
+        .enqueue_message(
+            &active_agent.id,
+            "continue",
+            None,
+            &[],
+            &[],
+            None,
+            Some("mut-1"),
+        )
         .unwrap();
     assert!(!enqueued_tab.interrupted_by_restart);
 }

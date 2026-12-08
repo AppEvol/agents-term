@@ -42,6 +42,10 @@ pub(super) fn default_true() -> bool {
     true
 }
 
+pub(super) fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Tri-state field for PATCH endpoints (`Absent` = keep current value, `Null` = clear, `Value` = set).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PatchOption<T> {

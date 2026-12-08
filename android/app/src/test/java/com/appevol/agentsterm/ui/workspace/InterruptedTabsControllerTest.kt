@@ -458,6 +458,7 @@ private class RecordingApiClient(
         attachmentIds: List<String>,
         skills: List<MessageSkillInput>,
         clientMutationId: String?,
+        replyToMessageId: String?,
     ): SendMessageResponse {
         sendAttempts += 1
         if (failNextSend) {

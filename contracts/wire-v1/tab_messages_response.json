@@ -33,6 +33,11 @@
       "error": null,
       "id": "msg_u1",
       "permissionMode": "full-access",
+      "replyTo": {
+        "messageId": "msg_a0",
+        "preview": "Earlier summary to follow up on.",
+        "role": "assistant"
+      },
       "role": "user",
       "segments": [],
       "skills": [
@@ -78,6 +83,8 @@
       "id": "msg_a1",
       "model": "sonnet",
       "permissionMode": "full-access",
+      "pinned": true,
+      "pinnedAt": 1700000007000,
       "role": "assistant",
       "segments": [
         {
@@ -119,6 +126,15 @@
       }
     }
   ],
+  "pinnedMessages": [
+    {
+      "createdAt": 1700000003100,
+      "id": "msg_a1",
+      "pinnedAt": 1700000007000,
+      "preview": "Ran the suite. All checks passed.",
+      "role": "assistant"
+    }
+  ],
   "seq": 5,
   "streamEpoch": "epoch_0123456789ab",
   "tab": {
@@ -148,6 +164,11 @@
         "createdAt": 1700000005000,
         "id": "q_001",
         "overridePermissionMode": "plan",
+        "replyTo": {
+          "messageId": "msg_a0",
+          "preview": "Earlier summary to follow up on.",
+          "role": "assistant"
+        },
         "skills": [
           {
             "id": "html-artifacts",

@@ -9,14 +9,14 @@ use crate::content::attachments::{
     MAX_ATTACHMENT_BYTES, MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
 use crate::protocol::{
-    normalize_client_mutation_id, SendMessageRequest, TabMessagesResponse, ToolCallResponse,
-    UploadAttachmentResponse,
+    normalize_client_mutation_id, SendMessageRequest, SingleMessageResponse, TabMessagesResponse,
+    ToolCallResponse, UpdateMessageRequest, UploadAttachmentResponse,
 };
 use crate::sys::log::log_warn;
 
 use super::super::auth::{error_status, json_status, parse_optional_json};
 use super::super::AppState;
-use super::{enqueue_error_response, message_attachments, message_skills};
+use super::{enqueue_error_response, message_attachments, message_reply_to, message_skills};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +55,7 @@ pub(in crate::server) async fn get_tab_messages(
             tab: snap.tab,
             messages,
             artifacts,
+            pinned_messages: snap.pinned_messages,
             has_more: snap.page.has_more,
             total_count: snap.page.total_count,
             incremental: snap.page.incremental,
@@ -63,6 +64,28 @@ pub(in crate::server) async fn get_tab_messages(
             prev_message_id: snap.page.prev_message_id,
         },
     )
+}
+
+pub(in crate::server) async fn patch_tab_message(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, message_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    if st.store.get_tab(&tab_id).is_none() {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    }
+    let req: UpdateMessageRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let Some(pinned) = req.pinned else {
+        return error_status(StatusCode::BAD_REQUEST, "No message fields to update");
+    };
+    let Some(updated) = st.runner.set_message_pinned(&tab_id, &message_id, pinned) else {
+        return error_status(StatusCode::NOT_FOUND, "Message not found");
+    };
+    json_status(StatusCode::OK, SingleMessageResponse { message: updated })
 }
 
 pub(in crate::server) async fn get_tab_message_tool_call(
@@ -115,6 +138,10 @@ pub(in crate::server) async fn post_tab_messages(
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
+    let reply_to = match message_reply_to(&st.store, &tab, req.reply_to_message_id.as_deref()) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
     if text.is_empty() && attachments.is_empty() {
         return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
     }
@@ -124,6 +151,7 @@ pub(in crate::server) async fn post_tab_messages(
         req.override_permission_mode,
         &attachments,
         &skills,
+        reply_to.as_ref(),
         client_mutation_id.as_deref(),
     ) {
         Ok(result) => json_status(StatusCode::OK, result),

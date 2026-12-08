@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::protocol::{ChatMessage, MessageRole, MessageSegmentType, QueuedMessage, TabRecord};
+use crate::content::replies::message_pinned_summary;
+use crate::protocol::{
+    ChatMessage, MessageRole, MessageSegmentType, PinnedMessageSummary, QueuedMessage, TabRecord,
+};
 use crate::sys::util::{lock_or_recover, sanitize_persisted_assistant_text, strip_work_done_token};
 
 use super::index::trim_non_empty;
@@ -411,6 +414,22 @@ impl TabMessageState {
             }
         }
         self.messages.iter().rposition(|m| m.id == msg_id)
+    }
+
+    pub(super) fn pinned_messages(&self) -> Vec<PinnedMessageSummary> {
+        let mut pinned: Vec<PinnedMessageSummary> = self
+            .messages
+            .iter()
+            .filter(|m| m.pinned)
+            .map(|m| message_pinned_summary(m))
+            .collect();
+        pinned.sort_by(|a, b| {
+            b.pinned_at
+                .cmp(&a.pinned_at)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        pinned
     }
 
     pub(super) fn push_message(&mut self, msg: ChatMessage, seq: u64) {

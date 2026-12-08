@@ -259,6 +259,9 @@ proptest! {
             sign_in_command: None,
             client_mutation_id: None,
             merged_client_mutation_ids: Vec::new(),
+            pinned: false,
+            pinned_at: None,
+            reply_to: None,
         }));
         let sink = TurnSink::in_memory(msg);
         let mut current: Option<AgentSessionRef> = None;

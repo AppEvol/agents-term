@@ -731,3 +731,32 @@ internal fun buildDownload(): ImageVector =
             close()
         }
     }
+
+internal fun buildCheckCircleOutline(): ImageVector =
+    appIcon(name = "Rounded.CheckCircleOutline") {
+        appIconPath {
+            moveTo(12f, 2f)
+            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+            reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+            reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+            close()
+            moveTo(12f, 20f)
+            curveToRelative(-4.41f, 0f, -8f, -3.59f, -8f, -8f)
+            reflectiveCurveToRelative(3.59f, -8f, 8f, -8f)
+            reflectiveCurveToRelative(8f, 3.59f, 8f, 8f)
+            reflectiveCurveToRelative(-3.59f, 8f, -8f, 8f)
+            close()
+            moveTo(15.88f, 9.29f)
+            lineTo(10f, 15.17f)
+            lineToRelative(-1.88f, -1.88f)
+            curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0f)
+            curveToRelative(-0.39f, 0.39f, -0.39f, 1.02f, 0f, 1.41f)
+            lineToRelative(2.59f, 2.59f)
+            curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0f)
+            lineTo(17.3f, 10.7f)
+            curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0f, -1.41f)
+            curveToRelative(-0.39f, -0.39f, -1.03f, -0.39f, -1.42f, 0f)
+            close()
+        }
+    }

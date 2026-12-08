@@ -19,6 +19,7 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.PermissionMode
@@ -35,6 +36,7 @@ import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleArtifactResponse
+import com.appevol.agentsterm.data.SingleMessageResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
@@ -42,6 +44,7 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallResponse
+import com.appevol.agentsterm.data.UpdateMessageRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WhenBusy
@@ -182,6 +185,7 @@ class WireContractTest {
             decodeAgentsTermJson<ReviveTabResponse>(readFixture("revive_tab_response.json"))
         assertEquals("tab_abc123", revived.tab.id)
         assertEquals(2, revived.messages.size)
+        assertEquals("msg_a1", revived.pinnedMessages.single().id)
         assertEquals(5L, revived.seq)
         assertEquals("epoch_0123456789ab", revived.streamEpoch)
     }
@@ -197,8 +201,15 @@ class WireContractTest {
         assertEquals("att_0123456789abcdef", userMsg.attachments.single().id)
         assertEquals("html-artifacts", userMsg.skills.single().id)
         assertEquals("HTML Artifacts", userMsg.skills.single().name)
+        assertEquals("msg_a0", userMsg.replyTo?.messageId)
+        assertEquals(MessageRole.ASSISTANT, userMsg.replyTo?.role)
+        assertEquals("Earlier summary to follow up on.", userMsg.replyTo?.preview)
 
         val assistantMsg = transcript.messages[1]
+        assertTrue(assistantMsg.pinned)
+        assertEquals(1_700_000_007_000L, assistantMsg.pinnedAt)
+        assertEquals("msg_a1", transcript.pinnedMessages.single().id)
+        assertEquals(1_700_000_007_000L, transcript.pinnedMessages.single().pinnedAt)
         assertEquals(MessageSegmentType.TOOL, assistantMsg.segments[1].type)
         assertEquals("tool_1", assistantMsg.segments[1].toolCallId)
         val summaryTool = assistantMsg.toolCalls.single()
@@ -304,6 +315,12 @@ class WireContractTest {
         assertEquals("Build Metrics Dashboard", singleArtifact.artifact.title)
         assertEquals(1_700_000_009_000L, singleArtifact.artifact.updatedAt)
 
+        val singleMessage =
+            decodeAgentsTermJson<SingleMessageResponse>(readFixture("single_message_response.json"))
+        assertEquals("msg_a1", singleMessage.message.id)
+        assertTrue(singleMessage.message.pinned)
+        assertEquals(1_700_000_007_000L, singleMessage.message.pinnedAt)
+
         val published =
             decodeAgentsTermJson<PublishArtifactGistResponse>(
                 readFixture("publish_artifact_gist_response.json"),
@@ -371,6 +388,7 @@ class WireContractTest {
         assertEquals(2, tabSync.totalCount)
         assertEquals(1, tabSync.messages.size)
         assertEquals(1, tabSync.artifacts.size)
+        assertEquals("msg_a1", tabSync.pinnedMessages.single().id)
 
         val messageCreated = decoded["message_created"] as WsServerEvent.MessageCreated
         assertEquals("msg_u1", messageCreated.message.id)
@@ -479,9 +497,11 @@ class WireContractTest {
                         text = "Check this screenshot",
                         overridePermissionMode = PermissionMode.PLAN,
                         attachments = listOf("att_0123456789abcdef"),
+                        replyToMessageId = "msg_a0",
                         clientMutationId = "550e8400-e29b-41d4-a716-446655440000",
                     ),
                 ),
+            "updateMessage" to encodeAgentsTermJson(UpdateMessageRequest(pinned = true)),
             "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),
             "interruptTab" to
                 encodeAgentsTermJson(

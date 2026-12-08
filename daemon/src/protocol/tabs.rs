@@ -1,10 +1,39 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    default_true, deserialize_opt_trimmed_enum, AgentKind, HtmlArtifact, MessageRole,
+    default_true, deserialize_opt_trimmed_enum, is_false, AgentKind, HtmlArtifact, MessageRole,
     MessageSegmentType, MessageSkill, MessageStatus, PermissionMode, ShellMode, TabStatus,
     ToolCallStatus,
 };
+
+/// Compact snapshot of the earlier message a user prompt is replying to.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReplyRef {
+    pub message_id: String,
+    #[serde(default)]
+    pub role: MessageRole,
+    #[serde(default)]
+    pub preview: String,
+}
+
+/// Compact summary of a pinned message so the tab's pinned banner stays complete even when
+/// the pinned message lives on an older, not-yet-loaded history page.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedMessageSummary {
+    pub id: String,
+    #[serde(default)]
+    pub role: MessageRole,
+    #[serde(default)]
+    pub preview: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub pinned_at: i64,
+}
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +72,8 @@ pub struct QueuedMessage {
     pub attachments: Vec<MessageAttachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<MessageSkill>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<MessageReplyRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_mutation_id: Option<String>,
 }
@@ -402,6 +433,15 @@ pub struct ChatMessage {
     /// Additional client mutation IDs when multiple queued prompts were combined into one user message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged_client_mutation_ids: Vec<String>,
+    /// True when the user pinned this message in the tab for quick reference.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Epoch milliseconds when this message was pinned, used to order pinned messages newest-first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<i64>,
+    /// Compact snapshot of the earlier message this user prompt replies to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<MessageReplyRef>,
 }
 
 impl ChatMessage {

@@ -30,10 +30,10 @@ use crate::harnesses::{self, agy, claude, codex, OutputStream};
 use crate::protocol::{
     AgentKind, AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage,
     CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
-    DebugDumpUploadRequest, InterruptTabRequest, MessageRole, MessageStatus, PermissionMode,
-    PtyClientCommand, PublishArtifactGistRequest, QueuedMessage, SendMessageRequest,
-    SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord, TabStatus,
-    UpdateArtifactRequest, UpdateTabRequest, WsClientMessage,
+    DebugDumpUploadRequest, InterruptTabRequest, MessageReplyRef, MessageRole, MessageStatus,
+    PermissionMode, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
+    SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
+    TabStatus, UpdateArtifactRequest, UpdateMessageRequest, UpdateTabRequest, WsClientMessage,
 };
 use crate::pty::shell::drain_utf8_pending;
 use crate::pty::{
@@ -148,6 +148,9 @@ fn fuzz_assistant_message() -> Arc<Mutex<ChatMessage>> {
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     }))
 }
 
@@ -420,6 +423,8 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     let _ = serde_json::from_slice::<PtyClientCommand>(data);
     let _ = serde_json::from_slice::<CreateTabRequest>(data);
     let _ = serde_json::from_slice::<UpdateTabRequest>(data);
+    let _ = serde_json::from_slice::<UpdateMessageRequest>(data);
+    let _ = serde_json::from_slice::<MessageReplyRef>(data);
     let _ = serde_json::from_slice::<SendStdinRequest>(data);
     let _ = serde_json::from_slice::<DaemonUpdateRequest>(data);
     let _ = serde_json::from_slice::<DaemonRollbackRequest>(data);
@@ -435,6 +440,11 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     if let Ok(msg) = serde_json::from_slice::<ChatMessage>(data) {
         let summary = msg.to_wire_summary();
         let _ = serde_json::to_string(&summary);
+        let reply_ref = crate::content::replies::message_reply_ref(&msg);
+        let excerpt = crate::content::replies::message_reply_excerpt(&msg);
+        let _ = crate::content::replies::prompt_with_reply(&msg.text, Some((&reply_ref, &excerpt)));
+        let _ = crate::content::replies::message_pinned_summary(&msg);
+        let _ = crate::content::replies::normalize_persisted_reply_ref(msg.reply_to.clone());
         let normalized = normalize_persisted_skills(msg.skills);
         assert!(normalized.len() <= MAX_SKILLS_PER_MESSAGE);
         for s in &normalized {
@@ -443,6 +453,9 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     }
 
     if let Ok(req) = serde_json::from_slice::<SendMessageRequest>(data) {
+        let _ = crate::content::replies::normalize_reply_to_message_id(
+            req.reply_to_message_id.as_deref(),
+        );
         if let Some(ref raw_skills) = req.skills {
             if let Ok(validated) = validate_skills(raw_skills) {
                 assert!(validated.len() <= MAX_SKILLS_PER_MESSAGE);
@@ -454,6 +467,9 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     }
 
     if let Ok(req) = serde_json::from_slice::<InterruptTabRequest>(data) {
+        let _ = crate::content::replies::normalize_reply_to_message_id(
+            req.reply_to_message_id.as_deref(),
+        );
         if let Some(ref raw_skills) = req.skills {
             let _ = validate_skills(raw_skills);
         }

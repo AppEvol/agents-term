@@ -22,6 +22,9 @@ internal sealed interface ChatFeedItem {
     val selectableMessageId: String?
         get() = null
 
+    val actionMessageId: String?
+        get() = selectableMessageId
+
     @Immutable
     data class UserMessage(
         override val key: String,
@@ -38,6 +41,9 @@ internal sealed interface ChatFeedItem {
 
         override val selectableMessageId: String?
             get() = messageId.takeIf { message.text.isNotBlank() }
+
+        override val actionMessageId: String
+            get() = messageId
     }
 
     @Immutable
@@ -48,9 +54,14 @@ internal sealed interface ChatFeedItem {
         val agent: AgentKind,
         val agentLabel: String,
         val rate: String?,
+        val messageId: String = "",
+        val pinned: Boolean = false,
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_header"
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -58,12 +69,16 @@ internal sealed interface ChatFeedItem {
         override val key: String,
         val thinking: String,
         val isStreaming: Boolean,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_thinking"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -81,6 +96,9 @@ internal sealed interface ChatFeedItem {
 
         override val selectableMessageId: String?
             get() = if (block is MdBlock.Rule) null else messageId
+
+        override val actionMessageId: String
+            get() = messageId
     }
 
     @Immutable
@@ -125,12 +143,16 @@ internal sealed interface ChatFeedItem {
         override val key: String,
         val language: String,
         val fullCode: String,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "md_code_header"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -162,29 +184,40 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String
+            get() = messageId
     }
 
     @Immutable
     data class StreamingActivity(
         override val key: String,
         val statusDetail: String?,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "streaming_activity"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
     data class EmptyAssistantResponse(
         override val key: String,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_empty"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -194,12 +227,16 @@ internal sealed interface ChatFeedItem {
         val deniedActions: List<DeniedAction>,
         val deniedUnderFullAccess: Boolean,
         val canRetryWithFullAccess: Boolean,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "blocked_permissions"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -208,35 +245,47 @@ internal sealed interface ChatFeedItem {
         val agentLabel: String,
         val command: String,
         val canAct: Boolean,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "sign_in_required"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
     data class AssistantError(
         override val key: String,
         val error: String,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_error"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
     data class AssistantInterrupted(
         override val key: String,
+        val messageId: String = "",
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_interrupted"
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String?
+            get() = messageId.takeIf { it.isNotBlank() }
     }
 
     @Immutable
@@ -253,6 +302,9 @@ internal sealed interface ChatFeedItem {
 
         override val addMessageGap: Boolean
             get() = false
+
+        override val actionMessageId: String
+            get() = messageId
     }
 
     @Immutable
@@ -263,6 +315,9 @@ internal sealed interface ChatFeedItem {
     ) : ChatFeedItem {
         override val contentType: String
             get() = "artifact_card"
+
+        override val actionMessageId: String?
+            get() = artifact.messageId?.takeIf { it.isNotBlank() }
     }
 }
 
@@ -494,12 +549,14 @@ internal class StreamingMessageFeed {
         agent: AgentKind,
         agentLabel: String,
         rate: String?,
+        pinned: Boolean = false,
     ): ChatFeedItem.AssistantHeader {
         val prev = cachedHeader
-        if (prev != null && prev.addMessageGap == addMessageGap && prev.rate == rate) {
-            if (prev.agent == agent && prev.agentLabel == agentLabel) {
-                return prev
-            }
+        if (prev != null) {
+            val sameSlot = prev.messageId == messageId && prev.addMessageGap == addMessageGap
+            val sameMeta = prev.rate == rate && prev.pinned == pinned
+            val sameAgent = prev.agent == agent && prev.agentLabel == agentLabel
+            if (sameSlot && sameMeta && sameAgent) return prev
         }
         return ChatFeedItem.AssistantHeader(
                 key = "$messageId:header",
@@ -508,6 +565,8 @@ internal class StreamingMessageFeed {
                 agent = agent,
                 agentLabel = agentLabel,
                 rate = rate,
+                messageId = messageId,
+                pinned = pinned,
             )
             .also { cachedHeader = it }
     }
@@ -521,6 +580,7 @@ internal class StreamingMessageFeed {
                 key = "$messageId:thinking",
                 thinking = thinking,
                 isStreaming = true,
+                messageId = messageId,
             )
             .also { cachedThinking = it }
     }
@@ -540,6 +600,7 @@ internal class StreamingMessageFeed {
         return ChatFeedItem.StreamingActivity(
                 key = "$messageId:activity",
                 statusDetail = statusDetail,
+                messageId = messageId,
             )
             .also { cachedStreamingActivity = it }
     }

@@ -361,9 +361,20 @@ private fun ActiveTabChatContent(
                 onShareArtifact = chatActions.onShareArtifact,
                 onRetryHistory = chatActions.onRetryHistory,
                 onLoadOlderMessages = chatActions.onLoadOlderMessages,
+                onSetReplyTarget = chatActions.onSetReplyTarget,
+                onClearReplyTarget = chatActions.onClearReplyTarget,
+                onTogglePinMessage = chatActions.onTogglePinMessage,
+                onForwardToTab = chatActions.onForwardToTab,
+                onShareText = chatActions.onShareText,
+                onShowMessage = chatActions.onShowMessage,
                 onLoadToolDetails = chatActions.onLoadToolDetails,
             )
         }
+    val pinnedMessages by tabContent.pinnedMessages.collectAsStateWithLifecycle()
+    val replyTargetsByTab by tabContent.replyTargetsByTab.collectAsStateWithLifecycle()
+    val replyTarget = if (tab.agent.isShell) null else replyTargetsByTab[tab.id]
+    val forwardableTabs =
+        remember(state.orderedTabs) { state.orderedTabs.filterNot { it.isPtyShell } }
     val activeFeedFlow = tabContent.activeChatFeed
     if (activeFeedFlow != null) {
         val activeFeed by activeFeedFlow.collectAsStateWithLifecycle()
@@ -391,6 +402,9 @@ private fun ActiveTabChatContent(
             skills = skills,
             draft = draft,
             selectionBlocksLookup = activeFeed.selectionBlocksLookup,
+            pinnedMessages = pinnedMessages,
+            replyTarget = replyTarget,
+            forwardableTabs = forwardableTabs,
         )
     } else {
         val messages by tabContent.messages.collectAsStateWithLifecycle()
@@ -417,6 +431,9 @@ private fun ActiveTabChatContent(
             hasCustomModel = !tab.model.isNullOrBlank(),
             attachments = attachments,
             skills = skills,
+            pinnedMessages = pinnedMessages,
+            replyTarget = replyTarget,
+            forwardableTabs = forwardableTabs,
         )
     }
 }
