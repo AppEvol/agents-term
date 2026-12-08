@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -162,12 +163,24 @@ class CodeChipCacheTest {
             val maxWidthPx: Int,
             val textAlign: TextAlign = TextAlign.Start,
             val layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+            val textDirection: TextDirection = TextDirection.Unspecified,
             val expectWrapped: Boolean = false,
         )
 
         val cases =
             listOf(
                 Case("single-line-middle", "Run `ls -la` then `pwd` now.", maxWidthPx = 900),
+                Case(
+                    "multi-span-same-line",
+                    "Flags: `-a`, `-b`, `--verbose`, `--json`, and `--dry-run`.",
+                    maxWidthPx = 900,
+                ),
+                Case("pure-code-only", "`only_inline_code`", maxWidthPx = 900),
+                Case(
+                    "non-ascii-ltr-punctuation",
+                    "Switch `Tab A` ↔ `Tab B` — `fast_path`… · `ok`",
+                    maxWidthPx = 900,
+                ),
                 Case("single-line-end", "Check `inline_code_end`", maxWidthPx = 900),
                 Case("single-line-start", "`start_code` followed by text", maxWidthPx = 900),
                 Case(
@@ -211,6 +224,17 @@ class CodeChipCacheTest {
                     maxWidthPx = 900,
                     layoutDirection = LayoutDirection.Rtl,
                 ),
+                Case(
+                    label = "ascii-code-in-explicit-rtl-text-direction",
+                    markdown = "Run `ascii_rtl_dir` now.",
+                    maxWidthPx = 900,
+                    textDirection = TextDirection.Rtl,
+                ),
+                Case(
+                    label = "bidi-control-and-emoji-fallback",
+                    markdown = "Status \u200F`bidi_mark` and 🚀 `emoji_chip` ok.",
+                    maxWidthPx = 900,
+                ),
             )
 
         for (case in cases) {
@@ -218,7 +242,11 @@ class CodeChipCacheTest {
             val layout =
                 measurer.measure(
                     text = text,
-                    style = baseBody.copy(textAlign = case.textAlign),
+                    style =
+                        baseBody.copy(
+                            textAlign = case.textAlign,
+                            textDirection = case.textDirection,
+                        ),
                     constraints =
                         if (case.textAlign == TextAlign.Start) {
                             Constraints(maxWidth = case.maxWidthPx)

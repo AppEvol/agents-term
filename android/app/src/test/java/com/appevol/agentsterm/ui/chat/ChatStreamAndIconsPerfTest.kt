@@ -1,6 +1,10 @@
 package com.appevol.agentsterm.ui.chat
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,12 +19,15 @@ import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
+import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
@@ -212,4 +219,87 @@ class ChatStreamAndIconsPerfTest {
         composeRule.onNodeWithText("Streaming chunk one and two").assertIsDisplayed()
         composeRule.onNodeWithText("61 tok/s").assertIsDisplayed()
     }
+
+    @Test
+    fun switchingRenderCacheAndAgentPaintersDoesNotInvalidateNonReadingNodesAndReusesPainters() {
+        val cacheA = MarkdownRenderCache()
+        val cacheB = MarkdownRenderCache()
+        var activeCache by mutableStateOf(cacheA)
+        var activeAgent by mutableStateOf<AgentKind>(AgentKind.Claude)
+        var observedPainters: ChatIconPainters? = null
+        val nonReaderRecomposeCount = intArrayOf(0)
+        val cacheReaderRecomposeCount = intArrayOf(0)
+        val painterReaderRecomposeCount = intArrayOf(0)
+        val onNonReaderRecompose: () -> Unit = { nonReaderRecomposeCount[0]++ }
+        val onCacheReaderRecompose: () -> Unit = { cacheReaderRecomposeCount[0]++ }
+        val onPainterReaderRecompose: () -> Unit = { painterReaderRecomposeCount[0]++ }
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                val painters = rememberChatIconPainters(activeAgent)
+                observedPainters = painters
+                CompositionLocalProvider(
+                    LocalMarkdownRenderCache provides activeCache,
+                    LocalChatIconPainters provides painters,
+                ) {
+                    NonReadingChild(onRecompose = onNonReaderRecompose)
+                    RenderCacheReadingChild(onRecompose = onCacheReaderRecompose)
+                    ChatIconPainterReadingChild(onRecompose = onPainterReaderRecompose)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val claudePainters = requireNotNull(observedPainters)
+        assertEquals(1, nonReaderRecomposeCount[0])
+        assertEquals(1, cacheReaderRecomposeCount[0])
+        assertEquals(1, painterReaderRecomposeCount[0])
+
+        // Switching only renderCache (same-agent tab switch) must not invalidate non-readers or
+        // painter-only readers, and must keep the exact same ChatIconPainters instance.
+        activeCache = cacheB
+        composeRule.waitForIdle()
+        assertSame(claudePainters, observedPainters)
+        assertEquals(1, nonReaderRecomposeCount[0])
+        assertEquals(2, cacheReaderRecomposeCount[0])
+        assertEquals(1, painterReaderRecomposeCount[0])
+
+        // Switching to a different agent (Claude -> Codex) updates painter readers without
+        // invalidating non-readers or cache-only readers.
+        activeAgent = AgentKind.Codex
+        composeRule.waitForIdle()
+        val codexPainters = requireNotNull(observedPainters)
+        assertNotSame(claudePainters, codexPainters)
+        assertEquals(1, nonReaderRecomposeCount[0])
+        assertEquals(2, cacheReaderRecomposeCount[0])
+        assertEquals(2, painterReaderRecomposeCount[0])
+
+        // Returning to Claude reuses the cached Claude ChatIconPainters + VectorPainter instance.
+        activeAgent = AgentKind.Claude
+        composeRule.waitForIdle()
+        assertSame(claudePainters, observedPainters)
+        assertEquals(1, nonReaderRecomposeCount[0])
+        assertEquals(2, cacheReaderRecomposeCount[0])
+        assertEquals(3, painterReaderRecomposeCount[0])
+    }
+}
+
+@Composable
+private fun NonReadingChild(onRecompose: () -> Unit) {
+    SideEffect { onRecompose() }
+    Text("static-child")
+}
+
+@Composable
+private fun RenderCacheReadingChild(onRecompose: () -> Unit) {
+    val cache = LocalMarkdownRenderCache.current
+    SideEffect { onRecompose() }
+    Text("cache-child-${cache != null}")
+}
+
+@Composable
+private fun ChatIconPainterReadingChild(onRecompose: () -> Unit) {
+    val painters = LocalChatIconPainters.current
+    SideEffect { onRecompose() }
+    Text("painter-child-${painters != null}")
 }

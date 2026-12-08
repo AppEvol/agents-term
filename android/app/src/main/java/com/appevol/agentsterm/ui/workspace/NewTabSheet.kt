@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -230,7 +232,7 @@ internal fun NewTabSheetContent(
         }
     }
 
-    val scrollState = rememberScrollState()
+    val listState = rememberLazyListState()
 
     val isShellSelected = selectedAgent?.isShell == true
 
@@ -265,109 +267,115 @@ internal fun NewTabSheetContent(
     Column(
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
     ) {
-        Column(
+        LazyColumn(
+            state = listState,
             modifier =
-                Modifier.fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 18.dp),
+                Modifier.fillMaxWidth().weight(1f, fill = false).testTag("new_tab_sheet_list"),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(
-                text =
-                    if (isShellSelected) {
-                        stringResource(R.string.new_tab_shell_sheet_title)
-                    } else {
-                        stringResource(R.string.new_tab_sheet_title)
-                    },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.testTag("new_tab_sheet_title"),
-            )
+            item(key = "title", contentType = "title") {
+                Text(
+                    text =
+                        if (isShellSelected) {
+                            stringResource(R.string.new_tab_shell_sheet_title)
+                        } else {
+                            stringResource(R.string.new_tab_sheet_title)
+                        },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("new_tab_sheet_title"),
+                )
+            }
 
             // Tab type selector (2-column grid so all choices including Shell are immediately
             // visible)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.new_tab_agent_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (rowAgents in agents.chunked(2)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            for (agent in rowAgents) {
-                                val isSelected = selectedAgent == agent.type
-                                Surface(
-                                    shape = themedCorner(14.dp),
-                                    color =
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                    border =
-                                        if (isSelected) {
-                                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                        } else {
-                                            BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant,
-                                            )
-                                        },
-                                    modifier =
-                                        Modifier.weight(1f)
-                                            .clickable {
-                                                if (selectedAgent != agent.type) {
-                                                    selectedAgent = agent.type
-                                                    selectedModel = null
+            item(key = "agent_selector", contentType = "agent_selector") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.new_tab_agent_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (rowAgents in agents.chunked(2)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                for (agent in rowAgents) {
+                                    val isSelected = selectedAgent == agent.type
+                                    Surface(
+                                        shape = themedCorner(14.dp),
+                                        color =
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainer
+                                            },
+                                        border =
+                                            if (isSelected) {
+                                                BorderStroke(
+                                                    1.5.dp,
+                                                    MaterialTheme.colorScheme.primary,
+                                                )
+                                            } else {
+                                                BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant,
+                                                )
+                                            },
+                                        modifier =
+                                            Modifier.weight(1f)
+                                                .clickable {
+                                                    if (selectedAgent != agent.type) {
+                                                        selectedAgent = agent.type
+                                                        selectedModel = null
+                                                    }
                                                 }
-                                            }
-                                            .testTag("agent_option_${agent.type.wireValue}"),
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Icon(
-                                            imageVector = agentIcon(agent.type),
-                                            contentDescription = null,
-                                            tint =
-                                                if (isSelected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = agent.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text =
-                                                if (agent.available) agent.binary else "not found",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = MonoFontFamily,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color =
-                                                if (agent.available) {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                } else {
-                                                    MaterialTheme.colorScheme.error
-                                                },
-                                        )
+                                                .testTag("agent_option_${agent.type.wireValue}"),
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Icon(
+                                                imageVector = agentIcon(agent.type),
+                                                contentDescription = null,
+                                                tint =
+                                                    if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = agent.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text =
+                                                    if (agent.available) agent.binary
+                                                    else "not found",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = MonoFontFamily,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color =
+                                                    if (agent.available) {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    } else {
+                                                        MaterialTheme.colorScheme.error
+                                                    },
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            if (rowAgents.size == 1) {
-                                Spacer(Modifier.weight(1f))
+                                if (rowAgents.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -376,189 +384,200 @@ internal fun NewTabSheetContent(
 
             // Shell mode selector (PTY by default) and capability description
             if (isShellSelected) {
-                val isPtyMode = selectedShellMode == ShellMode.PTY
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.new_tab_shell_mode_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemedFilterChip(
-                            selected = isPtyMode,
-                            onClick = { selectedShellMode = ShellMode.PTY },
-                            label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
-                            modifier = Modifier.testTag("new_tab_shell_mode_pty"),
+                item(key = "shell_mode", contentType = "shell_mode") {
+                    val isPtyMode = selectedShellMode == ShellMode.PTY
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.new_tab_shell_mode_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        ThemedFilterChip(
-                            selected = !isPtyMode,
-                            onClick = { selectedShellMode = ShellMode.COMMAND },
-                            label = {
-                                Text(stringResource(R.string.new_tab_shell_mode_command))
-                            },
-                            modifier = Modifier.testTag("new_tab_shell_mode_command"),
-                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ThemedFilterChip(
+                                selected = isPtyMode,
+                                onClick = { selectedShellMode = ShellMode.PTY },
+                                label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
+                                modifier = Modifier.testTag("new_tab_shell_mode_pty"),
+                            )
+                            ThemedFilterChip(
+                                selected = !isPtyMode,
+                                onClick = { selectedShellMode = ShellMode.COMMAND },
+                                label = {
+                                    Text(stringResource(R.string.new_tab_shell_mode_command))
+                                },
+                                modifier = Modifier.testTag("new_tab_shell_mode_command"),
+                            )
+                        }
                     }
                 }
-                val shellInfo = agents.firstOrNull { it.type.isShell }
-                val shellDescription =
-                    if (isPtyMode) {
-                        stringResource(R.string.new_tab_shell_pty_description)
-                    } else {
-                        shellInfo?.description?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.new_tab_shell_description_fallback)
-                    }
-                val shellDetail =
-                    if (isPtyMode) {
-                        stringResource(R.string.new_tab_shell_pty_capabilities_detail)
-                    } else {
-                        stringResource(R.string.new_tab_shell_capabilities_detail)
-                    }
-                Surface(
-                    shape = themedCorner(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("new_tab_shell_description"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
+                item(key = "shell_description", contentType = "shell_description") {
+                    val isPtyMode = selectedShellMode == ShellMode.PTY
+                    val shellInfo = agents.firstOrNull { it.type.isShell }
+                    val shellDescription =
+                        if (isPtyMode) {
+                            stringResource(R.string.new_tab_shell_pty_description)
+                        } else {
+                            shellInfo?.description?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.new_tab_shell_description_fallback)
+                        }
+                    val shellDetail =
+                        if (isPtyMode) {
+                            stringResource(R.string.new_tab_shell_pty_capabilities_detail)
+                        } else {
+                            stringResource(R.string.new_tab_shell_capabilities_detail)
+                        }
+                    Surface(
+                        shape = themedCorner(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("new_tab_shell_description"),
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Terminal,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 2.dp).size(18.dp),
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = shellDescription,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 2.dp).size(18.dp),
                             )
-                            Text(
-                                text = shellDetail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = shellDescription,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = shellDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
 
             // Working directory browser on VM
-            val activeFolderName = resolveCwdBasename(cwdField.text)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.new_tab_cwd_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (activeFolderName.isNotEmpty()) {
-                        Surface(
-                            shape = themedCorner(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier =
-                                Modifier.widthIn(max = 180.dp)
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("new_tab_cwd_basename"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            item(key = "cwd_browser", contentType = "cwd_browser") {
+                val activeFolderName = resolveCwdBasename(cwdField.text)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.new_tab_cwd_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (activeFolderName.isNotEmpty()) {
+                            Surface(
+                                shape = themedCorner(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border =
+                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier =
+                                    Modifier.widthIn(max = 180.dp)
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag("new_tab_cwd_basename"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = activeFolderName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemedTextField(
+                            value = cwdField,
+                            onValueChange = { cwdField = it },
+                            singleLine = true,
+                            isError =
+                                !createError.isNullOrBlank() &&
+                                    createError.contains("directory", ignoreCase = true),
+                            modifier = Modifier.weight(1f).testTag("new_tab_cwd_input"),
+                            shape = themedCorner(12.dp),
+                            textStyle =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                ),
+                        )
+                        if (fsListing?.parent != null) {
+                            IconButton(
+                                onClick = { browseTo(fsListing!!.parent!!) },
+                                modifier = Modifier.testTag("parent_folder_button"),
                             ) {
                                 Icon(
-                                    imageVector = AppIcons.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = activeFolderName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = MonoFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    imageVector = AppIcons.ArrowUpward,
+                                    contentDescription =
+                                        stringResource(R.string.action_parent_folder),
                                 )
                             }
                         }
                     }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ThemedTextField(
-                        value = cwdField,
-                        onValueChange = { cwdField = it },
-                        singleLine = true,
-                        isError =
-                            !createError.isNullOrBlank() &&
-                                createError.contains("directory", ignoreCase = true),
-                        modifier = Modifier.weight(1f).testTag("new_tab_cwd_input"),
-                        shape = themedCorner(12.dp),
-                        textStyle =
-                            MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                    )
-                    if (fsListing?.parent != null) {
-                        IconButton(
-                            onClick = { browseTo(fsListing!!.parent!!) },
-                            modifier = Modifier.testTag("parent_folder_button"),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.ArrowUpward,
-                                contentDescription = stringResource(R.string.action_parent_folder),
-                            )
-                        }
+                    if (!fsError.isNullOrBlank()) {
+                        Text(
+                            text = "Directory listing error: $fsError",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
-                }
-                if (!fsError.isNullOrBlank()) {
-                    Text(
-                        text = "Directory listing error: $fsError",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                val dirs = fsListing?.directories.orEmpty().take(18)
-                if (dirs.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        for (dir in dirs) {
-                            AssistChip(
-                                onClick = { browseTo(dir.path) },
-                                label = {
-                                    Text(
-                                        text = dir.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = AppIcons.Folder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                            )
+                    val dirs = fsListing?.directories.orEmpty().take(18)
+                    if (dirs.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for (dir in dirs) {
+                                AssistChip(
+                                    onClick = { browseTo(dir.path) },
+                                    label = {
+                                        Text(
+                                            text = dir.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = AppIcons.Folder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -567,53 +586,56 @@ internal fun NewTabSheetContent(
             // Model selector (coding agents only)
             val activeAgent = selectedAgent
             if (activeAgent != null && !activeAgent.isShell) {
-                val (availableModels, defaultModel) =
-                    remember(activeAgent, agents) {
-                        resolveAgentModelCatalog(activeAgent, agents)
-                    }
-                val rates = rememberThroughputLabels(throughput, activeAgent)
-                val defaultChipText =
-                    remember(defaultModel, availableModels) {
-                        val defName = defaultModel?.let { defId ->
-                            availableModels.firstOrNull { it.id == defId }?.name ?: defId
+                item(key = "model_selector", contentType = "model_selector") {
+                    val (availableModels, defaultModel) =
+                        remember(activeAgent, agents) {
+                            resolveAgentModelCatalog(activeAgent, agents)
                         }
-                        if (defName != null) "Default ($defName)" else "Default"
-                    }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.new_tab_model_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ThemedFilterChip(
-                            selected = selectedModel == null,
-                            onClick = { selectedModel = null },
-                            label = {
-                                Text(
-                                    listOfNotNull(defaultChipText, rates[defaultModel])
-                                        .joinToString(" · "),
-                                    maxLines = 1,
-                                )
-                            },
-                            modifier = Modifier.testTag("new_tab_model_default"),
+                    val rates = rememberThroughputLabels(throughput, activeAgent)
+                    val defaultChipText =
+                        remember(defaultModel, availableModels) {
+                            val defName = defaultModel?.let { defId ->
+                                availableModels.firstOrNull { it.id == defId }?.name ?: defId
+                            }
+                            if (defName != null) "Default ($defName)" else "Default"
+                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.new_tab_model_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        for (option in availableModels) {
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             ThemedFilterChip(
-                                selected = selectedModel == option.id,
-                                onClick = { selectedModel = option.id },
+                                selected = selectedModel == null,
+                                onClick = { selectedModel = null },
                                 label = {
                                     Text(
-                                        listOfNotNull(option.name, rates[option.id])
+                                        listOfNotNull(defaultChipText, rates[defaultModel])
                                             .joinToString(" · "),
                                         maxLines = 1,
                                     )
                                 },
-                                modifier = Modifier.testTag("new_tab_model_${option.id}"),
+                                modifier = Modifier.testTag("new_tab_model_default"),
                             )
+                            for (option in availableModels) {
+                                ThemedFilterChip(
+                                    selected = selectedModel == option.id,
+                                    onClick = { selectedModel = option.id },
+                                    label = {
+                                        Text(
+                                            listOfNotNull(option.name, rates[option.id])
+                                                .joinToString(" · "),
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("new_tab_model_${option.id}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -621,37 +643,39 @@ internal fun NewTabSheetContent(
 
             // Permission mode (coding agents only)
             if (!isShellSelected) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.new_tab_permission_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val modes =
-                        listOf(
-                            PermissionMode.FULL_ACCESS to "Full Access",
-                            PermissionMode.ACCEPT_EDITS to "Accept Edits",
-                            PermissionMode.PLAN to "Plan Only",
-                            PermissionMode.DEFAULT to "Ask / Safe",
+                item(key = "permission_mode", contentType = "permission_mode") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.new_tab_permission_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((value, label) in modes) {
-                            ThemedFilterChip(
-                                selected = permissionMode == value,
-                                onClick = {
-                                    if (permissionMode != value) {
-                                        val prevDefault =
-                                            defaultSystemPromptForMode(permissionMode).trim()
-                                        permissionMode = value
-                                        if (systemPromptText.trim() == prevDefault) {
-                                            systemPromptText = defaultSystemPromptForMode(value)
-                                        }
-                                    }
-                                },
-                                label = { Text(label) },
-                                modifier =
-                                    Modifier.testTag("new_tab_permission_${value.wireValue}"),
+                        val modes =
+                            listOf(
+                                PermissionMode.FULL_ACCESS to "Full Access",
+                                PermissionMode.ACCEPT_EDITS to "Accept Edits",
+                                PermissionMode.PLAN to "Plan Only",
+                                PermissionMode.DEFAULT to "Ask / Safe",
                             )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((value, label) in modes) {
+                                ThemedFilterChip(
+                                    selected = permissionMode == value,
+                                    onClick = {
+                                        if (permissionMode != value) {
+                                            val prevDefault =
+                                                defaultSystemPromptForMode(permissionMode).trim()
+                                            permissionMode = value
+                                            if (systemPromptText.trim() == prevDefault) {
+                                                systemPromptText = defaultSystemPromptForMode(value)
+                                            }
+                                        }
+                                    },
+                                    label = { Text(label) },
+                                    modifier =
+                                        Modifier.testTag("new_tab_permission_${value.wireValue}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -659,144 +683,161 @@ internal fun NewTabSheetContent(
 
             // System prompt (coding agents only)
             if (!isShellSelected) {
-                val activeDefaultSystemPrompt = defaultSystemPromptForMode(permissionMode)
-                val trimmedPrompt = systemPromptText.trim()
-                val isEmptyEffective = !includeSystemPrompt || trimmedPrompt.isEmpty()
-                val isDefaultPrompt =
-                    includeSystemPrompt && trimmedPrompt == activeDefaultSystemPrompt.trim()
-                Surface(
-                    shape = themedCorner(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                item(key = "system_prompt", contentType = "system_prompt") {
+                    val activeDefaultSystemPrompt = defaultSystemPromptForMode(permissionMode)
+                    val trimmedPrompt = systemPromptText.trim()
+                    val isEmptyEffective = !includeSystemPrompt || trimmedPrompt.isEmpty()
+                    val isDefaultPrompt =
+                        includeSystemPrompt && trimmedPrompt == activeDefaultSystemPrompt.trim()
+                    Surface(
+                        shape = themedCorner(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.new_tab_system_prompt_label),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text =
-                                        when {
-                                            isEmptyEffective ->
-                                                stringResource(
-                                                    R.string.new_tab_system_prompt_empty_hint,
-                                                )
-                                            isDefaultPrompt ->
-                                                stringResource(
-                                                    R.string.new_tab_system_prompt_default_hint,
-                                                )
-                                            else ->
-                                                stringResource(
-                                                    R.string.new_tab_system_prompt_custom_hint,
-                                                )
-                                        },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            ThemedSwitch(
-                                checked = includeSystemPrompt,
-                                onCheckedChange = { checked ->
-                                    includeSystemPrompt = checked
-                                    if (checked && systemPromptText.isBlank()) {
-                                        systemPromptText = activeDefaultSystemPrompt
-                                    }
-                                    if (!checked) {
-                                        showSystemPromptEditor = false
-                                    }
-                                },
-                                modifier = Modifier.testTag("new_tab_system_prompt_switch"),
-                            )
-                        }
-
-                        if (includeSystemPrompt) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                ThemedTextButton(
-                                    onClick = { showSystemPromptEditor = !showSystemPromptEditor },
-                                    modifier =
-                                        Modifier.testTag("new_tab_system_prompt_toggle_editor"),
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.new_tab_system_prompt_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
                                     Text(
                                         text =
-                                            if (showSystemPromptEditor) {
-                                                stringResource(R.string.new_tab_system_prompt_hide)
-                                            } else {
-                                                stringResource(R.string.new_tab_system_prompt_edit)
+                                            when {
+                                                isEmptyEffective ->
+                                                    stringResource(
+                                                        R.string.new_tab_system_prompt_empty_hint,
+                                                    )
+                                                isDefaultPrompt ->
+                                                    stringResource(
+                                                        R.string.new_tab_system_prompt_default_hint,
+                                                    )
+                                                else ->
+                                                    stringResource(
+                                                        R.string.new_tab_system_prompt_custom_hint,
+                                                    )
                                             },
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector =
-                                            if (showSystemPromptEditor) {
-                                                AppIcons.ExpandLess
-                                            } else {
-                                                AppIcons.ExpandMore
-                                            },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (!isDefaultPrompt) {
-                                    ThemedTextButton(
-                                        onClick = { systemPromptText = activeDefaultSystemPrompt },
-                                        modifier = Modifier.testTag("new_tab_system_prompt_reset"),
-                                    ) {
-                                        Text(stringResource(R.string.new_tab_system_prompt_reset))
-                                    }
-                                }
+                                ThemedSwitch(
+                                    checked = includeSystemPrompt,
+                                    onCheckedChange = { checked ->
+                                        includeSystemPrompt = checked
+                                        if (checked && systemPromptText.isBlank()) {
+                                            systemPromptText = activeDefaultSystemPrompt
+                                        }
+                                        if (!checked) {
+                                            showSystemPromptEditor = false
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("new_tab_system_prompt_switch"),
+                                )
                             }
 
-                            AnimatedVisibility(visible = showSystemPromptEditor) {
-                                ThemedTextField(
-                                    value = systemPromptText,
-                                    onValueChange = { systemPromptText = it },
-                                    placeholder = {
+                            if (includeSystemPrompt) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    ThemedTextButton(
+                                        onClick = {
+                                            showSystemPromptEditor = !showSystemPromptEditor
+                                        },
+                                        modifier =
+                                            Modifier.testTag("new_tab_system_prompt_toggle_editor"),
+                                    ) {
                                         Text(
-                                            stringResource(
-                                                R.string.new_tab_system_prompt_placeholder,
-                                            ),
+                                            text =
+                                                if (showSystemPromptEditor) {
+                                                    stringResource(
+                                                        R.string.new_tab_system_prompt_hide,
+                                                    )
+                                                } else {
+                                                    stringResource(
+                                                        R.string.new_tab_system_prompt_edit,
+                                                    )
+                                                },
                                         )
-                                    },
-                                    minLines = 3,
-                                    maxLines = 7,
-                                    shape = themedCorner(12.dp),
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    modifier =
-                                        Modifier.fillMaxWidth()
-                                            .testTag("new_tab_system_prompt_input"),
-                                )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector =
+                                                if (showSystemPromptEditor) {
+                                                    AppIcons.ExpandLess
+                                                } else {
+                                                    AppIcons.ExpandMore
+                                                },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    if (!isDefaultPrompt) {
+                                        ThemedTextButton(
+                                            onClick = {
+                                                systemPromptText = activeDefaultSystemPrompt
+                                            },
+                                            modifier =
+                                                Modifier.testTag("new_tab_system_prompt_reset"),
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    R.string.new_tab_system_prompt_reset,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showSystemPromptEditor) {
+                                    ThemedTextField(
+                                        value = systemPromptText,
+                                        onValueChange = { systemPromptText = it },
+                                        placeholder = {
+                                            Text(
+                                                stringResource(
+                                                    R.string.new_tab_system_prompt_placeholder,
+                                                ),
+                                            )
+                                        },
+                                        minLines = 3,
+                                        maxLines = 7,
+                                        shape = themedCorner(12.dp),
+                                        textStyle = MaterialTheme.typography.bodySmall,
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .testTag("new_tab_system_prompt_input"),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            ThemedTextField(
-                value = customTitle,
-                onValueChange = { customTitle = it },
-                label = { Text(stringResource(R.string.new_tab_name_label)) },
-                placeholder = { Text(stringResource(R.string.new_tab_name_placeholder)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submitCreateTab() }),
-                modifier = Modifier.fillMaxWidth().testTag("new_tab_name_input"),
-                shape = themedCorner(12.dp),
-            )
+            item(key = "tab_name", contentType = "tab_name") {
+                ThemedTextField(
+                    value = customTitle,
+                    onValueChange = { customTitle = it },
+                    label = { Text(stringResource(R.string.new_tab_name_label)) },
+                    placeholder = { Text(stringResource(R.string.new_tab_name_placeholder)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitCreateTab() }),
+                    modifier = Modifier.fillMaxWidth().testTag("new_tab_name_input"),
+                    shape = themedCorner(12.dp),
+                )
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

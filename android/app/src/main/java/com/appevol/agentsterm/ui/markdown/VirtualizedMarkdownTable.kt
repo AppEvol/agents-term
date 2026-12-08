@@ -51,6 +51,7 @@ internal fun Density.computeTableColumnWidths(
     fontFamilyResolver: FontFamily.Resolver,
     layoutDirection: LayoutDirection,
     inlineCache: InlineTextCache?,
+    columnWidthCache: MarkdownTableColumnWidthCache? = null,
 ): IntArray =
     appTrace(AppTrace.MARKDOWN_TABLE_MEASURE) {
         val columnCount = table.header.cells.size
@@ -63,10 +64,16 @@ internal fun Density.computeTableColumnWidths(
                 tableStyle.cellPadding.calculateRightPadding(layoutDirection).roundToPx()
         val resolvedHeaderStyle = resolveDefaults(tableStyle.headerTextStyle, layoutDirection)
         val resolvedBodyStyle = resolveDefaults(tableStyle.bodyTextStyle, layoutDirection)
+        val headerStyleKey = resolvedHeaderStyle.withoutPaintColors()
+        val bodyStyleKey = resolvedBodyStyle.withoutPaintColors()
         val min = IntArray(columnCount)
         val max = IntArray(columnCount)
 
-        fun accumulateRow(cells: List<List<MdInline>>, resolvedTextStyle: TextStyle) {
+        fun accumulateRow(
+            cells: List<List<MdInline>>,
+            resolvedTextStyle: TextStyle,
+            styleKey: TextStyle,
+        ) {
             for (column in 0 until columnCount) {
                 val content = cells.getOrNull(column).orEmpty()
                 val text =
@@ -83,18 +90,31 @@ internal fun Density.computeTableColumnWidths(
                     wanted = horizPaddingPx + 1
                     narrowest = horizPaddingPx + 1
                 } else {
-                    val intrinsics =
-                        MultiParagraphIntrinsics(
-                            annotatedString = text,
-                            style = resolvedTextStyle,
-                            placeholders = emptyList(),
-                            density = this,
-                            fontFamilyResolver = fontFamilyResolver,
-                        )
+                    val packed =
+                        columnWidthCache?.getOrComputeCellIntrinsics(
+                            text = text,
+                            resolvedTextStyle = styleKey,
+                            density = density,
+                            fontScale = fontScale,
+                            layoutDirection = layoutDirection,
+                        ) {
+                            measureCellIntrinsics(
+                                text = text,
+                                resolvedTextStyle = resolvedTextStyle,
+                                density = this,
+                                fontFamilyResolver = fontFamilyResolver,
+                            )
+                        }
+                            ?: measureCellIntrinsics(
+                                text = text,
+                                resolvedTextStyle = resolvedTextStyle,
+                                density = this,
+                                fontFamilyResolver = fontFamilyResolver,
+                            )
                     // One extra pixel: a text measured at exactly its intrinsic width can still
                     // wrap because the intrinsic width is rounded.
-                    wanted = ceil(intrinsics.maxIntrinsicWidth).toInt() + horizPaddingPx + 1
-                    narrowest = ceil(intrinsics.minIntrinsicWidth).toInt() + horizPaddingPx + 1
+                    wanted = unpackMaxWidthPx(packed) + horizPaddingPx + 1
+                    narrowest = unpackMinWidthPx(packed) + horizPaddingPx + 1
                 }
                 if (wanted > max[column]) max[column] = wanted
                 val minCandidate = maxOf(narrowest, minOf(wanted, minColumn))
@@ -102,12 +122,32 @@ internal fun Density.computeTableColumnWidths(
             }
         }
 
-        accumulateRow(table.header.cells, resolvedHeaderStyle)
+        accumulateRow(table.header.cells, resolvedHeaderStyle, headerStyleKey)
         for (row in table.rows) {
-            accumulateRow(row.cells, resolvedBodyStyle)
+            accumulateRow(row.cells, resolvedBodyStyle, bodyStyleKey)
         }
         finalizeTableColumnWidths(min, max, maxColumn, availableWidthPx, layoutConfig)
     }
+
+private fun measureCellIntrinsics(
+    text: AnnotatedString,
+    resolvedTextStyle: TextStyle,
+    density: Density,
+    fontFamilyResolver: FontFamily.Resolver,
+): Long {
+    val intrinsics =
+        MultiParagraphIntrinsics(
+            annotatedString = text,
+            style = resolvedTextStyle,
+            placeholders = emptyList(),
+            density = density,
+            fontFamilyResolver = fontFamilyResolver,
+        )
+    return packCellIntrinsics(
+        maxWidthPx = ceil(intrinsics.maxIntrinsicWidth).toInt(),
+        minWidthPx = ceil(intrinsics.minIntrinsicWidth).toInt(),
+    )
+}
 
 /** Positional metadata for one row of a virtualized Markdown table. */
 @Immutable
@@ -206,6 +246,7 @@ internal fun VirtualizedMarkdownTableRow(
                             fontFamilyResolver = fontFamilyResolver,
                             layoutDirection = layoutDirection,
                             inlineCache = inlineCache,
+                            columnWidthCache = columnWidthCache,
                         )
                     }
                 val cellPlaceables =

@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -175,6 +178,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var bugNote by remember { mutableStateOf("") }
@@ -233,601 +237,643 @@ fun SettingsScreen(
                 Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding().imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Column(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .widthIn(max = 620.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth().widthIn(max = 620.dp).testTag("settings_list"),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ThemePickerCard(selected = appTheme, onSelect = onSelectTheme)
+                item(key = "theme_picker", contentType = "theme_picker") {
+                    ThemePickerCard(selected = appTheme, onSelect = onSelectTheme)
+                }
 
                 // 1. VM Connection Card
-                Surface(
-                    shape = themedCorner(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                item(key = "vm_connection", contentType = "vm_connection") {
+                    Surface(
+                        shape = themedCorner(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Hub,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_vm_section_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = sectionTitleColor,
-                            )
-                        }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Hub,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_vm_section_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = sectionTitleColor,
+                                )
+                            }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val dotColor =
-                                when (workspaceState.connectionState) {
-                                    ConnectionState.CONNECTED -> AppTheme.colors.success
-                                    ConnectionState.CONNECTING -> AppTheme.colors.info
-                                    ConnectionState.ERROR,
-                                    ConnectionState.AUTH_ERROR -> AppTheme.colors.danger
-                                    ConnectionState.DISCONNECTED -> AppTheme.colors.idle
-                                }
-                            Box(
-                                modifier =
-                                    Modifier.size(10.dp).clip(CircleShape).background(dotColor),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text =
-                                        workspaceState.serverInfo?.hostname?.ifBlank {
-                                            workspaceState.config.host
-                                        }
-                                            ?: workspaceState.config.host.ifBlank {
-                                                stringResource(R.string.drawer_not_connected)
-                                            },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                val dotColor =
+                                    when (workspaceState.connectionState) {
+                                        ConnectionState.CONNECTED -> AppTheme.colors.success
+                                        ConnectionState.CONNECTING -> AppTheme.colors.info
+                                        ConnectionState.ERROR,
+                                        ConnectionState.AUTH_ERROR -> AppTheme.colors.danger
+                                        ConnectionState.DISCONNECTED -> AppTheme.colors.idle
+                                    }
+                                Box(
+                                    modifier =
+                                        Modifier.size(10.dp).clip(CircleShape).background(dotColor),
                                 )
-                                Text(
-                                    text =
-                                        if (workspaceState.config.isValid) {
-                                            "${workspaceState.config.host}:${workspaceState.config.port} · ${workspaceState.connectionState.name.lowercase()}"
-                                        } else {
-                                            "No VM configured"
-                                        },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (workspaceState.serverInfo != null) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text =
-                                            stringResource(
-                                                R.string.settings_version_summary,
-                                                daemonCompat.appVersionLabel,
-                                                daemonCompat.daemonVersionLabel,
-                                            ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = MonoFontFamily,
-                                        color =
-                                            if (daemonCompat.isOutdated) {
-                                                AppTheme.colors.warning
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        modifier = Modifier.testTag("settings_version_summary"),
-                                    )
-                                }
-                            }
-                        }
-
-                        DaemonSelfUpdateSettingsSection(
-                            isConnected = isConnected,
-                            daemonCompat = daemonCompat,
-                            updateStatus = workspaceState.daemonUpdateStatus,
-                            updateUiState = daemonUpdateUiState,
-                            daemonPort = workspaceState.config.port,
-                            actions = daemonUpdateActions,
-                            callbacks =
-                                DaemonSelfUpdateSectionCallbacks(
-                                    onRequestForceRestart = {
-                                        activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
-                                    },
-                                    onRequestRollback = {
-                                        activeDaemonDialog = DaemonUpdateDialog.ROLLBACK
-                                    },
-                                    onOpenBreakglassDialog = {
-                                        triggerBreakglassSshRevert(
-                                            sshProfile = sshProfile,
-                                            connectionConfig = workspaceState.config,
-                                            daemonUpdateActions = daemonUpdateActions,
-                                            onOpenDialog = {
-                                                activeDaemonDialog =
-                                                    DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
-                                            },
-                                        )
-                                    },
-                                    onCopiedRollbackCommand = {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(copiedRollbackMsg)
-                                        }
-                                    },
-                                ),
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingsSwitchRow(
-                            title =
-                                stringResource(R.string.settings_auto_continue_interrupted_title),
-                            subtitle =
-                                stringResource(
-                                    R.string.settings_auto_continue_interrupted_subtitle,
-                                ),
-                            checked = autoContinueInterruptedTabs,
-                            onCheckedChange = onSetAutoContinueInterruptedTabs,
-                            testTag = "settings_auto_continue_interrupted_switch",
-                        )
-
-                        ThemedOutlinedButton(
-                            onClick = onOpenVmConnection,
-                            shape = themedCorner(12.dp),
-                            modifier =
-                                Modifier.fillMaxWidth().testTag("settings_open_vm_connection"),
-                        ) {
-                            Text(stringResource(R.string.settings_vm_open_button))
-                        }
-
-                        val setupAutofillLink =
-                            remember(sshProfile, workspaceState.config) {
-                                sshProfile.toSetupUri()
-                                    ?: workspaceState.config
-                                        .takeIf { it.isValid }
-                                        ?.let {
-                                            SshProfile(host = it.host, daemonPort = it.port)
-                                                .toSetupUri()
-                                        }
-                            }
-                        if (!setupAutofillLink.isNullOrBlank()) {
-                            val copiedLinkMsg =
-                                stringResource(R.string.settings_vm_copy_setup_link_copied)
-                            ThemedOutlinedButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(setupAutofillLink))
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(copiedLinkMsg)
-                                    }
-                                },
-                                shape = themedCorner(12.dp),
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .testTag("settings_copy_setup_link_button"),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Link,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.settings_vm_copy_setup_link))
-                            }
-                        }
-                    }
-                }
-
-                PtyThemePickerCard(ptyTheme, onSelectPtyTheme)
-
-                val openUrlError = stringResource(R.string.app_update_open_url_error)
-                val openUpdateLink: (String) -> Unit = { url ->
-                    if (onOpenUpdateUrl != null) {
-                        onOpenUpdateUrl(url)
-                    } else if (!openExternalUrl(context, url)) {
-                        scope.launch { snackbarHostState.showSnackbar(openUrlError) }
-                    }
-                }
-                AppUpdateSettingsCard(
-                    updateState = appUpdateState,
-                    onCheckForUpdates = onCheckForAppUpdates,
-                    onDownloadApk = openUpdateLink,
-                    onViewRelease = openUpdateLink,
-                )
-
-                // 2. Debug Sharing to VM Card
-                Surface(
-                    shape = themedCorner(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border =
-                        BorderStroke(
-                            width = 1.dp,
-                            color =
-                                if (debugSettings.enabled) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                        ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.BugReport,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_debug_section_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = sectionTitleColor,
-                            )
-                        }
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_enable_title),
-                            subtitle = stringResource(R.string.settings_debug_enable_subtitle),
-                            checked = debugSettings.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(enabled = checked) }
-                            },
-                            testTag = "debug_sharing_switch",
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_screenshot_title),
-                            subtitle = stringResource(R.string.settings_debug_screenshot_subtitle),
-                            checked = debugSettings.includeScreenshot,
-                            enabled = debugSettings.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(includeScreenshot = checked) }
-                            },
-                            testTag = "debug_screenshot_switch",
-                        )
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_logcat_title),
-                            subtitle = stringResource(R.string.settings_debug_logcat_subtitle),
-                            checked = debugSettings.includeLogcat,
-                            enabled = debugSettings.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(includeLogcat = checked) }
-                            },
-                            testTag = "debug_logcat_switch",
-                        )
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_autoupload_title),
-                            subtitle = stringResource(R.string.settings_debug_autoupload_subtitle),
-                            checked = debugSettings.autoUploadOnError,
-                            enabled = debugSettings.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(autoUploadOnError = checked) }
-                            },
-                            testTag = "debug_autoupload_switch",
-                        )
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_remote_inspection_title),
-                            subtitle =
-                                stringResource(R.string.settings_debug_remote_inspection_subtitle),
-                            checked = debugSettings.remoteInspectionEnabled,
-                            enabled = debugSettings.enabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(remoteInspectionEnabled = checked) }
-                            },
-                            testTag = "debug_remote_inspection_switch",
-                        )
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_remote_control_title),
-                            subtitle =
-                                stringResource(R.string.settings_debug_remote_control_subtitle),
-                            checked = debugSettings.remoteControlEnabled,
-                            enabled =
-                                debugSettings.enabled && debugSettings.remoteInspectionEnabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(remoteControlEnabled = checked) }
-                            },
-                            testTag = "debug_remote_control_switch",
-                        )
-
-                        SettingsSwitchRow(
-                            title = stringResource(R.string.settings_debug_remote_recording_title),
-                            subtitle =
-                                stringResource(R.string.settings_debug_remote_recording_subtitle),
-                            checked = debugSettings.remoteRecordingEnabled,
-                            enabled =
-                                debugSettings.enabled && debugSettings.remoteInspectionEnabled,
-                            onCheckedChange = { checked ->
-                                onUpdateDebugSettings { it.copy(remoteRecordingEnabled = checked) }
-                            },
-                            testTag = "debug_remote_recording_switch",
-                        )
-
-                        // VM destination path indicator
-                        Surface(
-                            shape = themedCorner(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_debug_vm_path_label),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text =
-                                        uploadState.lastLatestSymlink
-                                            ?: stringResource(
-                                                R.string.settings_debug_vm_path_default,
-                                            ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-
-                        ThemedTextField(
-                            value = bugNote,
-                            onValueChange = { bugNote = it },
-                            label = { Text(stringResource(R.string.settings_debug_note_label)) },
-                            placeholder = {
-                                Text(stringResource(R.string.settings_debug_note_placeholder))
-                            },
-                            minLines = 2,
-                            maxLines = 4,
-                            enabled = !uploadState.isUploading,
-                            shape = themedCorner(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("debug_note_input"),
-                        )
-
-                        if (!uploadState.lastError.isNullOrBlank()) {
-                            Surface(
-                                shape = themedCorner(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(18.dp),
+                                            workspaceState.serverInfo?.hostname?.ifBlank {
+                                                workspaceState.config.host
+                                            }
+                                                ?: workspaceState.config.host.ifBlank {
+                                                    stringResource(R.string.drawer_not_connected)
+                                                },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                     Text(
-                                        text = uploadState.lastError,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        text =
+                                            if (workspaceState.config.isValid) {
+                                                "${workspaceState.config.host}:${workspaceState.config.port} · ${workspaceState.connectionState.name.lowercase()}"
+                                            } else {
+                                                "No VM configured"
+                                            },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = MonoFontFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    if (workspaceState.serverInfo != null) {
+                                        Text(
+                                            text =
+                                                stringResource(
+                                                    R.string.settings_version_summary,
+                                                    daemonCompat.appVersionLabel,
+                                                    daemonCompat.daemonVersionLabel,
+                                                ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = MonoFontFamily,
+                                            color =
+                                                if (daemonCompat.isOutdated) {
+                                                    AppTheme.colors.warning
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            modifier = Modifier.testTag("settings_version_summary"),
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        if (!isConnected) {
-                            Text(
-                                text = stringResource(R.string.settings_debug_disconnected_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = AppTheme.colors.warning,
-                            )
-                        }
-
-                        if (debugSettings.includeScreenshot) {
-                            val hasCachedWorkspaceShot = !cachedWorkspaceScreenshot.isNullOrBlank()
-                            Text(
-                                text =
-                                    stringResource(
-                                        if (hasCachedWorkspaceShot) {
-                                            R.string.settings_debug_screenshot_hint_workspace
-                                        } else {
-                                            R.string.settings_debug_screenshot_hint_settings
+                            DaemonSelfUpdateSettingsSection(
+                                isConnected = isConnected,
+                                daemonCompat = daemonCompat,
+                                updateStatus = workspaceState.daemonUpdateStatus,
+                                updateUiState = daemonUpdateUiState,
+                                daemonPort = workspaceState.config.port,
+                                actions = daemonUpdateActions,
+                                callbacks =
+                                    DaemonSelfUpdateSectionCallbacks(
+                                        onRequestForceRestart = {
+                                            activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
+                                        },
+                                        onRequestRollback = {
+                                            activeDaemonDialog = DaemonUpdateDialog.ROLLBACK
+                                        },
+                                        onOpenBreakglassDialog = {
+                                            triggerBreakglassSshRevert(
+                                                sshProfile = sshProfile,
+                                                connectionConfig = workspaceState.config,
+                                                daemonUpdateActions = daemonUpdateActions,
+                                                onOpenDialog = {
+                                                    activeDaemonDialog =
+                                                        DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                                },
+                                            )
+                                        },
+                                        onCopiedRollbackCommand = {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(copiedRollbackMsg)
+                                            }
                                         },
                                     ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color =
-                                    if (hasCachedWorkspaceShot) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        AppTheme.colors.warning
-                                    },
-                                modifier = Modifier.testTag("debug_screenshot_hint"),
                             )
-                        }
 
-                        ThemedButton(
-                            onClick = {
-                                scope.launch {
-                                    val shot =
-                                        if (debugSettings.includeScreenshot) {
-                                            cachedWorkspaceScreenshot?.takeIf { it.isNotBlank() }
-                                                ?: captureWindowScreenshotBase64(
-                                                    context.findActivityOrNull(),
-                                                )
-                                        } else {
-                                            null
-                                        }
-                                    onUploadDumpToVm(bugNote.trim().ifBlank { null }, shot)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsSwitchRow(
+                                title =
+                                    stringResource(
+                                        R.string.settings_auto_continue_interrupted_title,
+                                    ),
+                                subtitle =
+                                    stringResource(
+                                        R.string.settings_auto_continue_interrupted_subtitle,
+                                    ),
+                                checked = autoContinueInterruptedTabs,
+                                onCheckedChange = onSetAutoContinueInterruptedTabs,
+                                testTag = "settings_auto_continue_interrupted_switch",
+                            )
+
+                            ThemedOutlinedButton(
+                                onClick = onOpenVmConnection,
+                                shape = themedCorner(12.dp),
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag("settings_open_vm_connection"),
+                            ) {
+                                Text(stringResource(R.string.settings_vm_open_button))
+                            }
+
+                            val setupAutofillLink =
+                                remember(sshProfile, workspaceState.config) {
+                                    sshProfile.toSetupUri()
+                                        ?: workspaceState.config
+                                            .takeIf { it.isValid }
+                                            ?.let {
+                                                SshProfile(host = it.host, daemonPort = it.port)
+                                                    .toSetupUri()
+                                            }
                                 }
-                            },
-                            enabled = isConnected && !uploadState.isUploading,
-                            shape = themedCorner(14.dp),
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("upload_debug_dump_button"),
-                        ) {
-                            if (uploadState.isUploading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(stringResource(R.string.settings_debug_uploading))
-                            } else {
-                                Icon(
-                                    imageVector = AppIcons.CloudUpload,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.settings_debug_upload_button),
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                            if (!setupAutofillLink.isNullOrBlank()) {
+                                val copiedLinkMsg =
+                                    stringResource(R.string.settings_vm_copy_setup_link_copied)
+                                ThemedOutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(setupAutofillLink))
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(copiedLinkMsg)
+                                        }
+                                    },
+                                    shape = themedCorner(12.dp),
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .testTag("settings_copy_setup_link_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Link,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_vm_copy_setup_link))
+                                }
                             }
                         }
+                    }
+                }
 
-                        ThemedOutlinedButton(
-                            onClick = {
-                                if (isExportingZip) return@ThemedOutlinedButton
-                                scope.launch {
-                                    isExportingZip = true
-                                    val shot =
-                                        if (debugSettings.includeScreenshot) {
-                                            cachedWorkspaceScreenshot?.takeIf { it.isNotBlank() }
-                                                ?: captureWindowScreenshotBase64(
-                                                    context.findActivityOrNull(),
-                                                )
-                                        } else {
-                                            null
-                                        }
-                                    val res =
-                                        onExportOfflineZip(bugNote.trim().ifBlank { null }, shot)
-                                    isExportingZip = false
-                                    res.onSuccess { file ->
-                                            runCatching { shareDebugBundleFile(context, file) }
-                                                .onFailure { err ->
-                                                    snackbarHostState.showSnackbar(
-                                                        err.message
-                                                            ?: "Unable to open Android share sheet",
-                                                    )
-                                                }
-                                        }
-                                        .onFailure { err ->
-                                            snackbarHostState.showSnackbar(
-                                                err.message ?: "Failed to export debug ZIP",
-                                            )
-                                        }
-                                }
-                            },
-                            enabled = !isExportingZip,
-                            shape = themedCorner(14.dp),
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("share_debug_dump_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.settings_debug_share_button))
+                item(key = "pty_theme_picker", contentType = "pty_theme_picker") {
+                    PtyThemePickerCard(ptyTheme, onSelectPtyTheme)
+                }
+
+                item(key = "app_update", contentType = "app_update") {
+                    val openUrlError = stringResource(R.string.app_update_open_url_error)
+                    val openUpdateLink: (String) -> Unit = { url ->
+                        if (onOpenUpdateUrl != null) {
+                            onOpenUpdateUrl(url)
+                        } else if (!openExternalUrl(context, url)) {
+                            scope.launch { snackbarHostState.showSnackbar(openUrlError) }
                         }
+                    }
+                    AppUpdateSettingsCard(
+                        updateState = appUpdateState,
+                        onCheckForUpdates = onCheckForAppUpdates,
+                        onDownloadApk = openUpdateLink,
+                        onViewRelease = openUpdateLink,
+                    )
+                }
 
-                        // Last Uploaded Dump confirmation card
-                        if (!uploadState.lastRemoteDir.isNullOrBlank()) {
+                // 2. Debug Sharing to VM Card
+                item(key = "debug_sharing", contentType = "debug_sharing") {
+                    Surface(
+                        shape = themedCorner(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border =
+                            BorderStroke(
+                                width = 1.dp,
+                                color =
+                                    if (debugSettings.enabled) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                            ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.BugReport,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_debug_section_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = sectionTitleColor,
+                                )
+                            }
+
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_debug_enable_title),
+                                subtitle = stringResource(R.string.settings_debug_enable_subtitle),
+                                checked = debugSettings.enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings { it.copy(enabled = checked) }
+                                },
+                                testTag = "debug_sharing_switch",
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_debug_screenshot_title),
+                                subtitle =
+                                    stringResource(R.string.settings_debug_screenshot_subtitle),
+                                checked = debugSettings.includeScreenshot,
+                                enabled = debugSettings.enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings { it.copy(includeScreenshot = checked) }
+                                },
+                                testTag = "debug_screenshot_switch",
+                            )
+
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_debug_logcat_title),
+                                subtitle = stringResource(R.string.settings_debug_logcat_subtitle),
+                                checked = debugSettings.includeLogcat,
+                                enabled = debugSettings.enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings { it.copy(includeLogcat = checked) }
+                                },
+                                testTag = "debug_logcat_switch",
+                            )
+
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_debug_autoupload_title),
+                                subtitle =
+                                    stringResource(R.string.settings_debug_autoupload_subtitle),
+                                checked = debugSettings.autoUploadOnError,
+                                enabled = debugSettings.enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings { it.copy(autoUploadOnError = checked) }
+                                },
+                                testTag = "debug_autoupload_switch",
+                            )
+
+                            SettingsSwitchRow(
+                                title =
+                                    stringResource(R.string.settings_debug_remote_inspection_title),
+                                subtitle =
+                                    stringResource(
+                                        R.string.settings_debug_remote_inspection_subtitle,
+                                    ),
+                                checked = debugSettings.remoteInspectionEnabled,
+                                enabled = debugSettings.enabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings {
+                                        it.copy(remoteInspectionEnabled = checked)
+                                    }
+                                },
+                                testTag = "debug_remote_inspection_switch",
+                            )
+
+                            SettingsSwitchRow(
+                                title =
+                                    stringResource(R.string.settings_debug_remote_control_title),
+                                subtitle =
+                                    stringResource(R.string.settings_debug_remote_control_subtitle),
+                                checked = debugSettings.remoteControlEnabled,
+                                enabled =
+                                    debugSettings.enabled && debugSettings.remoteInspectionEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings {
+                                        it.copy(remoteControlEnabled = checked)
+                                    }
+                                },
+                                testTag = "debug_remote_control_switch",
+                            )
+
+                            SettingsSwitchRow(
+                                title =
+                                    stringResource(R.string.settings_debug_remote_recording_title),
+                                subtitle =
+                                    stringResource(
+                                        R.string.settings_debug_remote_recording_subtitle,
+                                    ),
+                                checked = debugSettings.remoteRecordingEnabled,
+                                enabled =
+                                    debugSettings.enabled && debugSettings.remoteInspectionEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateDebugSettings {
+                                        it.copy(remoteRecordingEnabled = checked)
+                                    }
+                                },
+                                testTag = "debug_remote_recording_switch",
+                            )
+
+                            // VM destination path indicator
                             Surface(
-                                shape = themedCorner(14.dp),
-                                color = AppTheme.colors.success.copy(alpha = 0.12f),
-                                border =
-                                    BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f)),
-                                modifier =
-                                    Modifier.fillMaxWidth().testTag("last_uploaded_dump_card"),
+                                shape = themedCorner(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text =
+                                            stringResource(R.string.settings_debug_vm_path_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text =
+                                            uploadState.lastLatestSymlink
+                                                ?: stringResource(
+                                                    R.string.settings_debug_vm_path_default,
+                                                ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = MonoFontFamily,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+
+                            ThemedTextField(
+                                value = bugNote,
+                                onValueChange = { bugNote = it },
+                                label = {
+                                    Text(stringResource(R.string.settings_debug_note_label))
+                                },
+                                placeholder = {
+                                    Text(stringResource(R.string.settings_debug_note_placeholder))
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                enabled = !uploadState.isUploading,
+                                shape = themedCorner(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("debug_note_input"),
+                            )
+
+                            if (!uploadState.lastError.isNullOrBlank()) {
+                                Surface(
+                                    shape = themedCorner(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
+                                        modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
+                                            imageVector = AppIcons.ErrorOutline,
                                             contentDescription = null,
-                                            tint = AppTheme.colors.success,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text =
-                                                stringResource(
-                                                    R.string.settings_debug_last_upload_title,
-                                                ),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = AppTheme.colors.success,
-                                            modifier = Modifier.weight(1f),
+                                            text = uploadState.lastError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
                                         )
-                                        IconButton(
-                                            onClick = {
-                                                val pathToCopy = uploadState.lastRemoteDir
-                                                clipboard.setText(AnnotatedString(pathToCopy))
-                                                copiedPath = true
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        "Copied VM dump path",
-                                                    )
-                                                }
+                                    }
+                                }
+                            }
+
+                            if (!isConnected) {
+                                Text(
+                                    text =
+                                        stringResource(R.string.settings_debug_disconnected_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppTheme.colors.warning,
+                                )
+                            }
+
+                            if (debugSettings.includeScreenshot) {
+                                val hasCachedWorkspaceShot =
+                                    !cachedWorkspaceScreenshot.isNullOrBlank()
+                                Text(
+                                    text =
+                                        stringResource(
+                                            if (hasCachedWorkspaceShot) {
+                                                R.string.settings_debug_screenshot_hint_workspace
+                                            } else {
+                                                R.string.settings_debug_screenshot_hint_settings
                                             },
-                                            modifier =
-                                                Modifier.size(32.dp)
-                                                    .testTag("copy_dump_path_button"),
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color =
+                                        if (hasCachedWorkspaceShot) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            AppTheme.colors.warning
+                                        },
+                                    modifier = Modifier.testTag("debug_screenshot_hint"),
+                                )
+                            }
+
+                            ThemedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val shot =
+                                            if (debugSettings.includeScreenshot) {
+                                                cachedWorkspaceScreenshot?.takeIf {
+                                                    it.isNotBlank()
+                                                }
+                                                    ?: captureWindowScreenshotBase64(
+                                                        context.findActivityOrNull(),
+                                                    )
+                                            } else {
+                                                null
+                                            }
+                                        onUploadDumpToVm(bugNote.trim().ifBlank { null }, shot)
+                                    }
+                                },
+                                enabled = isConnected && !uploadState.isUploading,
+                                shape = themedCorner(14.dp),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("upload_debug_dump_button"),
+                            ) {
+                                if (uploadState.isUploading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(stringResource(R.string.settings_debug_uploading))
+                                } else {
+                                    Icon(
+                                        imageVector = AppIcons.CloudUpload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text =
+                                            stringResource(R.string.settings_debug_upload_button),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            ThemedOutlinedButton(
+                                onClick = {
+                                    if (isExportingZip) return@ThemedOutlinedButton
+                                    scope.launch {
+                                        isExportingZip = true
+                                        val shot =
+                                            if (debugSettings.includeScreenshot) {
+                                                cachedWorkspaceScreenshot?.takeIf {
+                                                    it.isNotBlank()
+                                                }
+                                                    ?: captureWindowScreenshotBase64(
+                                                        context.findActivityOrNull(),
+                                                    )
+                                            } else {
+                                                null
+                                            }
+                                        val res =
+                                            onExportOfflineZip(
+                                                bugNote.trim().ifBlank { null },
+                                                shot,
+                                            )
+                                        isExportingZip = false
+                                        res.onSuccess { file ->
+                                                runCatching { shareDebugBundleFile(context, file) }
+                                                    .onFailure { err ->
+                                                        snackbarHostState.showSnackbar(
+                                                            err.message
+                                                                ?: "Unable to open Android share sheet",
+                                                        )
+                                                    }
+                                            }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(
+                                                    err.message ?: "Failed to export debug ZIP",
+                                                )
+                                            }
+                                    }
+                                },
+                                enabled = !isExportingZip,
+                                shape = themedCorner(14.dp),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("share_debug_dump_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.settings_debug_share_button))
+                            }
+
+                            // Last Uploaded Dump confirmation card
+                            if (!uploadState.lastRemoteDir.isNullOrBlank()) {
+                                Surface(
+                                    shape = themedCorner(14.dp),
+                                    color = AppTheme.colors.success.copy(alpha = 0.12f),
+                                    border =
+                                        BorderStroke(
+                                            1.dp,
+                                            AppTheme.colors.success.copy(alpha = 0.45f),
+                                        ),
+                                    modifier =
+                                        Modifier.fillMaxWidth().testTag("last_uploaded_dump_card"),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Icon(
-                                                imageVector =
-                                                    if (copiedPath) Icons.Rounded.Check
-                                                    else AppIcons.ContentCopy,
-                                                contentDescription =
-                                                    stringResource(
-                                                        R.string.settings_debug_copy_path,
-                                                    ),
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
                                                 tint = AppTheme.colors.success,
-                                                modifier = Modifier.size(16.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
+                                            Text(
+                                                text =
+                                                    stringResource(
+                                                        R.string.settings_debug_last_upload_title,
+                                                    ),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = AppTheme.colors.success,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    val pathToCopy = uploadState.lastRemoteDir
+                                                    clipboard.setText(AnnotatedString(pathToCopy))
+                                                    copiedPath = true
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            "Copied VM dump path",
+                                                        )
+                                                    }
+                                                },
+                                                modifier =
+                                                    Modifier.size(32.dp)
+                                                        .testTag("copy_dump_path_button"),
+                                            ) {
+                                                Icon(
+                                                    imageVector =
+                                                        if (copiedPath) Icons.Rounded.Check
+                                                        else AppIcons.ContentCopy,
+                                                    contentDescription =
+                                                        stringResource(
+                                                            R.string.settings_debug_copy_path,
+                                                        ),
+                                                    tint = AppTheme.colors.success,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = uploadState.lastRemoteDir,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = MonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text =
+                                                stringResource(R.string.settings_debug_agent_tip),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                    Text(
-                                        text = uploadState.lastRemoteDir,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = MonoFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.settings_debug_agent_tip),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                 }
                             }
                         }
@@ -835,129 +881,134 @@ fun SettingsScreen(
                 }
 
                 // 3. Diagnostics Buffer Card
-                Surface(
-                    shape = themedCorner(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                item(key = "diagnostics_buffer", contentType = "diagnostics_buffer") {
+                    Surface(
+                        shape = themedCorner(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_debug_buffer_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text =
-                                        pluralStringResource(
-                                            R.plurals.settings_debug_buffer_events,
-                                            eventCount,
-                                            eventCount,
-                                        ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = MonoFontFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            ThemedTextButton(
-                                onClick = onClearDebugBuffer,
-                                modifier = Modifier.testTag("clear_debug_buffer_button"),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Icon(
-                                    imageVector = AppIcons.DeleteSweep,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.settings_debug_clear_buffer))
-                            }
-                        }
-
-                        if (hasLastCrash) {
-                            Text(
-                                text = stringResource(R.string.settings_debug_crash_detected),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AppTheme.colors.danger,
-                            )
-                        }
-
-                        Row(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .clip(themedCorner(10.dp))
-                                    .clickable { showRecentEvents = !showRecentEvents }
-                                    .padding(vertical = 6.dp)
-                                    .testTag("recent_events_toggle"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_debug_view_events),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector =
-                                    if (showRecentEvents) AppIcons.ExpandLess
-                                    else AppIcons.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        AnimatedVisibility(visible = showRecentEvents) {
-                            val events =
-                                remember(eventRevision, showRecentEvents) {
-                                    if (showRecentEvents) recentEventsProvider() else emptyList()
-                                }
-                            Column(
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .heightIn(max = 260.dp)
-                                        .testTag("recent_events_list")
-                                        .verticalScroll(rememberScrollState())
-                                        .background(
-                                            color =
-                                                MaterialTheme.colorScheme.surfaceContainerLowest,
-                                            shape = themedCorner(10.dp),
-                                        )
-                                        .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (events.isEmpty()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "No events recorded yet.",
+                                        text = stringResource(R.string.settings_debug_buffer_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text =
+                                            pluralStringResource(
+                                                R.plurals.settings_debug_buffer_events,
+                                                eventCount,
+                                                eventCount,
+                                            ),
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = MonoFontFamily,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                } else {
-                                    for (evt in events) {
+                                }
+                                ThemedTextButton(
+                                    onClick = onClearDebugBuffer,
+                                    modifier = Modifier.testTag("clear_debug_buffer_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.settings_debug_clear_buffer))
+                                }
+                            }
+
+                            if (hasLastCrash) {
+                                Text(
+                                    text = stringResource(R.string.settings_debug_crash_detected),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AppTheme.colors.danger,
+                                )
+                            }
+
+                            Row(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .clip(themedCorner(10.dp))
+                                        .clickable { showRecentEvents = !showRecentEvents }
+                                        .padding(vertical = 6.dp)
+                                        .testTag("recent_events_toggle"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_debug_view_events),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Icon(
+                                    imageVector =
+                                        if (showRecentEvents) AppIcons.ExpandLess
+                                        else AppIcons.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showRecentEvents) {
+                                val events =
+                                    remember(eventRevision, showRecentEvents) {
+                                        if (showRecentEvents) recentEventsProvider()
+                                        else emptyList()
+                                    }
+                                Column(
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .heightIn(max = 260.dp)
+                                            .testTag("recent_events_list")
+                                            .verticalScroll(rememberScrollState())
+                                            .background(
+                                                color =
+                                                    MaterialTheme.colorScheme
+                                                        .surfaceContainerLowest,
+                                                shape = themedCorner(10.dp),
+                                            )
+                                            .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (events.isEmpty()) {
                                         Text(
-                                            text = "[${evt.category}] ${evt.event}: ${evt.detail}",
-                                            style =
-                                                MaterialTheme.typography.bodySmall.copy(
-                                                    fontFamily = MonoFontFamily,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp,
-                                                ),
-                                            color =
-                                                if (evt.category == "error") {
-                                                    AppTheme.colors.danger
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis,
+                                            text = "No events recorded yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                    } else {
+                                        for (evt in events) {
+                                            Text(
+                                                text =
+                                                    "[${evt.category}] ${evt.event}: ${evt.detail}",
+                                                style =
+                                                    MaterialTheme.typography.bodySmall.copy(
+                                                        fontFamily = MonoFontFamily,
+                                                        fontSize = 11.sp,
+                                                        lineHeight = 15.sp,
+                                                    ),
+                                                color =
+                                                    if (evt.category == "error") {
+                                                        AppTheme.colors.danger
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }

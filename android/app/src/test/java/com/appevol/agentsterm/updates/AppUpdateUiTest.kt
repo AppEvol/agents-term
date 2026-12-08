@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.R
@@ -237,6 +238,7 @@ class AppUpdateUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("app_update")
         composeRule.onNodeWithTag("settings_app_update_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Installed: v0.3.450-1111111").assertIsDisplayed()
         composeRule.onNodeWithText("New release available: v0.3.457-cc4da24").assertIsDisplayed()
@@ -282,6 +284,7 @@ class AppUpdateUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("app_update")
         composeRule.onNodeWithTag("settings_app_update_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Installed: v0.4.623-b23c1e6").assertIsDisplayed()
         composeRule
@@ -322,6 +325,7 @@ class AppUpdateUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("app_update")
         composeRule
             .onNodeWithTag("settings_app_update_channel")
             .performScrollTo()

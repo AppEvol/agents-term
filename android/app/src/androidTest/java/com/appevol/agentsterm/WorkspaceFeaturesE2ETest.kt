@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isRoot
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
@@ -227,6 +229,20 @@ class WorkspaceFeaturesE2ETest {
         }
     }
 
+    private fun scrollSettingsTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("settings_list")
+        composeRule.onNodeWithTag("settings_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
+    private fun scrollNewTabTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("new_tab_sheet_list")
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
     private fun enableAppControl(activeDaemon: FakeAgentsTermDaemon) {
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
@@ -236,8 +252,7 @@ class WorkspaceFeaturesE2ETest {
                 "debug_remote_inspection_switch",
                 "debug_remote_control_switch",
             )) {
-            waitForTag(tag)
-            composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+            scrollSettingsTo("debug_sharing", tag).performClick()
         }
         waitForCondition("remote control enabled") {
             activeDaemon.latestAppHello()?.get("controlEnabled") == true
@@ -263,12 +278,12 @@ class WorkspaceFeaturesE2ETest {
         waitForTag("empty_new_tab_button")
         enableAppControl(activeDaemon)
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
-        waitForTag("new_tab_name_input")
+        waitForTag("new_tab_sheet_list")
 
         val setting = shell("settings get secure show_ime_with_hard_keyboard").trim()
         try {
             shell("settings put secure show_ime_with_hard_keyboard 1")
-            composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performClick()
+            scrollNewTabTo("tab_name", "new_tab_name_input").performClick()
             waitForSheetIme(true)
             assertEquals("keyboard_hidden", appCommand("key", """{"key":"back"}""")["outcome"])
             waitForSheetIme(false)

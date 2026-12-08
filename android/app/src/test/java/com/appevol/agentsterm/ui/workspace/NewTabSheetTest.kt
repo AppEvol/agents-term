@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
@@ -433,6 +434,7 @@ class NewTabSheetTest {
         )
 
         // Scrolling the form down to Tab Name keeps the sticky Create Tab button pinned on screen.
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("tab_name")
         composeRule
             .onNodeWithTag("new_tab_name_input")
             .performScrollTo()
@@ -479,6 +481,7 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("tab_name")
         composeRule
             .onNodeWithTag("new_tab_name_input")
             .performScrollTo()
@@ -507,6 +510,68 @@ class NewTabSheetTest {
         assertEquals(AgentKind.Agy, createdAgent)
         assertEquals("/home/ned/repo", createdCwd)
         assertEquals("Quick Tab", createdTitle)
+    }
+
+    @Test
+    fun newTabSheetLazilyComposesBelowTheFoldSectionsAndPreservesStateAcrossScroll() {
+        val manyDirs =
+            (1..18).map { idx -> FsDirectoryEntry("subdir-$idx", "/home/ned/subdir-$idx") }
+        var createdTitle: String? = null
+        var createdSystemPrompt: String? = "UNSET"
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                Box(modifier = Modifier.width(360.dp).height(420.dp)) {
+                    NewTabSheetContent(
+                        agents = defaultAgents,
+                        defaultCwd = "/home/ned",
+                        canCreateTab = true,
+                        onLoadDirectories = {
+                            Result.success(
+                                FsListResponse(
+                                    exists = true,
+                                    path = "/home/ned",
+                                    parent = "/home",
+                                    directories = manyDirs,
+                                ),
+                            )
+                        },
+                        onCreate = { _, _, _, title, _, systemPrompt, _ ->
+                            createdTitle = title
+                            createdSystemPrompt = systemPrompt
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Frame 1 renders top controls + sticky footer without composing below-the-fold sections.
+        composeRule.onNodeWithTag("new_tab_sheet_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_option_agy").assertIsDisplayed()
+        composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_system_prompt_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_name_input").assertDoesNotExist()
+
+        // Scroll to lower sections, toggle system prompt off and enter a tab name, then scroll back
+        // to top and focus a top control so lower items dispose while state stays preserved.
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("system_prompt")
+        composeRule.onNodeWithTag("new_tab_system_prompt_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("tab_name")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextReplacement("Lazy Sheet Tab")
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("title")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_system_prompt_switch").assertDoesNotExist()
+
+        // Submitting still uses the preserved tab title and system prompt toggle even after
+        // scrolling back to the top and disposing the system_prompt item.
+        composeRule.onNodeWithTag("create_tab_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Lazy Sheet Tab", createdTitle)
+        assertEquals("", createdSystemPrompt)
     }
 
     @Test

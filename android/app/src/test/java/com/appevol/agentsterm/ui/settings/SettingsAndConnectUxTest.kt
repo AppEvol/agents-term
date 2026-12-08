@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
@@ -106,6 +107,7 @@ class SettingsAndConnectUxTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("diagnostics_buffer")
         composeRule.onNodeWithTag("recent_events_toggle").performScrollTo().performClick()
         composeRule.onNodeWithTag("recent_events_list").performScrollTo()
         composeRule.onNodeWithText("[ui] evt_3: detail 3").assertIsDisplayed()
@@ -157,6 +159,7 @@ class SettingsAndConnectUxTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
         composeRule.onNodeWithTag("debug_screenshot_hint").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithText("Will attach the workspace screenshot captured when opening Settings.")
@@ -208,6 +211,7 @@ class SettingsAndConnectUxTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
         composeRule.onNodeWithTag("debug_screenshot_hint").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithText(
@@ -227,6 +231,63 @@ class SettingsAndConnectUxTest {
         composeRule.waitForIdle()
 
         assertNull(uploadedShot)
+    }
+
+    @Test
+    fun settingsScreenLazilyComposesBelowTheFoldSectionsAndPreservesStateAcrossScroll() {
+        val recorder = DebugRecorder(maxEvents = 5)
+        recorder.record(category = "ui", event = "evt_lazy", detail = "loaded on scroll")
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                SettingsScreen(
+                    workspaceState = connectedState,
+                    onBack = {},
+                    onOpenVmConnection = {},
+                    debugState =
+                        SettingsDebugState(
+                            settings = DebugSharingSettings(enabled = true),
+                            eventCount = recorder.count,
+                            eventRevision = recorder.revision,
+                            recentEventsProvider = { recorder.snapshot() },
+                        ),
+                )
+            }
+        }
+
+        // Frame 1 composes the visible top section without eagerly composing below-the-fold cards.
+        composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_option_midnight").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_app_update_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("debug_sharing_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("recent_events_toggle").assertDoesNotExist()
+
+        // Scrolling down composes lower sections on demand.
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("app_update")
+        composeRule.onNodeWithTag("settings_app_update_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
+        composeRule.onNodeWithTag("debug_sharing_switch").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("debug_note_input")
+            .performScrollTo()
+            .performTextInput("persisted across recycle")
+
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("diagnostics_buffer")
+        composeRule.onNodeWithTag("recent_events_toggle").performScrollTo().performClick()
+        composeRule.onNodeWithTag("recent_events_list").performScrollTo()
+        composeRule.onNodeWithText("[ui] evt_lazy: loaded on scroll").assertIsDisplayed()
+
+        // Scrolling back to top disposes unfocused lower items while state held above LazyColumn
+        // (both the note input and the expanded events toggle) survives scrolling back down.
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("theme_picker")
+        composeRule.onNodeWithTag("recent_events_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
+        composeRule.onNodeWithTag("debug_note_input").performScrollTo()
+        composeRule.onNodeWithText("persisted across recycle").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("diagnostics_buffer")
+        composeRule.onNodeWithTag("recent_events_list").performScrollTo()
+        composeRule.onNodeWithText("[ui] evt_lazy: loaded on scroll").assertIsDisplayed()
     }
 
     private fun renderedTextOf(tag: String): String {

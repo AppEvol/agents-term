@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,12 +24,16 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import kotlin.math.abs
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -564,6 +570,108 @@ class MarkdownTableUiTest {
             "Expected cache hit after theme color switch",
             renderCache.tableColumnWidthCache.hitCount >= 1,
         )
+    }
+
+    @Test
+    fun streamingTableGrowthReusesCachedCellIntrinsicsAndMatchesUncachedColumnWidths() {
+        val header = textRow("Stage", "Latency", "Notes")
+        val row0 = textRow("Parse", "1.4ms", "CommonMark AST")
+        val row1 = textRow("Measure", "0.8ms", "Cached cell intrinsics")
+        val row2 = textRow("Draw", "0.6ms", "Single-pass layout and chrome")
+
+        val table1 =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.End, MdAlign.Start),
+                header = header,
+                rows = listOf(row0),
+            )
+        val table2 = table1.copy(rows = listOf(row0, row1))
+        val table3 = table1.copy(rows = listOf(row0, row1, row2))
+
+        val renderCache = MarkdownRenderCache()
+        var currentTable by mutableStateOf(table1)
+        lateinit var capturedDensity: Density
+        lateinit var capturedResolver: FontFamily.Resolver
+        lateinit var capturedDirection: LayoutDirection
+        lateinit var capturedStyle: MarkdownStyle
+        lateinit var capturedTableStyle: MarkdownTableStyle
+        var availableWidthPx = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                CompositionLocalProvider(LocalMarkdownRenderCache provides renderCache) {
+                    capturedDensity = LocalDensity.current
+                    capturedResolver = LocalFontFamilyResolver.current
+                    capturedDirection = LocalLayoutDirection.current
+                    capturedStyle =
+                        rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+                    capturedTableStyle = rememberMarkdownTableStyle(capturedStyle)
+                    availableWidthPx = with(capturedDensity) { 420.dp.roundToPx() }
+                    Box(modifier = Modifier.width(420.dp)) {
+                        MarkdownTable(
+                            table = currentTable,
+                            style = capturedStyle,
+                            tableStyle = capturedTableStyle,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val widthCache = renderCache.tableColumnWidthCache
+        // Initial table: 2 rows x 3 cols = 6 cell intrinsics misses, 0 hits.
+        assertEquals(1, widthCache.missCount)
+        assertEquals(6, widthCache.cellIntrinsicsMissCount)
+        assertEquals(0, widthCache.cellIntrinsicsHitCount)
+
+        // Append row1: table-level cache misses (new MdBlock.Table), but header + row0 (6 cells)
+        // hit the per-cell intrinsics cache and only row1's 3 cells miss.
+        currentTable = table2
+        composeRule.waitForIdle()
+        assertEquals(2, widthCache.missCount)
+        assertEquals(9, widthCache.cellIntrinsicsMissCount)
+        assertEquals(6, widthCache.cellIntrinsicsHitCount)
+
+        // Append row2: header + row0 + row1 (9 cells) hit, only row2's 3 cells miss.
+        currentTable = table3
+        composeRule.waitForIdle()
+        assertEquals(3, widthCache.missCount)
+        assertEquals(12, widthCache.cellIntrinsicsMissCount)
+        assertEquals(15, widthCache.cellIntrinsicsHitCount)
+
+        // Computed column widths with per-cell intrinsics cache must match uncached measurement
+        // pixel-for-pixel.
+        val cachedWidths =
+            with(capturedDensity) {
+                computeTableColumnWidths(
+                    table = table3,
+                    availableWidthPx = availableWidthPx,
+                    style = capturedStyle,
+                    tableStyle = capturedTableStyle,
+                    fontFamilyResolver = capturedResolver,
+                    layoutDirection = capturedDirection,
+                    inlineCache = renderCache.inlineTextCache,
+                    columnWidthCache = widthCache,
+                )
+            }
+        val uncachedWidths =
+            with(capturedDensity) {
+                computeTableColumnWidths(
+                    table = table3,
+                    availableWidthPx = availableWidthPx,
+                    style = capturedStyle,
+                    tableStyle = capturedTableStyle,
+                    fontFamilyResolver = capturedResolver,
+                    layoutDirection = capturedDirection,
+                    inlineCache = null,
+                    columnWidthCache = null,
+                )
+            }
+        assertArrayEquals(uncachedWidths, cachedWidths)
+        // Re-running computeTableColumnWidths with cache hit all 12 cells without adding misses.
+        assertEquals(12, widthCache.cellIntrinsicsMissCount)
+        assertEquals(27, widthCache.cellIntrinsicsHitCount)
     }
 
     private fun setTableContent(width: Dp, content: @Composable (MarkdownStyle) -> Unit) {

@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -233,6 +235,20 @@ class RealVmDockerE2ETest {
         }
     }
 
+    private fun scrollSettingsTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("settings_list")
+        composeRule.onNodeWithTag("settings_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
+    private fun scrollNewTabTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("new_tab_sheet_list")
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
     private fun sendComposerMessage(text: String) {
         composeRule.onNodeWithTag("composer_input").performTextInput(text)
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
@@ -311,10 +327,7 @@ class RealVmDockerE2ETest {
             waitForTag("new_tab_shell_mode_command")
             composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
         }
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextReplacement(name)
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextReplacement(name)
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
@@ -352,9 +365,8 @@ class RealVmDockerE2ETest {
         // live app.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("debug_sharing_switch")
-        composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_sharing_switch").performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_inspection_switch").performClick()
         composeRule.onNodeWithTag("settings_back_button").performClick()
         waitForTag("top_new_tab_button")
 
@@ -505,10 +517,7 @@ class RealVmDockerE2ETest {
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         waitForTag("new_tab_shell_mode_pty")
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextReplacement("Real PTY")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextReplacement("Real PTY")
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")

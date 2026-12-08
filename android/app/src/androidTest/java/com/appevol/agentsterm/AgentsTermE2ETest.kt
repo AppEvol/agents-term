@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -321,6 +323,20 @@ class AgentsTermE2ETest {
         }
     }
 
+    private fun scrollSettingsTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("settings_list")
+        composeRule.onNodeWithTag("settings_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
+    private fun scrollNewTabTo(sectionKey: String, tag: String): SemanticsNodeInteraction {
+        waitForTag("new_tab_sheet_list")
+        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey(sectionKey)
+        waitForTag(tag)
+        return composeRule.onNodeWithTag(tag).performScrollTo()
+    }
+
     /**
      * Types [text] into the composer and triggers send via its semantics click action rather than a
      * fixed-coordinate touch, which can miss or cancel when the out-of-process IME opens and shifts
@@ -443,10 +459,7 @@ class AgentsTermE2ETest {
 
         // Pick Claude agent, enter a custom tab title, and create the tab
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("E2E Claude Tab")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("E2E Claude Tab")
         submitNewTab("E2E Claude Tab")
         waitForText("Claude · projects")
         waitForTag("composer_input")
@@ -687,10 +700,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Build Shell")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Build Shell")
         submitNewTab("Build Shell")
 
         // Quick tab strip appears with 2 tabs; switch back to tab_1 and verify its summary &
@@ -756,22 +766,14 @@ class AgentsTermE2ETest {
         // Open Settings & Debug from overflow menu
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("debug_sharing_switch")
-        composeRule
-            .onNodeWithTag("settings_copy_setup_link_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+        scrollSettingsTo("vm_connection", "settings_copy_setup_link_button").assertIsDisplayed()
 
         // Enable Debug Sharing to VM and upload a dump with a note
-        composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("debug_note_input")
-            .performScrollTo()
+        scrollSettingsTo("debug_sharing", "debug_sharing_switch").performClick()
+        scrollSettingsTo("debug_sharing", "debug_note_input")
             .performTextInput("agy glitched on comment")
         closeSoftKeyboard()
-        composeRule
-            .onNodeWithTag("upload_debug_dump_button")
-            .performScrollTo()
+        scrollSettingsTo("debug_sharing", "upload_debug_dump_button")
             .performSemanticsAction(SemanticsActions.OnClick)
 
         // Wait for VM upload confirmation card showing remote dump directory
@@ -827,9 +829,8 @@ class AgentsTermE2ETest {
         // The user opts in from Settings: debug sharing, then "Allow VM agents to inspect the app".
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("debug_sharing_switch")
-        composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_sharing_switch").performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_inspection_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("enabled") == true
         }
@@ -886,7 +887,7 @@ class AgentsTermE2ETest {
         assertTrue(activeDaemon.receivedAppFrames.none { it.contains(activeDaemon.token) })
 
         // Turning the switch off takes effect immediately.
-        composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_inspection_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("enabled") == false
         }
@@ -948,14 +949,13 @@ class AgentsTermE2ETest {
         // The user allows inspection only: the agent can read the screen but not touch it.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("debug_sharing_switch")
-        composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_sharing_switch").performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_inspection_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("enabled") == true
         }
         assertEquals(false, activeDaemon.latestAppHello()!!["controlEnabled"])
-        composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo()
+        scrollSettingsTo("debug_sharing", "debug_remote_control_switch")
         assertEquals(
             "on screen: ${nodes()}",
             "off",
@@ -967,7 +967,7 @@ class AgentsTermE2ETest {
         assertEquals("settings", screen())
 
         // The user allows control too.
-        composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_control_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("controlEnabled") == true
         }
@@ -1055,8 +1055,7 @@ class AgentsTermE2ETest {
         // Turning control off takes effect immediately; inspection keeps working.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("debug_sharing_switch")
-        composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_control_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("controlEnabled") == false
         }
@@ -1069,7 +1068,7 @@ class AgentsTermE2ETest {
         // Screen recording has its own switch, off by default.
         assertEquals(false, activeDaemon.latestAppHello()!!["recordingEnabled"])
         assertEquals("recording_disabled", activeDaemon.requestAppState("record_status")["code"])
-        composeRule.onNodeWithTag("debug_remote_recording_switch").performScrollTo().performClick()
+        scrollSettingsTo("debug_sharing", "debug_remote_recording_switch").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.latestAppHello()?.get("recordingEnabled") == true
         }
@@ -1137,10 +1136,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("SSH Agy Tab")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("SSH Agy Tab")
         submitNewTab("SSH Agy Tab")
         waitForTag("composer_input")
         sendComposerMessage("Diagnose phone glitch")
@@ -1301,14 +1297,8 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_model_claude-sonnet-5-5")
-            .performScrollTo()
-            .performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Claude Model Tab")
+        scrollNewTabTo("model_selector", "new_tab_model_claude-sonnet-5-5").performClick()
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Claude Model Tab")
         submitNewTab("Claude Model Tab")
         waitForTag("model_picker_chip")
         composeRule.onNodeWithTag("model_picker_chip").assertTextContains("Sonnet 5.5")
@@ -1373,10 +1363,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Plain Shell")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Plain Shell")
         submitNewTab("Plain Shell")
         composeRule.waitForIdle()
         assertTrue(
@@ -1411,10 +1398,7 @@ class AgentsTermE2ETest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Worktree Tab")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Worktree Tab")
         submitNewTab("Worktree Tab")
 
         // 2) Close the tab (returning to empty workspace) and open New Tab: must remember last
@@ -1513,10 +1497,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Default Prompt Tab")
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Default Prompt Tab")
         submitNewTab("Default Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_1") }
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
@@ -1560,11 +1541,8 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_permission_plan").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Plan Prompt Tab")
+        scrollNewTabTo("permission_mode", "new_tab_permission_plan").performClick()
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Plan Prompt Tab")
         submitNewTab("Plan Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_2") }
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
@@ -1574,11 +1552,8 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_system_prompt_switch").performScrollTo().performClick()
-        composeRule
-            .onNodeWithTag("new_tab_name_input")
-            .performScrollTo()
-            .performTextInput("Empty Prompt Tab")
+        scrollNewTabTo("system_prompt", "new_tab_system_prompt_switch").performClick()
+        scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Empty Prompt Tab")
         submitNewTab("Empty Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_3") }
         assertNull(activeDaemon.tabSystemPrompt("tab_3"))
@@ -1733,8 +1708,7 @@ class AgentsTermE2ETest {
 
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("settings_revert_daemon_button")
-        composeRule.onNodeWithTag("settings_revert_daemon_button").performScrollTo().performClick()
+        scrollSettingsTo("vm_connection", "settings_revert_daemon_button").performClick()
         waitForTag("confirm_rollback_dialog")
         composeRule.onNodeWithTag("confirm_rollback_button").performClick()
 
