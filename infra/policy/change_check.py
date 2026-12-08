@@ -41,9 +41,58 @@ COMMON_INFRA_RE = re.compile(r"^infra/([^/]+\.py$|(runners|reporting|policy)/)")
 DOC_PATH_RE = re.compile(r"^(docs/|[^/]+\.md$)")
 EMBEDDED_DOC_RE = re.compile(r"^docs/(live-debugging|agents_debugging_tips)\.md$")
 
+# Scripts, TLA+ trace specs, and infra tests directly exercised by Android build/unit/E2E/benchmark jobs.
+ANDROID_SCRIPT_RE = re.compile(
+    r"^scripts/(build-libghostty-vt\.sh|ensure-debug-keystore\.sh|"
+    r"install-android-sdk\.sh|run-tla-checks\.sh|daemon_build_hash\.py)$"
+)
+ANDROID_TLA_TRACE_RE = re.compile(r"^specs/tla/TabHistorySyncTrace\.(tla|cfg)$")
+ANDROID_INFRA_TEST_RE = re.compile(
+    r"^infra/tests/(.*android.*|test_benchmarks\.py|test_emulator_diagnostics\.py|test_verify_release_apk\.py)$"
+)
+
+# Explicit fail-closed allowlist of non-Android tooling/script/installer/viewer/TLA/reporting paths
+# (in addition to non-embedded docs). Shared infra runners, policy, release, and .github/ workflows
+# are intentionally excluded so changes to them always fail closed and run all Android suites.
+NON_ANDROID_TOOLING_RE = re.compile(
+    r"^(install_deps\.sh$|pyproject\.toml$|"
+    r"scripts/|"
+    r"artifact-viewer/|"
+    r"daemon/installer/|"
+    r"e2e/docker-vm/(test_[^/]+\.py|vm_harness\.py|README\.md)$|"
+    r"specs/tla/|"
+    r"infra/reporting/|"
+    r"infra/tests/)"
+)
+
+# Additional paths restricted to the Rust daemon and Docker VM harness (never Android app code,
+# Gradle, wire contracts, or CI workflows). PR/merge_group changes limited to these paths still
+# run Android build/unit tests and live app<->daemon E2E while skipping offline Android benchmarks.
+DAEMON_ONLY_EXTRA_RE = re.compile(r"^(daemon/|rust-toolchain\.toml$|e2e/docker-vm/|docs/|[^/]+\.md$)")
+
 
 def _bool_str(value: bool) -> str:
     return "true" if value else "false"
+
+
+def _is_non_embedded_doc(rel: str) -> bool:
+    return bool(DOC_PATH_RE.search(rel)) and not bool(EMBEDDED_DOC_RE.search(rel))
+
+
+def _is_non_android_path(rel: str) -> bool:
+    if _is_non_embedded_doc(rel):
+        return True
+    if not NON_ANDROID_TOOLING_RE.search(rel):
+        return False
+    if ANDROID_SCRIPT_RE.search(rel):
+        return False
+    if ANDROID_TLA_TRACE_RE.search(rel):
+        return False
+    return not ANDROID_INFRA_TEST_RE.search(rel)
+
+
+def _is_daemon_only_path(rel: str) -> bool:
+    return _is_non_android_path(rel) or bool(DAEMON_ONLY_EXTRA_RE.search(rel))
 
 
 @dataclass(frozen=True)
@@ -53,6 +102,8 @@ class PathClassification:
     daemon_e2e_harness_changed: bool = False
     installer_tests_changed: bool = False
     docs_only: bool = False
+    non_android_only: bool = False
+    daemon_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,6 +117,8 @@ class ChangeCheckResult:
     run_installer_tests: bool
     docs_only: bool
     run_android_build: bool
+    run_android_e2e: bool
+    run_android_benchmarks: bool
 
     def to_github_outputs(self) -> Dict[str, str]:
         return {
@@ -74,7 +127,10 @@ class ChangeCheckResult:
             "run_rust_daemon_fuzz": _bool_str(self.run_rust_daemon_fuzz),
             "run_daemon_vm_e2e": _bool_str(self.run_daemon_vm_e2e),
             "run_installer_tests": _bool_str(self.run_installer_tests),
+            "docs_only": _bool_str(self.docs_only),
             "run_android_build": _bool_str(self.run_android_build),
+            "run_android_e2e": _bool_str(self.run_android_e2e),
+            "run_android_benchmarks": _bool_str(self.run_android_benchmarks),
         }
 
     def to_markdown_summary(self) -> str:
@@ -88,8 +144,10 @@ class ChangeCheckResult:
                 f"- Run Rust daemon fuzzing: `{_bool_str(self.run_rust_daemon_fuzz)}`",
                 f"- Run multi-distro Linux VM E2E matrix: `{_bool_str(self.run_daemon_vm_e2e)}`",
                 f"- Run installer tests: `{_bool_str(self.run_installer_tests)}`",
-                f"- Documentation-only pull request: `{_bool_str(self.docs_only)}`",
-                f"- Run Android build, unit tests & emulator E2E: `{_bool_str(self.run_android_build)}`",
+                f"- Documentation-only change: `{_bool_str(self.docs_only)}`",
+                f"- Run Android build & unit tests: `{_bool_str(self.run_android_build)}`",
+                f"- Run Android E2E (debug + release APK): `{_bool_str(self.run_android_e2e)}`",
+                f"- Run Android benchmarks (micro + macro): `{_bool_str(self.run_android_benchmarks)}`",
                 "",
             ]
         )
@@ -118,8 +176,13 @@ def resolve_base_sha(
     return ""
 
 
-def classify_changed_files(changed_files: Sequence[str], *, event_name: str) -> PathClassification:
-    """Classify changed repo-relative paths into CI suite triggers and docs-only eligibility."""
+def classify_changed_files(
+    changed_files: Sequence[str],
+    *,
+    event_name: str,
+    force_daemon_tests: bool = False,
+) -> PathClassification:
+    """Classify changed repo-relative paths into CI suite triggers and routing fast paths."""
     daemon_rs_tests_changed = False
     daemon_fuzz_changed = False
     daemon_e2e_harness_changed = False
@@ -139,11 +202,12 @@ def classify_changed_files(changed_files: Sequence[str], *, event_name: str) -> 
             daemon_e2e_harness_changed = True
             installer_tests_changed = True
 
-    docs_only = (
-        event_name in ("pull_request", "merge_group")
-        and bool(changed_files)
-        and all(bool(DOC_PATH_RE.search(rel)) and not EMBEDDED_DOC_RE.search(rel) for rel in changed_files)
+    diff_routable = (
+        event_name in ("pull_request", "merge_group", "push") and bool(changed_files) and not force_daemon_tests
     )
+    docs_only = diff_routable and all(_is_non_embedded_doc(rel) for rel in changed_files)
+    non_android_only = diff_routable and all(_is_non_android_path(rel) for rel in changed_files)
+    daemon_only = diff_routable and all(_is_daemon_only_path(rel) for rel in changed_files)
 
     return PathClassification(
         daemon_rs_tests_changed=daemon_rs_tests_changed,
@@ -151,6 +215,8 @@ def classify_changed_files(changed_files: Sequence[str], *, event_name: str) -> 
         daemon_e2e_harness_changed=daemon_e2e_harness_changed,
         installer_tests_changed=installer_tests_changed,
         docs_only=docs_only,
+        non_android_only=non_android_only,
+        daemon_only=daemon_only,
     )
 
 
@@ -315,11 +381,27 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
     expected_marker = f"AGENTSTERM_BUILD_HASH_V1:{expected_hash}:END".encode()
     print(f"Expected daemon build hash: {expected_hash}", flush=True)
 
+    base_sha = resolve_base_sha(
+        event_name=event_name,
+        pr_base_sha=pr_base_sha,
+        merge_group_base_sha=merge_group_base_sha,
+        push_before_sha=push_before_sha,
+    )
+    changed_files = _list_changed_files(base_sha, cwd=work_dir, env=child_env)
+    classification = classify_changed_files(
+        changed_files,
+        event_name=event_name,
+        force_daemon_tests=force_daemon_tests,
+    )
+
     dist_dir = work_dir / "dist-daemon"
     binary_changed = True
     published_hash = "none"
 
-    if requires_fresh_daemon_build(event_name, github_ref):
+    # Docs-only and non-Android tooling pushes on main do not publish a new release,
+    # so they verify and reuse the signed latest release binaries instead of compiling fresh ones.
+    skip_fresh_main_build = classification.docs_only or classification.non_android_only
+    if requires_fresh_daemon_build(event_name, github_ref) and not skip_fresh_main_build:
         published_hash = "skipped (fresh main release build)"
         print(
             "Official main release run: skipping latest release reuse and compiling fresh daemon binaries.",
@@ -364,25 +446,32 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
     if binary_changed:
         shutil.rmtree(dist_dir, ignore_errors=True)
 
-    base_sha = resolve_base_sha(
-        event_name=event_name,
-        pr_base_sha=pr_base_sha,
-        merge_group_base_sha=merge_group_base_sha,
-        push_before_sha=push_before_sha,
-    )
-    changed_files = _list_changed_files(base_sha, cwd=work_dir, env=child_env)
-    classification = classify_changed_files(changed_files, event_name=event_name)
+    if classification.docs_only:
+        run_rust_daemon_build = False
+        run_rust_daemon_fuzz = False
+        run_daemon_vm_e2e = False
+        run_installer_tests = False
+        run_android_build = False
+        run_android_e2e = False
+        run_android_benchmarks = False
+    else:
+        run_rust_daemon_build = (
+            binary_changed
+            or classification.daemon_rs_tests_changed
+            or classification.daemon_fuzz_changed
+            or force_daemon_tests
+        )
+        run_rust_daemon_fuzz = run_rust_daemon_build
+        run_daemon_vm_e2e = binary_changed or classification.daemon_e2e_harness_changed or force_daemon_tests
+        run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
 
-    run_android_build = not classification.docs_only
-    run_rust_daemon_build = (
-        binary_changed
-        or classification.daemon_rs_tests_changed
-        or classification.daemon_fuzz_changed
-        or force_daemon_tests
-    )
-    run_rust_daemon_fuzz = run_rust_daemon_build
-    run_daemon_vm_e2e = binary_changed or classification.daemon_e2e_harness_changed or force_daemon_tests
-    run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
+        skip_all_android = classification.non_android_only and not binary_changed
+        skip_android_benchmarks = skip_all_android or (
+            classification.daemon_only and event_name in ("pull_request", "merge_group")
+        )
+        run_android_build = not skip_all_android
+        run_android_e2e = not skip_all_android
+        run_android_benchmarks = not skip_android_benchmarks
 
     result = ChangeCheckResult(
         expected_hash=expected_hash,
@@ -394,6 +483,8 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_installer_tests=run_installer_tests,
         docs_only=classification.docs_only,
         run_android_build=run_android_build,
+        run_android_e2e=run_android_e2e,
+        run_android_benchmarks=run_android_benchmarks,
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))

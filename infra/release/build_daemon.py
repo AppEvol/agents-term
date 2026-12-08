@@ -51,22 +51,36 @@ def build_daemon(
         build_hash_script if build_hash_script is not None else repo_root / "scripts" / "daemon_build_hash.py"
     )
 
+    # Build all musl targets in a single Cargo invocation so Cargo compiles shared host
+    # build-scripts/proc-macros once and schedules both fat-LTO target builds concurrently
+    # without target-dir lock contention or duplicated Cargo cache entries.
+    env = dict(os.environ)
+    cargo_cmd = ["cargo", "build", "--release"]
     for target, _dist_name, extra_env in TARGETS:
-        env = dict(os.environ)
         env.update(extra_env)
-        proc = subprocess.run(
-            ["cargo", "build", "--release", "--target", target],
-            cwd=str(resolved_daemon_dir),
-            env=env,
-            check=False,
-        )
-        if proc.returncode != 0:
-            return proc.returncode
+        cargo_cmd.extend(["--target", target])
+
+    proc = subprocess.run(
+        cargo_cmd,
+        cwd=str(resolved_daemon_dir),
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return proc.returncode
+
+    target_dir_env = env.get("CARGO_TARGET_DIR", "").strip()
+    if target_dir_env:
+        target_root = Path(target_dir_env)
+        if not target_root.is_absolute():
+            target_root = resolved_daemon_dir / target_root
+    else:
+        target_root = resolved_daemon_dir / "target"
 
     resolved_dist_dir.mkdir(parents=True, exist_ok=True)
     dist_binaries: Dict[str, Path] = {}
     for target, dist_name, _extra_env in TARGETS:
-        src = resolved_daemon_dir / "target" / target / "release" / "agentsterm-daemon"
+        src = target_root / target / "release" / "agentsterm-daemon"
         dst = resolved_dist_dir / dist_name
         shutil.copy2(src, dst)
         dst.chmod(0o755)

@@ -1012,7 +1012,14 @@ class BuildDaemonTest(unittest.TestCase):
                 from pathlib import Path
 
                 args = sys.argv[1:]
-                target = args[args.index("--target") + 1]
+                targets = []
+                idx = 0
+                while idx < len(args):
+                    if args[idx] == "--target" and idx + 1 < len(args):
+                        targets.append(args[idx + 1])
+                        idx += 2
+                    else:
+                        idx += 1
                 with open({str(self.cargo_log)!r}, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps({{
                         "args": args,
@@ -1020,18 +1027,20 @@ class BuildDaemonTest(unittest.TestCase):
                         "aarch64_linker": os.environ.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER"),
                     }}) + "\\n")
 
-                out = Path("target") / target / "release" / "agentsterm-daemon"
-                out.parent.mkdir(parents=True, exist_ok=True)
-                if target.startswith("x86_64"):
-                    content = (
-                        "#!/usr/bin/env python3\\n"
-                        f"# {x86_m!r}\\n"
-                        f"print({x86_reported!r})\\n"
-                    )
-                else:
-                    content = f"#!/bin/sh\\n# {arm_m}\\n"
-                out.write_text(content, encoding="utf-8")
-                out.chmod(out.stat().st_mode | stat.S_IXUSR)
+                target_root = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+                for target in targets:
+                    out = target_root / target / "release" / "agentsterm-daemon"
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    if target.startswith("x86_64"):
+                        content = (
+                            "#!/usr/bin/env python3\\n"
+                            f"# {x86_m!r}\\n"
+                            f"print({x86_reported!r})\\n"
+                        )
+                    else:
+                        content = f"#!/bin/sh\\n# {arm_m}\\n"
+                    out.write_text(content, encoding="utf-8")
+                    out.chmod(out.stat().st_mode | stat.S_IXUSR)
                 """
             ),
         )
@@ -1048,11 +1057,19 @@ class BuildDaemonTest(unittest.TestCase):
         self.assertEqual(rc, 0, msg=err)
 
         cargo_calls = [json.loads(line) for line in self.cargo_log.read_text(encoding="utf-8").splitlines() if line]
-        self.assertEqual(len(cargo_calls), 2)
-        self.assertEqual(cargo_calls[0]["args"], ["build", "--release", "--target", "x86_64-unknown-linux-musl"])
-        self.assertIsNone(cargo_calls[0]["aarch64_linker"])
-        self.assertEqual(cargo_calls[1]["args"], ["build", "--release", "--target", "aarch64-unknown-linux-musl"])
-        self.assertEqual(cargo_calls[1]["aarch64_linker"], "rust-lld")
+        self.assertEqual(len(cargo_calls), 1)
+        self.assertEqual(
+            cargo_calls[0]["args"],
+            [
+                "build",
+                "--release",
+                "--target",
+                "x86_64-unknown-linux-musl",
+                "--target",
+                "aarch64-unknown-linux-musl",
+            ],
+        )
+        self.assertEqual(cargo_calls[0]["aarch64_linker"], "rust-lld")
 
         dist_dir = self.fake_repo / "dist-daemon"
         for name in ("agentsterm-daemon-linux-x86_64", "agentsterm-daemon-linux-aarch64"):
@@ -1113,22 +1130,49 @@ class RustFuzzRunnerTest(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _install_fake_cargo(self) -> None:
+    def _install_fake_cargo(
+        self,
+        *,
+        fail_target: Optional[str] = None,
+        barrier_dir: Optional[Path] = None,
+        barrier_count: int = 0,
+    ) -> None:
         _write_executable(
             self.fake_bin / "cargo",
             textwrap.dedent(
                 f"""\
                 #!/usr/bin/env python3
-                import json, os, sys
+                import fcntl, json, os, sys, time
                 from pathlib import Path
 
                 args = sys.argv[1:]
                 # If fuzz run, write a new corpus entry to prove scratch isolation.
                 if len(args) >= 5 and args[1:3] == ["fuzz", "run"]:
+                    target = args[3]
                     corpus_dir = Path(args[4])
                     (corpus_dir / "discovered-input").write_bytes(b"new-input")
+                    barrier_dir_str = {str(barrier_dir) if barrier_dir else ""!r}
+                    if barrier_dir_str and {barrier_count} > 1:
+                        bdir = Path(barrier_dir_str)
+                        (bdir / f"{{target}}.started").write_text("1", encoding="utf-8")
+                        deadline = time.monotonic() + 5.0
+                        while len(list(bdir.glob("*.started"))) < {barrier_count}:
+                            if time.monotonic() > deadline:
+                                print(f"barrier timeout waiting for {{target}}", file=sys.stderr)
+                                sys.exit(99)
+                            time.sleep(0.02)
+                    print(f"stat:{{target}} done")
                 with open({str(self.cargo_log)!r}, "a", encoding="utf-8") as fh:
+                    fcntl.flock(fh, fcntl.LOCK_EX)
                     fh.write(json.dumps({{"args": args, "cwd": os.getcwd()}}) + "\\n")
+                    fh.flush()
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+                if len(args) >= 5 and args[1:3] == ["fuzz", "run"] and args[3] == {fail_target!r}:
+                    crash_dir = Path("fuzz") / "artifacts" / args[3]
+                    crash_dir.mkdir(parents=True, exist_ok=True)
+                    (crash_dir / "crash-deadbeef").write_bytes(b"boom")
+                    print(f"ERROR: AddressSanitizer crash in {{args[3]}}", file=sys.stderr)
+                    sys.exit(77)
                 """
             ),
         )
@@ -1151,19 +1195,79 @@ class RustFuzzRunnerTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, msg=err)
         self.assertIn("All 2 fuzz targets completed cleanly (7s/target).", out)
+        self.assertIn("stat:protocol_wire done", out)
+        self.assertIn("stat:stream_filters done", out)
 
         calls = [json.loads(line) for line in self.cargo_log.read_text(encoding="utf-8").splitlines() if line]
         self.assertEqual(len(calls), 4)
         self.assertEqual(calls[0]["args"][:2], ["+nightly-2026-12-01", "clippy"])
         self.assertEqual(calls[1]["args"], ["+nightly-2026-12-01", "fuzz", "build"])
-        self.assertEqual(calls[2]["args"][:4], ["+nightly-2026-12-01", "fuzz", "run", "protocol_wire"])
-        self.assertIn("-max_total_time=7", calls[2]["args"])
-        self.assertIn("-rss_limit_mb=1024", calls[2]["args"])
-        self.assertIn("-timeout=5", calls[2]["args"])
-        self.assertEqual(calls[3]["args"][:4], ["+nightly-2026-12-01", "fuzz", "run", "stream_filters"])
+
+        run_calls = {c["args"][3]: c["args"] for c in calls[2:]}
+        self.assertEqual(set(run_calls.keys()), {"protocol_wire", "stream_filters"})
+        for target in ("protocol_wire", "stream_filters"):
+            self.assertEqual(run_calls[target][:4], ["+nightly-2026-12-01", "fuzz", "run", target])
+            self.assertIn("-max_total_time=7", run_calls[target])
+            self.assertIn("-rss_limit_mb=1024", run_calls[target])
+            self.assertIn("-timeout=5", run_calls[target])
 
         # Committed corpus must remain completely clean.
         self.assertFalse((self.fuzz_dir / "corpus" / "protocol_wire" / "discovered-input").exists())
+        self.assertFalse((self.fuzz_dir / "corpus" / "stream_filters" / "discovered-input").exists())
+
+    def test_rust_fuzz_runs_targets_concurrently_and_reports_failures(self) -> None:
+        barrier_dir = self.tmp / "barrier"
+        barrier_dir.mkdir()
+        self._install_fake_cargo(barrier_dir=barrier_dir, barrier_count=2)
+        env = {
+            **os.environ,
+            "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "FUZZ_CONCURRENCY": "2",
+        }
+        rc, out, err = _run_in_process(
+            rust_fuzz.main,
+            ["--repo-root", str(self.fake_repo), "protocol_wire", "stream_filters"],
+            cwd=self.fake_repo,
+            env=env,
+        )
+        self.assertEqual(rc, 0, msg=err)
+        self.assertIn("concurrency=2", out)
+
+        # Target failure returns non-zero, prints failure output to stderr, and preserves crash artifacts.
+        self.cargo_log.unlink()
+        self._install_fake_cargo(fail_target="stream_filters")
+        rc_fail, _out_fail, err_fail = _run_in_process(
+            rust_fuzz.main,
+            ["--repo-root", str(self.fake_repo), "protocol_wire", "stream_filters"],
+            cwd=self.fake_repo,
+            env=env,
+        )
+        self.assertEqual(rc_fail, 77)
+        self.assertIn("AddressSanitizer crash in stream_filters", err_fail)
+        self.assertIn("fuzzing failed for target(s): stream_filters", err_fail)
+        self.assertTrue((self.fuzz_dir / "artifacts" / "stream_filters" / "crash-deadbeef").is_file())
+
+    def test_rust_fuzz_concurrency_bounds_and_validation(self) -> None:
+        with mock.patch("os.cpu_count", return_value=16):
+            self.assertEqual(rust_fuzz.resolve_fuzz_concurrency({}, 9), 3)
+            self.assertEqual(rust_fuzz.resolve_fuzz_concurrency({}, 2), 2)
+            self.assertEqual(rust_fuzz.resolve_fuzz_concurrency({"FUZZ_CONCURRENCY": "4"}, 9), 4)
+        with mock.patch("os.cpu_count", return_value=1):
+            self.assertEqual(rust_fuzz.resolve_fuzz_concurrency({}, 9), 1)
+
+        env = {
+            **os.environ,
+            "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "FUZZ_CONCURRENCY": "0",
+        }
+        rc, _out, err = _run_in_process(
+            rust_fuzz.main,
+            ["--repo-root", str(self.fake_repo), "protocol_wire"],
+            cwd=self.fake_repo,
+            env=env,
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("invalid FUZZ_CONCURRENCY", err)
 
     def test_rust_fuzz_fails_on_missing_seed_corpus(self) -> None:
         self._install_fake_cargo()
