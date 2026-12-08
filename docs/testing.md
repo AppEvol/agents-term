@@ -298,8 +298,8 @@ Because `:app:connectedDebugAndroidTest` exercises the unminified debug APK (`de
 
 ### Jetpack Microbenchmarks & Macrobenchmarks
 
-- **Microbenchmarks (`:microbenchmark`, sources in `android/benchmarks/micro/src/androidTest/`):** `MarkdownMicrobenchmark` and `StreamingStateMicrobenchmark` measure median/min/max latency and allocation counts for `:core-markdown` and `:core-data` hot paths on the emulator (`android-microbenchmark` CI job). Trends from `main` are published at <https://appevol.github.io/agents-term/benchmarks.html>.
-- **Macrobenchmarks (`:macrobenchmark`, sources in `android/benchmarks/macro/src/main/`):** Runs in two phases on the `android-macrobenchmark` CI emulator. Phase 1 runs `BaselineProfileGenerator` against the unminified `:app:benchmarkProfile` variant to produce and validate unobfuscated `baseline-prof.txt` and `startup-prof.txt` profiles (uploaded as the `baseline-profile` artifact and consumed by `build-release-apk` on `main`). Phase 2 feeds that generated profile via `-Pagentsterm.baselineProfileDir=...` into the R8-minified `:app:benchmark` variant and runs `StartupMacrobenchmark`, `ChatScrollMacrobenchmark`, `StreamingReplyMacrobenchmark`, and `PtyTerminalMacrobenchmark` to measure cold startup, scrolling/streaming/PTY frame timings (P50/P90/P95/P99), and verify `CompilationMode.None()` vs `CompilationMode.Partial(BaselineProfileMode.Require)`. Trends from `main` are published at <https://appevol.github.io/agents-term/macrobenchmarks.html>.
+- **Microbenchmarks (`:microbenchmark`, sources in `android/benchmarks/micro/src/androidTest/`):** `MarkdownMicrobenchmark`, `StreamingStateMicrobenchmark`, and `PtyTerminalMicrobenchmark` measure median/min/max latency and allocation counts for `:core-markdown`, `:core-data`, and `:core-terminal` hot paths across 3 parallel emulator shards in `_android-benchmarks.yml`, merged by `microbenchmark-report`. Trends from `main` are published at <https://appevol.github.io/agents-term/benchmarks.html>.
+- **Macrobenchmarks (`:macrobenchmark`, sources in `android/benchmarks/macro/src/main/`):** Sharded across 3 parallel emulators in `_android-benchmarks.yml` and merged by `macrobenchmark-report`. The `baseline-profile` shard runs Phase 1 (`BaselineProfileGenerator` against unminified `:app:benchmarkProfile`) to produce unobfuscated `baseline-prof.txt` and `startup-prof.txt` (uploaded as `baseline-profile` for `build-release-apk` on `main`), then runs the two `BaselineProfileMode.Require` macrobenchmarks against R8-minified `:app:benchmark`. The `tab-switching` and `scroll-stream-pty-startup` shards run the `CompilationMode.None()` benchmarks in parallel without waiting for Phase 1. A completeness unit test in `infra/tests/test_benchmarks.py` verifies every benchmark class/method is assigned to exactly one shard. Trends from `main` are published at <https://appevol.github.io/agents-term/macrobenchmarks.html>.
 - **Harness guard (`BenchmarkHarnessGuardTest.kt`):** Runs in unit tests to verify benchmark fixtures and hooks stay valid without regressing production behavior.
 
 ### Perfetto Traces from CI Tests
@@ -314,8 +314,8 @@ Every CI run captures Perfetto traces (7-day artifact retention, uploaded even o
 | `daemon-traces-release-apk-e2e` | Real-VM daemon in `release-apk-e2e` | Same as the Linux VM suite. |
 | `app-traces-android-e2e` | `:app:connectedDebugAndroidTest` | `adb shell perfetto` 24 MB ring buffer around the E2E suite. |
 | `app-traces-release-apk-e2e` | `e2e/release-apk/` (`:app:releaseE2e`) | `adb shell perfetto` 24 MB ring buffer around the Release APK E2E suite. |
-| `app-traces-macrobenchmark` | `:macrobenchmark:connectedBenchmarkAndroidTest` | Full Perfetto + Jetpack Compose composable tracing (`TraceSectionMetric`). |
-| `app-traces-microbenchmark` | `:microbenchmark:connectedReleaseAndroidTest` | `MicrobenchmarkConfig(traceAppTagEnabled = true)` capturing `core-markdown` / `core-data` sections. |
+| `app-traces-macrobenchmark-<shard>` | `:macrobenchmark:connectedBenchmarkAndroidTest` (3 shards) | Full Perfetto + Jetpack Compose composable tracing (`TraceSectionMetric`), merged under `app-macrobenchmark` on `/traces/`. |
+| `app-traces-microbenchmark-<shard>` | `:microbenchmark:connectedReleaseAndroidTest` (3 shards) | `MicrobenchmarkConfig(traceAppTagEnabled = true)` capturing `core-markdown` / `core-data` / `core-terminal` sections (uploaded on `main` pushes for `/traces/`). |
 
 For recording live Perfetto traces manually and adding trace probes, see [Tracing the VM Daemon](development.md#tracing-the-vm-daemon-perfetto) and [Tracing the Android App](development.md#tracing-the-android-app-perfetto).
 
@@ -337,14 +337,18 @@ These run unconditionally in the `python-tooling-tests` CI job and hard-block PR
 
 ## CI Pipeline, Gating, Retries, & Reporting
 
-GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_verification-and-tooling.yml`, `_daemon.yml`, `_android-release-and-benchmarks.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
+GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_verification-and-tooling.yml`, `_daemon.yml`, `_android-benchmarks.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
 
 ### Job Topology & Change-Aware Gating
 
 1. **Always-run jobs:** `static-checks`, `verification-and-tooling` (`tla-verification`, `python-tooling-tests`), `change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
-2. **Change-aware daemon jobs:** On PRs and `merge_group` runs, `change-check` (`python3 -m infra change-check`) checks whether the signed `latest` GitHub Release daemon binaries already match `scripts/daemon_build_hash.py`. When unchanged, it reuses them and skips `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `linux-vm-e2e` unless their test paths, fuzzing files, or shared test runners changed (or `force_daemon_tests` is enabled). Pushes to `main` always compile fresh daemon binaries.
-3. **Documentation-only fast path:** PRs (and their `merge_group` runs) that modify only `docs/` and top-level `*.md` files — **excluding** `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which `daemon/build.rs` embeds in the daemon binary — skip Android builds, unit tests, emulator E2E, and benchmark jobs. Keep documentation updates in their own PR to take this fast path.
-4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `python3 -m infra ci-gate` (`infra/policy/ci_gate.py`) to require that every applicable workflow succeeded and optional workflows were only skipped when permitted.
+2. **Parallel Android DAG:** After `change-check` completes, `android-build-and-unit` and `android-benchmarks` (3× sharded microbenchmarks + 3× sharded macrobenchmarks) start immediately in parallel, while `android-e2e` and `release-apk-e2e` start as soon as `daemon-binaries` is ready (immediately after `change-check` when the daemon is unchanged, or after `rust-daemon-build-and-test` when daemon binaries are rebuilt).
+3. **Change-aware component routing:** `change-check` (`python3 -m infra change-check`) uses fail-closed path classification and signed `latest` release binary verification:
+   - **Daemon binaries & suites:** On PRs and `merge_group`, unchanged daemon binaries are verified and reused, skipping `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `linux-vm-e2e` unless their test/fuzz/harness paths changed (or `force_daemon_tests` is set). Non-fast-path pushes to `main` and `workflow_dispatch` compile fresh daemon binaries (with parallel dual-target musl builds and concurrent libFuzzer execution).
+   - **Docs-only fast path:** Changes touching only `docs/` and top-level `*.md` (excluding `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which `daemon/build.rs` embeds) skip daemon builds, Android builds, E2E, benchmarks, release, and Pages overwrite on PRs, `merge_group`, and `push` to `main`.
+   - **Non-Android tooling fast path:** Changes restricted to the explicit non-Android allowlist (`install_deps.sh`, non-Android `scripts/`, `artifact-viewer/`, `daemon/installer/`, `e2e/docker-vm/` tests, non-trace `specs/tla/`, `infra/reporting/`) skip Android jobs when the daemon binary is unchanged.
+   - **Daemon-only PRs:** On PRs and `merge_group` that change only `daemon/` / `rust-toolchain.toml` (no Android/Gradle/contract/workflow changes), `android-build-and-unit`, `android-e2e`, and `release-apk-e2e` still run against the new daemon, while offline `android-benchmarks` are skipped.
+4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `python3 -m infra ci-gate` (`infra/policy/ci_gate.py`) to require that every applicable job succeeded and optional jobs (`rust-daemon-*`, `android-build-and-unit`, `android-e2e`, `release-apk-e2e`, `android-benchmarks`) were only skipped when their corresponding `change-check` output explicitly permitted it.
 
 ### Isolated Retry Policy
 
@@ -366,14 +370,16 @@ Allure 3 (`allure@3.33.0`, configured in [`config/allure/allurerc.json`](../conf
   python3 -m infra report --open
   ```
 
-### CI Timing Analysis
+### CI Timing & Runtime Health
 
-`ci-timing-report` runs at the end of every workflow run (non-blocking), writes a Gantt chart and critical-path breakdown to the run summary, and uploads `timing.json` as the `ci-timing` artifact (90-day retention):
+- **Per-run Gantt (`ci-timing-report`):** Runs at the end of every workflow run (non-blocking), writes a Gantt chart and critical-path breakdown to the run summary, and uploads `timing.json` as the `ci-timing` artifact (90-day retention):
 
 ```bash
 gh run download <run-id> -n ci-timing -D /tmp/ci-timing
 python3 -m infra ci-timing --run-id <run-id> --output-dir /tmp/ci-timing
 ```
+
+- **Rolling 5-run CI average (`python3 -m infra ci-runtime`):** Published on every `main` Pages deploy (`_pages.yml`) and daily sync (`sync-test-roi.yml`) as `badges/ci-runtime.svg` (displayed on the README), `ci-runtime.json`, and <https://appevol.github.io/agents-term/ci-runtime.html>. Averages pre-gate wall-clock execution duration across the last 5 completed code CI runs (excluding post-gate Pages/Release/timing jobs and `main` concurrency-queue wait).
 
 ---
 
