@@ -3,7 +3,10 @@ package com.appevol.agentsterm.ui.markdown
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertArrayEquals
@@ -261,6 +264,140 @@ class MarkdownTableLayoutTest {
         )
         assertEquals(4, cache.missCount)
         assertEquals(2, cache.size)
+    }
+
+    @Test
+    fun packAndUnpackCellIntrinsicsRoundTrip() {
+        val cases = listOf(0 to 0, 1 to 1, 120 to 48, 4096 to 512, Int.MAX_VALUE to 1024)
+        for ((maxPx, minPx) in cases) {
+            val packed = packCellIntrinsics(maxWidthPx = maxPx, minWidthPx = minPx)
+            assertEquals(maxPx, unpackMaxWidthPx(packed))
+            assertEquals(minPx, unpackMinWidthPx(packed))
+        }
+    }
+
+    @Test
+    fun cellIntrinsicsCacheReusesUnchangedRowsAcrossStreamingTableGrowthAndInvalidatesOnChanges() {
+        val cache = MarkdownTableColumnWidthCache(maxEntries = 16, maxCellEntries = 64)
+        val headerStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        val bodyStyle = TextStyle(fontSize = 14.sp)
+        var measureCalls = 0
+
+        fun measureCell(
+            text: AnnotatedString,
+            style: TextStyle,
+            density: Float = 2.625f,
+            fontScale: Float = 1f,
+            layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+        ): Long =
+            cache.getOrComputeCellIntrinsics(
+                text = text,
+                resolvedTextStyle = style,
+                density = density,
+                fontScale = fontScale,
+                layoutDirection = layoutDirection,
+            ) {
+                measureCalls++
+                packCellIntrinsics(maxWidthPx = text.length * 10, minWidthPx = text.length * 4)
+            }
+
+        val header = listOf(AnnotatedString("Metric"), AnnotatedString("Value"))
+        val row0 = listOf(AnnotatedString("Latency"), AnnotatedString("12ms"))
+        val row1 = listOf(AnnotatedString("Memory"), AnnotatedString("48MB"))
+        val row2 = listOf(AnnotatedString("FPS"), AnnotatedString("120"))
+
+        // Streaming frame 1: header + row0 (4 cells) -> all 4 miss.
+        header.forEach { measureCell(it, headerStyle) }
+        row0.forEach { measureCell(it, bodyStyle) }
+        assertEquals(4, measureCalls)
+        assertEquals(4, cache.cellIntrinsicsMissCount)
+        assertEquals(0, cache.cellIntrinsicsHitCount)
+
+        // Streaming frame 2: table grows with row1 -> header + row0 (4 cells) hit, only row1 (2
+        // cells) misses.
+        header.forEach { measureCell(it, headerStyle) }
+        row0.forEach { measureCell(it, bodyStyle) }
+        row1.forEach { measureCell(it, bodyStyle) }
+        assertEquals(6, measureCalls)
+        assertEquals(6, cache.cellIntrinsicsMissCount)
+        assertEquals(4, cache.cellIntrinsicsHitCount)
+
+        // Streaming frame 3: table grows with row2 -> header + row0 + row1 (6 cells) hit, only row2
+        // (2 cells) misses.
+        // Also pass a structurally equal recreated AnnotatedString to verify value equality hit.
+        header.forEach { measureCell(AnnotatedString(it.text), headerStyle) }
+        row0.forEach { measureCell(it, bodyStyle) }
+        row1.forEach { measureCell(it, bodyStyle) }
+        row2.forEach { measureCell(it, bodyStyle) }
+        assertEquals(8, measureCalls)
+        assertEquals(8, cache.cellIntrinsicsMissCount)
+        assertEquals(10, cache.cellIntrinsicsHitCount)
+
+        // Recomputes when cell text changes.
+        val updatedText = measureCell(AnnotatedString("Latency (p99)"), bodyStyle)
+        assertEquals(130, unpackMaxWidthPx(updatedText))
+        assertEquals(9, cache.cellIntrinsicsMissCount)
+
+        // Recomputes when text style changes (e.g. font size or weight).
+        measureCell(row0[0], bodyStyle.copy(fontSize = 18.sp))
+        assertEquals(10, cache.cellIntrinsicsMissCount)
+
+        // Recomputes when density, fontScale, or layoutDirection changes.
+        measureCell(row0[0], bodyStyle, density = 3.0f)
+        measureCell(row0[0], bodyStyle, fontScale = 1.25f)
+        measureCell(row0[0], bodyStyle, layoutDirection = LayoutDirection.Rtl)
+        assertEquals(13, cache.cellIntrinsicsMissCount)
+        assertEquals(13, cache.cellIntrinsicsSize)
+
+        // clear() resets cell intrinsics map and counters.
+        cache.clear()
+        assertEquals(0, cache.cellIntrinsicsSize)
+        assertEquals(0, cache.cellIntrinsicsHitCount)
+        assertEquals(0, cache.cellIntrinsicsMissCount)
+    }
+
+    @Test
+    fun cellIntrinsicsCacheEvictsLeastRecentlyUsedEntry() {
+        val cache = MarkdownTableColumnWidthCache(maxEntries = 4, maxCellEntries = 2)
+        val style = TextStyle(fontSize = 14.sp)
+        val cellA = AnnotatedString("Cell A")
+        val cellB = AnnotatedString("Cell B")
+        val cellC = AnnotatedString("Cell C")
+
+        cache.getOrComputeCellIntrinsics(cellA, style, 2f, 1f, LayoutDirection.Ltr) {
+            packCellIntrinsics(100, 40)
+        }
+        cache.getOrComputeCellIntrinsics(cellB, style, 2f, 1f, LayoutDirection.Ltr) {
+            packCellIntrinsics(200, 80)
+        }
+        // Touch cellA so cellB becomes LRU.
+        val hitA =
+            cache.getOrComputeCellIntrinsics(cellA, style, 2f, 1f, LayoutDirection.Ltr) {
+                packCellIntrinsics(999, 999)
+            }
+        assertEquals(100, unpackMaxWidthPx(hitA))
+        assertEquals(1, cache.cellIntrinsicsHitCount)
+
+        // Inserting cellC evicts cellB.
+        cache.getOrComputeCellIntrinsics(cellC, style, 2f, 1f, LayoutDirection.Ltr) {
+            packCellIntrinsics(300, 120)
+        }
+        assertEquals(2, cache.cellIntrinsicsSize)
+        assertEquals(3, cache.cellIntrinsicsMissCount)
+
+        // cellA and cellC remain cached; cellB misses and recomputes.
+        val stillA =
+            cache.getOrComputeCellIntrinsics(cellA, style, 2f, 1f, LayoutDirection.Ltr) {
+                packCellIntrinsics(0, 0)
+            }
+        assertEquals(100, unpackMaxWidthPx(stillA))
+        val recomputedB =
+            cache.getOrComputeCellIntrinsics(cellB, style, 2f, 1f, LayoutDirection.Ltr) {
+                packCellIntrinsics(210, 85)
+            }
+        assertEquals(210, unpackMaxWidthPx(recomputedB))
+        assertEquals(2, cache.cellIntrinsicsHitCount)
+        assertEquals(4, cache.cellIntrinsicsMissCount)
     }
 
     private fun sampleTable(header0: String, header1: String): MdBlock.Table =

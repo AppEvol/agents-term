@@ -32,12 +32,14 @@ import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.trace.AppTrace
@@ -241,6 +243,26 @@ internal fun tableRowMetrics(
     return TableRowMetrics(cellTopOffsets = cellTopOffsets, rowHeights = rowHeights)
 }
 
+internal fun TextStyle.withoutPaintColors(): TextStyle =
+    if (color == Color.Unspecified && background == Color.Unspecified) {
+        this
+    } else {
+        copy(color = Color.Unspecified, background = Color.Unspecified)
+    }
+
+private const val CELL_WIDTH_SHIFT = 32
+private const val CELL_WIDTH_MASK = 0xFFFFFFFFL
+
+/** Packs non-negative cell `(maxWidthPx, minWidthPx)` into one primitive `Long`. */
+internal fun packCellIntrinsics(maxWidthPx: Int, minWidthPx: Int): Long =
+    (maxWidthPx.toLong() shl CELL_WIDTH_SHIFT) or (minWidthPx.toLong() and CELL_WIDTH_MASK)
+
+/** Unpacks `maxWidthPx` from a [packCellIntrinsics] value. */
+internal fun unpackMaxWidthPx(packed: Long): Int = (packed ushr CELL_WIDTH_SHIFT).toInt()
+
+/** Unpacks `minWidthPx` from a [packCellIntrinsics] value. */
+internal fun unpackMinWidthPx(packed: Long): Int = packed.toInt()
+
 /**
  * Pure geometry and typography subset of [MarkdownTableStyle] that affects computed column widths.
  *
@@ -263,29 +285,28 @@ internal data class TableMetricsKey(
                 cellPadding = tableStyle.cellPadding,
                 layoutConfig = tableStyle.layoutConfig,
             )
-
-        private fun TextStyle.withoutPaintColors(): TextStyle =
-            if (color == Color.Unspecified && background == Color.Unspecified) {
-                this
-            } else {
-                copy(color = Color.Unspecified, background = Color.Unspecified)
-            }
     }
 }
 
 /**
- * Bounded LRU cache of computed column widths ([IntArray]) for default-rendered [MarkdownTable]s.
+ * Bounded LRU cache of computed column widths ([IntArray]) and per-cell intrinsic widths for
+ * default-rendered [MarkdownTable]s.
  *
- * Keyed by value-stable [MdBlock.Table] (using its O(1) memoized hashCode with `===` fast-path and
- * structural `==` fallback), available parent width in pixels, display density, font scale, and
- * pure geometry [TableMetricsKey]. Owned per tab by [MarkdownRenderCache] so tab eviction releases
- * entries deterministically without weak references or process-global state.
+ * Table-level entries are keyed by value-stable [MdBlock.Table] (using its O(1) memoized hashCode
+ * with `===` fast-path and structural `==` fallback), available parent width in pixels, display
+ * density, font scale, and pure geometry [TableMetricsKey]. Per-cell entries cache packed
+ * `(maxWidthPx << 32) | minWidthPx` intrinsic measurements so streaming tables that append rows
+ * reuse already-measured rows in O(1) without reconstructing `MultiParagraphIntrinsics`. Owned per
+ * tab by [MarkdownRenderCache] so tab eviction releases entries deterministically without weak
+ * references or process-global state.
  */
 internal class MarkdownTableColumnWidthCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val maxCellEntries: Int = DEFAULT_MAX_CELL_ENTRIES,
 ) {
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
+        require(maxCellEntries > 0) { "maxCellEntries must be positive" }
     }
 
     private val map =
@@ -293,6 +314,13 @@ internal class MarkdownTableColumnWidthCache(
             override fun removeEldestEntry(
                 eldest: MutableMap.MutableEntry<CacheKey, IntArray>?,
             ): Boolean = size > maxEntries
+        }
+
+    private val cellIntrinsicsMap =
+        object : LinkedHashMap<CellIntrinsicsKey, Long>(CELL_INITIAL_CAPACITY, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<CellIntrinsicsKey, Long>?,
+            ): Boolean = size > maxCellEntries
         }
 
     /** Number of cache hits; exposed for tests. */
@@ -306,6 +334,18 @@ internal class MarkdownTableColumnWidthCache(
     /** Current number of cached entries; exposed for tests. */
     internal val size: Int
         get() = synchronized(this) { map.size }
+
+    /** Number of per-cell intrinsics cache hits; exposed for tests. */
+    internal var cellIntrinsicsHitCount: Int = 0
+        private set
+
+    /** Number of per-cell intrinsics cache misses; exposed for tests. */
+    internal var cellIntrinsicsMissCount: Int = 0
+        private set
+
+    /** Current number of cached per-cell intrinsics entries; exposed for tests. */
+    internal val cellIntrinsicsSize: Int
+        get() = synchronized(this) { cellIntrinsicsMap.size }
 
     fun getOrCompute(
         table: MdBlock.Table,
@@ -354,11 +394,44 @@ internal class MarkdownTableColumnWidthCache(
         return computed
     }
 
+    fun getOrComputeCellIntrinsics(
+        text: AnnotatedString,
+        resolvedTextStyle: TextStyle,
+        density: Float,
+        fontScale: Float,
+        layoutDirection: LayoutDirection,
+        compute: () -> Long,
+    ): Long {
+        val key =
+            CellIntrinsicsKey(
+                text = text,
+                resolvedTextStyle = resolvedTextStyle,
+                density = density,
+                fontScale = fontScale,
+                layoutDirection = layoutDirection,
+            )
+        synchronized(this) {
+            cellIntrinsicsMap[key]?.let { cached ->
+                cellIntrinsicsHitCount++
+                return cached
+            }
+        }
+        val computed = compute()
+        synchronized(this) {
+            cellIntrinsicsMissCount++
+            cellIntrinsicsMap[key] = computed
+        }
+        return computed
+    }
+
     fun clear() {
         synchronized(this) {
             map.clear()
             hitCount = 0
             missCount = 0
+            cellIntrinsicsMap.clear()
+            cellIntrinsicsHitCount = 0
+            cellIntrinsicsMissCount = 0
         }
     }
 
@@ -394,9 +467,44 @@ internal class MarkdownTableColumnWidthCache(
         override fun hashCode(): Int = cachedHashCode
     }
 
+    private class CellIntrinsicsKey(
+        private val text: AnnotatedString,
+        private val resolvedTextStyle: TextStyle,
+        private val density: Float,
+        private val fontScale: Float,
+        private val layoutDirection: LayoutDirection,
+    ) {
+        private val cachedHashCode: Int = computeHashCode()
+
+        private fun computeHashCode(): Int {
+            var result = text.hashCode()
+            result = 31 * result + resolvedTextStyle.hashCode()
+            result = 31 * result + density.hashCode()
+            result = 31 * result + fontScale.hashCode()
+            result = 31 * result + layoutDirection.hashCode()
+            return result
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CellIntrinsicsKey) return false
+            if (cachedHashCode != other.cachedHashCode) return false
+            return density == other.density &&
+                fontScale == other.fontScale &&
+                layoutDirection == other.layoutDirection &&
+                (resolvedTextStyle === other.resolvedTextStyle ||
+                    resolvedTextStyle == other.resolvedTextStyle) &&
+                (text === other.text || text == other.text)
+        }
+
+        override fun hashCode(): Int = cachedHashCode
+    }
+
     companion object {
         private const val DEFAULT_MAX_ENTRIES = 128
+        private const val DEFAULT_MAX_CELL_ENTRIES = 2048
         private const val INITIAL_CAPACITY = 64
+        private const val CELL_INITIAL_CAPACITY = 128
         private const val LOAD_FACTOR = 0.75f
     }
 }
@@ -586,6 +694,7 @@ private fun DefaultMarkdownTable(
                             fontFamilyResolver = fontFamilyResolver,
                             layoutDirection = layoutDirection,
                             inlineCache = inlineCache,
+                            columnWidthCache = columnWidthCache,
                         )
                     }
                 val cellPlaceables =

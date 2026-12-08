@@ -16,6 +16,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
@@ -41,6 +43,83 @@ internal data class CodeChip(val rect: Rect, val openStart: Boolean, val openEnd
 private const val CODE_ASCENT = 1.02f
 private const val CODE_DESCENT = 0.3f
 
+// UTF-16 ranges that can introduce RTL runs or bidi embedding/override/isolate state.
+// Any BMP string free of these code units in an LTR paragraph resolves exclusively to LTR runs.
+private const val RTL_RANGE_START = 0x0590
+private const val RTL_RANGE_END = 0x08FF
+private const val LRM_CHAR = 0x200E
+private const val RLM_CHAR = 0x200F
+private const val BIDI_EMBED_START = 0x202A
+private const val BIDI_EMBED_END = 0x202E
+private const val BIDI_ISOLATE_START = 0x2066
+private const val BIDI_ISOLATE_END = 0x2069
+private const val SURROGATE_START = 0xD800
+private const val SURROGATE_END = 0xDFFF
+private const val PRESENTATION_RTL_START = 0xFB1D
+private const val PRESENTATION_RTL_END = 0xFEFF
+
+private fun isGuaranteedLtr(layout: TextLayoutResult, rawText: String): Boolean {
+    val textDir = layout.layoutInput.style.textDirection
+    val isLtrDirection =
+        textDir == TextDirection.Ltr ||
+            textDir == TextDirection.ContentOrLtr ||
+            ((textDir == TextDirection.Unspecified || textDir == TextDirection.Content) &&
+                layout.layoutInput.layoutDirection == LayoutDirection.Ltr)
+    return isLtrDirection && hasNoRtlOrBidiChars(rawText)
+}
+
+private fun hasNoRtlOrBidiChars(text: String): Boolean {
+    for (i in 0 until text.length) {
+        val code = text[i].code
+        if (code < RTL_RANGE_START) continue
+        if (isPotentialRtlOrBidiCodeUnit(code)) return false
+    }
+    return true
+}
+
+private fun isPotentialRtlOrBidiCodeUnit(code: Int): Boolean =
+    code <= RTL_RANGE_END ||
+        code == LRM_CHAR ||
+        code == RLM_CHAR ||
+        code in BIDI_EMBED_START..BIDI_EMBED_END ||
+        code in BIDI_ISOLATE_START..BIDI_ISOLATE_END ||
+        code in SURROGATE_START..SURROGATE_END ||
+        code in PRESENTATION_RTL_START..PRESENTATION_RTL_END
+
+private class LineMetricsCache {
+    var line: Int = -1
+        private set
+
+    var start: Int = 0
+        private set
+
+    var visibleEnd: Int = 0
+        private set
+
+    var baseline: Float = 0f
+        private set
+
+    private var rawEnd: Int = -1
+
+    fun ensureLoaded(layout: TextLayoutResult, targetLine: Int) {
+        if (line == targetLine) return
+        line = targetLine
+        start = layout.getLineStart(targetLine)
+        visibleEnd = layout.getLineEnd(targetLine, visibleEnd = true)
+        baseline = layout.getLineBaseline(targetLine)
+        rawEnd = -1
+    }
+
+    fun containsOffset(offset: Int): Boolean = line >= 0 && offset >= start && offset < visibleEnd
+
+    fun rawLineEnd(layout: TextLayoutResult): Int {
+        if (rawEnd < 0) {
+            rawEnd = layout.getLineEnd(line, visibleEnd = false)
+        }
+        return rawEnd
+    }
+}
+
 /**
  * The chips for every inline code span in [layout]. [codeFontSizePx] is the code's font size.
  *
@@ -52,16 +131,43 @@ internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): L
         val text = layout.layoutInput.text
         val ranges = text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length)
         if (ranges.isEmpty()) return@appTrace emptyList()
+        val rawText = text.text
+        val textLength = rawText.length
+        val guaranteedLtr = isGuaranteedLtr(layout, rawText)
+        val singleLine = layout.lineCount == 1
+        val lineCache = LineMetricsCache()
         val chips = ArrayList<CodeChip>(ranges.size)
         val ascentPx = codeFontSizePx * CODE_ASCENT
         val descentPx = codeFontSizePx * CODE_DESCENT
         for (i in ranges.indices) {
             val range = ranges[i]
             if (range.end <= range.start) continue
-            val firstLine = layout.getLineForOffset(range.start)
-            val lastLine = layout.getLineForOffset(range.end - 1)
+            val firstLine =
+                when {
+                    singleLine -> 0
+                    lineCache.containsOffset(range.start) -> lineCache.line
+                    else -> layout.getLineForOffset(range.start)
+                }
+            lineCache.ensureLoaded(layout, firstLine)
+            val lastLine =
+                when {
+                    singleLine -> 0
+                    range.end - 1 < lineCache.visibleEnd -> firstLine
+                    range.end - 1 == range.start -> firstLine
+                    else -> layout.getLineForOffset(range.end - 1)
+                }
             for (line in firstLine..lastLine) {
-                lineCodeChip(layout, range, line, ascentPx, descentPx)?.let(chips::add)
+                lineCache.ensureLoaded(layout, line)
+                lineCodeChip(
+                        layout = layout,
+                        range = range,
+                        lineCache = lineCache,
+                        textLength = textLength,
+                        guaranteedLtr = guaranteedLtr,
+                        ascentPx = ascentPx,
+                        descentPx = descentPx,
+                    )
+                    ?.let(chips::add)
             }
         }
         chips
@@ -70,29 +176,29 @@ internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): L
 private fun lineCodeChip(
     layout: TextLayoutResult,
     range: AnnotatedString.Range<String>,
-    line: Int,
+    lineCache: LineMetricsCache,
+    textLength: Int,
+    guaranteedLtr: Boolean,
     ascentPx: Float,
     descentPx: Float,
 ): CodeChip? {
-    val from = maxOf(range.start, layout.getLineStart(line))
-    val visibleLineEnd = layout.getLineEnd(line, visibleEnd = true)
+    val line = lineCache.line
+    val lineStart = lineCache.start
+    val visibleLineEnd = lineCache.visibleEnd
+    val from = maxOf(range.start, lineStart)
     val to = minOf(range.end, visibleLineEnd)
     if (to <= from) return null
     val isLtrSegment =
-        layout.getParagraphDirection(from) == ResolvedTextDirection.Ltr &&
-            layout.getBidiRunDirection(from) == ResolvedTextDirection.Ltr &&
-            layout.getBidiRunDirection(to - 1) == ResolvedTextDirection.Ltr
+        guaranteedLtr ||
+            (layout.getParagraphDirection(from) == ResolvedTextDirection.Ltr &&
+                layout.getBidiRunDirection(from) == ResolvedTextDirection.Ltr &&
+                layout.getBidiRunDirection(to - 1) == ResolvedTextDirection.Ltr)
     val left: Float
     val right: Float
     if (isLtrSegment) {
-        val textLength = layout.layoutInput.text.length
         val startX = layout.getHorizontalPosition(from, usePrimaryDirection = true)
         val endX =
-            if (
-                to == visibleLineEnd &&
-                    to < textLength &&
-                    to == layout.getLineEnd(line, visibleEnd = false)
-            ) {
+            if (to == visibleLineEnd && to < textLength && to == lineCache.rawLineEnd(layout)) {
                 layout.getLineRight(line)
             } else {
                 layout.getHorizontalPosition(to, usePrimaryDirection = true)
@@ -105,7 +211,7 @@ private fun lineCodeChip(
         left = minOf(first.left, last.left)
         right = maxOf(first.right, last.right)
     }
-    val baseline = layout.getLineBaseline(line)
+    val baseline = lineCache.baseline
     return CodeChip(
         rect =
             Rect(
@@ -162,7 +268,11 @@ private class CodeChipHolder {
         if (layout === lastLayout && activeKey == lastLayoutKey) return
         val expectedText = currentText
         val textKey =
-            if (expectedText != null && layout.layoutInput.text.text == expectedText.text) {
+            if (
+                expectedText != null &&
+                    (layout.layoutInput.text === expectedText ||
+                        layout.layoutInput.text.text == expectedText.text)
+            ) {
                 expectedText
             } else {
                 layout.layoutInput.text

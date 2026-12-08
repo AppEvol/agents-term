@@ -27,6 +27,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +37,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
@@ -111,13 +112,47 @@ internal class ChatIconPainters(
 /**
  * Workspace-scoped [ChatIconPainters] provided by [ChatWorkspace]. Callers fall back to
  * `rememberVectorPainter` when `null` so standalone previews and tests render identically.
+ *
+ * Uses [compositionLocalOf] so switching between tabs of different agents only invalidates nodes
+ * that actually read `LocalChatIconPainters.current` rather than the entire chat feed subtree.
  */
-internal val LocalChatIconPainters = staticCompositionLocalOf<ChatIconPainters?> { null }
+internal val LocalChatIconPainters = compositionLocalOf<ChatIconPainters?> { null }
+
+private enum class AgentIconSlot {
+    AGY,
+    CLAUDE,
+    CODEX,
+    SHELL,
+    OTHER,
+}
+
+private fun agentIconSlot(agent: AgentKind): AgentIconSlot =
+    when (agent) {
+        AgentKind.Agy -> AgentIconSlot.AGY
+        AgentKind.Claude -> AgentIconSlot.CLAUDE
+        AgentKind.Codex -> AgentIconSlot.CODEX
+        AgentKind.Shell -> AgentIconSlot.SHELL
+        is AgentKind.Other -> AgentIconSlot.OTHER
+    }
+
+private const val AGENT_ICON_CACHE_CAPACITY = 6
 
 @Composable
 internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
-    val agentVector = agentIcon(agent)
-    val agentPainter = key(agentVector) { rememberVectorPainter(agentVector) }
+    val activeSlot = agentIconSlot(agent)
+    val seenSlots = remember { mutableListOf<Pair<AgentIconSlot, AgentKind>>() }
+    if (seenSlots.none { it.first == activeSlot }) {
+        seenSlots.add(activeSlot to agent)
+    }
+    var agentPainter: Painter? = null
+    for (i in seenSlots.indices) {
+        val (slot, slotAgent) = seenSlots[i]
+        val painter = key(slot) { rememberVectorPainter(agentIcon(slotAgent)) }
+        if (slot == activeSlot) {
+            agentPainter = painter
+        }
+    }
+    val resolvedAgentPainter = requireNotNull(agentPainter)
     val psychology = rememberVectorPainter(AppIcons.Psychology)
     val expandMore18 = rememberVectorPainter(AppIcons.ExpandMore)
     val expandLess18 = rememberVectorPainter(AppIcons.ExpandLess)
@@ -139,20 +174,23 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
                 build = statusBuild,
             )
         }
-    return remember(
-        agentPainter,
-        psychology,
-        expandMore18,
-        expandLess18,
-        expandMore16,
-        expandLess16,
-        toolStatus,
-        errorBannerOutline,
-        permissionShield,
-        selectAll,
-    ) {
+    val paintersByAgent =
+        remember(
+            psychology,
+            expandMore18,
+            expandLess18,
+            expandMore16,
+            expandLess16,
+            toolStatus,
+            errorBannerOutline,
+            permissionShield,
+            selectAll,
+        ) {
+            HashMap<Painter, ChatIconPainters>(AGENT_ICON_CACHE_CAPACITY)
+        }
+    return paintersByAgent.getOrPut(resolvedAgentPainter) {
         ChatIconPainters(
-            agent = agentPainter,
+            agent = resolvedAgentPainter,
             psychology = psychology,
             expandMore18 = expandMore18,
             expandLess18 = expandLess18,
@@ -164,6 +202,10 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
             selectAll = selectAll,
         )
     }
+}
+
+private class SelectionSheetStateHolder {
+    var targetState: MutableState<ChatMessageSelectionTarget?>? = null
 }
 
 @Immutable
@@ -343,7 +385,7 @@ internal fun ChatWorkspaceContent(
             LazyListState()
         }
     AttachMarkdownLinkHandler(renderCache.linkRouter)
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
     val markdownStyle =
@@ -376,9 +418,11 @@ internal fun ChatWorkspaceContent(
     val isWorking = tab.status == TabStatus.WORKING
     val showShellStdinControls = tab.agent.isShell && isWorking && actions.onSendStdin != null
     var shellComposerMode by remember(tab.id) { mutableStateOf(ShellComposerMode.QUEUE) }
-    LaunchedEffect(tab.id, isWorking) {
-        if (!isWorking) {
-            shellComposerMode = ShellComposerMode.QUEUE
+    if (tab.agent.isShell) {
+        LaunchedEffect(tab.id, isWorking) {
+            if (!isWorking) {
+                shellComposerMode = ShellComposerMode.QUEUE
+            }
         }
     }
     val isShellStdinActive = showShellStdinControls && shellComposerMode == ShellComposerMode.STDIN
@@ -408,63 +452,74 @@ internal fun ChatWorkspaceContent(
         )
 
     // Keep the viewport anchored to the previous top message when older pages are prepended.
-    var previousFirstMessageId by remember(tab.id) { mutableStateOf(messages.firstOrNull()?.id) }
-    LaunchedEffect(tab.id, messages.firstOrNull()?.id) {
-        val prevId = previousFirstMessageId
-        val curFirstId = messages.firstOrNull()?.id
-        if (prevId != null && curFirstId != null && curFirstId != prevId) {
-            val anchorIdx = feedItems.indexOfFirst { item ->
-                if (item is ChatFeedItem.UserMessage) item.messageId == prevId
-                else item.key.startsWith("$prevId:")
-            }
-            if (anchorIdx > 0) {
-                val targetIndex = headerItemCount + anchorIdx
-                val offset = listState.firstVisibleItemScrollOffset
-                autoScroll.autoScrollPinned = false
-                autoScroll.isProgrammaticScroll = true
-                try {
-                    listState.scrollToItem(targetIndex, offset)
-                } finally {
-                    autoScroll.isProgrammaticScroll = false
+    val firstMessageId = messages.firstOrNull()?.id
+    var previousFirstMessageId by remember(tab.id) { mutableStateOf(firstMessageId) }
+    if (previousFirstMessageId != firstMessageId) {
+        LaunchedEffect(tab.id, firstMessageId) {
+            val prevId = previousFirstMessageId
+            val curFirstId = firstMessageId
+            if (prevId != null && curFirstId != null && curFirstId != prevId) {
+                val anchorIdx = feedItems.indexOfFirst { item ->
+                    if (item is ChatFeedItem.UserMessage) item.messageId == prevId
+                    else item.key.startsWith("$prevId:")
+                }
+                if (anchorIdx > 0) {
+                    val targetIndex = headerItemCount + anchorIdx
+                    val offset = listState.firstVisibleItemScrollOffset
+                    autoScroll.autoScrollPinned = false
+                    autoScroll.isProgrammaticScroll = true
+                    try {
+                        listState.scrollToItem(targetIndex, offset)
+                    } finally {
+                        autoScroll.isProgrammaticScroll = false
+                    }
                 }
             }
+            previousFirstMessageId = curFirstId
         }
-        previousFirstMessageId = curFirstId
     }
 
     val hapticState = rememberUpdatedState(LocalHapticFeedback.current)
     val latestFeedSnapshotState = rememberUpdatedState(feedSnapshot)
     val latestHeaderItemCountState = rememberUpdatedState(headerItemCount)
     val latestSelectionBlocksLookupState = rememberUpdatedState(selectionBlocksLookup)
-    var selectionSheetTarget by
+    val selectionSheetStateHolder = remember { SelectionSheetStateHolder() }
+    val selectionSheetTargetState =
         remember(tab.id) { mutableStateOf<ChatMessageSelectionTarget?>(null) }
+    selectionSheetStateHolder.targetState = selectionSheetTargetState
 
-    val openSelectionForMessage: (ChatMessage) -> Unit =
-        remember(tab.id) {
-            { message ->
-                if (hasSelectableText(message)) {
-                    selectionSheetTarget =
-                        buildSelectionSheetTarget(
-                            message = message,
-                            blocksLookup = latestSelectionBlocksLookupState.value,
-                        )
-                }
+    val openSelectionForMessage: (ChatMessage) -> Unit = remember {
+        { message ->
+            if (hasSelectableText(message)) {
+                selectionSheetStateHolder.targetState?.value =
+                    buildSelectionSheetTarget(
+                        message = message,
+                        blocksLookup = latestSelectionBlocksLookupState.value,
+                    )
             }
         }
-    val openSelectionByMessageId: (String) -> Unit =
-        remember(tab.id) {
-            { messageId ->
-                latestFeedSnapshotState.value.messages
-                    .lastOrNull { it.id == messageId }
-                    ?.let(openSelectionForMessage)
-            }
+    }
+    val openSelectionByMessageId: (String) -> Unit = remember {
+        { messageId ->
+            latestFeedSnapshotState.value.messages
+                .lastOrNull { it.id == messageId }
+                ?.let(openSelectionForMessage)
         }
-    val onLongPressSelectMessage: (ChatMessage) -> Unit =
-        remember(tab.id) {
-            { message ->
-                hapticState.value.performHapticFeedback(HapticFeedbackType.LongPress)
-                openSelectionForMessage(message)
-            }
+    }
+    val onLongPressSelectMessage: (ChatMessage) -> Unit = remember {
+        { message ->
+            hapticState.value.performHapticFeedback(HapticFeedbackType.LongPress)
+            openSelectionForMessage(message)
+        }
+    }
+    val headerItemCountProvider: () -> Int = remember { { latestHeaderItemCountState.value } }
+    val feedSnapshotProvider: () -> ChatFeedSnapshot = remember {
+        { latestFeedSnapshotState.value }
+    }
+    val feedBottomPadding = if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp
+    val feedContentPadding =
+        remember(feedBottomPadding) {
+            PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = feedBottomPadding)
         }
 
     Column(
@@ -487,18 +542,12 @@ internal fun ChatWorkspaceContent(
                             .nestedScroll(autoScroll.nestedScrollConnection)
                             .chatFeedLongPressToSelect(
                                 listState = listState,
-                                headerItemCountProvider = { latestHeaderItemCountState.value },
-                                feedSnapshotProvider = { latestFeedSnapshotState.value },
+                                headerItemCountProvider = headerItemCountProvider,
+                                feedSnapshotProvider = feedSnapshotProvider,
                                 onLongPressMessage = onLongPressSelectMessage,
                             )
                             .testTag("chat_message_list"),
-                    contentPadding =
-                        PaddingValues(
-                            start = 16.dp,
-                            top = 14.dp,
-                            end = 16.dp,
-                            bottom = if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp,
-                        ),
+                    contentPadding = feedContentPadding,
                     verticalArrangement = Arrangement.Top,
                 ) {
                     if (showHistoryBanner) {
@@ -569,11 +618,11 @@ internal fun ChatWorkspaceContent(
                     }
                 }
 
-                selectionSheetTarget?.let { target ->
+                selectionSheetTargetState.value?.let { target ->
                     ChatMessageSelectionSheet(
                         target = target,
                         markdownStyle = markdownStyle,
-                        onDismiss = { selectionSheetTarget = null },
+                        onDismiss = { selectionSheetTargetState.value = null },
                     )
                 }
             }
