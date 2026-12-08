@@ -24,6 +24,7 @@ class StagePagesSiteTest(unittest.TestCase):
         microbenchmark_dir: Optional[Path] = None,
         macrobenchmark_dir: Optional[Path] = None,
         test_roi_dir: Optional[Path] = None,
+        ci_runtime_dir: Optional[Path] = None,
         argv: Sequence[str] = (),
     ) -> Tuple[int, str, str]:
         env: Dict[str, str] = {
@@ -34,6 +35,7 @@ class StagePagesSiteTest(unittest.TestCase):
             "MICROBENCHMARK_RESULTS_DIR": str(microbenchmark_dir) if microbenchmark_dir is not None else "",
             "MACROBENCHMARK_RESULTS_DIR": str(macrobenchmark_dir) if macrobenchmark_dir is not None else "",
             "TEST_ROI_RESULTS_DIR": str(test_roi_dir) if test_roi_dir is not None else "",
+            "CI_RUNTIME_RESULTS_DIR": str(ci_runtime_dir) if ci_runtime_dir is not None else "",
         }
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -209,6 +211,32 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertEqual((out_dir / "test-roi.html").read_text(encoding="utf-8"), "<html>ROI</html>")
             self.assertEqual((out_dir / "badges" / "bug-catches.svg").read_text(encoding="utf-8"), "<svg>roi</svg>")
 
+    def test_stages_optional_ci_runtime_outputs_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            runtime_dir = root / "ci-runtime-results"
+            out_dir = root / "pages-site"
+
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+            runtime_dir.mkdir()
+            (runtime_dir / "ci-runtime.json").write_text('{"schema_version":1}\n', encoding="utf-8")
+            (runtime_dir / "ci-runtime.html").write_text("<html>CI Runtime</html>", encoding="utf-8")
+            (runtime_dir / "ci-runtime.svg").write_text("<svg>runtime</svg>", encoding="utf-8")
+
+            code, _stdout, stderr = self._run_stage(allure_dir, viewer_dir, out_dir, ci_runtime_dir=runtime_dir)
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual((out_dir / "ci-runtime.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
+            self.assertEqual((out_dir / "ci-runtime.html").read_text(encoding="utf-8"), "<html>CI Runtime</html>")
+            self.assertEqual(
+                (out_dir / "badges" / "ci-runtime.svg").read_text(encoding="utf-8"),
+                "<svg>runtime</svg>",
+            )
+
     def test_cli_flags_override_environment_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -216,12 +244,16 @@ class StagePagesSiteTest(unittest.TestCase):
             viewer_dir = root / "cli-viewer"
             out_dir = root / "cli-out"
             bench_dir = root / "cli-bench"
+            runtime_dir = root / "cli-runtime"
             allure_dir.mkdir()
             (allure_dir / "index.html").write_text("<html>CLI Allure</html>", encoding="utf-8")
             viewer_dir.mkdir()
             (viewer_dir / "index.html").write_text("<html>CLI Viewer</html>", encoding="utf-8")
             bench_dir.mkdir()
             (bench_dir / "benchmarks.json").write_text('{"schema_version":1}\n', encoding="utf-8")
+            runtime_dir.mkdir()
+            (runtime_dir / "ci-runtime.json").write_text('{"schema_version":1,"avg":720}\n', encoding="utf-8")
+            (runtime_dir / "ci-runtime.svg").write_text("<svg>cli-rt</svg>", encoding="utf-8")
 
             code, _stdout, stderr = self._run_stage(
                 root / "missing-env-allure",
@@ -234,6 +266,8 @@ class StagePagesSiteTest(unittest.TestCase):
                     str(viewer_dir),
                     "--microbenchmark-results-dir",
                     str(bench_dir),
+                    "--ci-runtime-results-dir",
+                    str(runtime_dir),
                     "--pages-out-dir",
                     str(out_dir),
                 ],
@@ -242,6 +276,14 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertEqual((out_dir / "index.html").read_text(encoding="utf-8"), "<html>CLI Allure</html>")
             self.assertEqual((out_dir / "view" / "index.html").read_text(encoding="utf-8"), "<html>CLI Viewer</html>")
             self.assertEqual((out_dir / "benchmarks.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
+            self.assertEqual(
+                (out_dir / "ci-runtime.json").read_text(encoding="utf-8"),
+                '{"schema_version":1,"avg":720}\n',
+            )
+            self.assertEqual(
+                (out_dir / "badges" / "ci-runtime.svg").read_text(encoding="utf-8"),
+                "<svg>cli-rt</svg>",
+            )
 
 
 if __name__ == "__main__":

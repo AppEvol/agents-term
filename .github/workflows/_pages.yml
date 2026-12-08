@@ -83,11 +83,24 @@ jobs:
           --output-dir test-roi-results
           --max-runs 50
 
-      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, and HTML Artifact Viewer at /view/)
+      - name: Collect recent CI runtime metrics, badge, and dashboard
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra ci-runtime
+          --pages-url https://appevol.github.io/agents-term
+          --output-dir ci-runtime-results
+          --exclude-run-id "${GITHUB_RUN_ID}"
+
+      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, CI runtime, and HTML Artifact Viewer at /view/)
         env:
           MICROBENCHMARK_RESULTS_DIR: microbenchmark-results
           MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
           TEST_ROI_RESULTS_DIR: test-roi-results
+          CI_RUNTIME_RESULTS_DIR: ci-runtime-results
         run: python3 -W error::ResourceWarning -m infra stage-pages-site
 
       - name: Download daemon Perfetto traces
