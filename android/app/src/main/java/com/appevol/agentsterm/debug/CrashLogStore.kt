@@ -13,11 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 object CrashLogStore {
     private val installed = AtomicBoolean(false)
 
-    private fun crashFile(context: Context): File {
-        val dir = File(context.filesDir, "debug")
-        if (!dir.exists()) dir.mkdirs()
-        return File(dir, "last_crash.txt")
-    }
+    private fun crashFile(context: Context): File =
+        File(File(context.filesDir, "debug"), "last_crash.txt")
 
     fun install(context: Context) {
         if (!installed.compareAndSet(false, true)) return
@@ -33,7 +30,9 @@ object CrashLogStore {
                     appendLine()
                     append(sanitizeDebugText(sw.toString()))
                 }
-                crashFile(appContext).writeText(content, Charsets.UTF_8)
+                val file = crashFile(appContext)
+                file.parentFile?.let { dir -> if (!dir.exists()) dir.mkdirs() }
+                file.writeText(content, Charsets.UTF_8)
             }
             previous?.uncaughtException(thread, throwable)
         }

@@ -8,19 +8,23 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugEvent
-import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Point-in-time UI/navigation metadata exposed to remote `state` inspection commands. */
 data class DebugUiSnapshot(
@@ -45,10 +49,13 @@ class DebugController(
     private val appVersionLabel: String,
     private val readUiSnapshot: () -> DebugUiSnapshot,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lastAutoUploadMs = AtomicLong(NEVER_MS)
     private val lastControlNoticeMs = AtomicLong(NEVER_MS)
+    private val crashStateGeneration = AtomicLong(0L)
 
     private val _debugSettings = MutableStateFlow(settings.loadDebugSharingSettings())
     val debugSettings: StateFlow<DebugSharingSettings> = _debugSettings.asStateFlow()
@@ -111,20 +118,38 @@ class DebugController(
     fun initialize() {
         repo.appStateHandler = appStateReporter
         platform.crashLog.install()
-        _hasLastCrash.value = platform.crashLog.hasLastCrash()
         debugRecorder.setChangeListener { count, revision ->
             _debugEventCount.value = count
             _debugEventRevision.update { current -> maxOf(current, revision) }
         }
-        debugRecorder.record(
-            category = "lifecycle",
-            event = "app_init",
-            detail = "AgentsTerm $appVersionLabel started; crashLog=${_hasLastCrash.value}",
-        )
+        val generation = crashStateGeneration.get()
+        scope.launch(ioDispatcher) {
+            val hasCrash = runCatchingCancellable {
+                platform.crashLog.hasLastCrash()
+            }
+                .getOrDefault(false)
+            if (crashStateGeneration.get() == generation) {
+                _hasLastCrash.value = hasCrash
+            }
+            debugRecorder.record(
+                category = "lifecycle",
+                event = "app_init",
+                detail = "AgentsTerm $appVersionLabel started; crashLog=$hasCrash",
+            )
+        }
     }
 
     fun refreshForSettings(screenshotBase64: String?, alreadyOnSettings: Boolean) {
-        _hasLastCrash.value = platform.crashLog.hasLastCrash()
+        val generation = crashStateGeneration.get()
+        scope.launch(ioDispatcher) {
+            val hasCrash = runCatchingCancellable {
+                platform.crashLog.hasLastCrash()
+            }
+                .getOrDefault(false)
+            if (crashStateGeneration.get() == generation) {
+                _hasLastCrash.value = hasCrash
+            }
+        }
         _debugEventCount.value = debugRecorder.count
         _debugEventRevision.value = debugRecorder.revision
         if (!alreadyOnSettings) {
@@ -174,10 +199,13 @@ class DebugController(
     }
 
     fun clearDebugLogs() {
+        crashStateGeneration.incrementAndGet()
         debugRecorder.clear()
-        platform.crashLog.clearLastCrash()
-        platform.clearExportedDebugBundles()
         _hasLastCrash.value = false
+        scope.launch(ioDispatcher) {
+            runCatchingCancellable { platform.crashLog.clearLastCrash() }
+            runCatchingCancellable { platform.clearExportedDebugBundles() }
+        }
     }
 
     fun recentDebugEvents(limit: Int = 30): List<DebugEvent> =
@@ -188,19 +216,31 @@ class DebugController(
         screenshotBase64: String? = null,
         onComplete: ((Result<DebugDumpUploadResponse>) -> Unit)? = null,
     ) {
-        if (_debugUploadState.value.isUploading) return
-        scope.launch {
-            val result = performDebugDumpUpload(note = note, screenshotBase64 = screenshotBase64)
+        if (!tryBeginUpload()) return
+        val started = AtomicBoolean(false)
+        val job = scope.launch {
+            started.set(true)
+            val result =
+                performDebugDumpUpload(
+                    note = note,
+                    screenshotBase64 = screenshotBase64,
+                    alreadyMarkedUploading = true,
+                )
             onComplete?.invoke(result)
+        }
+        job.invokeOnCompletion { cause ->
+            if (cause != null && !started.get()) {
+                _debugUploadState.update { it.copy(isUploading = false) }
+            }
         }
     }
 
     suspend fun createOfflineDebugZip(
         note: String? = null,
         screenshotBase64: String? = null,
-    ): Result<File> = runCatching {
+    ): Result<File> = runCatchingCancellable {
         val payload = buildDebugDumpRequest(note = note, screenshotBase64 = screenshotBase64)
-        platform.exportDebugBundleZip(payload)
+        withContext(ioDispatcher) { platform.exportDebugBundleZip(payload) }
     }
 
     fun maybeTriggerAutoUpload(reason: String) {
@@ -220,30 +260,32 @@ class DebugController(
         platform.recording.discardFinished()
     }
 
+    private fun tryBeginUpload(): Boolean {
+        while (true) {
+            val current = _debugUploadState.value
+            if (current.isUploading) return false
+            val next = current.copy(isUploading = true, lastError = null)
+            if (_debugUploadState.compareAndSet(current, next)) return true
+        }
+    }
+
     private suspend fun buildDebugDumpRequest(
         note: String?,
         screenshotBase64: String?,
-    ): DebugDumpUploadRequest {
-        val jankSnapshot = jankStatsTracker.snapshot()
-        if (jankSnapshot.totalFrames > 0L) {
-            debugRecorder.record(
-                category = "perf",
-                event = "jank_summary",
-                detail = jankSnapshot.summaryLine(),
-                payload = toJsonText(jankSnapshot.toMap()),
-            )
-        }
-        return buildDebugDumpPayload(
+    ): DebugDumpUploadRequest =
+        buildDebugDumpPayload(
             platform = platform,
             cfg = _debugSettings.value,
-            wsState = repo.snapshotStateWithPendingDeltas(),
+            repo = repo,
             debugRecorder = debugRecorder,
+            jankStatsTracker = jankStatsTracker,
             appVersionLabel = appVersionLabel,
             createdAtMs = clockMs(),
             note = note,
             screenshotBase64 = screenshotBase64,
+            ioDispatcher = ioDispatcher,
+            defaultDispatcher = defaultDispatcher,
         )
-    }
 
     /**
      * Builds and uploads a dump, updating [debugUploadState]. Shared by the UI and app state
@@ -252,41 +294,53 @@ class DebugController(
     private suspend fun performDebugDumpUpload(
         note: String?,
         screenshotBase64: String?,
+        alreadyMarkedUploading: Boolean = false,
     ): Result<DebugDumpUploadResponse> {
-        _debugUploadState.update { it.copy(isUploading = true, lastError = null) }
-        val result = runCatching {
-            val payload = buildDebugDumpRequest(note = note, screenshotBase64 = screenshotBase64)
-            repo.uploadDebugDump(payload).getOrThrow()
+        if (!alreadyMarkedUploading) {
+            _debugUploadState.update { it.copy(isUploading = true, lastError = null) }
         }
-        result
-            .onSuccess { resp ->
-                val now = clockMs()
-                settings.saveLastDebugUpload(resp, now)
-                _debugUploadState.value =
-                    DebugDumpUploadState(
-                        isUploading = false,
-                        lastDumpId = resp.dumpId,
-                        lastRemoteDir = resp.remoteDir,
-                        lastLatestSymlink = resp.latestSymlink,
-                        lastUploadedAt = now,
-                        lastError = null,
+        var completedNormally = false
+        try {
+            val result = runCatchingCancellable {
+                val payload =
+                    buildDebugDumpRequest(note = note, screenshotBase64 = screenshotBase64)
+                withContext(ioDispatcher) { repo.uploadDebugDump(payload).getOrThrow() }
+            }
+            result
+                .onSuccess { resp ->
+                    val now = clockMs()
+                    settings.saveLastDebugUpload(resp, now)
+                    _debugUploadState.value =
+                        DebugDumpUploadState(
+                            isUploading = false,
+                            lastDumpId = resp.dumpId,
+                            lastRemoteDir = resp.remoteDir,
+                            lastLatestSymlink = resp.latestSymlink,
+                            lastUploadedAt = now,
+                            lastError = null,
+                        )
+                    debugRecorder.record(
+                        category = "ui",
+                        event = "debug_dump_uploaded",
+                        detail = "Uploaded dump ${resp.dumpId} to ${resp.remoteDir}",
                     )
-                debugRecorder.record(
-                    category = "ui",
-                    event = "debug_dump_uploaded",
-                    detail = "Uploaded dump ${resp.dumpId} to ${resp.remoteDir}",
-                )
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Failed to upload debug dump to VM"
+                    _debugUploadState.update { it.copy(isUploading = false, lastError = msg) }
+                    debugRecorder.record(
+                        category = "error",
+                        event = "debug_dump_upload_failed",
+                        detail = msg,
+                    )
+                }
+            completedNormally = true
+            return result
+        } finally {
+            if (!completedNormally) {
+                _debugUploadState.update { it.copy(isUploading = false) }
             }
-            .onFailure { err ->
-                val msg = err.message ?: "Failed to upload debug dump to VM"
-                _debugUploadState.update { it.copy(isUploading = false, lastError = msg) }
-                debugRecorder.record(
-                    category = "error",
-                    event = "debug_dump_upload_failed",
-                    detail = msg,
-                )
-            }
-        return result
+        }
     }
 
     /**
@@ -325,35 +379,83 @@ class DebugController(
     }
 }
 
+private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> =
+    runCatching(block).onFailure { err -> if (err is CancellationException) throw err }
+
+private data class CpuDebugDumpParts(
+    val dumpId: String,
+    val connectionSummary: String,
+    val workspaceStateJson: String,
+    val eventsNdjson: String,
+    val note: String?,
+)
+
 private suspend fun buildDebugDumpPayload(
     platform: DebugPlatform,
     cfg: DebugSharingSettings,
-    wsState: WorkspaceState,
+    repo: AgentsTermRepository,
     debugRecorder: DebugRecorder,
+    jankStatsTracker: JankStatsTracker,
     appVersionLabel: String,
     createdAtMs: Long,
     note: String? = null,
     screenshotBase64: String? = null,
-): DebugDumpUploadRequest {
-    val logcat = if (cfg.includeLogcat) platform.collectLogcat(maxLines = 400) else null
-    val lastCrash = platform.crashLog.readLastCrash()?.let(::sanitizeDebugText)
-    val connectionSummary =
-        if (wsState.config.isValid) {
-            "${wsState.config.host}:${wsState.config.port} (${wsState.connectionState.name})"
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+): DebugDumpUploadRequest = coroutineScope {
+    val logcatDeferred =
+        if (cfg.includeLogcat) {
+            async(ioDispatcher) {
+                runCatchingCancellable { platform.collectLogcat(maxLines = 400) }.getOrNull()
+            }
         } else {
-            "unconfigured (${wsState.connectionState.name})"
+            null
         }
-    return DebugDumpUploadRequest(
-        dumpId = generateDebugDumpId(),
+    val rawCrashDeferred =
+        async(ioDispatcher) {
+            runCatchingCancellable { platform.crashLog.readLastCrash() }.getOrNull()
+        }
+    val cpuPartsDeferred =
+        async(defaultDispatcher) {
+            val jankSnapshot = jankStatsTracker.snapshot()
+            if (jankSnapshot.totalFrames > 0L) {
+                debugRecorder.record(
+                    category = "perf",
+                    event = "jank_summary",
+                    detail = jankSnapshot.summaryLine(),
+                    payload = toJsonText(jankSnapshot.toMap()),
+                )
+            }
+            val wsState = repo.snapshotStateWithPendingDeltas()
+            val connectionSummary =
+                if (wsState.config.isValid) {
+                    "${wsState.config.host}:${wsState.config.port} (${wsState.connectionState.name})"
+                } else {
+                    "unconfigured (${wsState.connectionState.name})"
+                }
+            CpuDebugDumpParts(
+                dumpId = generateDebugDumpId(),
+                connectionSummary = connectionSummary,
+                workspaceStateJson = buildSanitizedWorkspaceJson(wsState),
+                eventsNdjson = debugRecorder.toNdjson(),
+                note = note?.trim()?.takeIf { it.isNotEmpty() }?.let(::sanitizeDebugText),
+            )
+        }
+    val lastCrashDeferred =
+        async(defaultDispatcher) { rawCrashDeferred.await()?.let(::sanitizeDebugText) }
+
+    val cpuParts = cpuPartsDeferred.await()
+    DebugDumpUploadRequest(
+        dumpId = cpuParts.dumpId,
         createdAt = createdAtMs,
-        note = note?.trim()?.takeIf { it.isNotEmpty() }?.let(::sanitizeDebugText),
+        note = cpuParts.note,
         appVersion = appVersionLabel,
         deviceInfo = platform.deviceInfoSummary,
-        connectionSummary = connectionSummary,
-        workspaceStateJson = buildSanitizedWorkspaceJson(wsState),
-        eventsNdjson = debugRecorder.toNdjson(),
-        logcat = logcat,
-        lastCrash = lastCrash,
+        connectionSummary = cpuParts.connectionSummary,
+        workspaceStateJson = cpuParts.workspaceStateJson,
+        eventsNdjson = cpuParts.eventsNdjson,
+        logcat = logcatDeferred?.await(),
+        lastCrash = lastCrashDeferred.await(),
         screenshotPngBase64 = if (cfg.includeScreenshot) screenshotBase64 else null,
     )
 }
