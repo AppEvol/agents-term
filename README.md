@@ -83,6 +83,7 @@ AgentsTerm connects over SSH, installs and verifies the VM daemon automatically,
 - **Create a tab:** Tap **New Agent Tab** (`+`), choose an agent (`Antigravity`, `Claude Code`, `Codex`, or `Shell`), browse to a working directory on your VM, pick a model and tool permission mode, and tap **Create Tab**.
 - **Switch or manage tabs:** Open the **tabs drawer** (top-left) to jump between up to 10 persistent tabs, close finished tasks, or reopen **Recently closed** tabs.
 - **Send, queue, or interrupt:** Type in the composer to chat or run commands. Sending while an agent is busy queues the message; **hold the stop button** to interrupt a running turn. Tap the attach icon to send photos or screenshots to coding agents.
+- **Message actions:** Long-press any message to **Reply** (quotes into the composer and sends reply context to the agent), **Forward** (prefills another open tab's draft or shares via Android), **Copy**, **Select text** (partial selection), **Select** (multi-message copy/forward), inspect **Info**, or **Pin / Unpin** messages to the pinned banner with quick jump-to-message navigation.
 - **Change models & settings:** Tap the **model chip** to switch models or check usage limits. Open **More options (`⋮`) → Settings & Debug** to pick a theme, edit your VM connection, or copy a setup autofill link for future reinstalls.
 
 ## Troubleshooting
