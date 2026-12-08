@@ -639,6 +639,34 @@ fn open_watchdog_log_stdio() -> (Stdio, Stdio) {
     (Stdio::null(), Stdio::null())
 }
 
+/// Spawns `cmd` fully detached from the current process via a POSIX double-fork inside
+/// `pre_exec` and immediately reaps the intermediate child with `Child::wait`.
+///
+/// The intermediate child calls `setsid()`, forks the grandchild, and exits immediately via
+/// `_exit(0)`. The grandchild that calls `exec` is reparented to PID 1 / the nearest subreaper
+/// and can never remain a `<defunct>` zombie owned by the caller (even across in-place `execv()`).
+///
+/// Rust's internal `O_CLOEXEC` error pipe stays open in the grandchild until `exec` succeeds
+/// (or reports `errno` on failure), so `exec` errors still propagate cleanly while reaping the
+/// intermediate child in both success and error paths.
+pub(super) fn spawn_fully_detached(cmd: &mut Command) -> std::io::Result<()> {
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            match libc::fork() {
+                -1 => Err(std::io::Error::last_os_error()),
+                0 => Ok(()),
+                _ => libc::_exit(0),
+            }
+        });
+    }
+    let mut child = spawn_retry_etxtbsy(cmd)?;
+    let _ = child.wait();
+    Ok(())
+}
+
 pub(super) fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) {
     let prev = prev_daemon_path();
     if !is_executable_file(&prev) {
@@ -675,8 +703,8 @@ pub(super) fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) 
                 .stdin(Stdio::null())
                 .stdout(out_io)
                 .stderr(err_io);
-            match cmd.spawn() {
-                Ok(_) => {
+            match spawn_fully_detached(&mut cmd) {
+                Ok(()) => {
                     log_info("Spawned rollback-watch in isolated systemd --user scope");
                     return;
                 }
@@ -696,15 +724,7 @@ pub(super) fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) 
         .stdin(Stdio::null())
         .stdout(out_io)
         .stderr(err_io);
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    if let Err(err) = cmd.spawn() {
+    if let Err(err) = spawn_fully_detached(&mut cmd) {
         log_warn(&format!("Failed to spawn rollback-watch watchdog: {err}"));
     } else {
         log_info("Spawned detached rollback-watch watchdog");

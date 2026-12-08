@@ -5,10 +5,10 @@
 use serde_json::Value;
 use std::env;
 use std::ffi::{CStr, OsStr};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -709,6 +709,93 @@ fn rotate_daemon_log_if_needed(log_path: &Path) {
     }
 }
 
+fn create_cloexec_pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [-1 as libc::c_int; 2];
+    #[cfg(target_os = "linux")]
+    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
+    #[cfg(not(target_os = "linux"))]
+    let rc = unsafe {
+        if libc::pipe(fds.as_mut_ptr()) == 0 {
+            if libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC) == -1
+                || libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC) == -1
+            {
+                let err = std::io::Error::last_os_error();
+                libc::close(fds[0]);
+                libc::close(fds[1]);
+                return Err(err);
+            }
+            0
+        } else {
+            -1
+        }
+    };
+    if rc == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let mut write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    // Ensure the write fd is above stdio (0..=2) so `Command::spawn`'s `dup2` cannot clobber it.
+    if write_fd.as_raw_fd() <= 2 {
+        let duped = unsafe { libc::fcntl(write_fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+        if duped == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        write_fd = unsafe { OwnedFd::from_raw_fd(duped) };
+    }
+    Ok((read_fd, write_fd))
+}
+
+/// Spawns `cmd` fully detached via a POSIX double-fork (`setsid` + `fork` + `_exit(0)`),
+/// immediately reaping the intermediate child and returning the grandchild's PID.
+fn spawn_detached_with_pid(cmd: &mut Command) -> std::io::Result<u32> {
+    let (read_fd, write_fd) = create_cloexec_pipe()?;
+    let raw_write_fd = write_fd.as_raw_fd();
+
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let gpid = libc::fork();
+            if gpid < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if gpid > 0 {
+                let bytes = (gpid as u32).to_ne_bytes();
+                let mut written = 0usize;
+                while written < bytes.len() {
+                    let n = libc::write(
+                        raw_write_fd,
+                        bytes[written..].as_ptr().cast(),
+                        bytes.len() - written,
+                    );
+                    if n < 0 {
+                        if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                            continue;
+                        }
+                        break;
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                    written += n as usize;
+                }
+                libc::_exit(0);
+            }
+            let _ = libc::close(raw_write_fd);
+            Ok(())
+        });
+    }
+
+    let mut child = cmd.spawn()?;
+    let _ = child.wait();
+    drop(write_fd);
+
+    let mut pid_bytes = [0u8; std::mem::size_of::<u32>()];
+    File::from(read_fd).read_exact(&mut pid_bytes)?;
+    Ok(u32::from_ne_bytes(pid_bytes))
+}
+
 pub(crate) fn spawn_detached_daemon(exe: &Path, host: &str, port: u16) -> Result<u32, String> {
     if !is_valid_host(host) {
         return Err(format!("Invalid host '{host}'"));
@@ -736,19 +823,8 @@ pub(crate) fn spawn_detached_daemon(exe: &Path, host: &str, port: u16) -> Result
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err));
 
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-
-    let child = cmd
-        .spawn()
+    let pid = spawn_detached_with_pid(&mut cmd)
         .map_err(|e| format!("Failed to spawn {}: {e}", exe.display()))?;
-    let pid = child.id();
     let _ = write_atomic_file(&daemon_pid_path(), format!("{pid}\n").as_bytes(), 0o600);
     Ok(pid)
 }
@@ -1413,5 +1489,68 @@ mod tests {
             None => env::remove_var("AGENTSTERM_HOME"),
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn spawn_detached_with_pid_returns_grandchild_pid_and_leaves_no_zombie() {
+        let _guard = failpoint::env_lock();
+        let dir = env::temp_dir().join(format!(
+            "agentsterm-install-detached-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("marker.txt");
+        let my_pid = std::process::id();
+
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '%s %s\\n' \"$$\" \"$PPID\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
+            "--",
+        ])
+        .arg(&marker)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+        let returned_pid = spawn_detached_with_pid(&mut cmd).expect("spawn_detached_with_pid");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.is_file() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let content = fs::read_to_string(&marker).expect("detached command should write marker");
+        let mut parts = content.split_whitespace();
+        let actual_pid: u32 = parts.next().unwrap().parse().unwrap();
+        let actual_ppid: u32 = parts.next().unwrap().parse().unwrap();
+
+        assert_eq!(returned_pid, actual_pid);
+        assert_ne!(actual_ppid, my_pid);
+
+        let proc_dir = PathBuf::from(format!("/proc/{actual_pid}"));
+        let reap_deadline = Instant::now() + Duration::from_secs(2);
+        while proc_dir.exists() && Instant::now() < reap_deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!proc_dir.exists());
+
+        let mut status: libc::c_int = 0;
+        let rc = unsafe { libc::waitpid(actual_pid as libc::pid_t, &mut status, libc::WNOHANG) };
+        assert_eq!(rc, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+
+        let mut bad_cmd = Command::new("/nonexistent/agentsterm-definitely-missing-binary");
+        bad_cmd
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let err = spawn_detached_with_pid(&mut bad_cmd).expect_err("missing binary must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

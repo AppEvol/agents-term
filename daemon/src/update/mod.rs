@@ -51,8 +51,37 @@ pub struct RestartPlan {
     pub serve_args: Vec<String>,
 }
 
+/// Reaps any remaining direct child processes before in-place `execv()`.
+///
+/// Dropping the Tokio runtime cancels background tasks (such as startup model-cache probes)
+/// whose `tokio::process::Child` handles have `kill_on_drop(true)`: `Drop` sends `SIGKILL`
+/// without synchronously calling `waitpid()`. Reaping here before `execv()` prevents those
+/// already-exiting children from being inherited by the new daemon image as permanent
+/// `<defunct>` zombies.
+fn reap_children_before_exec(max_wait: Duration) {
+    let deadline = std::time::Instant::now() + max_wait;
+    loop {
+        let mut status: libc::c_int = 0;
+        let rc = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if rc > 0 {
+            continue;
+        }
+        if rc == -1 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 impl RestartPlan {
     pub fn exec(self) -> Result<(), String> {
+        reap_children_before_exec(Duration::from_millis(500));
         let err = Command::new(&self.binary_path)
             .args(&self.serve_args)
             .env_remove("AGENTSTERM_DAEMON_COMMIT")
@@ -621,6 +650,148 @@ mod tests {
             None => env::remove_var("AGENTSTERM_HOME"),
         }
         let _ = fs::remove_dir_all(&tmp_home);
+    }
+
+    fn zombie_children_matching_comm(parent_pid: u32, target_comm: &str) -> Vec<String> {
+        let mut zombies = Vec::new();
+        let Ok(rd) = fs::read_dir("/proc") else {
+            return zombies;
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            let Some(pid_str) = name.to_str() else {
+                continue;
+            };
+            if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            let Some(lparen) = stat.find('(') else {
+                continue;
+            };
+            let Some(rparen) = stat.rfind(')') else {
+                continue;
+            };
+            let comm = &stat[lparen + 1..rparen];
+            let after = stat.get(rparen + 2..).unwrap_or("");
+            let mut fields = after.split_whitespace();
+            let state = fields.next().unwrap_or("");
+            let ppid = fields.next().and_then(|s| s.parse::<u32>().ok());
+            if ppid == Some(parent_pid) && state == "Z" && comm == target_comm {
+                zombies.push(format!("pid={pid_str} comm={comm}"));
+            }
+        }
+        zombies
+    }
+
+    #[test]
+    fn spawn_fully_detached_runs_command_and_leaves_no_zombie_children() {
+        use std::process::Stdio;
+        let _guard = lock_env();
+        let dir = make_temp_dir("agentsterm-detached-ok");
+        let marker = dir.join("marker.txt");
+        let my_pid = std::process::id();
+        let self_comm = fs::read_to_string("/proc/self/comm")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf '%s %s\\n' \"$$\" \"$PPID\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"",
+            "--",
+        ])
+        .arg(&marker)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+        staging::spawn_fully_detached(&mut cmd).expect("spawn_fully_detached should succeed");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.is_file() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let content = fs::read_to_string(&marker).expect("detached command should write marker");
+        let mut parts = content.split_whitespace();
+        let grandchild_pid: u32 = parts
+            .next()
+            .expect("grandchild pid")
+            .parse()
+            .expect("valid pid");
+        let grandchild_ppid: u32 = parts
+            .next()
+            .expect("grandchild ppid")
+            .parse()
+            .expect("valid ppid");
+
+        assert_ne!(
+            grandchild_ppid, my_pid,
+            "detached grandchild must be reparented away from caller"
+        );
+
+        // Wait for PID 1 / subreaper to reap the exited grandchild completely.
+        let proc_dir = PathBuf::from(format!("/proc/{grandchild_pid}"));
+        let reap_deadline = Instant::now() + Duration::from_secs(2);
+        while proc_dir.exists() && Instant::now() < reap_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !proc_dir.exists(),
+            "grandchild pid {grandchild_pid} should be reaped, not left as a zombie"
+        );
+
+        // Confirm the grandchild is not a child of this process (waitpid returns ECHILD).
+        let mut status: libc::c_int = 0;
+        let rc =
+            unsafe { libc::waitpid(grandchild_pid as libc::pid_t, &mut status, libc::WNOHANG) };
+        assert_eq!(rc, -1, "grandchild must not be waitable by original parent");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+
+        if !self_comm.is_empty() {
+            let leaked = zombie_children_matching_comm(my_pid, &self_comm);
+            assert!(
+                leaked.is_empty(),
+                "intermediate double-fork child leaked as zombie: {leaked:?}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spawn_fully_detached_propagates_exec_error_without_leaking_zombie() {
+        use std::process::Stdio;
+        let _guard = lock_env();
+        let my_pid = std::process::id();
+        let self_comm = fs::read_to_string("/proc/self/comm")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        for _ in 0..5 {
+            let mut cmd = Command::new("/nonexistent/agentsterm-definitely-missing-binary");
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let err = staging::spawn_fully_detached(&mut cmd)
+                .expect_err("exec of missing binary must fail");
+            assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        }
+
+        if !self_comm.is_empty() {
+            let leaked = zombie_children_matching_comm(my_pid, &self_comm);
+            assert!(
+                leaked.is_empty(),
+                "failed spawn_fully_detached leaked zombie intermediate child: {leaked:?}"
+            );
+        }
     }
 }
 

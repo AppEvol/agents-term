@@ -405,6 +405,83 @@ where
     panic!("Timed out waiting for /api/info match (last={last})");
 }
 
+fn zombie_children_of(parent_pid: u32) -> Vec<String> {
+    let mut zombies = Vec::new();
+    let Ok(rd) = fs::read_dir("/proc") else {
+        return zombies;
+    };
+    for entry in rd.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some(rparen) = stat.rfind(')') else {
+            continue;
+        };
+        let after = stat.get(rparen + 2..).unwrap_or("");
+        let mut fields = after.split_whitespace();
+        let state = fields.next().unwrap_or("");
+        let ppid = fields.next().and_then(|s| s.parse::<u32>().ok());
+        if ppid == Some(parent_pid) && state == "Z" {
+            let comm = stat
+                .find('(')
+                .map(|lp| &stat[lp + 1..rparen])
+                .unwrap_or("?");
+            zombies.push(format!("pid={pid_str} state={state} comm={comm}"));
+        }
+    }
+    zombies
+}
+
+fn has_live_rollback_watch_for_home(app_home: &Path) -> bool {
+    let Ok(rd) = fs::read_dir("/proc") else {
+        return false;
+    };
+    let needle = format!("AGENTSTERM_HOME={}", app_home.display());
+    for entry in rd.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(cmdline) = fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        if !cmdline
+            .split(|&b| b == 0)
+            .any(|arg| arg == b"rollback-watch")
+        {
+            continue;
+        }
+        let Ok(environ) = fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        if !environ.split(|&b| b == 0).any(|kv| kv == needle.as_bytes()) {
+            continue;
+        }
+        if let Ok(stat) = fs::read_to_string(entry.path().join("stat")) {
+            if let Some(rparen) = stat.rfind(')') {
+                let state = stat
+                    .get(rparen + 2..)
+                    .and_then(|s| s.split_whitespace().next())
+                    .unwrap_or("");
+                if state != "Z" {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn spawn_installed_daemon(
     iso: &mut IsolatedEnv,
     port: u16,
@@ -755,6 +832,45 @@ fn http_idle_self_update_execv_preserves_pid_token_tabs_and_rollback() {
     assert_eq!(
         pid_before, pid_after_update,
         "in-place execv() must preserve daemon PID"
+    );
+
+    // Wait for the detached rollback-watch process to confirm health and exit, then verify
+    // the upgraded daemon owns zero `<defunct>` zombie child processes (issue #435).
+    let log_path = iso.app_home.join("daemon.log");
+    let watch_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < watch_deadline {
+        let log_done = fs::read_to_string(&log_path)
+            .map(|s| {
+                s.contains("rollback-watch confirmed target build")
+                    || s.contains("rollback-watch observed update-pending.json cleared")
+            })
+            .unwrap_or(false);
+        if log_done && !has_live_rollback_watch_for_home(&iso.app_home) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let daemon_log = fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(
+        daemon_log.contains("rollback-watch confirmed target build")
+            || daemon_log.contains("rollback-watch observed update-pending.json cleared"),
+        "expected rollback-watch to confirm health and exit; daemon.log:\n{daemon_log}"
+    );
+    assert!(
+        !has_live_rollback_watch_for_home(&iso.app_home),
+        "rollback-watch should have exited after confirming health"
+    );
+    // Allow any transient startup probe child of v2 to finish being reaped by Tokio, then
+    // assert that no permanent zombie child (neither rollback-watch nor pre-execv probes) remains.
+    let zombie_deadline = Instant::now() + Duration::from_secs(2);
+    let mut zombies = zombie_children_of(pid_after_update as u32);
+    while !zombies.is_empty() && Instant::now() < zombie_deadline {
+        thread::sleep(Duration::from_millis(50));
+        zombies = zombie_children_of(pid_after_update as u32);
+    }
+    assert!(
+        zombies.is_empty(),
+        "upgraded daemon pid {pid_after_update} leaked zombie children after rollback-watch exited: {zombies:?}"
     );
 
     // Verify tab + message survived.
