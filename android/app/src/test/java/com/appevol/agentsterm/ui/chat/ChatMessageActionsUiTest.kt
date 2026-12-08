@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -199,6 +200,46 @@ class ChatMessageActionsUiTest {
         assertEquals("Everything looks clean.", selection.copiedText)
         assertEquals(listOf("Message copied"), snackbars)
         composeRule.onAllNodesWithTag("chat_message_action_overlay").assertCountEquals(0)
+    }
+
+    @Test
+    fun overlayPreviewDrawsAssistantMarkdownRendered() {
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "a1",
+                    tabId = claudeTab.id,
+                    role = MessageRole.ASSISTANT,
+                    text = "Merged **PR 7** today.",
+                    status = MessageStatus.COMPLETE,
+                ),
+            )
+        composeRule.setContent { TestChatHost(messages = messages) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Merged PR 7 today.").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val inPreview = hasAnyAncestor(hasTestTag("message_action_preview_card"))
+        composeRule.onNode(hasText("Merged PR 7 today.") and inPreview).assertIsDisplayed()
+        composeRule.onAllNodes(hasText("**", substring = true) and inPreview).assertCountEquals(0)
+    }
+
+    @Test
+    fun previewSourceKeepsShortMessagesAndCutsLongOnesAtALine() {
+        assertEquals("One line.", messagePreviewSource("One line."))
+
+        val line = "A line of a long message that goes on and on.\n"
+        val preview = messagePreviewSource(line.repeat(200))
+        assertTrue(preview.length < line.length * 200)
+        assertEquals(line.trimEnd(), preview.lines().first())
+        // Whole lines only, then a blank line and the ellipsis.
+        assertEquals(line.trimEnd(), preview.lines().dropLast(2).last())
+        assertEquals(listOf("", "…"), preview.lines().takeLast(2))
+
+        // An unbroken run of emoji is cut between characters, never inside a surrogate pair.
+        val emoji = messagePreviewSource("a" + "\uD83D\uDE00".repeat(2000))
+        assertTrue(Character.isLowSurrogate(emoji.removeSuffix("\n\n…").last()))
     }
 
     @Test

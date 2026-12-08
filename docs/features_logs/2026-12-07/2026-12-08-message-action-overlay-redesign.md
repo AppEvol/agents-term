@@ -1,0 +1,7 @@
+- **Redesigned long-press message overlay** ([PR #447](https://github.com/AppEvol/agents-term/pull/447)):
+  - The preview now draws the message the way the chat does: an assistant message is a card with the agent's icon, name, pin mark and time over its rendered Markdown (no more raw `**`, backticks or link syntax), and a user message is its own bubble with its reply quote and time.
+  - A long message shows its start and fades out at the edge it continues past instead of being cut mid-line.
+  - The action menu is shorter: **Reply**, **Copy**, **Forward** and **Pin / Unpin** are a row of icon buttons, above a list of **Select text**, **Select** and **Info** with dividers.
+  - The preview and the menu use each theme's menu surface (`ThemedFloatingPanel`: white in Retro Desktop, an inked panel in Comic and Steampunk) in place of the flat floating-container color.
+  - The chat behind is dimmed once (the overlay's own scrim) rather than twice (scrim plus the dialog window's dim), and the overlay fades and grows in from the message's side.
+  - Added chrome goldens for the overlay in every theme (`message_actions_assistant__*`, `message_actions_user__*`).

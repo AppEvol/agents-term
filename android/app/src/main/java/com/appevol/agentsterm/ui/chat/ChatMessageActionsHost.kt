@@ -363,6 +363,7 @@ internal fun ChatMessageModalsHost(
         val liveMessage = resolveLiveChatMessage(seed, messages)
         ChatMessageActionOverlay(
             message = liveMessage,
+            agent = tab.agent,
             agentLabel = agentLabel,
             isShellTab = tab.agent.isShell,
             callbacks =
