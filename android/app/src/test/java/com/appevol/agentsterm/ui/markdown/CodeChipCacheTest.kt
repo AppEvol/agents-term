@@ -59,8 +59,7 @@ import org.robolectric.annotation.GraphicsMode
 class CodeChipCacheTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val inlineStyle =
-        InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+    private val inlineStyle = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue)
 
     /**
      * Reference implementation using `getBoundingBox` to verify pixel-accurate fast-path parity.
@@ -265,10 +264,20 @@ class CodeChipCacheTest {
         compose.waitForIdle()
 
         val cache = InlineTextCache(maxEntries = 10, maxChipEntries = 2)
-        val contentA = parseParagraph("Run `python3 script.py --flag value` here.")
+        val contentA =
+            parseParagraph(
+                "Run `python3 script.py --flag value` and [docs](https://example.com) here.",
+            )
         val contentB = parseParagraph("Check `another_code_span` too.")
         val textA1 = cache.getOrBuild(contentA, inlineStyle).text
-        val textA2 = AnnotatedString(textA1.text, textA1.spanStyles, textA1.paragraphStyles)
+        val textARecreated =
+            buildInlineText(
+                contentA,
+                inlineStyle,
+                linkHandler = MarkdownLinkHandler { _, _ -> },
+            )
+        val textAStrippedAnnotations =
+            AnnotatedString(textA1.text, textA1.spanStyles, textA1.paragraphStyles)
         val textB = cache.getOrBuild(contentB, inlineStyle).text
 
         val style16 = baseBody.copy(fontSize = 16.sp)
@@ -280,8 +289,14 @@ class CodeChipCacheTest {
             measurer.measure(textA1, style16, constraints = Constraints(maxWidth = 300))
         val layoutA1LargeFont =
             measurer.measure(textA1, style22, constraints = Constraints(maxWidth = 900))
-        val layoutA2Wide =
-            measurer.measure(textA2, style16, constraints = Constraints(maxWidth = 900))
+        val layoutARecreatedWide =
+            measurer.measure(textARecreated, style16, constraints = Constraints(maxWidth = 900))
+        val layoutAStrippedWide =
+            measurer.measure(
+                textAStrippedAnnotations,
+                style16,
+                constraints = Constraints(maxWidth = 900),
+            )
         val layoutBWide =
             measurer.measure(textB, style16, constraints = Constraints(maxWidth = 900))
 
@@ -311,12 +326,19 @@ class CodeChipCacheTest {
         // A1Wide survived LRU eviction; A1Narrow was evicted and recomputes.
         assertSame(chipsA1Wide, cache.getOrComputeCodeChips(layoutA1Wide, font16Px))
         assertEquals(3, cache.chipBuildCount)
+
+        // Recreated structurally equal AnnotatedString (even with a different link listener) hits!
+        assertNotSame(textA1, textARecreated)
+        val chipsARecreated = cache.getOrComputeCodeChips(layoutARecreatedWide, font16Px)
+        assertSame(chipsA1Wide, chipsARecreated)
+        assertEquals(3, cache.chipBuildCount)
+
         cache.getOrComputeCodeChips(layoutA1Narrow, font16Px)
         assertEquals(4, cache.chipBuildCount)
 
-        // Different AnnotatedString identity misses cache.
-        val chipsA2 = cache.getOrComputeCodeChips(layoutA2Wide, font16Px)
-        assertNotSame(chipsA1Wide, chipsA2)
+        // AnnotatedString missing INLINE_CODE_TAG annotations misses (never returns stale chips).
+        val chipsStripped = cache.getOrComputeCodeChips(layoutAStrippedWide, font16Px)
+        assertTrue(chipsStripped.isEmpty())
         assertEquals(5, cache.chipBuildCount)
 
         // Different text caches cleanly, and clear() evicts everything.

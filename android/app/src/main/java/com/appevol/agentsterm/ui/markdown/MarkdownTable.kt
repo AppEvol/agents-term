@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.theme.themedCorner
-import java.lang.ref.WeakReference
 import java.util.LinkedHashMap
 
 private val DefaultCellPaddingHorizontal = 10.dp
@@ -243,12 +242,44 @@ internal fun tableRowMetrics(
 }
 
 /**
+ * Pure geometry and typography subset of [MarkdownTableStyle] that affects computed column widths.
+ *
+ * Strips paint-only tokens (`headerBackground`, `borderColor`, `borderWidth`, `cornerRadius`, and
+ * text paint colors) so theme color switches reuse cached column widths without re-measuring cell
+ * intrinsics.
+ */
+@Immutable
+internal data class TableMetricsKey(
+    val headerTextStyle: TextStyle,
+    val bodyTextStyle: TextStyle,
+    val cellPadding: PaddingValues,
+    val layoutConfig: MarkdownTableLayoutConfig,
+) {
+    companion object {
+        fun from(tableStyle: MarkdownTableStyle): TableMetricsKey =
+            TableMetricsKey(
+                headerTextStyle = tableStyle.headerTextStyle.withoutPaintColors(),
+                bodyTextStyle = tableStyle.bodyTextStyle.withoutPaintColors(),
+                cellPadding = tableStyle.cellPadding,
+                layoutConfig = tableStyle.layoutConfig,
+            )
+
+        private fun TextStyle.withoutPaintColors(): TextStyle =
+            if (color == Color.Unspecified && background == Color.Unspecified) {
+                this
+            } else {
+                copy(color = Color.Unspecified, background = Color.Unspecified)
+            }
+    }
+}
+
+/**
  * Bounded LRU cache of computed column widths ([IntArray]) for default-rendered [MarkdownTable]s.
  *
- * Keyed by [MdBlock.Table] object identity (held weakly so closed tabs are never retained),
- * available parent width in pixels, display density, font scale, and [MarkdownTableStyle]. Because
- * parsed [MdBlock.Table] instances are preserved across `LazyColumn` recycling and tab switches,
- * scrolling back over a table reuses its column widths in O(1) without recomputing cell intrinsics.
+ * Keyed by value-stable [MdBlock.Table] (using its O(1) memoized hashCode with `===` fast-path and
+ * structural `==` fallback), available parent width in pixels, display density, font scale, and
+ * pure geometry [TableMetricsKey]. Owned per tab by [MarkdownRenderCache] so tab eviction releases
+ * entries deterministically without weak references or process-global state.
  */
 internal class MarkdownTableColumnWidthCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
@@ -283,6 +314,23 @@ internal class MarkdownTableColumnWidthCache(
         fontScale: Float,
         tableStyle: MarkdownTableStyle,
         compute: () -> IntArray,
+    ): IntArray =
+        getOrCompute(
+            table = table,
+            availableWidthPx = availableWidthPx,
+            density = density,
+            fontScale = fontScale,
+            metricsKey = TableMetricsKey.from(tableStyle),
+            compute = compute,
+        )
+
+    fun getOrCompute(
+        table: MdBlock.Table,
+        availableWidthPx: Int,
+        density: Float,
+        fontScale: Float,
+        metricsKey: TableMetricsKey,
+        compute: () -> IntArray,
     ): IntArray {
         val key =
             CacheKey(
@@ -290,7 +338,7 @@ internal class MarkdownTableColumnWidthCache(
                 availableWidthPx = availableWidthPx,
                 density = density,
                 fontScale = fontScale,
-                tableStyle = tableStyle,
+                metricsKey = metricsKey,
             )
         synchronized(this) {
             map[key]?.let { cached ->
@@ -315,22 +363,20 @@ internal class MarkdownTableColumnWidthCache(
     }
 
     private class CacheKey(
-        table: MdBlock.Table,
+        private val table: MdBlock.Table,
         private val availableWidthPx: Int,
         private val density: Float,
         private val fontScale: Float,
-        private val tableStyle: MarkdownTableStyle,
+        private val metricsKey: TableMetricsKey,
     ) {
-        private val tableRef = WeakReference(table)
-        private val tableIdentityHash = System.identityHashCode(table)
         private val cachedHashCode: Int = computeHashCode()
 
         private fun computeHashCode(): Int {
-            var result = tableIdentityHash
+            var result = table.hashCode()
             result = 31 * result + availableWidthPx
             result = 31 * result + density.hashCode()
             result = 31 * result + fontScale.hashCode()
-            result = 31 * result + tableStyle.hashCode()
+            result = 31 * result + metricsKey.hashCode()
             return result
         }
 
@@ -338,13 +384,11 @@ internal class MarkdownTableColumnWidthCache(
             if (this === other) return true
             if (other !is CacheKey) return false
             if (cachedHashCode != other.cachedHashCode) return false
-            val table = tableRef.get() ?: return false
-            val otherTable = other.tableRef.get() ?: return false
-            return table === otherTable &&
-                availableWidthPx == other.availableWidthPx &&
+            return availableWidthPx == other.availableWidthPx &&
                 density == other.density &&
                 fontScale == other.fontScale &&
-                tableStyle == other.tableStyle
+                metricsKey == other.metricsKey &&
+                (table === other.table || table == other.table)
         }
 
         override fun hashCode(): Int = cachedHashCode
@@ -357,9 +401,8 @@ internal class MarkdownTableColumnWidthCache(
     }
 }
 
-internal val LocalMarkdownTableColumnWidthCache = staticCompositionLocalOf {
-    MarkdownTableColumnWidthCache()
-}
+internal val LocalMarkdownTableColumnWidthCache =
+    staticCompositionLocalOf<MarkdownTableColumnWidthCache?> { null }
 
 private val DefaultMarkdownTableHeaderCell:
     @Composable
@@ -475,8 +518,13 @@ private fun DefaultMarkdownTable(
     val bodyRowCount = table.rows.size
     val totalRows = 1 + bodyRowCount
     val cellCount = totalRows * columnCount
-    val columnWidthCache = LocalMarkdownTableColumnWidthCache.current
-    val inlineCache = LocalInlineTextCache.current
+    val renderCache = LocalMarkdownRenderCache.current
+    val columnWidthCache =
+        LocalMarkdownTableColumnWidthCache.current
+            ?: renderCache?.tableColumnWidthCache
+            ?: remember { MarkdownTableColumnWidthCache() }
+    val inlineCache = LocalInlineTextCache.current ?: renderCache?.inlineTextCache
+    val metricsKey = remember(tableStyle) { TableMetricsKey.from(tableStyle) }
     val fontFamilyResolver = LocalFontFamilyResolver.current
     val layoutDirection = LocalLayoutDirection.current
     val availableWidthHolder = remember { AvailableWidthHolder() }
@@ -512,6 +560,7 @@ private fun DefaultMarkdownTable(
             table,
             style,
             tableStyle,
+            metricsKey,
             columnCount,
             bodyRowCount,
             columnWidthCache,
@@ -527,7 +576,7 @@ private fun DefaultMarkdownTable(
                         availableWidthPx = available,
                         density = density,
                         fontScale = fontScale,
-                        tableStyle = tableStyle,
+                        metricsKey = metricsKey,
                     ) {
                         computeTableColumnWidths(
                             table = table,

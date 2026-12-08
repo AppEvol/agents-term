@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -65,12 +66,6 @@ import com.appevol.agentsterm.ui.theme.AppTheme
  */
 internal val LocalMarkdownTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
-/**
- * Workspace-scoped [MarkdownLinkHandler] hoisted alongside `LocalChatMarkdownCacheStore` so Chat ↔
- * PTY switches preserve `InlineTextStyle` equality and keep `InlineTextCache` warm.
- */
-internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<MarkdownLinkHandler?> { null }
-
 @Composable
 fun MarkdownText(
     markdown: String,
@@ -81,8 +76,19 @@ fun MarkdownText(
     val blocks = rememberParsedMarkdownBlocks(markdown = markdown, isStreaming = isStreaming)
     val measurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
     val iconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
+    val existingRenderCache = LocalMarkdownRenderCache.current
+    val ownedRenderCache =
+        remember(existingRenderCache) {
+            if (existingRenderCache == null) MarkdownRenderCache() else null
+        }
+    if (ownedRenderCache != null) {
+        AttachMarkdownLinkHandler(ownedRenderCache.linkRouter)
+        DisposableEffect(ownedRenderCache) { onDispose { ownedRenderCache.clear() } }
+    }
+    val renderCache = existingRenderCache ?: requireNotNull(ownedRenderCache)
     val style = rememberMarkdownStyle(textColor = textColor, measurer = measurer)
     CompositionLocalProvider(
+        LocalMarkdownRenderCache provides renderCache,
         LocalMarkdownTextMeasurer provides measurer,
         LocalMarkdownIconPainters provides iconPainters,
     ) {
@@ -116,10 +122,9 @@ internal fun rememberMarkdownStyle(
 ): MarkdownStyle {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val linkHandler = LocalMarkdownLinkHandler.current ?: rememberMarkdownLinkHandler()
     val fonts = AppTheme.markdownFonts
     val density = LocalDensity.current
-    return remember(colors, typography, textColor, linkHandler, fonts, density, measurer) {
+    return remember(colors, typography, textColor, fonts, density, measurer) {
         val bodySize =
             if (fonts.bodySize != TextUnit.Unspecified) fonts.bodySize
             else typography.bodyLarge.fontSize
@@ -151,7 +156,6 @@ internal fun rememberMarkdownStyle(
                 InlineTextStyle(
                     codeColor = colors.primary,
                     linkColor = colors.primary,
-                    linkHandler = linkHandler,
                 ),
             bulletMarkerWidth = bulletWidth,
         )

@@ -222,7 +222,9 @@ internal fun VirtualizedCodeBlockChunk(
     modifier: Modifier = Modifier,
     scrollStateOverride: SharedHorizontalScrollState? = null,
 ) {
-    val scrollStore = LocalSharedHorizontalScrollStore.current
+    val scrollStore =
+        LocalSharedHorizontalScrollStore.current
+            ?: LocalMarkdownRenderCache.current?.horizontalScrollStore
     val scrollState =
         scrollStateOverride
             ?: remember(scrollStore, spec.blockScrollKey) {

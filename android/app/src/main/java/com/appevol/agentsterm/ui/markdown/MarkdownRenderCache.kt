@@ -1,0 +1,49 @@
+package com.appevol.agentsterm.ui.markdown
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.staticCompositionLocalOf
+
+/**
+ * Cohesive per-tab holder for UI-derived Markdown render caches and link routing.
+ *
+ * Grouping [linkRouter], [inlineTextCache], [tableColumnWidthCache], and [horizontalScrollStore]
+ * under one lifecycle-owned object ensures tab switches and Chat ↔ PTY transitions preserve built
+ * inline spans, code chips, table column widths, and horizontal scroll offsets while tab eviction
+ * and disposal release all cached state deterministically without process-global leaks.
+ */
+@Stable
+internal class MarkdownRenderCache(
+    val linkRouter: MarkdownLinkRouter = MarkdownLinkRouter(),
+    val inlineTextCache: InlineTextCache = InlineTextCache(linkRouter = linkRouter),
+    val tableColumnWidthCache: MarkdownTableColumnWidthCache = MarkdownTableColumnWidthCache(),
+    val horizontalScrollStore: SharedHorizontalScrollStore = SharedHorizontalScrollStore(),
+) {
+    fun clear() {
+        linkRouter.clear()
+        inlineTextCache.clear()
+        tableColumnWidthCache.clear()
+        horizontalScrollStore.clear()
+    }
+}
+
+/**
+ * Active tab's [MarkdownRenderCache], provided by `ChatWorkspace` and standalone `MarkdownText`.
+ */
+internal val LocalMarkdownRenderCache = staticCompositionLocalOf<MarkdownRenderCache?> { null }
+
+/**
+ * Attaches the current Compose [handler] to [router] for the active composition lifetime and
+ * detaches it on dispose without clobbering a newer handler during overlapping transitions.
+ */
+@Composable
+internal fun AttachMarkdownLinkHandler(
+    router: MarkdownLinkRouter,
+    handler: MarkdownLinkHandler = rememberMarkdownLinkHandler(),
+) {
+    DisposableEffect(router, handler) {
+        router.attach(handler)
+        onDispose { router.detach(handler) }
+    }
+}

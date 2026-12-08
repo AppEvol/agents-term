@@ -66,16 +66,15 @@ import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.markdown.AttachMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalInlineTextCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
-import com.appevol.agentsterm.ui.markdown.LocalSharedHorizontalScrollStore
 import com.appevol.agentsterm.ui.markdown.MarkdownSelectionContainer
-import com.appevol.agentsterm.ui.markdown.SharedHorizontalScrollStore
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import kotlinx.coroutines.flow.StateFlow
@@ -239,7 +238,7 @@ fun ChatWorkspace(
         remember(cacheStore, tab.id, ownedMarkdownCache) {
             cacheStore?.cacheFor(tab.id) ?: requireNotNull(ownedMarkdownCache)
         }
-    val horizontalScrollStore = remember(tab.id) { SharedHorizontalScrollStore() }
+    AttachMarkdownLinkHandler(markdownCache.renderCache.linkRouter)
     val textMeasurer = rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
@@ -359,11 +358,10 @@ fun ChatWorkspace(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             CompositionLocalProvider(
-                LocalInlineTextCache provides markdownCache.inlineTextCache,
+                LocalMarkdownRenderCache provides markdownCache.renderCache,
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,
-                LocalSharedHorizontalScrollStore provides horizontalScrollStore,
                 LocalToolCallDetailsFlow provides toolCallDetailsFlow,
             ) {
                 MarkdownSelectionContainer {

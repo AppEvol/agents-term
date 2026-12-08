@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -514,6 +516,54 @@ class MarkdownTableUiTest {
         assertEquals(wideHeight, boundsForTag("resize_table_host").height, 1f)
         assertEquals(2, cache.missCount)
         assertEquals(1, cache.hitCount)
+    }
+
+    @Test
+    fun defaultMarkdownTableUsesLocalRenderCacheSkipsThemeColorRemeasureAndHasNoGlobalDefault() {
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.End),
+                header = textRow("Column", "Metric"),
+                rows = listOf(textRow("Alpha", "12ms"), textRow("Beta", "18ms")),
+            )
+        val renderCache = MarkdownRenderCache()
+        var activeTheme by mutableStateOf(AppThemeId.MIDNIGHT)
+        var observedDefaultLocal: MarkdownTableColumnWidthCache? = MarkdownTableColumnWidthCache()
+
+        composeRule.setContent {
+            observedDefaultLocal = LocalMarkdownTableColumnWidthCache.current
+            AgentsTermTheme(theme = activeTheme) {
+                CompositionLocalProvider(LocalMarkdownRenderCache provides renderCache) {
+                    val style =
+                        rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+                    Box(modifier = Modifier.width(420.dp)) {
+                        MarkdownTable(table = table, style = style)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNull(
+            "LocalMarkdownTableColumnWidthCache must default to null (no process-global singleton)",
+            observedDefaultLocal,
+        )
+        assertEquals(1, renderCache.tableColumnWidthCache.missCount)
+
+        // Switching between themes with identical typography/geometry (Midnight <-> Daylight) must
+        // reuse cached column widths via pure-geometry TableMetricsKey.
+        activeTheme = AppThemeId.DAYLIGHT
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "Theme color switch must not re-measure table column widths",
+            1,
+            renderCache.tableColumnWidthCache.missCount,
+        )
+        assertTrue(
+            "Expected cache hit after theme color switch",
+            renderCache.tableColumnWidthCache.hitCount >= 1,
+        )
     }
 
     private fun setTableContent(width: Dp, content: @Composable (MarkdownStyle) -> Unit) {

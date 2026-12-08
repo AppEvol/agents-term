@@ -196,11 +196,17 @@ internal fun MarkdownInlineText(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
 ) {
-    val inlineCache = LocalInlineTextCache.current
+    val inlineCache =
+        LocalInlineTextCache.current ?: LocalMarkdownRenderCache.current?.inlineTextCache
+    val fallbackLinkHandler = if (inlineCache == null) rememberMarkdownLinkHandler() else null
     val built =
-        remember(inlineCache, content, style.inline) {
+        remember(inlineCache, content, style.inline, fallbackLinkHandler) {
             inlineCache?.getOrBuild(content, style.inline)
-                ?: buildInlineTextWithMeta(content, style.inline)
+                ?: buildInlineTextWithMeta(
+                    content = content,
+                    style = style.inline,
+                    linkHandler = fallbackLinkHandler,
+                )
         }
     if (!built.hasCode) {
         Text(

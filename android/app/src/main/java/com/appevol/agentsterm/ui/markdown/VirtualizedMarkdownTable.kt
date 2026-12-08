@@ -148,9 +148,14 @@ internal fun VirtualizedMarkdownTableRow(
     val columnCount = spec.table.header.cells.size
     if (columnCount == 0) return
 
-    val columnWidthCache = LocalMarkdownTableColumnWidthCache.current
-    val inlineCache = LocalInlineTextCache.current
-    val scrollStore = LocalSharedHorizontalScrollStore.current
+    val renderCache = LocalMarkdownRenderCache.current
+    val columnWidthCache =
+        LocalMarkdownTableColumnWidthCache.current
+            ?: renderCache?.tableColumnWidthCache
+            ?: remember { MarkdownTableColumnWidthCache() }
+    val inlineCache = LocalInlineTextCache.current ?: renderCache?.inlineTextCache
+    val scrollStore = LocalSharedHorizontalScrollStore.current ?: renderCache?.horizontalScrollStore
+    val metricsKey = remember(tableStyle) { TableMetricsKey.from(tableStyle) }
     val fontFamilyResolver = LocalFontFamilyResolver.current
     val layoutDirection = LocalLayoutDirection.current
     val scrollState =
@@ -173,6 +178,7 @@ internal fun VirtualizedMarkdownTableRow(
             spec.table,
             style,
             tableStyle,
+            metricsKey,
             columnCount,
             columnWidthCache,
             inlineCache,
@@ -190,7 +196,7 @@ internal fun VirtualizedMarkdownTableRow(
                         availableWidthPx = available,
                         density = density,
                         fontScale = fontScale,
-                        tableStyle = tableStyle,
+                        metricsKey = metricsKey,
                     ) {
                         computeTableColumnWidths(
                             table = spec.table,

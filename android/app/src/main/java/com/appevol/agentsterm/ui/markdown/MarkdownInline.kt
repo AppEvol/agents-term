@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -25,6 +26,7 @@ import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import java.net.URLDecoder
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /** Marks an inline code span, padding included. [MarkdownInlineText] draws a chip behind it. */
 internal const val INLINE_CODE_TAG = "md-inline-code"
@@ -86,11 +88,49 @@ internal fun interface MarkdownLinkHandler {
     fun onLink(target: String, isWeb: Boolean)
 }
 
+/**
+ * Stable indirection between cached [AnnotatedString] link listeners and the currently mounted UI
+ * [MarkdownLinkHandler].
+ *
+ * Cached inline text delegates link clicks through [dispatch] rather than capturing a
+ * Context-holding handler directly, so recreating `rememberMarkdownLinkHandler()` across Chat ↔ PTY
+ * or route transitions never invalidates [InlineTextCache] or its code-chip cache, and unmounting
+ * detaches the old handler cleanly without leaking an Activity.
+ */
+@Stable
+internal class MarkdownLinkRouter {
+    private val handlerRef = AtomicReference<MarkdownLinkHandler?>(null)
+
+    /** Whether a UI handler is currently attached; exposed for tests. */
+    internal val isAttached: Boolean
+        get() = handlerRef.get() != null
+
+    fun attach(handler: MarkdownLinkHandler) {
+        handlerRef.set(handler)
+    }
+
+    /**
+     * Detaches [handler] only if it is still the active instance (`===`), so overlapping Compose
+     * mount/unmount transitions can never clobber a newly attached handler.
+     */
+    fun detach(handler: MarkdownLinkHandler) {
+        handlerRef.compareAndSet(handler, null)
+    }
+
+    fun dispatch(target: String, isWeb: Boolean) {
+        handlerRef.get()?.onLink(target, isWeb)
+    }
+
+    fun clear() {
+        handlerRef.set(null)
+    }
+}
+
+/** Pure visual tokens for inline Markdown spans (zero callbacks or Context references). */
 @Immutable
 internal data class InlineTextStyle(
     val codeColor: Color,
     val linkColor: Color,
-    val linkHandler: MarkdownLinkHandler?,
 )
 
 @Immutable
@@ -144,21 +184,32 @@ internal data class CodeChipLayoutKey(
 }
 
 /**
- * Bounded LRU cache of built [BuiltInlineText] instances (keyed by inline-list object
- * identity + [InlineTextStyle]) and computed [CodeChip] lists (keyed by built [AnnotatedString]
- * identity + measured layout width + [CodeChipLayoutKey]). Because [ChatMarkdownCache] preserves
- * [MdBlock] instances across LazyColumn recycling and tab switches, scrolling back over
- * already-seen paragraphs hits O(1) without rebuilding [AnnotatedString] or recomputing chip
- * rectangles.
+ * Bounded LRU cache of built [BuiltInlineText] instances (keyed by value-stable inline content +
+ * pure visual [InlineTextStyle], with an O(1) identity fast-path so scroll never re-hashes
+ * unchanged inline lists) and computed [CodeChip] lists (keyed by value-stable [AnnotatedString] +
+ * measured layout width + [CodeChipLayoutKey]).
+ *
+ * Links built by this cache route taps through [linkRouter], so recreating UI link handlers across
+ * Chat ↔ PTY or route switches never invalidates cached text or code chips.
  */
 internal class InlineTextCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val maxChipEntries: Int = maxEntries,
+    val linkRouter: MarkdownLinkRouter = MarkdownLinkRouter(),
 ) {
-    private val map =
-        object : LinkedHashMap<IdentityKey, BuiltInlineText>(64, 0.75f, true) {
+    private val routedLinkHandler = MarkdownLinkHandler(linkRouter::dispatch)
+
+    private val identityLookup =
+        object : LinkedHashMap<IdentityKey, ValueKey>(64, 0.75f, true) {
             override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<IdentityKey, BuiltInlineText>?,
+                eldest: MutableMap.MutableEntry<IdentityKey, ValueKey>?,
+            ): Boolean = size > maxEntries
+        }
+
+    private val map =
+        object : LinkedHashMap<ValueKey, CacheEntry>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<ValueKey, CacheEntry>?,
             ): Boolean = size > maxEntries
         }
 
@@ -178,13 +229,26 @@ internal class InlineTextCache(
         private set
 
     fun getOrBuild(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
-        val key = IdentityKey(content, style)
-        map[key]?.let {
-            return it
+        val idKey = IdentityKey(content, style)
+        identityLookup[idKey]?.let { knownKey ->
+            val entry = map[knownKey]
+            if (entry != null) {
+                if (entry.canonicalKey !== knownKey) {
+                    identityLookup[idKey] = entry.canonicalKey
+                }
+                return entry.built
+            }
+            identityLookup.remove(idKey)
+        }
+        val valueKey = ValueKey(content, style, content.hashCode())
+        map[valueKey]?.let { entry ->
+            identityLookup[idKey] = entry.canonicalKey
+            return entry.built
         }
         buildCount++
-        val built = buildInlineTextWithMeta(content, style)
-        map[key] = built
+        val built = buildInlineTextWithMeta(content, style, routedLinkHandler)
+        map[valueKey] = CacheEntry(canonicalKey = valueKey, built = built)
+        identityLookup[idKey] = valueKey
         return built
     }
 
@@ -213,19 +277,48 @@ internal class InlineTextCache(
     internal val entryCount: Int
         get() = map.size
 
+    internal val chipEntryCount: Int
+        get() = chipMap.size
+
     fun clear() {
+        identityLookup.clear()
         map.clear()
         chipMap.clear()
     }
+
+    private class CacheEntry(
+        val canonicalKey: ValueKey,
+        val built: BuiltInlineText,
+    )
 
     private class IdentityKey(
         private val content: List<MdInline>,
         private val style: InlineTextStyle,
     ) {
+        private val cachedHash: Int = System.identityHashCode(content) * 31 + style.hashCode()
+
         override fun equals(other: Any?): Boolean =
             other is IdentityKey && content === other.content && style == other.style
 
-        override fun hashCode(): Int = System.identityHashCode(content) * 31 + style.hashCode()
+        override fun hashCode(): Int = cachedHash
+    }
+
+    private class ValueKey(
+        private val content: List<MdInline>,
+        private val style: InlineTextStyle,
+        contentHash: Int,
+    ) {
+        private val cachedHash: Int = contentHash * 31 + style.hashCode()
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ValueKey) return false
+            if (cachedHash != other.cachedHash) return false
+            if (style != other.style) return false
+            return content === other.content || content == other.content
+        }
+
+        override fun hashCode(): Int = cachedHash
     }
 
     private class CodeChipKey(
@@ -233,18 +326,26 @@ internal class InlineTextCache(
         private val widthPx: Int,
         private val layoutKey: CodeChipLayoutKey,
     ) {
-        override fun equals(other: Any?): Boolean =
-            other is CodeChipKey &&
-                text === other.text &&
-                widthPx == other.widthPx &&
-                layoutKey == other.layoutKey
+        private val cachedHash: Int = computeHashCode()
 
-        override fun hashCode(): Int {
-            var result = System.identityHashCode(text)
+        private fun computeHashCode(): Int {
+            var result = text.text.hashCode()
+            result = 31 * result + text.spanStyles.size
             result = 31 * result + widthPx
             result = 31 * result + layoutKey.hashCode()
             return result
         }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CodeChipKey) return false
+            if (cachedHash != other.cachedHash) return false
+            if (widthPx != other.widthPx || layoutKey != other.layoutKey) return false
+            if (text === other.text) return true
+            return hasSameChipLayout(text, other.text)
+        }
+
+        override fun hashCode(): Int = cachedHash
     }
 
     companion object {
@@ -252,6 +353,28 @@ internal class InlineTextCache(
         // per-tab cap prevents scroll-time LRU thrashing and cascading CodeChip misses.
         internal const val DEFAULT_MAX_ENTRIES = 2048
     }
+}
+
+private fun hasSameChipLayout(a: AnnotatedString, b: AnnotatedString): Boolean =
+    a.text == b.text &&
+        a.spanStyles == b.spanStyles &&
+        a.paragraphStyles == b.paragraphStyles &&
+        a.getStringAnnotations(INLINE_CODE_TAG, 0, a.length) ==
+            b.getStringAnnotations(INLINE_CODE_TAG, 0, b.length) &&
+        sameLinkLayoutSpans(a, b)
+
+private fun sameLinkLayoutSpans(a: AnnotatedString, b: AnnotatedString): Boolean {
+    val linksA = a.getLinkAnnotations(0, a.length)
+    val linksB = b.getLinkAnnotations(0, b.length)
+    if (linksA.size != linksB.size) return false
+    for (i in linksA.indices) {
+        val la = linksA[i]
+        val lb = linksB[i]
+        if (la.start != lb.start || la.end != lb.end || la.item.styles != lb.item.styles) {
+            return false
+        }
+    }
+    return true
 }
 
 internal val LocalInlineTextCache = staticCompositionLocalOf<InlineTextCache?> { null }
@@ -423,12 +546,13 @@ private fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextSt
 private fun AnnotatedString.Builder.appendLink(
     link: MdInline.Link,
     style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler?,
 ): Boolean {
     val target = link.target
     val web = isWebUrl(target)
     val filePath = if (web) null else vmPathFromLink(target)
     if (!web && filePath == null) {
-        return appendInlines(link.children, style)
+        return appendInlines(link.children, style, linkHandler)
     }
     val styles =
         TextLinkStyles(
@@ -442,14 +566,13 @@ private fun AnnotatedString.Builder.appendLink(
                 ),
             pressedStyle = SpanStyle(background = style.linkColor.copy(alpha = 0.16f)),
         )
-    val handler = style.linkHandler
     val annotation =
         if (web) {
             LinkAnnotation.Url(
                 url = target,
                 styles = styles,
                 linkInteractionListener =
-                    handler?.let { h -> LinkInteractionListener { h.onLink(target, true) } },
+                    linkHandler?.let { h -> LinkInteractionListener { h.onLink(target, true) } },
             )
         } else {
             // A path on the VM cannot be opened on the phone; the handler gets the path instead.
@@ -458,11 +581,11 @@ private fun AnnotatedString.Builder.appendLink(
                 tag = FILE_LINK_TAG,
                 styles = styles,
                 linkInteractionListener =
-                    handler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
+                    linkHandler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
             )
         }
     var hasCode = false
-    withLink(annotation) { hasCode = appendInlines(link.children, style) }
+    withLink(annotation) { hasCode = appendInlines(link.children, style, linkHandler) }
     return hasCode
 }
 
@@ -476,6 +599,7 @@ private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle =
 private fun AnnotatedString.Builder.appendInline(
     inline: MdInline,
     style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler?,
 ): Boolean =
     when (inline) {
         is MdInline.Text -> {
@@ -495,16 +619,16 @@ private fun AnnotatedString.Builder.appendInline(
         is MdInline.Styled -> {
             var styledHasCode = false
             withStyle(emphasisSpanStyle(inline.emphasis)) {
-                styledHasCode = appendInlines(inline.children, style)
+                styledHasCode = appendInlines(inline.children, style, linkHandler)
             }
             styledHasCode
         }
 
         is MdInline.Link ->
             if (inline.target.isEmpty()) {
-                appendInlines(inline.children, style)
+                appendInlines(inline.children, style, linkHandler)
             } else {
-                appendLink(inline, style)
+                appendLink(inline, style, linkHandler)
             }
 
         MdInline.LineBreak -> {
@@ -516,10 +640,11 @@ private fun AnnotatedString.Builder.appendInline(
 private fun AnnotatedString.Builder.appendInlines(
     content: List<MdInline>,
     style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler?,
 ): Boolean {
     var hasCode = false
     for (inline in content) {
-        if (appendInline(inline, style)) {
+        if (appendInline(inline, style, linkHandler)) {
             hasCode = true
         }
     }
@@ -529,16 +654,18 @@ private fun AnnotatedString.Builder.appendInlines(
 internal fun buildInlineText(
     content: List<MdInline>,
     style: InlineTextStyle,
-): AnnotatedString = buildInlineTextWithMeta(content, style).text
+    linkHandler: MarkdownLinkHandler? = null,
+): AnnotatedString = buildInlineTextWithMeta(content, style, linkHandler).text
 
 internal fun buildInlineTextWithMeta(
     content: List<MdInline>,
     style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler? = null,
 ): BuiltInlineText =
     appTrace(AppTrace.MARKDOWN_INLINE_BUILD) {
         var hasCode = false
         val text = buildAnnotatedString {
-            hasCode = appendInlines(content, style)
+            hasCode = appendInlines(content, style, linkHandler)
         }
         BuiltInlineText(text = text, hasCode = hasCode)
     }

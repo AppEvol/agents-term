@@ -73,10 +73,8 @@ import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
-import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -229,7 +227,6 @@ internal fun WorkspaceScaffold(
                 syncThresholdChars = syncParseThreshold,
             )
         }
-    val markdownLinkHandler = rememberMarkdownLinkHandler()
     DisposableEffect(markdownCacheStore) { onDispose { markdownCacheStore.cancelAll() } }
     val tabIds = remember(state.tabs) { state.tabs.mapTo(HashSet(state.tabs.size)) { it.id } }
     LaunchedEffect(markdownCacheStore, tabIds) { markdownCacheStore.retainTabs(tabIds) }
@@ -324,7 +321,6 @@ internal fun WorkspaceScaffold(
         } else {
             CompositionLocalProvider(
                 LocalChatMarkdownCacheStore provides markdownCacheStore,
-                LocalMarkdownLinkHandler provides markdownLinkHandler,
             ) {
                 ActiveTabChatContent(
                     tab = activeTab,

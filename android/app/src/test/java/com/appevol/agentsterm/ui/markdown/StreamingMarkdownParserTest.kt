@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
@@ -22,6 +24,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -492,23 +495,48 @@ class StreamingMarkdownParserTest {
                 syncThresholdChars = 0,
                 maxTabs = 3,
             )
-        val inlineStyle =
-            InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+        val inlineStyle = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue)
         val sampleInlines =
             (MarkdownParser.parse("Check `token`").single() as MdBlock.Paragraph).content
+        val sampleTable =
+            MarkdownParser.parse("| A | B |\n| --- | --- |\n| 1 | 2 |").single() as MdBlock.Table
+        val tableStyle =
+            MarkdownTableStyle(
+                headerTextStyle = TextStyle(fontSize = 14.sp),
+                bodyTextStyle = TextStyle(fontSize = 14.sp),
+                headerBackground = Color.DarkGray,
+                borderColor = Color.Gray,
+            )
 
         val cache1 = store.cacheFor("t1")
         val cache2 = store.cacheFor("t2")
         val cache3 = store.cacheFor("t3")
         assertEquals(3, store.cachedTabCount)
 
-        // Populate cache2's inline cache and touch t1 so t2 becomes least-recently-used.
+        // Populate all sub-caches in cache2's renderCache and touch t1 so t2 becomes LRU.
         val builtBeforeEvict = cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle)
+        cache2.renderCache.tableColumnWidthCache.getOrCompute(
+            table = sampleTable,
+            availableWidthPx = 800,
+            density = 2f,
+            fontScale = 1f,
+            tableStyle = tableStyle,
+        ) {
+            intArrayOf(100, 120)
+        }
+        cache2.renderCache.horizontalScrollStore.stateFor("table_1").apply {
+            updateBounds(contentWidthPx = 600, viewportWidthPx = 300)
+            scrollToPx(120f)
+        }
+        cache2.renderCache.linkRouter.attach(MarkdownLinkHandler { _, _ -> })
         assertSame(cache1, store.cacheFor("t1"))
 
-        // Adding t4 evicts t2 and clears its inline cache.
+        // Adding t4 evicts t2 and clears its entire renderCache deterministically.
         val cache4 = store.cacheFor("t4")
         assertEquals(3, store.cachedTabCount)
+        assertEquals(0, cache2.renderCache.tableColumnWidthCache.size)
+        assertEquals(0, cache2.renderCache.horizontalScrollStore.entryCount)
+        assertFalse(cache2.renderCache.linkRouter.isAttached)
         assertNotSame(
             builtBeforeEvict,
             cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle),
@@ -522,12 +550,15 @@ class StreamingMarkdownParserTest {
         assertNotSame(cache2, cache2Reloaded)
 
         // retainTabs drops closed tabs; cancelAll clears everything.
+        cache4.renderCache.horizontalScrollStore.stateFor("table_4")
         store.retainTabs(setOf("t4"))
         assertEquals(1, store.cachedTabCount)
         assertSame(cache4, store.cacheFor("t4"))
+        assertEquals(1, cache4.renderCache.horizontalScrollStore.entryCount)
 
         store.cancelAll()
         assertEquals(0, store.cachedTabCount)
+        assertEquals(0, cache4.renderCache.horizontalScrollStore.entryCount)
     }
 
     private class ManualDispatcher : CoroutineDispatcher() {

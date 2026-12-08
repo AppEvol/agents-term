@@ -429,7 +429,6 @@ class ResourceLeakSoakTest {
             InlineTextStyle(
                 codeColor = Color.Cyan,
                 linkColor = Color.Blue,
-                linkHandler = null,
             )
 
         // Churn 150 distinct tabs through streaming markdown + feed items + inline cache builds.
