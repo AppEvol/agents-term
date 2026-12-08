@@ -55,7 +55,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -117,6 +120,7 @@ open class AgentsTermApiClient(
     private val debugRecorder: DebugRecorder? = null,
     attachmentReadTimeoutMs: Long = DEFAULT_ATTACHMENT_READ_TIMEOUT_MS,
     baseClient: OkHttpClient? = null,
+    private val jsonDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     @Volatile internal var isAppInForeground: () -> Boolean = { true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -246,10 +250,29 @@ open class AgentsTermApiClient(
     private suspend inline fun <reified T> executeJson(
         request: Request,
         logPayload: Boolean = true,
-    ): T {
-        val bodyStr = executeRawJson(request, logPayload)
-        return decodeAgentsTermJson(bodyStr)
-    }
+    ): T =
+        withContext(jsonDispatcher) {
+            val bodyStr = executeRawJson(request, logPayload)
+            decodeAgentsTermJson(bodyStr)
+        }
+
+    private suspend inline fun <reified Req, reified Resp> executeJsonWithBody(
+        url: HttpUrl,
+        config: ConnectionConfig,
+        method: String,
+        body: Req,
+        logPayload: Boolean = true,
+    ): Resp =
+        withContext(jsonDispatcher) {
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .method(method, encodeAgentsTermJson(body).toRequestBody(jsonMediaType))
+                    .build()
+            val bodyStr = executeRawJson(req, logPayload)
+            decodeAgentsTermJson(bodyStr)
+        }
 
     open suspend fun getInfo(config: ConnectionConfig): ServerInfo {
         val req =
@@ -270,16 +293,13 @@ open class AgentsTermApiClient(
     open suspend fun startDaemonUpdate(
         config: ConnectionConfig,
         body: DaemonUpdateRequest,
-    ): DaemonUpdateStatus {
-        val json = encodeAgentsTermJson(body)
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "daemon", "update"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson(req)
-    }
+    ): DaemonUpdateStatus =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "daemon", "update"),
+            config = config,
+            method = "POST",
+            body = body,
+        )
 
     open suspend fun cancelDaemonUpdate(config: ConnectionConfig): DaemonUpdateStatus {
         val req =
@@ -294,16 +314,13 @@ open class AgentsTermApiClient(
     open suspend fun rollbackDaemon(
         config: ConnectionConfig,
         body: DaemonRollbackRequest = DaemonRollbackRequest(whenBusy = WhenBusy.FORCE),
-    ): DaemonUpdateStatus {
-        val json = encodeAgentsTermJson(body)
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "daemon", "rollback"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson(req)
-    }
+    ): DaemonUpdateStatus =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "daemon", "rollback"),
+            config = config,
+            method = "POST",
+            body = body,
+        )
 
     open suspend fun getAgentModels(
         config: ConnectionConfig,
@@ -338,16 +355,14 @@ open class AgentsTermApiClient(
         return executeJson(req)
     }
 
-    open suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord {
-        val json = encodeAgentsTermJson(body)
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson<SingleTabResponse>(req).tab
-    }
+    open suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord =
+        executeJsonWithBody<CreateTabRequest, SingleTabResponse>(
+                url = buildApiUrl(config, "api", "tabs"),
+                config = config,
+                method = "POST",
+                body = body,
+            )
+            .tab
 
     /** Opens a terminal tab that runs the sign-in command of [tabId]'s agent. */
     open suspend fun openSignInTab(config: ConnectionConfig, tabId: String): TabRecord {
@@ -364,16 +379,14 @@ open class AgentsTermApiClient(
         config: ConnectionConfig,
         tabId: String,
         body: UpdateTabRequest,
-    ): TabRecord {
-        val json = encodeAgentsTermJson(body)
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId))
-                .withAuth(config)
-                .patch(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson<SingleTabResponse>(req).tab
-    }
+    ): TabRecord =
+        executeJsonWithBody<UpdateTabRequest, SingleTabResponse>(
+                url = buildApiUrl(config, "api", "tabs", tabId),
+                config = config,
+                method = "PATCH",
+                body = body,
+            )
+            .tab
 
     open suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse {
         val req =
@@ -452,31 +465,41 @@ open class AgentsTermApiClient(
         return executeJson<ToolCallResponse>(req).toolCall
     }
 
-    private suspend inline fun <reified T> executeIdempotentPost(
-        requestBuilder: Request.Builder,
+    private suspend inline fun <reified Req, reified Resp> executeIdempotentPost(
+        url: HttpUrl,
+        config: ConnectionConfig,
+        body: Req,
         allowRetry: Boolean,
-    ): T {
-        var lastError: IOException? = null
-        val maxAttempts = if (allowRetry) 2 else 1
-        for (attempt in 1..maxAttempts) {
-            val req =
-                requestBuilder
+    ): Resp =
+        withContext(jsonDispatcher) {
+            val baseReq =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .post(encodeAgentsTermJson(body).toRequestBody(jsonMediaType))
                     .build()
-                    .newBuilder()
-                    .apply {
-                        if (attempt > 1) header("Connection", "close")
+            var lastError: IOException? = null
+            val maxAttempts = if (allowRetry) 2 else 1
+            for (attempt in 1..maxAttempts) {
+                val req =
+                    if (attempt == 1) {
+                        baseReq
+                    } else {
+                        baseReq.newBuilder().header("Connection", "close").build()
                     }
-                    .build()
-            try {
-                return executeJson(req)
-            } catch (err: HttpStatusException) {
-                throw err
-            } catch (err: IOException) {
-                lastError = err
+                val bodyStr =
+                    try {
+                        executeRawJson(req)
+                    } catch (err: HttpStatusException) {
+                        throw err
+                    } catch (err: IOException) {
+                        lastError = err
+                        continue
+                    }
+                return@withContext decodeAgentsTermJson(bodyStr)
             }
+            throw lastError ?: IOException("Request failed")
         }
-        throw lastError ?: IOException("Request failed")
-    }
 
     open suspend fun sendMessage(
         config: ConnectionConfig,
@@ -488,8 +511,10 @@ open class AgentsTermApiClient(
         clientMutationId: String? = null,
     ): SendMessageResponse {
         val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
-        val json =
-            encodeAgentsTermJson(
+        return executeIdempotentPost(
+            url = buildApiUrl(config, "api", "tabs", tabId, "messages"),
+            config = config,
+            body =
                 SendMessageRequest(
                     text = text,
                     overridePermissionMode = overridePermissionMode,
@@ -497,13 +522,8 @@ open class AgentsTermApiClient(
                     skills = skills.takeIf { it.isNotEmpty() },
                     clientMutationId = normalizedMutationId,
                 ),
-            )
-        val reqBuilder =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-        return executeIdempotentPost(reqBuilder, allowRetry = normalizedMutationId != null)
+            allowRetry = normalizedMutationId != null,
+        )
     }
 
     open suspend fun sendStdin(
@@ -512,14 +532,17 @@ open class AgentsTermApiClient(
         data: String? = null,
         eof: Boolean = false,
     ) {
-        val json = encodeAgentsTermJson(SendStdinRequest(data = data, eof = eof))
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "stdin"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        executeRawJson(req)
+        val url = buildApiUrl(config, "api", "tabs", tabId, "stdin")
+        val body = SendStdinRequest(data = data, eof = eof)
+        withContext(jsonDispatcher) {
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .post(encodeAgentsTermJson(body).toRequestBody(jsonMediaType))
+                    .build()
+            executeRawJson(req)
+        }
     }
 
     /** Stores an image on the VM for [tabId]; a message then refers to it by the returned id. */
@@ -601,27 +624,29 @@ open class AgentsTermApiClient(
         tabId: String,
         artifactId: String,
     ): String {
-        var lastError: IOException? = null
         val url = buildApiUrl(config, "api", "tabs", tabId, "artifacts", artifactId, "content")
-        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
-            val req =
-                Request.Builder()
-                    .url(url)
-                    .withAuth(config)
-                    .apply {
-                        if (attempt > 1) header("Connection", "close")
-                    }
-                    .get()
-                    .build()
-            try {
-                return String(executeAttachmentDownload(req), Charsets.UTF_8)
-            } catch (err: HttpStatusException) {
-                throw err
-            } catch (err: IOException) {
-                lastError = err
+        return withContext(jsonDispatcher) {
+            var lastError: IOException? = null
+            for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+                val req =
+                    Request.Builder()
+                        .url(url)
+                        .withAuth(config)
+                        .apply {
+                            if (attempt > 1) header("Connection", "close")
+                        }
+                        .get()
+                        .build()
+                try {
+                    return@withContext String(executeAttachmentDownload(req), Charsets.UTF_8)
+                } catch (err: HttpStatusException) {
+                    throw err
+                } catch (err: IOException) {
+                    lastError = err
+                }
             }
+            throw lastError ?: IOException("Artifact download failed")
         }
-        throw lastError ?: IOException("Artifact download failed")
     }
 
     open suspend fun publishArtifactGist(
@@ -629,26 +654,22 @@ open class AgentsTermApiClient(
         tabId: String,
         artifactId: String,
         force: Boolean = false,
-    ): PublishArtifactGistResponse {
-        val json = encodeAgentsTermJson(PublishArtifactGistRequest(force = force))
-        val req =
-            Request.Builder()
-                .url(
-                    buildApiUrl(
-                        config,
-                        "api",
-                        "tabs",
-                        tabId,
-                        "artifacts",
-                        artifactId,
-                        "publish-gist",
-                    ),
-                )
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson(req)
-    }
+    ): PublishArtifactGistResponse =
+        executeJsonWithBody(
+            url =
+                buildApiUrl(
+                    config,
+                    "api",
+                    "tabs",
+                    tabId,
+                    "artifacts",
+                    artifactId,
+                    "publish-gist",
+                ),
+            config = config,
+            method = "POST",
+            body = PublishArtifactGistRequest(force = force),
+        )
 
     private suspend fun executeAttachmentDownload(request: Request): ByteArray =
         suspendCancellableCoroutine { cont ->
@@ -724,24 +745,18 @@ open class AgentsTermApiClient(
         clientMutationId: String? = null,
     ): TabRecord? {
         val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
-        val json =
-            encodeAgentsTermJson(
-                InterruptTabRequest(
-                    processQueue = processQueue,
-                    text = text?.trim()?.takeIf { it.isNotEmpty() },
-                    overridePermissionMode = overridePermissionMode,
-                    attachments = attachmentIds.takeIf { it.isNotEmpty() },
-                    skills = skills.takeIf { it.isNotEmpty() },
-                    clientMutationId = normalizedMutationId,
-                ),
-            )
-        val reqBuilder =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "interrupt"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-        return executeIdempotentPost<QueueActionResponse>(
-                reqBuilder,
+        return executeIdempotentPost<InterruptTabRequest, QueueActionResponse>(
+                url = buildApiUrl(config, "api", "tabs", tabId, "interrupt"),
+                config = config,
+                body =
+                    InterruptTabRequest(
+                        processQueue = processQueue,
+                        text = text?.trim()?.takeIf { it.isNotEmpty() },
+                        overridePermissionMode = overridePermissionMode,
+                        attachments = attachmentIds.takeIf { it.isNotEmpty() },
+                        skills = skills.takeIf { it.isNotEmpty() },
+                        clientMutationId = normalizedMutationId,
+                    ),
                 allowRetry = normalizedMutationId != null,
             )
             .tab
@@ -786,16 +801,14 @@ open class AgentsTermApiClient(
     open suspend fun uploadDebugDump(
         config: ConnectionConfig,
         body: DebugDumpUploadRequest,
-    ): DebugDumpUploadResponse {
-        val json = encodeAgentsTermJson(body)
-        val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "debug", "dumps"))
-                .withAuth(config)
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson(req, logPayload = false)
-    }
+    ): DebugDumpUploadResponse =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "debug", "dumps"),
+            config = config,
+            method = "POST",
+            body = body,
+            logPayload = false,
+        )
 
     open fun openWebSocket(
         config: ConnectionConfig,

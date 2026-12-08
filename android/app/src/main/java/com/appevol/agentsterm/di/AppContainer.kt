@@ -84,7 +84,12 @@ class DefaultAppContainer(
         JankStatsTracker(debugRecorder = debugRecorder)
     }
 
-    override val api: AgentsTermApiClient by lazy { AgentsTermApiClient(debugRecorder) }
+    override val api: AgentsTermApiClient by lazy {
+        AgentsTermApiClient(
+            debugRecorder = debugRecorder,
+            jsonDispatcher = defaultDispatcher,
+        )
+    }
 
     override val sshClient: SshBootstrapClient by lazy {
         SshBootstrapClient(settings, debugRecorder)
