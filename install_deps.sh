@@ -2,22 +2,30 @@
 # Installs the toolchains this repository needs to build and test on a fresh
 # Debian/Ubuntu VM, or checks that they are present.
 #
-#   sudo ./install_deps.sh     install whatever is missing (safe to re-run)
-#   ./install_deps.sh --check  report what is missing, exit 1 if anything is;
-#                              needs no root and changes nothing
+#   sudo ./install_deps.sh                 install missing dependencies (safe to re-run)
+#   sudo ./install_deps.sh --with-docker   also install Docker and add the user to
+#                                          the docker group (root-equivalent access)
+#   ./install_deps.sh --check              report what is missing, exit 1 if anything is;
+#                                          needs no root and changes nothing
 #
 # What it sets up:
-#   apt packages  git, curl, unzip, a C toolchain, python3 + venv, gh, docker,
-#                 and JDK 21 unless one is already installed (Gradle needs
-#                 JDK >= 17 to run; the app's unit tests run on Java 21)
+#   apt packages  git, curl, unzip, a C toolchain, python3 + venv, gh,
+#                 JDK 21 unless one is already installed (Gradle needs
+#                 JDK >= 17 to run; the app's unit tests run on Java 21),
+#                 and optionally docker.io when --with-docker is passed
 #   Rust          rustup stable with rustfmt, clippy and the two musl targets
-#                 the daemon is released for, installed for the invoking user
-#                 and linked into /usr/local/bin
-#   Gradle        the version CI uses, in /opt/gradle
-#   Android SDK   command-line tools, platform and build-tools. An SDK that
-#                 is already there is reused: ANDROID_HOME, then the one an
-#                 earlier install recorded, then ~/Android/Sdk (Android
-#                 Studio's default). Otherwise it goes in /opt/android-sdk.
+#                 the daemon is released for, installed strictly as the invoking
+#                 user and configured in the user's own shell profile (never
+#                 symlinked into /usr/local/bin)
+#   Gradle        the version CI uses, in root-owned /opt/gradle and symlinked
+#                 into /usr/local/bin/gradle
+#   Android SDK   command-line tools, platform, build-tools and NDK installed
+#                 strictly as the invoking user (never running sdkmanager as
+#                 root). An SDK that is already there is reused: ANDROID_HOME,
+#                 then ~/.config/agentsterm/dev-env.sh, then ~/Android/Sdk,
+#                 then an existing user-owned /opt/android-sdk. Otherwise it
+#                 goes in ~/Android/Sdk. Configured in the user's own shell
+#                 profile (never /etc/profile.d).
 #   Emulator      the Android emulator, the system image CI tests on, and a
 #                 virtual device for the invoking user. Optional: it is only
 #                 installed on x86_64 machines with KVM, and --check does not
@@ -52,60 +60,221 @@ RUSTUP_INIT_SHA256_AARCH64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa
 RUST_VERSION=1.100.0
 RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 RUST_COMPONENTS=(rustfmt clippy)
-RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver)
+# Legacy Rust symlinks that earlier versions of this script created in /usr/local/bin.
+RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver cargo-fuzz)
 # Pinned nightly Rust toolchain and cargo-fuzz for daemon/fuzz;
 # keep in step with .github/actions/setup-rust-fuzz/action.yml.
 RUST_FUZZ_NIGHTLY=nightly-2026-11-20
 CARGO_FUZZ_VERSION=0.13.2
-DEFAULT_ANDROID_HOME=/opt/android-sdk
-PROFILE_SNIPPET=/etc/profile.d/agentsterm-dev.sh
+SYSTEM_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+LOCAL_BIN_DIR=/usr/local/bin
+GRADLE_ROOT=/opt/gradle
+LEGACY_ANDROID_HOME=/opt/android-sdk
+LEGACY_PROFILE_SNIPPET=/etc/profile.d/agentsterm-dev.sh
+USER_ENV_REL=".config/agentsterm/dev-env.sh"
 
 usage() {
-  echo "usage: sudo $0        install missing dependencies" >&2
-  echo "       $0 --check     report missing dependencies" >&2
+  echo "usage: sudo $0 [--with-docker]   install missing dependencies" >&2
+  echo "       $0 --check                report missing dependencies" >&2
   exit 2
 }
 
 mode=install
-case "${1:-}" in
-  "") ;;
-  --check) mode=check ;;
-  *) usage ;;
-esac
-[ $# -le 1 ] || usage
+with_docker=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check)
+      [ "$mode" = install ] || usage
+      $with_docker && usage
+      mode=check
+      ;;
+    --with-docker)
+      [ "$mode" = install ] || usage
+      with_docker=true
+      ;;
+    *) usage ;;
+  esac
+  shift
+done
+
+# Sanitize PATH before running any external commands in install mode or as root
+# (for example under `sudo -E` with an untrusted PATH or CURL_HOME).
+if [ "$mode" = install ] || [ "$(/usr/bin/id -u 2>/dev/null || id -u || true)" = "0" ]; then
+  umask 022
+  export PATH="$SYSTEM_PATH"
+  unset CURL_HOME
+fi
 
 script="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
 # The user the toolchains are for: whoever ran sudo, or the current user.
 target_user="${SUDO_USER:-$(id -un)}"
-target_home="$(getent passwd "$target_user" | cut -d: -f6)"
-target_home="${target_home:-$HOME}"
+target_home="$(getent passwd "$target_user" | cut -d: -f6 || true)"
+if [ -z "$target_home" ] && [ "$target_user" = "$(id -un)" ]; then
+  target_home="$HOME"
+fi
+if [ "$target_home" != "/" ]; then
+  target_home="${target_home%/}"
+fi
+if [ -z "$target_home" ] || [ ! -d "$target_home" ]; then
+  echo "error: could not determine home directory for user '$target_user'" >&2
+  exit 1
+fi
+
+# Never inspect user-writable toolchains (rustup, cargo, etc.) as root.
+if [ "$mode" = check ] && [ "$(id -u)" -eq 0 ] && [ "$target_user" != "$(id -un)" ]; then
+  check_env=()
+  [ -n "${ANDROID_HOME:-}" ] && check_env+=(ANDROID_HOME="$ANDROID_HOME")
+  [ -n "${ANDROID_SDK_ROOT:-}" ] && check_env+=(ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT")
+  [ -n "${ANDROID_AVD_HOME:-}" ] && check_env+=(ANDROID_AVD_HOME="$ANDROID_AVD_HOME")
+  exec sudo -H -u "$target_user" -- env ${check_env[@]+"${check_env[@]}"} bash "$script" --check
+fi
+
+as_user() {
+  if [ "$target_user" = "$(id -un)" ]; then
+    "$@"
+  else
+    sudo -H -u "$target_user" -- "$@"
+  fi
+}
+
+cargo_bin="$target_home/.cargo/bin"
+default_android_home="$target_home/Android/Sdk"
+user_env_file="$target_home/$USER_ENV_REL"
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+if [ "$mode" = install ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "Installing needs root. Run: sudo $0" >&2
+    echo "(To only see what is missing: $0 --check)" >&2
+    exit 1
+  fi
+  # Avoid reading the invoking user's dotfiles (such as ~/.curlrc) as root.
+  if [ "$target_user" != "$(id -un)" ]; then
+    root_home="$(getent passwd root | cut -d: -f6 || true)"
+    export HOME="${root_home:-/root}"
+  fi
+  if ! has apt-get; then
+    echo "This installer supports Debian/Ubuntu (apt) only." >&2
+    echo "On other systems install the tools listed by: $0 --check" >&2
+    exit 1
+  fi
+fi
+
+cleanup_legacy_rust_links() {
+  local tool link target
+  for tool in "${RUST_LINKS[@]}"; do
+    link="$LOCAL_BIN_DIR/$tool"
+    if [ -L "$link" ]; then
+      target="$(readlink "$link" 2>/dev/null || true)"
+      case "$target" in
+        "$cargo_bin/"* | */.cargo/bin/*)
+          rm -f "$link"
+          echo "  removed legacy user-writable symlink $link -> $target"
+          ;;
+      esac
+    fi
+  done
+}
+
+cleanup_legacy_profile_snippet() {
+  if [ -f "$LEGACY_PROFILE_SNIPPET" ] && [ ! -L "$LEGACY_PROFILE_SNIPPET" ] &&
+    grep -q '^# Written by install_deps\.sh' "$LEGACY_PROFILE_SNIPPET" 2>/dev/null; then
+    rm -f "$LEGACY_PROFILE_SNIPPET"
+    echo "  removed legacy global profile snippet $LEGACY_PROFILE_SNIPPET"
+  fi
+}
+
+if [ "$mode" = install ]; then
+  cleanup_legacy_rust_links
+fi
+
+parse_android_home_from_file() {
+  local raw
+  raw="$(sed -n \
+    -e "s/^export ANDROID_HOME='\(.*\)'$/\1/p" \
+    -e 's/^export ANDROID_HOME="\(.*\)"$/\1/p' \
+    "$1" 2>/dev/null | head -n 1 || true)"
+  raw="${raw//\'\\\'\'/\'}"
+  printf '%s\n' "$raw"
+}
+
+dir_owned_by_target_or_root_check() {
+  local dir="$1"
+  if as_user test -O "$dir"; then
+    return 0
+  fi
+  if [ "$mode" = check ] && [ "$(stat -c '%u' "$dir" 2>/dev/null || echo -1)" = 0 ]; then
+    return 0
+  fi
+  return 1
+}
 
 # Where the Android SDK is, or where to put it. Agent shells and sudo often
-# lack ANDROID_HOME, so also look where an earlier install recorded it and in
-# Android Studio's default location before settling on the install default.
+# lack ANDROID_HOME, so also look where an earlier install recorded it, in
+# Android Studio's default location (~/Android/Sdk), and in an existing
+# user-owned legacy /opt/android-sdk before defaulting to ~/Android/Sdk.
 find_android_home() {
   local recorded
   if [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]; then
     printf '%s\n' "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
     return
   fi
-  if [ -r "$PROFILE_SNIPPET" ]; then
-    recorded="$(sed -n 's/^export ANDROID_HOME="\(.*\)"$/\1/p' "$PROFILE_SNIPPET")"
-    if [ -n "$recorded" ] && [ -d "$recorded" ]; then
+  if as_user test -f "$user_env_file" && as_user test -r "$user_env_file"; then
+    recorded="$(as_user sed -n \
+      -e "s/^export ANDROID_HOME='\(.*\)'$/\1/p" \
+      -e 's/^export ANDROID_HOME="\(.*\)"$/\1/p' \
+      "$user_env_file" 2>/dev/null | head -n 1 || true)"
+    recorded="${recorded//\'\\\'\'/\'}"
+    if [ -n "$recorded" ] && as_user test -d "$recorded"; then
       printf '%s\n' "$recorded"
       return
     fi
   fi
-  if [ -d "$target_home/Android/Sdk" ]; then
-    printf '%s\n' "$target_home/Android/Sdk"
+  if [ -f "$LEGACY_PROFILE_SNIPPET" ] && [ ! -L "$LEGACY_PROFILE_SNIPPET" ] && [ -r "$LEGACY_PROFILE_SNIPPET" ]; then
+    recorded="$(parse_android_home_from_file "$LEGACY_PROFILE_SNIPPET")"
+    if [ -n "$recorded" ] && [ -d "$recorded" ] && dir_owned_by_target_or_root_check "$recorded"; then
+      printf '%s\n' "$recorded"
+      return
+    fi
+  fi
+  if as_user test -d "$default_android_home"; then
+    printf '%s\n' "$default_android_home"
     return
   fi
-  printf '%s\n' "$DEFAULT_ANDROID_HOME"
+  if [ -d "$LEGACY_ANDROID_HOME" ] && dir_owned_by_target_or_root_check "$LEGACY_ANDROID_HOME"; then
+    printf '%s\n' "$LEGACY_ANDROID_HOME"
+    return
+  fi
+  printf '%s\n' "$default_android_home"
 }
 
 android_home="$(find_android_home)"
-export PATH="$target_home/.cargo/bin:$PATH"
+case "$android_home" in
+  *$'\n'*)
+    echo "error: ANDROID_HOME must not contain newlines" >&2
+    exit 1
+    ;;
+esac
+if [ "$android_home" != "/" ]; then
+  android_home="${android_home%/}"
+fi
+
+rust_on_caller_path=false
+if [ "$mode" = check ]; then
+  if has rustup && has cargo && has rustc; then
+    rust_on_caller_path=true
+  fi
+  case ":$PATH:" in
+    *":$cargo_bin:"*) ;;
+    *)
+      if [ -d "$cargo_bin" ]; then
+        export PATH="$cargo_bin:$PATH"
+      fi
+      ;;
+  esac
+fi
 
 # --- checks ------------------------------------------------------------------
 
@@ -119,11 +288,13 @@ miss() {
 }
 note() { notes+=("$1"); }
 
-has() { command -v "$1" >/dev/null 2>&1; }
-
 jdk_major() {
-  has javac || return 1
-  javac -version 2>&1 | sed -n 's/^javac \([0-9][0-9]*\).*/\1/p'
+  if [ "$mode" = install ]; then
+    as_user env PATH="$SYSTEM_PATH" javac -version 2>&1 | sed -n 's/^javac \([0-9][0-9]*\).*/\1/p'
+  else
+    has javac || return 1
+    javac -version 2>&1 | sed -n 's/^javac \([0-9][0-9]*\).*/\1/p'
+  fi
 }
 
 jdk_ok() {
@@ -136,12 +307,18 @@ jdk_ok() {
 # distribution package in /usr/lib/jvm, or one Gradle downloaded earlier.
 unit_test_jdk_ok() {
   local release
-  [ "$(jdk_major)" = "$UNIT_TEST_JDK" ] && return 0
-  for release in /usr/lib/jvm/*/release "$target_home"/.gradle/jdks/*/release; do
+  [ "$(jdk_major || true)" = "$UNIT_TEST_JDK" ] && return 0
+  for release in /usr/lib/jvm/*/release; do
     [ -f "$release" ] || continue
     grep -q "^JAVA_VERSION=\"${UNIT_TEST_JDK}[.\"]" "$release" && return 0
   done
-  return 1
+  as_user bash -s -- "$target_home" "$UNIT_TEST_JDK" <<'EOF'
+for release in "$1"/.gradle/jdks/*/release; do
+  [ -f "$release" ] || continue
+  grep -q "^JAVA_VERSION=\"${2}[.\"]" "$release" && exit 0
+done
+exit 1
+EOF
 }
 
 python_ok() {
@@ -170,6 +347,13 @@ gradle_ok() {
   has gradle && gradle --version 2>/dev/null | grep -qx "Gradle $GRADLE_VERSION"
 }
 
+gradle_installed_ok() {
+  [ -x "$GRADLE_ROOT/gradle-$GRADLE_VERSION/bin/gradle" ] &&
+    [ -x "$LOCAL_BIN_DIR/gradle" ] &&
+    as_user env PATH="$SYSTEM_PATH" "$LOCAL_BIN_DIR/gradle" --version 2>/dev/null |
+      grep -qx "Gradle $GRADLE_VERSION"
+}
+
 android_dir() { # android_dir "platforms;android-36.1" -> <sdk>/platforms/android-36.1
   printf '%s/%s\n' "$android_home" "${1//;//}"
 }
@@ -180,7 +364,7 @@ emulator_host_ok() { [ "$(uname -m)" = x86_64 ] && [ -e /dev/kvm ]; }
 kvm_access_ok() { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }
 
 emulator_avd_ok() {
-  [ -f "${ANDROID_AVD_HOME:-$target_home/.android/avd}/$ANDROID_EMULATOR_AVD.ini" ]
+  as_user test -f "${ANDROID_AVD_HOME:-$target_home/.android/avd}/$ANDROID_EMULATOR_AVD.ini"
 }
 
 emulator_ok() {
@@ -222,6 +406,9 @@ run_checks() {
   check_that "rustfmt" cargo fmt --version
   check_that "clippy" cargo clippy --version
   check_that "musl targets (${RUST_TARGETS[*]})" rust_targets_ok
+  if ! $rust_on_caller_path && [ -x "$cargo_bin/cargo" ]; then
+    note "Rust tools are in $cargo_bin, which is not on PATH in this shell. Before running cargo: export PATH=\"$cargo_bin:\$PATH\""
+  fi
 
   echo "Rust fuzzing (optional: coverage-guided daemon/fuzz via libFuzzer + ASan)"
   if rust_fuzz_nightly_ok && cargo_fuzz_ok; then
@@ -257,15 +444,15 @@ run_checks() {
     fi
   fi
 
-  echo "Docker (only for the e2e/docker-vm tests)"
+  echo "Docker (optional: only for the e2e/docker-vm tests)"
   if ! has docker; then
     printf '  absent   docker\n'
-    note "docker is not installed; the e2e/docker-vm tests cannot run here."
+    note "docker is not installed; the e2e/docker-vm tests cannot run here. Opt in with: sudo ./install_deps.sh --with-docker (grants root-equivalent docker group access)."
   elif docker info >/dev/null 2>&1; then
     ok "docker"
   else
     printf '  no access  docker\n'
-    note "docker is installed but this user cannot reach it (not in the docker group yet, or the daemon is stopped); the e2e/docker-vm tests cannot run here."
+    note "docker is installed but this user cannot reach it (not in the docker group yet, or the daemon is stopped); the e2e/docker-vm tests cannot run here. To opt in: sudo ./install_deps.sh --with-docker (grants root-equivalent docker group access)."
   fi
 }
 
@@ -292,26 +479,7 @@ fi
 
 # --- install -----------------------------------------------------------------
 
-if [ "$(id -u)" -ne 0 ]; then
-  echo "Installing needs root. Run: sudo $0" >&2
-  echo "(To only see what is missing: $0 --check)" >&2
-  exit 1
-fi
-if ! has apt-get; then
-  echo "This installer supports Debian/Ubuntu (apt) only." >&2
-  echo "On other systems install the tools listed by: $0 --check" >&2
-  exit 1
-fi
-
 step() { printf '\n==> %s\n' "$1"; }
-
-as_user() {
-  if [ "$target_user" = "$(id -un)" ]; then
-    "$@"
-  else
-    sudo -H -u "$target_user" "$@"
-  fi
-}
 
 compute_sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -330,7 +498,7 @@ fetch_verified() { # fetch_verified <url> <destination> <expected_sha256>
   local expected_sha="$3"
   local part="${dest}.tmp.$$"
   echo "  downloading $url"
-  curl -fsSL --retry 3 -o "$part" "$url"
+  curl -q -fsSL --retry 3 -o "$part" "$url"
   local actual_sha
   actual_sha="$(compute_sha256 "$part")"
   if [ "$actual_sha" != "$expected_sha" ]; then
@@ -341,24 +509,107 @@ fetch_verified() { # fetch_verified <url> <destination> <expected_sha256>
   mv "$part" "$dest"
 }
 
+as_user_rust() {
+  as_user env PATH="$cargo_bin:$SYSTEM_PATH" "$@"
+}
+
+ensure_android_home_writable() {
+  if ! as_user mkdir -p "$android_home" 2>/dev/null || ! as_user test -w "$android_home"; then
+    echo "error: Android SDK directory '$android_home' is not writable by $target_user." >&2
+    echo "Refusing to modify it or run sdkmanager as root. Use a directory owned by $target_user (for example: $default_android_home)." >&2
+    exit 1
+  fi
+}
+
+run_sdkmanager() {
+  as_user env PATH="$SYSTEM_PATH" ANDROID_HOME="$android_home" \
+    "$sdkmanager" --sdk_root="$android_home" "$@"
+}
+
+accept_sdk_licenses() {
+  # `yes` exits with SIGPIPE once sdkmanager stops reading; that is expected.
+  as_user env PATH="$SYSTEM_PATH" ANDROID_HOME="$android_home" \
+    bash -s -- "$sdkmanager" "$android_home" <<'EOF'
+(yes || true) | "$1" --sdk_root="$2" --licenses >/dev/null
+EOF
+}
+
+write_user_env_config() {
+  local escaped_sdk_home="${android_home//\'/\'\\\'\'}"
+  local source_line="[ -f \"\$HOME/$USER_ENV_REL\" ] && . \"\$HOME/$USER_ENV_REL\""
+  as_user env PATH="$SYSTEM_PATH" \
+    bash -euo pipefail -s -- "$user_env_file" "$escaped_sdk_home" "$source_line" "$target_home" <<'EOF'
+env_file="$1"
+escaped_sdk="$2"
+source_line="$3"
+home_dir="$4"
+
+mkdir -p "$(dirname "$env_file")"
+tmp_env="$(mktemp "${env_file}.tmp.XXXXXX")"
+trap 'rm -f "$tmp_env"' EXIT
+cat >"$tmp_env" <<ENVEOF
+# Written by install_deps.sh in the agents-term repository.
+export ANDROID_HOME='${escaped_sdk}'
+case ":\${PATH:-}:" in
+  *":\$HOME/.cargo/bin:"*) ;;
+  *) export PATH="\$HOME/.cargo/bin\${PATH:+:\$PATH}" ;;
+esac
+case ":\${PATH:-}:" in
+  *":\$ANDROID_HOME/platform-tools:"*) ;;
+  *) export PATH="\${PATH:+\$PATH:}\$ANDROID_HOME/platform-tools" ;;
+esac
+case ":\${PATH:-}:" in
+  *":\$ANDROID_HOME/emulator:"*) ;;
+  *) export PATH="\${PATH:+\$PATH:}\$ANDROID_HOME/emulator" ;;
+esac
+ENVEOF
+chmod 644 "$tmp_env"
+mv "$tmp_env" "$env_file"
+trap - EXIT
+
+ensure_sourced() {
+  local rc="$1"
+  if [ -f "$rc" ] && grep -Fq "$source_line" "$rc" 2>/dev/null; then
+    return 0
+  fi
+  printf '\n# Added by agents-term install_deps.sh\n%s\n' "$source_line" >>"$rc"
+}
+
+ensure_sourced "$home_dir/.profile"
+for rc in "$home_dir/.bash_profile" "$home_dir/.bashrc" "$home_dir/.zshenv"; do
+  if [ -f "$rc" ]; then
+    ensure_sourced "$rc"
+  fi
+done
+EOF
+}
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+cleanup_legacy_profile_snippet
 
 step "apt packages"
 packages=(ca-certificates curl git unzip tar build-essential python3 python3-venv)
 has gh || packages+=(gh)
-has docker || packages+=(docker.io)
+if $with_docker; then
+  has docker || packages+=(docker.io)
+fi
 unit_test_jdk_ok || packages+=("openjdk-$UNIT_TEST_JDK-jdk-headless")
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq "${packages[@]}"
-if getent group docker >/dev/null && ! id -nG "$target_user" | grep -qw docker; then
-  usermod -aG docker "$target_user"
-  echo "  added $target_user to the docker group (takes effect at next login)"
+if $with_docker; then
+  if getent group docker >/dev/null && ! id -nG "$target_user" | grep -qw docker; then
+    usermod -aG docker "$target_user"
+    echo "  added $target_user to the docker group (--with-docker; grants root-equivalent access, takes effect at next login)"
+  fi
+else
+  echo "  skipping docker setup (pass --with-docker to install docker.io and add $target_user to the docker group)"
 fi
 
 step "Rust (rustup $RUSTUP_VERSION / toolchain $RUST_VERSION for $target_user)"
-if ! has rustup; then
+if ! as_user test -x "$cargo_bin/rustup"; then
   case "$(uname -m)" in
     x86_64)
       rustup_target="x86_64-unknown-linux-gnu"
@@ -378,48 +629,55 @@ if ! has rustup; then
     "$tmp/rustup-init" \
     "$rustup_sha256"
   chmod 755 "$tmp" "$tmp/rustup-init"
-  as_user "$tmp/rustup-init" -y --profile minimal --default-toolchain "$RUST_VERSION"
+  as_user_rust "$tmp/rustup-init" -y --profile minimal --default-toolchain "$RUST_VERSION"
 fi
-as_user "$target_home/.cargo/bin/rustup" toolchain install "$RUST_VERSION" --profile minimal --no-self-update
-as_user "$target_home/.cargo/bin/rustup" default "$RUST_VERSION"
-as_user "$target_home/.cargo/bin/rustup" component add --toolchain "$RUST_VERSION" "${RUST_COMPONENTS[@]}"
-as_user "$target_home/.cargo/bin/rustup" target add --toolchain "$RUST_VERSION" "${RUST_TARGETS[@]}"
-# Agent shells do not always load ~/.cargo/env, so make the tools visible on
-# the default PATH as well.
-for tool in "${RUST_LINKS[@]}"; do
-  if [ -e "$target_home/.cargo/bin/$tool" ]; then
-    ln -sfn "$target_home/.cargo/bin/$tool" "/usr/local/bin/$tool"
-  fi
-done
+as_user_rust "$cargo_bin/rustup" toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+as_user_rust "$cargo_bin/rustup" default "$RUST_VERSION"
+as_user_rust "$cargo_bin/rustup" component add --toolchain "$RUST_VERSION" "${RUST_COMPONENTS[@]}"
+as_user_rust "$cargo_bin/rustup" target add --toolchain "$RUST_VERSION" "${RUST_TARGETS[@]}"
 
 step "Rust fuzzing ($RUST_FUZZ_NIGHTLY + cargo-fuzz $CARGO_FUZZ_VERSION for $target_user)"
-as_user "$target_home/.cargo/bin/rustup" toolchain install "$RUST_FUZZ_NIGHTLY" --profile minimal --component clippy --no-self-update
+as_user_rust "$cargo_bin/rustup" toolchain install "$RUST_FUZZ_NIGHTLY" --profile minimal --component clippy --no-self-update
 installed_cargo_fuzz=""
-if [ -x "$target_home/.cargo/bin/cargo-fuzz" ]; then
-  installed_cargo_fuzz="$(as_user "$target_home/.cargo/bin/cargo-fuzz" --version 2>/dev/null | awk '{print $2}' || true)"
+if as_user test -x "$cargo_bin/cargo-fuzz"; then
+  installed_cargo_fuzz="$(as_user_rust "$cargo_bin/cargo-fuzz" --version 2>/dev/null | awk '{print $2}' || true)"
 fi
 if [ "$installed_cargo_fuzz" != "$CARGO_FUZZ_VERSION" ]; then
-  as_user "$target_home/.cargo/bin/cargo" +"$RUST_FUZZ_NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked --force
-fi
-if [ -e "$target_home/.cargo/bin/cargo-fuzz" ]; then
-  ln -sfn "$target_home/.cargo/bin/cargo-fuzz" /usr/local/bin/cargo-fuzz
+  as_user_rust "$cargo_bin/cargo" +"$RUST_FUZZ_NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked --force
 fi
 
 step "Gradle $GRADLE_VERSION"
-if ! gradle_ok; then
+if ! gradle_installed_ok; then
   fetch_verified \
     "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
     "$tmp/gradle.zip" \
     "$GRADLE_SHA256"
-  mkdir -p /opt/gradle
-  rm -rf "/opt/gradle/gradle-$GRADLE_VERSION"
-  unzip -q "$tmp/gradle.zip" -d /opt/gradle
-  ln -sfn "/opt/gradle/gradle-$GRADLE_VERSION/bin/gradle" /usr/local/bin/gradle
+  mkdir -p "$GRADLE_ROOT"
+  rm -rf "$GRADLE_ROOT/gradle-$GRADLE_VERSION"
+  unzip -q "$tmp/gradle.zip" -d "$GRADLE_ROOT"
+  chmod -R go-w "$GRADLE_ROOT/gradle-$GRADLE_VERSION"
+  ln -sfn "$GRADLE_ROOT/gradle-$GRADLE_VERSION/bin/gradle" "$LOCAL_BIN_DIR/gradle"
 fi
 
-step "Android SDK ($android_home)"
+step "Android SDK ($android_home for $target_user)"
 sdkmanager="$android_home/cmdline-tools/latest/bin/sdkmanager"
-if [ ! -x "$sdkmanager" ]; then
+need_core_sdk=false
+if ! as_user test -d "$(android_dir "$ANDROID_PLATFORM")" ||
+  ! as_user test -d "$(android_dir "$ANDROID_BUILD_TOOLS")" ||
+  ! as_user test -d "$(android_dir "$ANDROID_NDK")"; then
+  need_core_sdk=true
+fi
+need_emulator_sdk=false
+if emulator_host_ok; then
+  if ! as_user test -x "$android_home/emulator/emulator" ||
+    ! as_user test -d "$(android_dir "$ANDROID_EMULATOR_IMAGE")"; then
+    need_emulator_sdk=true
+  fi
+fi
+if ! as_user test -x "$sdkmanager" || $need_core_sdk || $need_emulator_sdk; then
+  ensure_android_home_writable
+fi
+if ! as_user test -x "$sdkmanager"; then
   if [ "$(uname -m)" != x86_64 ]; then
     echo "  warning: Google ships Linux Android build-tools for x86_64 only; app builds may not work on $(uname -m)." >&2
   fi
@@ -427,50 +685,61 @@ if [ ! -x "$sdkmanager" ]; then
     "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip" \
     "$tmp/cmdline-tools.zip" \
     "$ANDROID_CMDLINE_TOOLS_SHA256"
-  unzip -q "$tmp/cmdline-tools.zip" -d "$tmp/android"
-  mkdir -p "$android_home/cmdline-tools"
-  rm -rf "$android_home/cmdline-tools/latest"
-  mv "$tmp/android/cmdline-tools" "$android_home/cmdline-tools/latest"
+  chmod 755 "$tmp"
+  chmod 644 "$tmp/cmdline-tools.zip"
+  as_user env PATH="$SYSTEM_PATH" \
+    bash -euo pipefail -s -- "$tmp/cmdline-tools.zip" "$android_home" <<'EOF'
+sdk_zip="$1"
+sdk_home="$2"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+unzip -q "$sdk_zip" -d "$stage"
+mkdir -p "$sdk_home/cmdline-tools"
+rm -rf "$sdk_home/cmdline-tools/latest"
+mv "$stage/cmdline-tools" "$sdk_home/cmdline-tools/latest"
+EOF
 fi
-if [ ! -d "$(android_dir "$ANDROID_PLATFORM")" ] || [ ! -d "$(android_dir "$ANDROID_BUILD_TOOLS")" ] || [ ! -d "$(android_dir "$ANDROID_NDK")" ]; then
-  # `yes` exits with SIGPIPE once sdkmanager stops reading; that is expected.
-  (yes || true) | "$sdkmanager" --sdk_root="$android_home" --licenses >/dev/null
-  "$sdkmanager" --sdk_root="$android_home" "platform-tools" "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK"
+if $need_core_sdk; then
+  accept_sdk_licenses
+  run_sdkmanager "platform-tools" "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS" "$ANDROID_NDK"
 fi
 if emulator_host_ok; then
-  if [ ! -x "$android_home/emulator/emulator" ] || [ ! -d "$(android_dir "$ANDROID_EMULATOR_IMAGE")" ]; then
+  if $need_emulator_sdk; then
     echo "  installing the emulator and $ANDROID_EMULATOR_IMAGE (a download of about 2 GB)"
-    (yes || true) | "$sdkmanager" --sdk_root="$android_home" --licenses >/dev/null
-    "$sdkmanager" --sdk_root="$android_home" "platform-tools" "emulator" "$ANDROID_EMULATOR_IMAGE"
+    accept_sdk_licenses
+    run_sdkmanager "platform-tools" "emulator" "$ANDROID_EMULATOR_IMAGE"
   fi
-  if ! as_user test -r /dev/kvm -a -w /dev/kvm && getent group kvm >/dev/null; then
+  if ! (as_user test -r /dev/kvm && as_user test -w /dev/kvm) && getent group kvm >/dev/null; then
     usermod -aG kvm "$target_user"
     echo "  added $target_user to the kvm group (takes effect at next login)"
   fi
 else
   echo "  skipping the emulator: it needs an x86_64 machine with KVM (/dev/kvm)"
 fi
-# Gradle writes licence and component files into the SDK, so the user owns it.
-chown -R "$target_user": "$android_home"
 # Virtual devices live in the user's home directory, so the user creates it.
 if emulator_host_ok && ! emulator_avd_ok; then
   echo "  creating the virtual device $ANDROID_EMULATOR_AVD"
+  avd_env=(PATH="$SYSTEM_PATH" ANDROID_HOME="$android_home")
+  [ -n "${ANDROID_AVD_HOME:-}" ] && avd_env+=(ANDROID_AVD_HOME="$ANDROID_AVD_HOME")
   # avdmanager asks whether to create a custom hardware profile: no.
-  echo no | as_user env ANDROID_HOME="$android_home" "$android_home/cmdline-tools/latest/bin/avdmanager" \
-    create avd -n "$ANDROID_EMULATOR_AVD" -k "$ANDROID_EMULATOR_IMAGE" -d "$ANDROID_EMULATOR_DEVICE" >/dev/null
-fi
-cat >"$PROFILE_SNIPPET" <<EOF
-# Written by install_deps.sh in the agents-term repository.
-export ANDROID_HOME="$android_home"
-export PATH="\$PATH:\$ANDROID_HOME/platform-tools:\$ANDROID_HOME/emulator"
+  as_user env "${avd_env[@]}" \
+    bash -s -- \
+    "$android_home/cmdline-tools/latest/bin/avdmanager" \
+    "$ANDROID_EMULATOR_AVD" "$ANDROID_EMULATOR_IMAGE" "$ANDROID_EMULATOR_DEVICE" <<'EOF'
+echo no | "$1" create avd -n "$2" -k "$3" -d "$4" >/dev/null
 EOF
-chmod 644 "$PROFILE_SNIPPET"
+fi
+
+step "User shell environment ($user_env_file)"
+write_user_env_config
 
 step "Result"
 # Check as the user who will do the work: rustup resolves its toolchain from
 # that user's home directory.
-if ! as_user env ANDROID_HOME="$android_home" bash "$script" --check; then
+result_env=(PATH="$cargo_bin:$SYSTEM_PATH" ANDROID_HOME="$android_home")
+[ -n "${ANDROID_AVD_HOME:-}" ] && result_env+=(ANDROID_AVD_HOME="$ANDROID_AVD_HOME")
+if ! as_user env "${result_env[@]}" bash "$script" --check; then
   echo "Install finished, but some dependencies are still missing (see above)." >&2
   exit 1
 fi
-echo "Open a new shell (or run: . $PROFILE_SNIPPET) to pick up ANDROID_HOME."
+echo "Open a new shell (or run: . \"$user_env_file\") to pick up ANDROID_HOME and Rust tools."

@@ -107,8 +107,8 @@ Doc comments on Rust types and fields are copied to the Kotlin classes. What the
 ## Android Unit, Compose UI, & Wire Contract Tests
 
 ```bash
-export ANDROID_HOME=/opt/android-sdk   # if not already set in your shell
-gradle testDebugUnitTest               # runs :app and all :core-* unit test suites
+export ANDROID_HOME="$HOME/Android/Sdk"  # or /opt/android-sdk if installed there
+gradle testDebugUnitTest                 # runs :app and all :core-* unit test suites
 ```
 
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.
