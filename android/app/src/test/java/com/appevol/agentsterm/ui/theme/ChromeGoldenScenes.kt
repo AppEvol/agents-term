@@ -17,14 +17,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.connect.ConnectScreen
 import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.connect.TailscaleStatus
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AttachmentLimits
+import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.MessageReplyRef
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
@@ -37,9 +42,13 @@ import com.appevol.agentsterm.ui.chat.AgentKeyboard
 import com.appevol.agentsterm.ui.chat.ChatComposer
 import com.appevol.agentsterm.ui.chat.ChatComposerActions
 import com.appevol.agentsterm.ui.chat.ChatComposerState
+import com.appevol.agentsterm.ui.chat.ChatMessageActionOverlay
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.LocalHasRecordAudioPermission
+import com.appevol.agentsterm.ui.chat.LocalMessageTimeFormatter
 import com.appevol.agentsterm.ui.chat.LocalVoiceRecognizerFactory
+import com.appevol.agentsterm.ui.chat.MessageActionOverlayCallbacks
+import com.appevol.agentsterm.ui.chat.MessageTimeFormatter
 import com.appevol.agentsterm.ui.chat.VoiceRecognizerCallbacks
 import com.appevol.agentsterm.ui.chat.VoiceRecognizerEngine
 import com.appevol.agentsterm.ui.workspace.ActiveTabSummaryBanner
@@ -48,6 +57,7 @@ import com.appevol.agentsterm.ui.workspace.TabDrawerContent
 import com.appevol.agentsterm.ui.workspace.WorkspaceActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceTopBar
+import java.util.TimeZone
 
 /*
  * The fixed app states that ChromeGoldenTest draws. Nothing here reads the clock, the network or
@@ -175,6 +185,75 @@ internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
 @Composable
 internal fun OverflowMenuScene() {
     Box(Modifier.fillMaxSize().screenBackdrop()) { WorkspaceBarScene(showOverflowMenu = true) }
+}
+
+private val assistantActionMessage =
+    ChatMessage(
+        id = "msg_assistant",
+        tabId = selectedTab.id,
+        role = MessageRole.ASSISTANT,
+        text =
+            """
+            Opened [PR #442](https://github.com/AppEvol/agents-term/pull/442) from
+            `feat/message-timestamps`. Next:
+
+            - Check CI at **10-minute** intervals
+            - Queue the merge once all checks are green
+            - Clean up the worktree after it lands
+
+            CI update: 6 checks passed, 7 still running, 0 failing. Will check again in 10 minutes.
+
+            All 16 CI checks passed, so the pull request is in the merge queue now.
+            """
+                .trimIndent(),
+        status = MessageStatus.COMPLETE,
+        pinned = true,
+        createdAt = 1_700_000_000_000L,
+        updatedAt = 1_700_000_005_000L,
+    )
+
+private val userActionMessage =
+    ChatMessage(
+        id = "msg_user",
+        tabId = selectedTab.id,
+        role = MessageRole.USER,
+        text = "Looks good. Merge it when CI is green.",
+        replyTo =
+            MessageReplyRef(
+                messageId = assistantActionMessage.id,
+                role = MessageRole.ASSISTANT,
+                preview = "Opened PR #442 from feat/message-timestamps.",
+            ),
+        createdAt = 1_700_000_060_000L,
+    )
+
+/** Which message the long-press overlay is drawn for. */
+internal enum class MessageActionScene(val message: ChatMessage) {
+    /** An assistant reply with Markdown in it, pinned, and too long to show whole. */
+    ASSISTANT(assistantActionMessage),
+
+    /** One of the user's own messages, sent as a reply. */
+    USER(userActionMessage),
+}
+
+/** The long-press message overlay (preview and actions) over the workspace bars. */
+@Composable
+internal fun MessageActionOverlayScene(scene: MessageActionScene) {
+    val context = LocalContext.current
+    val utcTime =
+        remember(context) { MessageTimeFormatter.fromContext(context, TimeZone.getTimeZone("UTC")) }
+    Box(Modifier.fillMaxSize().screenBackdrop()) {
+        WorkspaceBarScene()
+        CompositionLocalProvider(LocalMessageTimeFormatter provides utcTime) {
+            ChatMessageActionOverlay(
+                message = scene.message,
+                agent = AgentKind.Claude,
+                agentLabel = "Claude",
+                isShellTab = false,
+                callbacks = MessageActionOverlayCallbacks(),
+            )
+        }
+    }
 }
 
 /** What the composer is drawn with: the draft and the tab's state. */

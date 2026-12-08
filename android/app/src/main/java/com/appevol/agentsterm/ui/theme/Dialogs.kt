@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
@@ -204,6 +207,41 @@ fun ThemedDropdownMenu(
                 shape = MenuDefaults.shape,
                 containerColor = MenuDefaults.containerColor.solid(),
                 border = null,
+                content = content,
+            )
+    }
+}
+
+/**
+ * A panel that floats over a dimmed screen with nothing to anchor it, such as the actions for a
+ * long-pressed message. It has the colors of a [ThemedDropdownMenu] and is as opaque.
+ */
+@Composable
+fun ThemedFloatingPanel(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 16.dp,
+    content: @Composable () -> Unit,
+) {
+    val shape = themedCorner(cornerRadius)
+    when (val panels = AppTheme.chrome.panels) {
+        is PanelStyle.Inked ->
+            Surface(
+                modifier = modifier,
+                shape = shape,
+                color = panels.inks.panel,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = inkBorder(panels.inks),
+                content = content,
+            )
+        PanelStyle.Material,
+        PanelStyle.Retro ->
+            Surface(
+                modifier = modifier,
+                shape = shape,
+                color = MenuDefaults.containerColor.solid(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 8.dp,
                 content = content,
             )
     }

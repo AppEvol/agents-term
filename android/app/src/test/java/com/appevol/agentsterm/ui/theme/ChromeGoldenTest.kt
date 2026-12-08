@@ -64,7 +64,17 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
         CONNECT(windowHeightDp = 880, content = { ConnectScene() }),
         CONTROLS(content = { ControlsScene() }),
         ALERT_DIALOG(windowHeightDp = 420, floating = true, content = { AlertDialogScene() }),
-        OVERFLOW_MENU(windowHeightDp = 560, floating = true, content = { OverflowMenuScene() });
+        OVERFLOW_MENU(windowHeightDp = 560, floating = true, content = { OverflowMenuScene() }),
+        MESSAGE_ACTIONS_ASSISTANT(
+            windowHeightDp = 760,
+            floating = true,
+            content = { MessageActionOverlayScene(MessageActionScene.ASSISTANT) },
+        ),
+        MESSAGE_ACTIONS_USER(
+            windowHeightDp = 760,
+            floating = true,
+            content = { MessageActionOverlayScene(MessageActionScene.USER) },
+        );
 
         /** The first half of the golden's file name, and of the test's name (see [parameters]). */
         override fun toString(): String = name.lowercase()
