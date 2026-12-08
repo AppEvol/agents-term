@@ -21,6 +21,8 @@ import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.ShellMode
@@ -29,7 +31,9 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.debug.AppUiDriver
 import com.appevol.agentsterm.debug.BackOutcome
 import com.appevol.agentsterm.debug.CrashLogPlatform
@@ -54,6 +58,7 @@ import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.updates.AppReleaseFetcher
@@ -550,6 +555,98 @@ class MainViewModelTest {
         assertEquals(2, container.fakeApi.openedSockets.size)
     }
 
+    @Test
+    fun chatFeedStoreSurvivesRoutesAndTabSwitchesPrunesDeletedTabsAndClearsOnCleared() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val config = ConnectionConfig(host = "feed-vm.ts.net", port = 7501, token = "tok")
+        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val (vm, store) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        val tabA = sampleTab(id = "tab-a")
+        val tabB = sampleTab(id = "tab-b")
+        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell, shellMode = ShellMode.PTY)
+        val socket = container.fakeApi.openedSockets.single()
+        socket.deliverOpen()
+        socket.deliverEvent(
+            WsServerEvent.Snapshot(
+                tabs = listOf(tabA, tabB, ptyTab),
+                activeTabId = tabA.id,
+            ),
+        )
+        val subA =
+            socket.sentFrames
+                .mapNotNull {
+                    runCatching { decodeAgentsTermJson<WsClientMessage>(it) }.getOrNull()
+                }
+                .filterIsInstance<WsClientMessage.TabSubscribe>()
+                .last { it.tabId == tabA.id }
+        socket.deliverEvent(
+            WsServerEvent.TabSync(
+                tabId = tabA.id,
+                mode = TabSyncMode.RESET,
+                syncId = subA.syncId,
+                tab = tabA,
+                messages =
+                    listOf(
+                        ChatMessage(
+                            id = "m_a1",
+                            tabId = tabA.id,
+                            role = MessageRole.ASSISTANT,
+                            text = "Hello from `TabA`",
+                            status = MessageStatus.COMPLETE,
+                        ),
+                    ),
+                seq = 1L,
+            ),
+        )
+        advanceUntilIdle()
+
+        val initialFeedA = vm.activeChatFeed.value
+        assertEquals(tabA.id, initialFeedA.tabId)
+        assertTrue(initialFeedA.snapshot.items.isNotEmpty())
+        val initialEntryA = vm.chatFeedStore.existingEntryOrNull(tabA.id)
+        assertNotNull(initialEntryA)
+
+        // Opening Settings or Connect and returning keeps Tab A's entry & snapshot intact.
+        vm.openAppSettings()
+        assertTrue(vm.route.value is AppRoute.Settings)
+        vm.closeAppSettings()
+        assertEquals(AppRoute.Workspace, vm.route.value)
+        assertEquals(initialEntryA, vm.chatFeedStore.existingEntryOrNull(tabA.id))
+        assertEquals(initialFeedA, vm.activeChatFeed.value)
+
+        vm.openConnectionSettings()
+        assertTrue(vm.route.value is AppRoute.Connect)
+        vm.closeConnectionSettingsIfConfigured()
+        assertEquals(AppRoute.Workspace, vm.route.value)
+        assertEquals(initialEntryA, vm.chatFeedStore.existingEntryOrNull(tabA.id))
+
+        // Switching to Tab B -> PTY -> Tab A preserves Tab A's pipeline and renderCache.
+        vm.selectTab(tabB.id)
+        assertEquals(tabB.id, vm.activeChatFeed.value.tabId)
+        vm.selectTab(ptyTab.id)
+        assertNull(vm.activeChatFeed.value.tabId)
+        vm.selectTab(tabA.id)
+        assertEquals(tabA.id, vm.activeChatFeed.value.tabId)
+        assertEquals(initialEntryA, vm.chatFeedStore.existingEntryOrNull(tabA.id))
+        assertEquals(initialFeedA.snapshot.items, vm.activeChatFeed.value.snapshot.items)
+
+        // Deleting Tab B prunes its cached entry immediately.
+        assertNotNull(vm.chatFeedStore.existingEntryOrNull(tabB.id))
+        vm.deleteTab(tabB.id)
+        advanceUntilIdle()
+        assertNull(vm.chatFeedStore.existingEntryOrNull(tabB.id))
+        assertNotNull(vm.chatFeedStore.existingEntryOrNull(tabA.id))
+
+        // ViewModel.onCleared() closes ChatFeedStore and clears all cached tabs.
+        store.clear()
+        assertEquals(0, vm.chatFeedStore.cachedTabCount)
+        assertNull(vm.activeChatFeed.value.tabId)
+    }
+
     private fun sampleTab(
         id: String,
         status: TabStatus = TabStatus.IDLE,
@@ -597,6 +694,7 @@ private class TestAppContainer(
     val fakeDebugPlatform = FakeDebugPlatform()
     override val debugPlatform: DebugPlatform = fakeDebugPlatform
     override val ioDispatcher: CoroutineDispatcher = dispatcher
+    override val defaultDispatcher: CoroutineDispatcher = dispatcher
     override val mainDispatcher: CoroutineDispatcher = dispatcher
     override val clockMs: () -> Long = { nowMs }
     override val autoStartSideEffects: Boolean = false
@@ -616,6 +714,14 @@ private class TestAppContainer(
         PtySessionManager(
             socketClient = ptySocketClient,
             debugRecorder = debugRecorder,
+        )
+
+    override fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore =
+        ChatFeedStore(
+            scope = scope,
+            ownerDispatcher = mainDispatcher,
+            parseDispatcher = defaultDispatcher,
+            clockMs = clockMs,
         )
 
     override fun createAttachmentImageStore(

@@ -26,8 +26,6 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTableColumnWidthCache
 import com.appevol.agentsterm.ui.markdown.MarkdownTableColumnWidthCache
@@ -244,7 +242,7 @@ class ChatMarkdownVirtualizationUiTest {
     fun horizontalScrollOffsetSurvivesTabSwitchAndPtySwitchViaRenderCache() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
-            ChatMarkdownCacheStore(
+            ChatFeedStore(
                 scope = storeScope,
                 parseDispatcher = UnconfinedTestDispatcher(),
             )
@@ -279,7 +277,7 @@ class ChatMarkdownVirtualizationUiTest {
                 ),
             )
         var activeTab by mutableStateOf(tabA)
-        var activeMessages by mutableStateOf(msgsA)
+        var activeFeed by mutableStateOf(store.updateTab(ChatFeedInput.fromTab(tabA, msgsA)))
         var showPty by mutableStateOf(false)
 
         try {
@@ -288,14 +286,13 @@ class ChatMarkdownVirtualizationUiTest {
                     if (showPty) {
                         Text("Simulated PTY View")
                     } else {
-                        CompositionLocalProvider(LocalChatMarkdownCacheStore provides store) {
-                            ChatWorkspace(
-                                tab = activeTab,
-                                messages = activeMessages,
-                                isLoading = false,
-                                isConnected = true,
-                            )
-                        }
+                        ChatWorkspaceContent(
+                            tab = activeTab,
+                            feedSnapshot = activeFeed.snapshot,
+                            renderCache = requireNotNull(activeFeed.renderCache),
+                            isLoading = false,
+                            isConnected = true,
+                        )
                     }
                 }
             }
@@ -317,12 +314,12 @@ class ChatMarkdownVirtualizationUiTest {
 
             // Switch to Tab B and back to Tab A: horizontal offset must survive via renderCache.
             activeTab = tabB
-            activeMessages = msgsB
+            activeFeed = store.updateTab(ChatFeedInput.fromTab(tabB, msgsB))
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Tab B plain message").assertIsDisplayed()
 
             activeTab = tabA
-            activeMessages = msgsA
+            activeFeed = store.updateTab(ChatFeedInput.fromTab(tabA, msgsA))
             composeRule.waitForIdle()
             val afterTabSwitchLeft =
                 composeRule.onNodeWithText("Pixel 9a").fetchSemanticsNode().boundsInRoot.left
@@ -333,7 +330,8 @@ class ChatMarkdownVirtualizationUiTest {
                 2f,
             )
 
-            // Switch to PTY (unmounts ChatWorkspace) and back to Tab A: offset must still survive.
+            // Switch to PTY (unmounts ChatWorkspaceContent) and back to Tab A: offset must still
+            // survive.
             showPty = true
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Simulated PTY View").assertIsDisplayed()
@@ -349,7 +347,7 @@ class ChatMarkdownVirtualizationUiTest {
                 2f,
             )
         } finally {
-            store.cancelAll()
+            store.close()
             storeScope.cancel()
         }
     }

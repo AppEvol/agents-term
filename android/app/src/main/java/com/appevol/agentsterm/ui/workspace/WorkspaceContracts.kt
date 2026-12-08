@@ -22,6 +22,7 @@ import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,7 @@ internal data class TabContentSource(
     val history: StateFlow<TabHistoryUiState> = EMPTY_HISTORY,
     val toolCallDetails: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>> =
         EMPTY_TOOL_CALL_DETAILS,
+    val activeChatFeed: StateFlow<ActiveChatFeedState>? = null,
 ) {
     /**
      * Non-null when [statusDetail] represents a live or explicitly supplied status-detail source;

@@ -26,8 +26,6 @@ import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
-import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.NoMagnifier
@@ -367,10 +365,10 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     }
 
     @Test
-    fun switchingTabsWithSharedCacheStorePreservesInlineTextCache() {
+    fun switchingTabsWithSharedFeedStorePreservesInlineTextCache() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
-            ChatMarkdownCacheStore(
+            ChatFeedStore(
                 scope = storeScope,
                 parseDispatcher = UnconfinedTestDispatcher(),
             )
@@ -397,45 +395,44 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ),
             )
         var activeTab by mutableStateOf(tabA)
-        var activeMsgs by mutableStateOf(msgsA)
+        var activeFeed by mutableStateOf(store.updateTab(ChatFeedInput.fromTab(tabA, msgsA)))
 
         try {
             composeRule.setContent {
-                CompositionLocalProvider(LocalChatMarkdownCacheStore provides store) {
-                    AgentsTermTheme {
-                        ChatWorkspace(
-                            tab = activeTab,
-                            messages = activeMsgs,
-                            isLoading = false,
-                            isConnected = true,
-                        )
-                    }
+                AgentsTermTheme {
+                    ChatWorkspaceContent(
+                        tab = activeTab,
+                        feedSnapshot = activeFeed.snapshot,
+                        renderCache = requireNotNull(activeFeed.renderCache),
+                        isLoading = false,
+                        isConnected = true,
+                    )
                 }
             }
             composeRule.waitForIdle()
-            val cacheA = store.cacheFor(tabA.id)
-            val initialBuildsA = cacheA.inlineTextCache.buildCount
+            val entryA = store.entryFor(tabA.id)
+            val initialBuildsA = entryA.renderCache.inlineTextCache.buildCount
             assertTrue("Expected Tab A inline text to build once", initialBuildsA >= 1)
 
             // Switch to Tab B and then back to Tab A.
             activeTab = tabB
-            activeMsgs = msgsB
+            activeFeed = store.updateTab(ChatFeedInput.fromTab(tabB, msgsB))
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Tab B", substring = true).assertIsDisplayed()
 
             activeTab = tabA
-            activeMsgs = msgsA
+            activeFeed = store.updateTab(ChatFeedInput.fromTab(tabA, msgsA))
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Tab A", substring = true).assertIsDisplayed()
 
-            assertSame(cacheA, store.cacheFor(tabA.id))
+            assertSame(entryA, store.entryFor(tabA.id))
             assertEquals(
                 "Returning to Tab A should hit retained InlineTextCache without rebuilding",
                 initialBuildsA,
-                cacheA.inlineTextCache.buildCount,
+                entryA.renderCache.inlineTextCache.buildCount,
             )
         } finally {
-            store.cancelAll()
+            store.close()
             storeScope.cancel()
         }
     }
@@ -444,7 +441,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
     fun chatToPtyToChatWithoutHoistedLinkHandlerPreservesRenderCachesAndReattachesLinkRouter() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val store =
-            ChatMarkdownCacheStore(
+            ChatFeedStore(
                 scope = storeScope,
                 parseDispatcher = UnconfinedTestDispatcher(),
             )
@@ -483,6 +480,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             }
         var activeUriHandler by mutableStateOf<UriHandler>(firstUriHandler)
         var showPty by mutableStateOf(false)
+        val feedA = store.updateTab(ChatFeedInput.fromTab(tabA, msgsA))
 
         try {
             composeRule.setContent {
@@ -490,16 +488,16 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                     if (showPty) {
                         Text("Simulated PTY Tab")
                     } else {
-                        // Intentionally no LocalMarkdownLinkHandler hoisting: ChatWorkspace
+                        // Intentionally no LocalMarkdownLinkHandler hoisting: ChatWorkspaceContent
                         // recreates rememberMarkdownLinkHandler() on every remount and attaches it
                         // to MarkdownRenderCache.linkRouter.
                         CompositionLocalProvider(
-                            LocalChatMarkdownCacheStore provides store,
                             LocalUriHandler provides activeUriHandler,
                         ) {
-                            ChatWorkspace(
+                            ChatWorkspaceContent(
                                 tab = tabA,
-                                messages = msgsA,
+                                feedSnapshot = feedA.snapshot,
+                                renderCache = requireNotNull(feedA.renderCache),
                                 isLoading = false,
                                 isConnected = true,
                             )
@@ -508,8 +506,8 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 }
             }
             composeRule.waitForIdle()
-            val cacheA = store.cacheFor(tabA.id)
-            val renderCacheA = cacheA.renderCache
+            val entryA = store.entryFor(tabA.id)
+            val renderCacheA = entryA.renderCache
             val initialBuilds = renderCacheA.inlineTextCache.buildCount
             val initialChips = renderCacheA.inlineTextCache.chipBuildCount
             val initialTableMisses = renderCacheA.tableColumnWidthCache.missCount
@@ -525,26 +523,27 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             composeRule.onNodeWithText("docs", substring = true).performFirstLinkClick()
             assertEquals(listOf("https://example.com/perf"), openedFirst)
 
-            // Switch to PTY tab (disposes ChatWorkspace): handler detaches so no Context leaks.
+            // Switch to PTY tab (disposes ChatWorkspaceContent): handler detaches so no Context
+            // leaks.
             showPty = true
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Simulated PTY Tab").assertIsDisplayed()
             assertFalse(
-                "Unmounting ChatWorkspace must detach linkRouter to avoid leaking Activity/Context",
+                "Unmounting ChatWorkspaceContent must detach linkRouter to avoid leaking Activity/Context",
                 renderCacheA.linkRouter.isAttached,
             )
 
-            // Remount ChatWorkspace with a fresh UriHandler / recreated MarkdownLinkHandler.
+            // Remount ChatWorkspaceContent with a fresh UriHandler / recreated MarkdownLinkHandler.
             activeUriHandler = secondUriHandler
             showPty = false
             composeRule.waitForIdle()
             composeRule.onNodeWithText("InlineTextCache.kt", substring = true).assertIsDisplayed()
             assertTrue(
-                "Remounting ChatWorkspace must re-attach linkRouter",
+                "Remounting ChatWorkspaceContent must re-attach linkRouter",
                 renderCacheA.linkRouter.isAttached,
             )
 
-            assertSame(cacheA, store.cacheFor(tabA.id))
+            assertSame(entryA, store.entryFor(tabA.id))
             assertEquals(
                 "Chat -> PTY -> Chat must reuse cached BuiltInlineText without rebuilding",
                 initialBuilds,
@@ -566,7 +565,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             assertEquals(listOf("https://example.com/perf"), openedFirst)
             assertEquals(listOf("https://example.com/perf"), openedSecond)
         } finally {
-            store.cancelAll()
+            store.close()
             storeScope.cancel()
         }
     }

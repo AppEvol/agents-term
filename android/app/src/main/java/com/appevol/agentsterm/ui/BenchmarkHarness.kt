@@ -16,6 +16,7 @@ internal fun MainViewModel.loadOfflineBenchmarkState(state: WorkspaceState) {
     }
     repo.disconnect()
     repo.benchmark.replaceState(state)
+    chatFeedStore.syncNow()
     mutableRoute.value = AppRoute.Workspace
 }
 

@@ -18,9 +18,9 @@ import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.ui.chat.ChatFeedInput
 import com.appevol.agentsterm.ui.chat.ChatFeedItem
-import com.appevol.agentsterm.ui.chat.buildChatFeedItems
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
+import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -221,16 +221,17 @@ class OptimisticSendReconciliationTest {
 
         // Stable LazyColumn key before reconciliation.
         val tab = repo.snapshotState().tabs.single()
-        val cache = ChatMarkdownCache(backgroundScope, dispatcher)
+        val pipeline = ChatTabFeedPipeline(tab.id, backgroundScope, dispatcher)
         val preFeed =
-            buildChatFeedItems(
-                tab = tab,
-                messages = repo.activeMessages.value,
-                tabArtifacts = emptyList(),
-                throughput = emptyMap(),
-                markdownCache = cache,
-                pendingOutgoing = repo.activePendingOutgoing.value,
-            )
+            pipeline
+                .update(
+                    ChatFeedInput.fromTab(
+                        tab = tab,
+                        messages = repo.activeMessages.value,
+                        pendingOutgoing = repo.activePendingOutgoing.value,
+                    ),
+                )
+                .items
         assertEquals(1, preFeed.size)
         val preKey = preFeed.single().key
         assertEquals("mut:$mutId:user", preKey)
@@ -277,14 +278,15 @@ class OptimisticSendReconciliationTest {
         assertEquals(listOf(serverUser), repo.activeMessages.value)
 
         val postFeed =
-            buildChatFeedItems(
-                tab = tab,
-                messages = repo.activeMessages.value,
-                tabArtifacts = emptyList(),
-                throughput = emptyMap(),
-                markdownCache = cache,
-                pendingOutgoing = repo.activePendingOutgoing.value,
-            )
+            pipeline
+                .update(
+                    ChatFeedInput.fromTab(
+                        tab = tab,
+                        messages = repo.activeMessages.value,
+                        pendingOutgoing = repo.activePendingOutgoing.value,
+                    ),
+                )
+                .items
         assertEquals(1, postFeed.size)
         val postUserItem = postFeed.single() as ChatFeedItem.UserMessage
         assertEquals(preKey, postUserItem.key)

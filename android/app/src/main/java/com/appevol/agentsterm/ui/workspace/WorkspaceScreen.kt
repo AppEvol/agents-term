@@ -105,6 +105,7 @@ internal fun WorkspaceScreen(
                 statusDetail = viewModel.activeStatusDetail,
                 history = viewModel.historyController.activeTabHistoryState,
                 toolCallDetails = viewModel.historyController.toolCallDetails,
+                activeChatFeed = viewModel.activeChatFeed,
             )
         }
 

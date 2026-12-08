@@ -14,7 +14,6 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.VIRTUALIZED_CODE_BLOCK_THRESHOLD_LINES
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -40,11 +39,30 @@ class ChatFeedCacheTest {
             status = TabStatus.WORKING,
         )
 
+    private fun updateFeed(
+        pipeline: ChatTabFeedPipeline,
+        tab: TabRecord,
+        messages: List<ChatMessage>,
+        tabArtifacts: List<HtmlArtifact> = emptyList(),
+        throughput: Map<String, String> = emptyMap(),
+    ): List<ChatFeedItem> =
+        pipeline
+            .update(
+                ChatFeedInput.fromTab(
+                    tab = tab,
+                    messages = messages,
+                    tabArtifacts = tabArtifacts,
+                    throughput = throughput,
+                ),
+            )
+            .items
+
     @Test
     fun historicalMessagesAndFrozenStreamingBlocksKeepExactReferencesAcrossDeltas() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cache =
-            ChatMarkdownCache(
+        val pipeline =
+            ChatTabFeedPipeline(
+                tabId = defaultTab.id,
                 scope = this,
                 parseDispatcher = dispatcher,
                 syncThresholdChars = 1_000_000,
@@ -73,14 +91,12 @@ class ChatFeedCacheTest {
                 )
 
         val initialFeed =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = defaultTab,
                 messages = currentMessages,
-                tabArtifacts = emptyList(),
                 throughput = throughput,
-                markdownCache = cache,
             )
-        cache.flushPending(currentMessages)
 
         val historicalPrefixSize = initialFeed.indexOfFirst { it.key == "$streamingId:header" }
         assertTrue("Expected historical items before streaming header", historicalPrefixSize > 80)
@@ -94,7 +110,7 @@ class ChatFeedCacheTest {
         assertTrue(baselineHistorical.any { it is ChatFeedItem.CodeBlockChunk })
         assertTrue(baselineHistorical.any { it is ChatFeedItem.AssistantFooter })
 
-        val evictionsAfterInitial = cache.flushPendingEvictionCount
+        val evictionsAfterInitial = pipeline.messageEvictionCount
 
         var frozenTableItems: List<ChatFeedItem>? = null
         var frozenCodeItems: List<ChatFeedItem>? = null
@@ -116,14 +132,12 @@ class ChatFeedCacheTest {
                     )
 
             val feed =
-                buildChatFeedItems(
+                updateFeed(
+                    pipeline = pipeline,
                     tab = defaultTab,
                     messages = currentMessages,
-                    tabArtifacts = emptyList(),
                     throughput = throughput,
-                    markdownCache = cache,
                 )
-            cache.flushPending(currentMessages)
 
             // Every single ChatFeedItem for all 40 historical messages must keep exact identity.
             assertEquals(
@@ -145,9 +159,9 @@ class ChatFeedCacheTest {
 
             // Zero HashSet evictions on unchanged message ID list across streaming deltas.
             assertEquals(
-                "flushPending should fast-skip unchanged ID list at delta $deltaIndex",
+                "update should fast-skip eviction for unchanged ID list at delta $deltaIndex",
                 evictionsAfterInitial,
-                cache.flushPendingEvictionCount,
+                pipeline.messageEvictionCount,
             )
 
             val streamItems = feed.subList(historicalPrefixSize, feed.size)
@@ -211,29 +225,28 @@ class ChatFeedCacheTest {
         assertTrue("Expected repeated frozen table reuse checks", tableFrozenChecks >= 20)
         assertTrue("Expected repeated frozen code block reuse checks", codeFrozenChecks >= 10)
 
-        // Cached output must match a cold cache item-for-item.
-        val coldCache =
-            ChatMarkdownCache(
+        // Cached output must match a cold pipeline item-for-item.
+        val coldPipeline =
+            ChatTabFeedPipeline(
+                tabId = defaultTab.id,
                 scope = this,
                 parseDispatcher = dispatcher,
                 syncThresholdChars = 1_000_000,
                 streamingSyncThresholdChars = 1_000_000,
             )
         val cachedFinalStreaming =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = defaultTab,
                 messages = currentMessages,
-                tabArtifacts = emptyList(),
                 throughput = throughput,
-                markdownCache = cache,
             )
         val coldFinalStreaming =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = coldPipeline,
                 tab = defaultTab,
                 messages = currentMessages,
-                tabArtifacts = emptyList(),
                 throughput = throughput,
-                markdownCache = coldCache,
             )
         assertEquals(coldFinalStreaming, cachedFinalStreaming)
 
@@ -248,21 +261,19 @@ class ChatFeedCacheTest {
                     )
         val idleTab = defaultTab.copy(status = TabStatus.IDLE)
         val finalizedFeed1 =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = idleTab,
                 messages = finalizedMessages,
-                tabArtifacts = emptyList(),
                 throughput = throughput,
-                markdownCache = cache,
             )
         assertTrue(finalizedFeed1.last() is ChatFeedItem.AssistantFooter)
         val finalizedFeed2 =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = idleTab,
                 messages = finalizedMessages,
-                tabArtifacts = emptyList(),
                 throughput = throughput,
-                markdownCache = cache,
             )
         assertEquals(finalizedFeed1.size, finalizedFeed2.size)
         for (i in finalizedFeed1.indices) {
@@ -277,8 +288,9 @@ class ChatFeedCacheTest {
     @Test
     fun streamingMultiSegmentInterleavedToolRunReusesEarlierBlocksAndHandlesShrink() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cache =
-            ChatMarkdownCache(
+        val pipeline =
+            ChatTabFeedPipeline(
+                tabId = defaultTab.id,
                 scope = this,
                 parseDispatcher = dispatcher,
                 syncThresholdChars = 1_000_000,
@@ -309,14 +321,13 @@ class ChatFeedCacheTest {
                 status = MessageStatus.STREAMING,
             )
 
-        val feed1 = buildChatFeedItems(defaultTab, listOf(msg1), emptyList(), emptyMap(), cache)
+        val feed1 = updateFeed(pipeline, defaultTab, listOf(msg1))
         val seg0Block1 = feed1.first { it is ChatFeedItem.MarkdownBlock }
         val toolItem1 = feed1.first { it is ChatFeedItem.ToolRun } as ChatFeedItem.ToolRun
         assertTrue(toolItem1.isLive)
 
         // Same message on next frame: both TextBlock(0) and running ToolRunBlock(1) keep identity.
-        val feed1Repeat =
-            buildChatFeedItems(defaultTab, listOf(msg1), emptyList(), emptyMap(), cache)
+        val feed1Repeat = updateFeed(pipeline, defaultTab, listOf(msg1))
         assertSame(seg0Block1, feed1Repeat.first { it is ChatFeedItem.MarkdownBlock })
         assertSame(toolItem1, feed1Repeat.first { it is ChatFeedItem.ToolRun })
 
@@ -339,7 +350,7 @@ class ChatFeedCacheTest {
                         ),
                     ),
             )
-        val feed2 = buildChatFeedItems(defaultTab, listOf(msg2), emptyList(), emptyMap(), cache)
+        val feed2 = updateFeed(pipeline, defaultTab, listOf(msg2))
         val toolItem2 = feed2.first { it is ChatFeedItem.ToolRun } as ChatFeedItem.ToolRun
         assertFalse(toolItem2.isLive)
         assertNotSame(toolItem1, toolItem2)
@@ -364,7 +375,7 @@ class ChatFeedCacheTest {
                         ),
                     ),
             )
-        val feed3 = buildChatFeedItems(defaultTab, listOf(msg3), emptyList(), emptyMap(), cache)
+        val feed3 = updateFeed(pipeline, defaultTab, listOf(msg3))
         val mdBlocks2 = feed2.filterIsInstance<ChatFeedItem.MarkdownBlock>()
         val mdBlocks3 = feed3.filterIsInstance<ChatFeedItem.MarkdownBlock>()
         assertEquals(3, mdBlocks2.size)
@@ -382,8 +393,7 @@ class ChatFeedCacheTest {
                 toolCalls = emptyList(),
                 segments = emptyList(),
             )
-        val feedShrunk =
-            buildChatFeedItems(defaultTab, listOf(msgShrunk), emptyList(), emptyMap(), cache)
+        val feedShrunk = updateFeed(pipeline, defaultTab, listOf(msgShrunk))
         assertEquals(2, feedShrunk.size)
         assertTrue(feedShrunk[0] is ChatFeedItem.AssistantHeader)
         assertTrue(feedShrunk[1] is ChatFeedItem.MarkdownBlock)
@@ -392,7 +402,8 @@ class ChatFeedCacheTest {
     @Test
     fun invalidatesSignInAndBlockedPermissionsOnLatestStatusAndPermissionModeChanges() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
+        val pipeline =
+            ChatTabFeedPipeline(tabId = defaultTab.id, scope = this, parseDispatcher = dispatcher)
         val idleTab =
             defaultTab.copy(status = TabStatus.IDLE, permissionMode = PermissionMode.DEFAULT)
 
@@ -415,14 +426,7 @@ class ChatFeedCacheTest {
             )
 
         // 1. SignInRequired latest + idle -> canAct = true.
-        val feedSignInIdle =
-            buildChatFeedItems(
-                idleTab,
-                listOf(normalHistorical, signInMsg),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+        val feedSignInIdle = updateFeed(pipeline, idleTab, listOf(normalHistorical, signInMsg))
         val normalBaseline = feedSignInIdle.filter { it.key.startsWith("m_normal:") }
         val signInCardIdle =
             feedSignInIdle.first { it is ChatFeedItem.SignInRequired }
@@ -433,13 +437,7 @@ class ChatFeedCacheTest {
         // while normalHistorical stays exact same reference.
         val workingTab = idleTab.copy(status = TabStatus.WORKING)
         val feedSignInWorking =
-            buildChatFeedItems(
-                workingTab,
-                listOf(normalHistorical, signInMsg),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+            updateFeed(pipeline, workingTab, listOf(normalHistorical, signInMsg))
         val signInCardWorking =
             feedSignInWorking.first { it is ChatFeedItem.SignInRequired }
                 as ChatFeedItem.SignInRequired
@@ -460,13 +458,7 @@ class ChatFeedCacheTest {
                 text = "Retry",
             )
         val feedAfterAppend =
-            buildChatFeedItems(
-                idleTab,
-                listOf(normalHistorical, signInMsg, followUpUser),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+            updateFeed(pipeline, idleTab, listOf(normalHistorical, signInMsg, followUpUser))
         val signInCardNotLatest =
             feedAfterAppend.first { it is ChatFeedItem.SignInRequired }
                 as ChatFeedItem.SignInRequired
@@ -484,14 +476,7 @@ class ChatFeedCacheTest {
                 deniedActions = listOf(DeniedAction(action = "bash", displayName = "Bash")),
                 permissionMode = null,
             )
-        val feedDeniedDefault =
-            buildChatFeedItems(
-                idleTab,
-                listOf(normalHistorical, deniedMsg),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+        val feedDeniedDefault = updateFeed(pipeline, idleTab, listOf(normalHistorical, deniedMsg))
         val deniedDefault =
             feedDeniedDefault.first { it is ChatFeedItem.BlockedPermissions }
                 as ChatFeedItem.BlockedPermissions
@@ -501,13 +486,7 @@ class ChatFeedCacheTest {
         // Change tab.permissionMode -> "full-access" -> invalidates BlockedPermissions only.
         val fullAccessTab = idleTab.copy(permissionMode = PermissionMode.FULL_ACCESS)
         val feedDeniedFullAccess =
-            buildChatFeedItems(
-                fullAccessTab,
-                listOf(normalHistorical, deniedMsg),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+            updateFeed(pipeline, fullAccessTab, listOf(normalHistorical, deniedMsg))
         val deniedFull =
             feedDeniedFullAccess.first { it is ChatFeedItem.BlockedPermissions }
                 as ChatFeedItem.BlockedPermissions
@@ -520,13 +499,7 @@ class ChatFeedCacheTest {
 
         // Back to default mode + append newer message -> canRetryWithFullAccess becomes false.
         val feedDeniedNotLatest =
-            buildChatFeedItems(
-                idleTab,
-                listOf(normalHistorical, deniedMsg, followUpUser),
-                emptyList(),
-                emptyMap(),
-                cache,
-            )
+            updateFeed(pipeline, idleTab, listOf(normalHistorical, deniedMsg, followUpUser))
         val deniedNotLatest =
             feedDeniedNotLatest.first { it is ChatFeedItem.BlockedPermissions }
                 as ChatFeedItem.BlockedPermissions
@@ -537,7 +510,8 @@ class ChatFeedCacheTest {
     @Test
     fun invalidatesWhenThroughputChangesForMatchingModelOnly() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
+        val pipeline =
+            ChatTabFeedPipeline(tabId = defaultTab.id, scope = this, parseDispatcher = dispatcher)
         val idleTab = defaultTab.copy(status = TabStatus.IDLE)
 
         val sonnetMsg =
@@ -563,12 +537,11 @@ class ChatFeedCacheTest {
         val messages = listOf(sonnetMsg, opusMsg)
 
         val feed1 =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = idleTab,
                 messages = messages,
-                tabArtifacts = emptyList(),
                 throughput = mapOf("sonnet" to "40 tok/s", "opus" to "25 tok/s"),
-                markdownCache = cache,
             )
         val sonnetFooter1 =
             feed1.first { it.key == "m_sonnet:footer" } as ChatFeedItem.AssistantFooter
@@ -576,12 +549,11 @@ class ChatFeedCacheTest {
         assertTrue(sonnetFooter1.usageSummary!!.contains("40 tok/s"))
 
         val feed2 =
-            buildChatFeedItems(
+            updateFeed(
+                pipeline = pipeline,
                 tab = idleTab,
                 messages = messages,
-                tabArtifacts = emptyList(),
                 throughput = mapOf("sonnet" to "62 tok/s", "opus" to "25 tok/s"),
-                markdownCache = cache,
             )
         val sonnetFooter2 =
             feed2.first { it.key == "m_sonnet:footer" } as ChatFeedItem.AssistantFooter
@@ -601,8 +573,9 @@ class ChatFeedCacheTest {
     @Test
     fun settledMessageIgnoresUnrelatedCommitVersionWhileUnsettledRebuildsOnAsyncCommit() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cache =
-            ChatMarkdownCache(
+        val pipeline =
+            ChatTabFeedPipeline(
+                tabId = defaultTab.id,
                 scope = this,
                 parseDispatcher = dispatcher,
                 syncThresholdChars = 120,
@@ -632,12 +605,11 @@ class ChatFeedCacheTest {
             )
         val messages = listOf(largeMsg, smallMsg)
 
-        val feedBeforeCommit = buildChatFeedItems(idleTab, messages, emptyList(), emptyMap(), cache)
-        cache.flushPending(messages)
+        val feedBeforeCommit = updateFeed(pipeline, idleTab, messages)
 
-        assertEquals(0L, cache.commitVersion)
-        assertTrue(cache.isMessagePreparedComplete(smallMsg))
-        assertFalse(cache.isMessagePreparedComplete(largeMsg))
+        assertEquals(0L, pipeline.commitVersion)
+        assertTrue(pipeline.isMessagePreparedComplete(smallMsg))
+        assertFalse(pipeline.isMessagePreparedComplete(largeMsg))
         assertTrue(
             "Unsettled large message should have no MarkdownBlocks yet",
             feedBeforeCommit.none { it.key.startsWith("m_large:text:") },
@@ -645,14 +617,16 @@ class ChatFeedCacheTest {
         val smallItemsBefore = feedBeforeCommit.filter { it.key.startsWith("m_small:") }
         assertTrue(smallItemsBefore.any { it is ChatFeedItem.MarkdownBlock })
 
-        // Let the background parse finish and bump commitVersion.
+        // Background parse completes and reactively publishes updated snapshot without manual
+        // rebuild or flushPending().
         advanceUntilIdle()
-        assertTrue("Expected commitVersion bump after async parse", cache.commitVersion > 0L)
+        assertTrue("Expected commitVersion bump after async parse", pipeline.commitVersion > 0L)
+        assertTrue(
+            "Async commit must promote m_large to preparedComplete immediately",
+            pipeline.isMessagePreparedComplete(largeMsg),
+        )
 
-        val feedAfterCommit = buildChatFeedItems(idleTab, messages, emptyList(), emptyMap(), cache)
-        cache.flushPending(messages)
-
-        assertTrue(cache.isMessagePreparedComplete(largeMsg))
+        val feedAfterCommit = pipeline.snapshot.value.items
         val largeBlocksAfter = feedAfterCommit.filter { it.key.startsWith("m_large:text:") }
         assertEquals(10, largeBlocksAfter.size)
 
@@ -669,67 +643,62 @@ class ChatFeedCacheTest {
     }
 
     @Test
-    fun evictsRemovedMessagesViaFlushPendingClearsOnCancelAllAndDeduplicatesTabArtifacts() =
-        runTest {
-            val dispatcher = StandardTestDispatcher(testScheduler)
-            val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
-            val idleTab = defaultTab.copy(status = TabStatus.IDLE)
+    fun evictsRemovedMessagesOnUpdateClearsOnClearAndDeduplicatesTabArtifacts() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val pipeline =
+            ChatTabFeedPipeline(tabId = defaultTab.id, scope = this, parseDispatcher = dispatcher)
+        val idleTab = defaultTab.copy(status = TabStatus.IDLE)
 
-            val embeddedArtifact = HtmlArtifact(id = "art_1", tabId = idleTab.id, title = "Chart 1")
-            val standaloneArtifact =
-                HtmlArtifact(id = "art_2", tabId = idleTab.id, title = "Chart 2")
+        val embeddedArtifact = HtmlArtifact(id = "art_1", tabId = idleTab.id, title = "Chart 1")
+        val standaloneArtifact = HtmlArtifact(id = "art_2", tabId = idleTab.id, title = "Chart 2")
 
-            val u1 =
-                ChatMessage(
-                    id = "u1",
-                    tabId = idleTab.id,
-                    role = MessageRole.USER,
-                    text = "Show chart",
-                )
-            val a1 =
-                ChatMessage(
-                    id = "a1",
-                    tabId = idleTab.id,
-                    role = MessageRole.ASSISTANT,
-                    text = "Here is the chart.",
-                    status = MessageStatus.COMPLETE,
-                    artifacts = listOf(embeddedArtifact),
-                )
-            val messages = listOf(u1, a1)
-            val tabArtifacts = listOf(embeddedArtifact, standaloneArtifact)
+        val u1 =
+            ChatMessage(
+                id = "u1",
+                tabId = idleTab.id,
+                role = MessageRole.USER,
+                text = "Show chart",
+            )
+        val a1 =
+            ChatMessage(
+                id = "a1",
+                tabId = idleTab.id,
+                role = MessageRole.ASSISTANT,
+                text = "Here is the chart.",
+                status = MessageStatus.COMPLETE,
+                artifacts = listOf(embeddedArtifact),
+            )
+        val messages = listOf(u1, a1)
+        val tabArtifacts = listOf(embeddedArtifact, standaloneArtifact)
 
-            val feed1 = buildChatFeedItems(idleTab, messages, tabArtifacts, emptyMap(), cache)
-            cache.flushPending(messages)
-            val feed2 = buildChatFeedItems(idleTab, messages, tabArtifacts, emptyMap(), cache)
-            cache.flushPending(messages)
+        val feed1 = updateFeed(pipeline, idleTab, messages, tabArtifacts = tabArtifacts)
+        val feed2 = updateFeed(pipeline, idleTab, messages, tabArtifacts = tabArtifacts)
 
-            // Embedded artifact is deduplicated against tabArtifacts even on cache-hit frames.
-            val artifactKeys = feed2.filterIsInstance<ChatFeedItem.ArtifactCard>().map { it.key }
-            assertEquals(listOf("a1:artifact:art_1", "tab_artifact:art_2"), artifactKeys)
-            assertSame(feed1[0], feed2[0])
-            assertSame(feed1[1], feed2[1])
-            assertTrue(cache.feedItemCache.containsMessage("u1"))
-            assertTrue(cache.feedItemCache.containsMessage("a1"))
+        // Embedded artifact is deduplicated against tabArtifacts even on cache-hit frames.
+        val artifactKeys = feed2.filterIsInstance<ChatFeedItem.ArtifactCard>().map { it.key }
+        assertEquals(listOf("a1:artifact:art_1", "tab_artifact:art_2"), artifactKeys)
+        assertSame(feed1[0], feed2[0])
+        assertSame(feed1[1], feed2[1])
+        assertTrue(pipeline.feedItemCache.containsMessage("u1"))
+        assertTrue(pipeline.feedItemCache.containsMessage("a1"))
 
-            // Evict a1 via flushPending(messages).
-            cache.flushPending(listOf(u1))
-            assertTrue(cache.feedItemCache.containsMessage("u1"))
-            assertFalse(cache.feedItemCache.containsMessage("a1"))
+        // Removing a1 from messages evicts it automatically on update().
+        updateFeed(pipeline, idleTab, listOf(u1), tabArtifacts = tabArtifacts)
+        assertTrue(pipeline.feedItemCache.containsMessage("u1"))
+        assertFalse(pipeline.feedItemCache.containsMessage("a1"))
 
-            // Rebuilding with a1 back allocates fresh ChatFeedItems for a1 while reusing u1.
-            val feedAfterEvict =
-                buildChatFeedItems(idleTab, messages, tabArtifacts, emptyMap(), cache)
-            assertSame(feed1[0], feedAfterEvict[0])
-            assertNotSame(feed1[1], feedAfterEvict[1])
+        // Rebuilding with a1 back allocates fresh ChatFeedItems for a1 while reusing u1.
+        val feedAfterEvict = updateFeed(pipeline, idleTab, messages, tabArtifacts = tabArtifacts)
+        assertSame(feed1[0], feedAfterEvict[0])
+        assertNotSame(feed1[1], feedAfterEvict[1])
 
-            // cancelAll clears the entire feed item cache.
-            cache.cancelAll()
-            assertEquals(0, cache.feedItemCache.cachedMessageCount)
-            val feedAfterCancel =
-                buildChatFeedItems(idleTab, messages, tabArtifacts, emptyMap(), cache)
-            assertNotSame(feedAfterEvict[0], feedAfterCancel[0])
-            assertNotSame(feedAfterEvict[1], feedAfterCancel[1])
-        }
+        // clear() clears the entire feed item cache.
+        pipeline.clear()
+        assertEquals(0, pipeline.feedItemCache.cachedMessageCount)
+        val feedAfterClear = updateFeed(pipeline, idleTab, messages, tabArtifacts = tabArtifacts)
+        assertNotSame(feedAfterEvict[0], feedAfterClear[0])
+        assertNotSame(feedAfterEvict[1], feedAfterClear[1])
+    }
 
     private fun buildHistoricalMessages(count: Int): List<ChatMessage> =
         (0 until count).map { idx ->
