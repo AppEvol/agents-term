@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::content::attachments::normalize_attachments;
+use crate::content::replies::normalize_persisted_reply_ref;
 use crate::content::skills::normalize_persisted_skills;
 use crate::protocol::{ChatMessage, MessageSkillInput, QueuedMessage, TabRecord};
 use crate::sys::util::now_ms;
@@ -23,6 +24,7 @@ pub(super) fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<Queued
         }
         item.attachments = normalize_attachments(item.attachments);
         item.skills = normalize_persisted_skills(item.skills);
+        item.reply_to = normalize_persisted_reply_ref(item.reply_to);
         item.text = item.text.trim().to_string();
         if item.text.is_empty() && item.attachments.is_empty() {
             continue;

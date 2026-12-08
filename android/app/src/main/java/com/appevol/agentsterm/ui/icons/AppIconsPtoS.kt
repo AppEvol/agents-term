@@ -770,3 +770,20 @@ private fun PathBuilder.appendSystemUpdateAltPart2() {
     curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
     close()
 }
+
+internal fun buildReply(): ImageVector =
+    appIcon(name = "Rounded.Reply", autoMirror = true) {
+        appIconPath {
+            moveTo(10f, 9f)
+            verticalLineTo(7.41f)
+            curveToRelative(0f, -0.89f, -1.08f, -1.34f, -1.71f, -0.71f)
+            lineTo(3.7f, 11.29f)
+            curveToRelative(-0.39f, 0.39f, -0.39f, 1.02f, 0f, 1.41f)
+            lineToRelative(4.59f, 4.59f)
+            curveToRelative(0.63f, 0.63f, 1.71f, 0.19f, 1.71f, -0.7f)
+            verticalLineTo(14.9f)
+            curveToRelative(5f, 0f, 8.5f, 1.6f, 11f, 5.1f)
+            curveToRelative(-1f, -5f, -4f, -10f, -11f, -11f)
+            close()
+        }
+    }

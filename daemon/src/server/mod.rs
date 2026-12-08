@@ -54,11 +54,11 @@ use routes::{
     delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
     get_closed_tabs, get_daemon_update, get_dumps, get_fs, get_info, get_models, get_tab_artifact,
     get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call,
-    get_tab_messages, get_tabs, get_usage, not_found, patch_tab, post_app_command,
-    post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps, post_revive_closed_tab,
-    post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
-    post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
-    put_tab_artifact,
+    get_tab_messages, get_tabs, get_usage, not_found, patch_tab, patch_tab_message,
+    post_app_command, post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps,
+    post_revive_closed_tab, post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment,
+    post_tab_interrupt, post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin,
+    post_tabs, put_tab_artifact,
 };
 use ws::ws_handler;
 
@@ -346,6 +346,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/tabs/{id}/messages",
             get(get_tab_messages).post(post_tab_messages),
+        )
+        .route(
+            "/api/tabs/{id}/messages/{message}",
+            patch(patch_tab_message),
         )
         .route(
             "/api/tabs/{id}/messages/{message}/tools/{tool}",

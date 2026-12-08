@@ -86,6 +86,8 @@ fn register_app_wire_types(
     add::<MessageAttachment>(generator, field_orders);
     add::<MessageSkill>(generator, field_orders);
     add::<MessageSkillInput>(generator, field_orders);
+    add::<MessageReplyRef>(generator, field_orders);
+    add::<PinnedMessageSummary>(generator, field_orders);
     add::<ChatMessage>(generator, field_orders);
     add::<ToolCallItem>(generator, field_orders);
     add::<MessageSegment>(generator, field_orders);
@@ -97,6 +99,8 @@ fn register_app_wire_types(
     add::<UpdateTabRequest>(generator, field_orders);
     add::<SendMessageRequest>(generator, field_orders);
     add::<SendMessageResponse>(generator, field_orders);
+    add::<UpdateMessageRequest>(generator, field_orders);
+    add::<SingleMessageResponse>(generator, field_orders);
     add::<InterruptTabRequest>(generator, field_orders);
     add::<SendStdinRequest>(generator, field_orders);
     add::<TabsResponse>(generator, field_orders);

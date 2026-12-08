@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, HtmlArtifact, ModelThroughput, ServerInfo,
-    TabRecord, TabStatus, TabSyncMode, ToolCallItem,
+    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, HtmlArtifact, ModelThroughput,
+    PinnedMessageSummary, ServerInfo, TabRecord, TabStatus, TabSyncMode, ToolCallItem,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -61,6 +61,8 @@ pub enum WsServerEvent {
         messages: Vec<ChatMessage>,
         #[serde(default)]
         artifacts: Vec<HtmlArtifact>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pinned_messages: Vec<PinnedMessageSummary>,
         #[serde(default)]
         has_more: bool,
         #[serde(default)]

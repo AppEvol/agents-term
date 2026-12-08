@@ -42,7 +42,11 @@
     "attachments": [
       "att_0123456789abcdef"
     ],
+    "replyToMessageId": "msg_a0",
     "clientMutationId": "550e8400-e29b-41d4-a716-446655440000"
+  },
+  "updateMessage": {
+    "pinned": true
   },
   "sendMessageWithSkills": {
     "text": "Build a metrics dashboard",

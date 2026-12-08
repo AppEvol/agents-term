@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::content::attachments::remove_attachment_files_async;
 use crate::content::skills::merge_queued_skills;
 use crate::protocol::{
-    MessageAttachment, MessageSkillInput, MessageStatus, PermissionMode, QueuedMessage,
-    SendMessageResponse, TabPatch, TabRecord, TabStatus,
+    MessageAttachment, MessageReplyRef, MessageSkillInput, MessageStatus, PermissionMode,
+    QueuedMessage, SendMessageResponse, TabPatch, TabRecord, TabStatus,
 };
 use crate::pty::shell::signal_process_group;
 use crate::store::{EnqueueMessageError, MutationOutcome, RESTART_INTERRUPTED_REASON};
@@ -20,6 +20,7 @@ pub(super) struct CombinedQueuedMessages {
     pub(super) override_permission_mode: Option<PermissionMode>,
     pub(super) attachments: Vec<MessageAttachment>,
     pub(super) skills: Vec<MessageSkillInput>,
+    pub(super) reply_to: Option<MessageReplyRef>,
 }
 
 impl AgentRunner {
@@ -88,6 +89,7 @@ impl AgentRunner {
         self.shell_pool.shutdown_all().await;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn submit_message(
         &self,
         tab: &TabRecord,
@@ -95,6 +97,7 @@ impl AgentRunner {
         override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        reply_to: Option<&MessageReplyRef>,
         client_mutation_id: Option<&str>,
     ) -> Result<SendMessageResponse, EnqueueMessageError> {
         let _submit_guard = self.submit_lock.lock_recovered();
@@ -114,6 +117,7 @@ impl AgentRunner {
                 override_permission_mode,
                 attachments,
                 skills,
+                reply_to,
                 client_mutation_id,
             ) {
                 Ok(resp) => Ok(resp),
@@ -130,6 +134,7 @@ impl AgentRunner {
                 override_permission_mode,
                 attachments,
                 skills,
+                reply_to,
                 client_mutation_id,
             )?;
             if let Some(res) = self.drain_and_start_queued_locked(tab_id) {
@@ -144,6 +149,7 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            reply_to,
             &mutation_ids,
         ))
     }
@@ -170,10 +176,12 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            None,
             client_mutation_id,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn enqueue_message_locked(
         &self,
         tab_id: &str,
@@ -181,6 +189,7 @@ impl AgentRunner {
         override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        reply_to: Option<&MessageReplyRef>,
         client_mutation_id: Option<&str>,
     ) -> Result<SendMessageResponse, EnqueueMessageError> {
         let (updated_tab, queued_item) = self.store.enqueue_message(
@@ -189,6 +198,7 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            reply_to.cloned(),
             client_mutation_id,
         )?;
         self.broadcast_tab_updated(updated_tab.clone(), false);
@@ -240,11 +250,13 @@ impl AgentRunner {
             overrides.last().copied()
         };
         let skills = merge_queued_skills(items.iter().map(|(_, s)| s.clone()));
+        let reply_to = items.iter().find_map(|(m, _)| m.reply_to.clone());
         CombinedQueuedMessages {
             text: texts.join("\n\n"),
             override_permission_mode,
             attachments,
             skills,
+            reply_to,
         }
     }
 
@@ -273,6 +285,7 @@ impl AgentRunner {
                     override_mode,
                     &item.attachments,
                     &item_skills,
+                    None,
                     &mutation_ids,
                 ));
             }
@@ -297,6 +310,7 @@ impl AgentRunner {
             combined.override_permission_mode,
             &combined.attachments,
             &combined.skills,
+            combined.reply_to.as_ref(),
             &mutation_ids,
         ))
     }
@@ -344,6 +358,7 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            reply_to,
             client_mutation_id,
         } = req;
         let _submit_guard = self.submit_lock.lock_recovered();
@@ -368,6 +383,7 @@ impl AgentRunner {
                             override_permission_mode,
                             attachments,
                             skills,
+                            reply_to,
                             Some(mut_id),
                         )?;
                     }
@@ -379,6 +395,7 @@ impl AgentRunner {
                     override_permission_mode,
                     attachments,
                     skills,
+                    reply_to,
                     None,
                 )?;
             }

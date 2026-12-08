@@ -5,7 +5,6 @@ import android.content.res.Resources
 import android.view.View
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.SnackbarDuration
@@ -92,7 +91,7 @@ internal fun WorkspaceScreen(
     sshProfile: SshProfile,
     daemonUpdateUiState: DaemonUpdateUiState,
     daemonUpdateActions: DaemonUpdateActions,
-    activeDraft: TextFieldState?,
+    tabDrafts: TabDraftRegistry,
 ) {
     val composerAttachments = rememberComposerAttachments(viewModel, state)
     val composerSkills = rememberComposerSkills(viewModel, state)
@@ -102,6 +101,8 @@ internal fun WorkspaceScreen(
                 messages = viewModel.activeMessages,
                 pendingOutgoing = viewModel.activePendingOutgoing,
                 artifacts = viewModel.activeArtifacts,
+                pinnedMessages = viewModel.activePinnedMessages,
+                replyTargetsByTab = viewModel.replyTargetsByTab,
                 statusDetail = viewModel.activeStatusDetail,
                 history = viewModel.historyController.activeTabHistoryState,
                 toolCallDetails = viewModel.historyController.toolCallDetails,
@@ -169,6 +170,7 @@ internal fun WorkspaceScreen(
             snackbarHostState = snackbarHostState,
             activeModalState = transientUi.activeModal,
             openModelPickerForActiveTab = openModelPickerForActiveTab,
+            tabDrafts = tabDrafts,
         )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -207,7 +209,7 @@ internal fun WorkspaceScreen(
                 tabContent = tabContent,
                 composerAttachments = composerAttachments,
                 composerSkills = composerSkills,
-                activeDraft = activeDraft,
+                activeDraft = tabDrafts.activeDraft,
             )
         }
     }
@@ -595,8 +597,18 @@ private fun rememberWorkspaceChatActions(
     snackbarHostState: SnackbarHostState,
     activeModalState: MutableState<WorkspaceModal?>,
     openModelPickerForActiveTab: () -> Unit,
-): WorkspaceChatActions =
-    remember(viewModel, scope, snackbarHostState, activeModalState, openModelPickerForActiveTab) {
+    tabDrafts: TabDraftRegistry,
+): WorkspaceChatActions {
+    val resources = LocalResources.current
+    return remember(
+        viewModel,
+        scope,
+        snackbarHostState,
+        activeModalState,
+        openModelPickerForActiveTab,
+        tabDrafts,
+        resources,
+    ) {
         WorkspaceChatActions(
             onSendMessage = { rawText ->
                 handleChatSendMessage(
@@ -632,6 +644,59 @@ private fun rememberWorkspaceChatActions(
             },
             onRetryHistory = { viewModel.historyController.retryActiveTab() },
             onLoadOlderMessages = { viewModel.historyController.loadOlderForActiveTab() },
+            onSetReplyTarget = { replyTo ->
+                viewModel.chromeState.value.activeTab?.let { tab ->
+                    viewModel.setReplyTarget(tab.id, replyTo)
+                }
+            },
+            onClearReplyTarget = {
+                viewModel.chromeState.value.activeTab?.let { tab ->
+                    viewModel.clearReplyTarget(tab.id)
+                }
+            },
+            onTogglePinMessage = { message, pin ->
+                val tabId =
+                    message.tabId.takeIf { it.isNotBlank() }
+                        ?: viewModel.chromeState.value.activeTab?.id
+                if (tabId != null) {
+                    viewModel.setMessagePinned(tabId, message.id, pin) {
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                resources.getString(
+                                    if (pin) R.string.snackbar_message_pinned
+                                    else R.string.snackbar_message_unpinned,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            onForwardToTab = { targetTabId, text ->
+                if (tabDrafts.prefillDraft(targetTabId, text)) {
+                    val currentState = viewModel.chromeState.value
+                    if (currentState.activeTab?.id != targetTabId) {
+                        viewModel.selectTab(targetTabId)
+                    }
+                    val targetTitle =
+                        currentState.tabs
+                            .firstOrNull { it.id == targetTabId }
+                            ?.title
+                            ?.takeIf { it.isNotBlank() } ?: targetTabId
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            resources.getString(R.string.snackbar_forwarded_to_tab, targetTitle),
+                        )
+                    }
+                }
+            },
+            onShowMessage = { msg ->
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(msg)
+                }
+            },
             onLoadToolDetails = { messageId, toolCallId, expectedStatus, force ->
                 viewModel.historyController.loadToolDetailsForActiveTab(
                     messageId = messageId,
@@ -649,6 +714,7 @@ private fun rememberWorkspaceChatActions(
             },
         )
     }
+}
 
 private fun handleChatSendMessage(
     viewModel: MainViewModel,

@@ -17,12 +17,14 @@ class TabStore(val tabId: String) {
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _pendingOutgoing = MutableStateFlow<List<PendingOutgoingMessage>>(emptyList())
     private val _artifacts = MutableStateFlow<List<HtmlArtifact>>(emptyList())
+    private val _pinnedMessages = MutableStateFlow<List<PinnedMessageSummary>>(emptyList())
     private val _history = MutableStateFlow(TabHistoryUiState(isSynced = false))
     private val _statusDetail = MutableStateFlow<String?>(null)
 
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     val pendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = _pendingOutgoing.asStateFlow()
     val artifacts: StateFlow<List<HtmlArtifact>> = _artifacts.asStateFlow()
+    val pinnedMessages: StateFlow<List<PinnedMessageSummary>> = _pinnedMessages.asStateFlow()
     val history: StateFlow<TabHistoryUiState> = _history.asStateFlow()
     val statusDetail: StateFlow<String?> = _statusDetail.asStateFlow()
 
@@ -44,6 +46,12 @@ class TabStore(val tabId: String) {
     internal fun setArtifacts(next: List<HtmlArtifact>): Boolean {
         if (next === _artifacts.value) return false
         _artifacts.value = next
+        return true
+    }
+
+    internal fun setPinnedMessages(next: List<PinnedMessageSummary>): Boolean {
+        if (next === _pinnedMessages.value || next == _pinnedMessages.value) return false
+        _pinnedMessages.value = next
         return true
     }
 
@@ -88,6 +96,8 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
     internal val mutableActivePendingOutgoing =
         MutableStateFlow<List<PendingOutgoingMessage>>(emptyList())
     internal val mutableActiveArtifacts = MutableStateFlow<List<HtmlArtifact>>(emptyList())
+    internal val mutableActivePinnedMessages =
+        MutableStateFlow<List<PinnedMessageSummary>>(emptyList())
     internal val mutableActiveHistory = MutableStateFlow(TabHistoryUiState())
     internal val mutableActiveStatusDetail = MutableStateFlow<String?>(null)
 
@@ -96,6 +106,8 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
     val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> =
         mutableActivePendingOutgoing.asStateFlow()
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = mutableActiveArtifacts.asStateFlow()
+    val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> =
+        mutableActivePinnedMessages.asStateFlow()
     val activeHistory: StateFlow<TabHistoryUiState> = mutableActiveHistory.asStateFlow()
     val activeStatusDetail: StateFlow<String?> = mutableActiveStatusDetail.asStateFlow()
 
@@ -134,6 +146,9 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
 
     fun tabArtifacts(tabId: String): List<HtmlArtifact> =
         synchronized(stateLock) { tabStores[tabId]?.artifacts?.value.orEmpty() }
+
+    fun tabPinnedMessages(tabId: String): List<PinnedMessageSummary> =
+        synchronized(stateLock) { tabStores[tabId]?.pinnedMessages?.value.orEmpty() }
 
     fun tabHistory(tabId: String): TabHistoryUiState =
         synchronized(stateLock) {
@@ -248,6 +263,18 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
 
     fun upsertArtifact(tabId: String, rawArtifact: HtmlArtifact) {
         synchronized(stateLock) { upsertArtifactInStoreLocked(this, tabId, rawArtifact) }
+    }
+
+    fun applyMessageUpdated(tabId: String, message: ChatMessage) {
+        synchronized(stateLock) { applyMessageUpdatedInStoreLocked(this, tabId, message) }
+    }
+
+    /**
+     * Applies only the pin metadata from an out-of-band HTTP `PATCH /messages/:id` response so it
+     * can never clobber newer streaming deltas already received over the WebSocket FIFO.
+     */
+    fun applyMessagePinState(tabId: String, message: ChatMessage) {
+        synchronized(stateLock) { applyMessagePinStateInStoreLocked(this, tabId, message) }
     }
 
     fun applyEvent(
@@ -429,27 +456,35 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
     internal fun isActiveTabLocked(tabId: String): Boolean =
         mutableChromeState.value.activeTab?.id == tabId
 
+    private fun clearActiveAliasesLocked() {
+        if (mutableActiveMessages.value.isNotEmpty()) mutableActiveMessages.value = emptyList()
+        if (mutableActivePendingOutgoing.value.isNotEmpty()) {
+            mutableActivePendingOutgoing.value = emptyList()
+        }
+        if (mutableActiveArtifacts.value.isNotEmpty()) {
+            mutableActiveArtifacts.value = emptyList()
+        }
+        if (mutableActivePinnedMessages.value.isNotEmpty()) {
+            mutableActivePinnedMessages.value = emptyList()
+        }
+        val emptyHistory = TabHistoryUiState()
+        if (mutableActiveHistory.value != emptyHistory) {
+            mutableActiveHistory.value = emptyHistory
+        }
+        if (mutableActiveStatusDetail.value != null) mutableActiveStatusDetail.value = null
+    }
+
     internal fun syncAllActiveAliasesLocked() {
         val activeTab = mutableChromeState.value.activeTab
         if (activeTab == null) {
-            if (mutableActiveMessages.value.isNotEmpty()) mutableActiveMessages.value = emptyList()
-            if (mutableActivePendingOutgoing.value.isNotEmpty()) {
-                mutableActivePendingOutgoing.value = emptyList()
-            }
-            if (mutableActiveArtifacts.value.isNotEmpty()) {
-                mutableActiveArtifacts.value = emptyList()
-            }
-            val emptyHistory = TabHistoryUiState()
-            if (mutableActiveHistory.value != emptyHistory) {
-                mutableActiveHistory.value = emptyHistory
-            }
-            if (mutableActiveStatusDetail.value != null) mutableActiveStatusDetail.value = null
+            clearActiveAliasesLocked()
             return
         }
         val store = tabStores[activeTab.id]
         val nextMessages = store?.messages?.value.orEmpty()
         val nextPending = store?.pendingOutgoing?.value.orEmpty()
         val nextArtifacts = store?.artifacts?.value.orEmpty()
+        val nextPinned = store?.pinnedMessages?.value.orEmpty()
         val nextHistory = store?.history?.value ?: TabHistoryUiState(isSynced = false)
         val nextDetail = if (store != null) store.statusDetail.value else activeTab.statusDetail
 
@@ -461,6 +496,9 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         }
         if (nextArtifacts !== mutableActiveArtifacts.value) {
             mutableActiveArtifacts.value = nextArtifacts
+        }
+        if (nextPinned !== mutableActivePinnedMessages.value) {
+            mutableActivePinnedMessages.value = nextPinned
         }
         if (nextHistory != mutableActiveHistory.value) mutableActiveHistory.value = nextHistory
         if (nextDetail != mutableActiveStatusDetail.value) {
@@ -528,6 +566,7 @@ private fun applyTabRevivedLocked(store: WorkspaceStore, resp: ReviveTabResponse
     tabStore.setStatusDetail(revived.statusDetail)
     tabStore.setMessages(resp.messages)
     tabStore.setArtifacts(collectTabArtifacts(revived.id, resp.messages, resp.artifacts))
+    tabStore.setPinnedMessages(resolveTabPinnedMessages(resp.pinnedMessages, resp.messages))
     tabStore.setHistory(TabHistoryUiState(isSynced = true, hasMoreBefore = resp.hasMore))
     store.mutableChromeState.value =
         cur.copy(
@@ -589,6 +628,10 @@ private fun syncActiveSlicesFromTabStoreLocked(store: WorkspaceStore, tabId: Str
     }
     val arts = tabStore.artifacts.value
     if (arts !== store.mutableActiveArtifacts.value) store.mutableActiveArtifacts.value = arts
+    val pinned = tabStore.pinnedMessages.value
+    if (pinned !== store.mutableActivePinnedMessages.value) {
+        store.mutableActivePinnedMessages.value = pinned
+    }
     val hist = tabStore.history.value
     if (hist != store.mutableActiveHistory.value) store.mutableActiveHistory.value = hist
     val detail = tabStore.statusDetail.value
@@ -632,6 +675,7 @@ private fun applyTabMessagesLoadedLocked(
     tabStore.setStatusDetail(effectiveTab.statusDetail)
     tabStore.setMessages(mergedMessages)
     tabStore.setArtifacts(mergedArtifacts)
+    tabStore.setPinnedMessages(resolveTabPinnedMessages(res.pinnedMessages, mergedMessages))
     tabStore.setPendingOutgoing(nextPending)
     tabStore.setHistory(
         tabStore.history.value.copy(
@@ -666,10 +710,12 @@ private fun applyOlderTabMessagesLoadedLocked(
             serverArtifacts = res.artifacts,
         )
     val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    val nextPinned = resolveTabPinnedMessages(res.pinnedMessages, mergedMessages)
     tabStore.latestTab = res.tab
     val detailChanged = tabStore.setStatusDetail(res.tab.statusDetail)
     val msgsChanged = tabStore.setMessages(mergedMessages)
     val artsChanged = tabStore.setArtifacts(mergedArtifacts)
+    val pinnedChanged = tabStore.setPinnedMessages(nextPinned)
     val historyChanged =
         tabStore.setHistory(
             tabStore.history.value.copy(
@@ -686,6 +732,7 @@ private fun applyOlderTabMessagesLoadedLocked(
         if (detailChanged) store.mutableActiveStatusDetail.value = res.tab.statusDetail
         if (msgsChanged) store.mutableActiveMessages.value = mergedMessages
         if (artsChanged) store.mutableActiveArtifacts.value = mergedArtifacts
+        if (pinnedChanged) store.mutableActivePinnedMessages.value = nextPinned
         if (historyChanged) store.mutableActiveHistory.value = tabStore.history.value
     }
 }
@@ -699,9 +746,12 @@ private fun replaceFromSnapshotLocked(store: WorkspaceStore, state: WorkspaceSta
         val tab = tabById[tabId]
         tabStore.latestTab = tab
         tabStore.setStatusDetail(tab?.statusDetail)
-        state.messagesByTab[tabId]?.let { tabStore.setMessages(it) }
+        val tabMessages = state.messagesByTab[tabId]
+        tabMessages?.let { tabStore.setMessages(it) }
         state.pendingOutgoingByTab[tabId]?.let { tabStore.setPendingOutgoing(it) }
         state.artifactsByTab[tabId]?.let { tabStore.setArtifacts(it) }
+        val pinned = state.pinnedMessagesByTab[tabId] ?: derivePinnedMessages(tabMessages.orEmpty())
+        if (pinned.isNotEmpty()) tabStore.setPinnedMessages(pinned)
         tabStore.setHistory(
             TabHistoryUiState(
                 isLoading = tabId in state.loadingTabIds,
@@ -724,6 +774,7 @@ private fun collectAllSnapshotTabIds(state: WorkspaceState): LinkedHashSet<Strin
         addAll(state.messagesByTab.keys)
         addAll(state.pendingOutgoingByTab.keys)
         addAll(state.artifactsByTab.keys)
+        addAll(state.pinnedMessagesByTab.keys)
         addAll(state.loadingTabIds)
         addAll(state.syncedTabIds)
         addAll(state.loadingOlderTabIds)
@@ -738,6 +789,7 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
     val messagesByTab = LinkedHashMap<String, List<ChatMessage>>()
     val pendingOutgoingByTab = LinkedHashMap<String, List<PendingOutgoingMessage>>()
     val artifactsByTab = LinkedHashMap<String, List<HtmlArtifact>>()
+    val pinnedMessagesByTab = LinkedHashMap<String, List<PinnedMessageSummary>>()
     val loadingTabIds = LinkedHashSet<String>()
     val syncedTabIds = LinkedHashSet<String>()
     val loadingOlderTabIds = LinkedHashSet<String>()
@@ -751,6 +803,9 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
             .takeIf { it.isNotEmpty() }
             ?.let { pendingOutgoingByTab[tabId] = it }
         tabStore.artifacts.value.takeIf { it.isNotEmpty() }?.let { artifactsByTab[tabId] = it }
+        tabStore.pinnedMessages.value
+            .takeIf { it.isNotEmpty() }
+            ?.let { pinnedMessagesByTab[tabId] = it }
         val hist = tabStore.history.value
         if (hist.isLoading) loadingTabIds.add(tabId)
         if (hist.isSynced) syncedTabIds.add(tabId)
@@ -772,6 +827,7 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
         messagesByTab = messagesByTab,
         pendingOutgoingByTab = pendingOutgoingByTab,
         artifactsByTab = artifactsByTab,
+        pinnedMessagesByTab = pinnedMessagesByTab,
         loadingTabIds = loadingTabIds,
         syncedTabIds = syncedTabIds,
         loadingOlderTabIds = loadingOlderTabIds,
@@ -1086,11 +1142,19 @@ private fun applyMessageCreatedLocked(store: WorkspaceStore, event: WsServerEven
     val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
     val nextMessages = upsertMessage(tabStore.messages.value, event.message)
     val msgsChanged = tabStore.setMessages(nextMessages)
+    val nextPinned =
+        if (event.message.pinned) {
+            reconcilePinnedMessages(tabStore.pinnedMessages.value, event.message)
+        } else {
+            tabStore.pinnedMessages.value
+        }
+    val pinnedChanged = tabStore.setPinnedMessages(nextPinned)
     val nextPending =
         reconcilePendingOutgoingForMessage(tabStore.pendingOutgoing.value, event.message)
     val pendingChanged = tabStore.setPendingOutgoing(nextPending)
     if (store.isActiveTabLocked(event.tabId)) {
         if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (pinnedChanged) store.mutableActivePinnedMessages.value = nextPinned
         if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
     }
 }
@@ -1123,22 +1187,67 @@ private fun applyToolUpdateLocked(store: WorkspaceStore, event: WsServerEvent.To
 }
 
 private fun applyMessageUpdatedLocked(store: WorkspaceStore, event: WsServerEvent.MessageUpdated) {
-    val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
-    val nextMessages = applyMessageUpdated(tabStore.messages.value, event.message)
+    applyMessageUpdatedInStoreLocked(store, event.tabId, event.message)
+}
+
+private fun applyMessageUpdatedInStoreLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    message: ChatMessage,
+) {
+    val tabStore = store.getOrCreateTabStoreLocked(tabId)
+    val nextMessages =
+        applyMessageUpdated(
+            existing = tabStore.messages.value,
+            msg = message,
+            hasMoreBefore = tabStore.history.value.hasMoreBefore,
+        )
     val msgsChanged = tabStore.setMessages(nextMessages)
+    val nextPinned = reconcilePinnedMessages(tabStore.pinnedMessages.value, message)
+    val pinnedChanged = tabStore.setPinnedMessages(nextPinned)
     var artsChanged = false
     var nextArtifacts = tabStore.artifacts.value
-    if (event.message.artifacts.isNotEmpty()) {
+    if (message.artifacts.isNotEmpty()) {
         val normalized =
-            event.message.artifacts.map { art ->
-                if (art.tabId.isBlank()) art.copy(tabId = event.tabId) else art
+            message.artifacts.map { art ->
+                if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
             }
         nextArtifacts = mergeArtifactLists(tabStore.artifacts.value, normalized)
         artsChanged = tabStore.setArtifacts(nextArtifacts)
     }
-    if (store.isActiveTabLocked(event.tabId)) {
+    if (store.isActiveTabLocked(tabId)) {
         if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (pinnedChanged) store.mutableActivePinnedMessages.value = nextPinned
         if (artsChanged) store.mutableActiveArtifacts.value = nextArtifacts
+    }
+}
+
+private fun applyMessagePinStateInStoreLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    message: ChatMessage,
+) {
+    val tabStore = store.getOrCreateTabStoreLocked(tabId)
+    val existing = tabStore.messages.value
+    val idx = existing.indexOfFirst { it.id == message.id }
+    val effectiveMsg: ChatMessage
+    val nextMessages: List<ChatMessage>
+    if (idx >= 0) {
+        val cur = existing[idx]
+        effectiveMsg = cur.copy(pinned = message.pinned, pinnedAt = message.pinnedAt)
+        nextMessages =
+            if (effectiveMsg == cur) existing
+            else ArrayList(existing).apply { set(idx, effectiveMsg) }
+    } else {
+        effectiveMsg = message
+        nextMessages = existing
+    }
+    val msgsChanged = tabStore.setMessages(nextMessages)
+    val nextPinned = reconcilePinnedMessages(tabStore.pinnedMessages.value, effectiveMsg)
+    val pinnedChanged = tabStore.setPinnedMessages(nextPinned)
+    if (store.isActiveTabLocked(tabId)) {
+        if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (pinnedChanged) store.mutableActivePinnedMessages.value = nextPinned
     }
 }
 

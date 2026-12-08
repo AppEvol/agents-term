@@ -155,6 +155,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
         kind: RouteKind::JsonWithBody,
     },
     RouteSpec {
+        method: "PATCH",
+        pattern: "/api/tabs/{id}/messages/{message}",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
         method: "GET",
         pattern: "/api/tabs/{id}/messages/{message}/tools/{tool}",
         kind: RouteKind::ReadOrDelete,

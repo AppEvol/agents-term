@@ -572,3 +572,52 @@ private fun PathBuilder.appendOpenInNewPart2() {
     curveToRelative(-0.55f, 0f, -1f, 0.45f, -1f, 1f)
     close()
 }
+
+internal fun buildForward(): ImageVector =
+    appIcon(name = "Rounded.Forward", autoMirror = true) {
+        appIconPath {
+            moveTo(14f, 9f)
+            verticalLineTo(7.41f)
+            curveToRelative(0f, -0.89f, 1.08f, -1.34f, 1.71f, -0.71f)
+            lineToRelative(4.59f, 4.59f)
+            curveToRelative(0.39f, 0.39f, 0.39f, 1.02f, 0f, 1.41f)
+            lineToRelative(-4.59f, 4.59f)
+            curveToRelative(-0.63f, 0.63f, -1.71f, 0.19f, -1.71f, -0.7f)
+            verticalLineTo(14.9f)
+            curveToRelative(-5f, 0f, -8.5f, 1.6f, -11f, 5.1f)
+            curveToRelative(1f, -5f, 4f, -10f, 11f, -11f)
+            close()
+        }
+    }
+
+internal fun buildInfoOutline(): ImageVector =
+    appIcon(name = "Rounded.InfoOutline") {
+        appIconPath {
+            moveTo(12f, 2f)
+            curveTo(6.48f, 2f, 2f, 6.48f, 2f, 12f)
+            reflectiveCurveToRelative(4.48f, 10f, 10f, 10f)
+            reflectiveCurveToRelative(10f, -4.48f, 10f, -10f)
+            reflectiveCurveTo(17.52f, 2f, 12f, 2f)
+            close()
+            moveTo(12f, 20f)
+            curveToRelative(-4.41f, 0f, -8f, -3.59f, -8f, -8f)
+            reflectiveCurveToRelative(3.59f, -8f, 8f, -8f)
+            reflectiveCurveToRelative(8f, 3.59f, 8f, 8f)
+            reflectiveCurveToRelative(-3.59f, 8f, -8f, 8f)
+            close()
+            moveTo(12f, 17f)
+            curveToRelative(0.55f, 0f, 1f, -0.45f, 1f, -1f)
+            verticalLineToRelative(-4f)
+            curveToRelative(0f, -0.55f, -0.45f, -1f, -1f, -1f)
+            reflectiveCurveToRelative(-1f, 0.45f, -1f, 1f)
+            verticalLineToRelative(4f)
+            curveToRelative(0f, 0.55f, 0.45f, 1f, 1f, 1f)
+            close()
+            moveTo(12f, 7f)
+            curveToRelative(-0.55f, 0f, -1f, 0.45f, -1f, 1f)
+            reflectiveCurveToRelative(0.45f, 1f, 1f, 1f)
+            reflectiveCurveToRelative(1f, -0.45f, 1f, -1f)
+            reflectiveCurveToRelative(-0.45f, -1f, -1f, -1f)
+            close()
+        }
+    }

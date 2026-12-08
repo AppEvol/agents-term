@@ -248,6 +248,7 @@ private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
             agent = tabContext.agent,
             agentLabel = tabContext.agentLabel,
             rate = rate,
+            pinned = message.pinned,
         ),
     )
     val thinking = message.thinking
@@ -337,6 +338,8 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
             agent = tabContext.agent,
             agentLabel = tabContext.agentLabel,
             rate = null,
+            messageId = message.id,
+            pinned = message.pinned,
         ),
     )
     val thinking = message.thinking
@@ -346,6 +349,7 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
                 key = "${message.id}:thinking",
                 thinking = thinking,
                 isStreaming = false,
+                messageId = message.id,
             ),
         )
     }
@@ -355,7 +359,12 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
     } else if (
         thinking.isNullOrBlank() && message.artifacts.isEmpty() && isEmptyAssistantResponse(message)
     ) {
-        add(ChatFeedItem.EmptyAssistantResponse(key = "${message.id}:empty"))
+        add(
+            ChatFeedItem.EmptyAssistantResponse(
+                key = "${message.id}:empty",
+                messageId = message.id,
+            ),
+        )
     }
     for (artifact in message.artifacts) {
         add(
@@ -409,12 +418,24 @@ private fun appendAssistantOutcome(
                 agentLabel = tabContext.agentLabel,
                 command = signInCommand,
                 canAct = isLatestMessage && !isStreaming && tabContext.status != TabStatus.WORKING,
+                messageId = message.id,
             ),
         )
     } else if (shouldShowAssistantErrorBanner(message)) {
-        items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
+        items.add(
+            ChatFeedItem.AssistantError(
+                key = "${message.id}:error",
+                error = message.error!!,
+                messageId = message.id,
+            ),
+        )
     } else if (message.status == MessageStatus.INTERRUPTED) {
-        items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
+        items.add(
+            ChatFeedItem.AssistantInterrupted(
+                key = "${message.id}:interrupted",
+                messageId = message.id,
+            ),
+        )
     }
 }
 
@@ -441,6 +462,7 @@ private fun appendAssistantStatusAndFooter(
                 deniedActions = message.deniedActions,
                 deniedUnderFullAccess = deniedUnderFullAccess,
                 canRetryWithFullAccess = canRetryWithFullAccess,
+                messageId = message.id,
             ),
         )
     }
@@ -642,6 +664,7 @@ private fun appendCodeBlockItems(
             key = "$blockKeyPrefix:code:hdr",
             language = codeBlock.language,
             fullCode = codeBlock.code,
+            messageId = messageId,
         ),
     )
     val chunks = split.chunks

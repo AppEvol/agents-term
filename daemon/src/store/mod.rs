@@ -29,10 +29,10 @@ use throughput::ThroughputStore;
 
 use crate::content::skills::skill_summaries;
 use crate::protocol::{
-    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment,
+    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageReplyRef, MessageSegment,
     MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput, PermissionMode,
-    QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord, TabStatus, TabsResponse,
-    ToolCallItem,
+    PinnedMessageSummary, QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord,
+    TabStatus, TabsResponse, ToolCallItem,
 };
 use crate::sys::config::{
     agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
@@ -74,6 +74,7 @@ pub struct MessagesPage {
 pub struct TabMessagesSnapshot {
     pub tab: TabRecord,
     pub page: MessagesPage,
+    pub pinned_messages: Vec<PinnedMessageSummary>,
     pub seq: u64,
     pub stream_epoch: String,
 }
@@ -1120,6 +1121,7 @@ impl StateStore {
         Some(update)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn enqueue_message(
         &self,
         tab_id: &str,
@@ -1127,6 +1129,7 @@ impl StateStore {
         override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        reply_to: Option<MessageReplyRef>,
         client_mutation_id: Option<&str>,
     ) -> Result<(TabRecord, QueuedMessage), EnqueueMessageError> {
         let item = QueuedMessage {
@@ -1136,6 +1139,7 @@ impl StateStore {
             created_at: now_ms(),
             attachments: attachments.to_vec(),
             skills: skill_summaries(skills),
+            reply_to,
             client_mutation_id: trim_non_empty(client_mutation_id),
         };
         let mut updated = {
@@ -1582,14 +1586,15 @@ impl StateStore {
         let idx = lock_or_recover(&self.index);
         let mut tab = idx.tabs.iter().find(|t| t.id == tab_id)?.clone();
         let slot = self.messages.get(tab_id);
-        let (page, seq) = match slot {
+        let (page, pinned_messages, seq) = match slot {
             Some(slot) => {
                 let state = lock_or_recover(&slot.state);
                 // Release WorkspaceIndex once both TabRecord and TabMessageSlot are pinned.
                 drop(idx);
                 let seq = slot.seq_load();
                 let page = state.get_messages_page(seq, after_seq, before, limit);
-                (page, seq)
+                let pinned_messages = state.pinned_messages();
+                (page, pinned_messages, seq)
             }
             None => {
                 drop(idx);
@@ -1601,6 +1606,7 @@ impl StateStore {
                         incremental: false,
                         prev_message_id: None,
                     },
+                    Vec::new(),
                     tab.seq,
                 )
             }
@@ -1610,8 +1616,65 @@ impl StateStore {
             seq,
             tab,
             page,
+            pinned_messages,
             stream_epoch: self.stream_epoch(),
         })
+    }
+
+    pub fn get_message(&self, tab_id: &str, message_id: &str) -> Option<ChatMessage> {
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        let pos = state.find_msg_pos(message_id)?;
+        Some((*state.messages[pos]).clone())
+    }
+
+    /// Sets or clears the `pinned` flag on `message_id` inside an open tab.
+    ///
+    /// Returns `Some((message, Some(seq)))` when the pin state changed (bumping the tab sequence
+    /// and scheduling persistence), `Some((message, None))` when the message already had that pin
+    /// state, or `None` when the tab is not open or the message does not exist.
+    pub fn set_message_pinned(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        pinned: bool,
+        now: i64,
+    ) -> Option<(ChatMessage, Option<u64>)> {
+        let slot = self.messages.get(tab_id)?;
+        let (updated, changed_seq, should_wake) = {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
+                return None;
+            }
+            let pos = state.find_msg_pos(message_id)?;
+            if state.messages[pos].pinned == pinned {
+                return Some(((*state.messages[pos]).clone(), None));
+            }
+            let seq = slot.bump_seq_locked(&state);
+            let cloned = {
+                let msg = Arc::make_mut(&mut state.messages[pos]);
+                msg.pinned = pinned;
+                msg.pinned_at = if pinned {
+                    Some(msg.pinned_at.unwrap_or(now))
+                } else {
+                    None
+                };
+                msg.updated_at = now;
+                msg.clone()
+            };
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
+            }
+            state.message_seqs[pos] = seq;
+            let wake = state.mark_msg_dirty(cloned.id.clone(), SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
+            (cloned, Some(seq), wake)
+        };
+        if should_wake {
+            self.schedule_save();
+        }
+        Some((updated, changed_seq))
     }
 
     pub fn get_tool_call(
@@ -1765,6 +1828,43 @@ impl StateStore {
             self.schedule_save();
         }
         Some(seq)
+    }
+
+    /// Replaces a streaming/finalizing assistant message while preserving any user-toggled
+    /// `pinned`/`pinned_at` metadata already committed in the store.
+    pub fn replace_turn_message(
+        &self,
+        tab_id: &str,
+        mut updated: ChatMessage,
+    ) -> Option<(ChatMessage, u64)> {
+        let (merged, seq, should_wake) = {
+            let mut idx = lock_or_recover(&self.index);
+            if !idx.tabs.iter().any(|t| t.id == tab_id) {
+                return None;
+            }
+            let slot = self.messages.get_or_insert_open(tab_id);
+            let mut state = lock_or_recover(&slot.state);
+            if let Some(pos) = state.find_msg_pos(&updated.id) {
+                let existing = &state.messages[pos];
+                updated.pinned = existing.pinned;
+                updated.pinned_at = existing.pinned_at;
+            }
+            let seq = slot.bump_seq_locked(&state);
+            let msg_id = updated.id.clone();
+            let merged = updated.clone();
+            state.replace_or_push(updated, seq);
+            sync_tab_message_meta(&mut idx.tabs, tab_id, &state.messages);
+            if let Some(tab) = idx.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.seq = seq;
+            }
+            let wake = state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
+            (merged, seq, wake)
+        };
+        if should_wake {
+            self.schedule_save();
+        }
+        Some((merged, seq))
     }
 
     /// Appends or updates an artifact summary on a tab's persisted message.

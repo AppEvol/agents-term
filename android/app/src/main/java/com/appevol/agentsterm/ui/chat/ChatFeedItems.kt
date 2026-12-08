@@ -1,8 +1,10 @@
 package com.appevol.agentsterm.ui.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -48,6 +52,8 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageReplyRef
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.isShell
@@ -168,9 +174,11 @@ internal fun EmptyChatState(
 @Composable
 private fun UserMessageBubble(
     item: ChatFeedItem.UserMessage,
+    agentLabel: String,
     onRetryPending: (String) -> Unit,
     onDismissPending: (String) -> Unit,
     onSelectMessage: ((ChatMessage) -> Unit)? = null,
+    onJumpToMessage: ((String) -> Unit)? = null,
 ) {
     val message = item.message
     val isSending = item.deliveryState == OutgoingDeliveryState.SENDING
@@ -178,7 +186,8 @@ private fun UserMessageBubble(
     val bubbleAlpha = if (isSending) 0.78f else 1f
     val bubbleBorder =
         if (isFailed) BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.7f)) else null
-    val hasTextBubble = message.text.isNotBlank() || message.attachments.isEmpty()
+    val hasTextBubble =
+        message.text.isNotBlank() || message.attachments.isEmpty() || message.replyTo != null
     val timestampMs = resolveUserMessageTimestampMs(message)
     val timeFormatter = LocalMessageTimeFormatter.current ?: rememberMessageTimeFormatter()
     val formattedTime = remember(timestampMs, timeFormatter) { timeFormatter.format(timestampMs) }
@@ -201,7 +210,8 @@ private fun UserMessageBubble(
                 modifier = Modifier.widthIn(max = 320.dp),
             )
         }
-        // A message can be images only, in which case there is no text bubble to draw.
+        // A message can be images only, in which case there is no text bubble to draw unless it
+        // carries a reply quote.
         if (hasTextBubble) {
             Surface(
                 shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
@@ -209,6 +219,7 @@ private fun UserMessageBubble(
                 border = bubbleBorder,
                 modifier = Modifier.widthIn(max = 320.dp),
             ) {
+                val reply = message.replyTo
                 Column(
                     modifier =
                         Modifier.padding(
@@ -217,14 +228,27 @@ private fun UserMessageBubble(
                             top = 10.dp,
                             bottom = if (formattedTime != null) 7.dp else 10.dp,
                         ),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (reply != null) 6.dp else 3.dp),
                 ) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                        color =
-                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha),
-                    )
+                    if (reply != null) {
+                        UserMessageReplyQuote(
+                            messageId = item.messageId,
+                            replyTo = reply,
+                            agentLabel = agentLabel,
+                            bubbleAlpha = bubbleAlpha,
+                            onJumpToMessage = onJumpToMessage,
+                        )
+                    }
+                    if (message.text.isNotBlank() || reply == null) {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
+                            color =
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(
+                                    alpha = bubbleAlpha,
+                                ),
+                        )
+                    }
                     if (formattedTime != null) {
                         MessageTimestampText(
                             text = formattedTime,
@@ -252,6 +276,68 @@ private fun UserMessageBubble(
 }
 
 @Composable
+private fun UserMessageReplyQuote(
+    messageId: String,
+    replyTo: MessageReplyRef,
+    agentLabel: String,
+    bubbleAlpha: Float,
+    onJumpToMessage: ((String) -> Unit)?,
+) {
+    val senderLabel =
+        if (replyTo.role == MessageRole.USER) stringResource(R.string.reply_sender_you)
+        else agentLabel
+    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha)
+    val quoteShape = themedCorner(12.dp)
+    val jumpLabel = stringResource(R.string.reply_quote_jump_description)
+    val clickMod =
+        if (onJumpToMessage != null) {
+            Modifier.clip(quoteShape).clickable(onClickLabel = jumpLabel) {
+                onJumpToMessage(replyTo.messageId)
+            }
+        } else {
+            Modifier
+        }
+    Surface(
+        shape = quoteShape,
+        color = contentColor.copy(alpha = 0.09f),
+        modifier = clickMod.testTag("message_reply_quote_$messageId"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier =
+                    Modifier.width(3.dp)
+                        .height(28.dp)
+                        .clip(themedCorner(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = senderLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (replyTo.preview.isNotBlank()) {
+                    Text(
+                        text = replyTo.preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.82f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun UserMessageFooterRow(
     item: ChatFeedItem.UserMessage,
     isSending: Boolean,
@@ -264,11 +350,21 @@ private fun UserMessageFooterRow(
     val mutId = item.clientMutationId
     val hasCopy = item.message.text.isNotBlank()
     val hasStatus = isSending || isFailed
-    if (!hasCopy && !hasStatus && timestampText == null) return
+    val isPinned = item.message.pinned
+    val hasExtra = isPinned || timestampText != null
+    if (!hasCopy && !hasStatus && !hasExtra) return
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isPinned) {
+            Icon(
+                imageVector = AppIcons.PushPin,
+                contentDescription = stringResource(R.string.pinned_indicator),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp).testTag("message_pinned_badge_${item.messageId}"),
+            )
+        }
         if (isSending && mutId != null) {
             Text(
                 text = stringResource(R.string.outgoing_sending),
@@ -335,9 +431,11 @@ internal fun ChatFeedItemContent(
     item: ChatFeedItem,
     markdownStyle: MarkdownStyle,
     actions: ChatWorkspaceActions,
+    agentLabel: String = "Assistant",
     activeStatusDetailFlow: StateFlow<String?>? = null,
     onSelectMessage: ((ChatMessage) -> Unit)? = null,
     onSelectMessageById: ((String) -> Unit)? = null,
+    onJumpToMessage: ((String) -> Unit)? = null,
 ) {
     when (item) {
         is ChatFeedItem.MarkdownBlock ->
@@ -379,9 +477,11 @@ internal fun ChatFeedItemContent(
         is ChatFeedItem.UserMessage ->
             UserMessageBubble(
                 item = item,
+                agentLabel = agentLabel,
                 onRetryPending = actions.onRetryPendingOutgoing,
                 onDismissPending = actions.onDismissPendingOutgoing,
                 onSelectMessage = onSelectMessage,
+                onJumpToMessage = onJumpToMessage,
             )
 
         is ChatFeedItem.AssistantHeader ->
@@ -390,6 +490,8 @@ internal fun ChatFeedItemContent(
                 agentLabel = item.agentLabel,
                 rate = item.rate,
                 isStreaming = item.isStreaming,
+                messageId = item.messageId,
+                pinned = item.pinned,
             )
 
         is ChatFeedItem.AssistantThinking ->
@@ -473,6 +575,8 @@ private fun AssistantMessageHeader(
     agentLabel: String,
     rate: String?,
     isStreaming: Boolean,
+    messageId: String = "",
+    pinned: Boolean = false,
 ) {
     val agentPainter =
         LocalChatIconPainters.current?.agent ?: rememberVectorPainter(agentIcon(agent))
@@ -497,6 +601,22 @@ private fun AssistantMessageHeader(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        if (pinned) {
+            Icon(
+                imageVector = AppIcons.PushPin,
+                contentDescription = stringResource(R.string.pinned_indicator),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier =
+                    Modifier.size(13.dp)
+                        .then(
+                            if (messageId.isNotBlank()) {
+                                Modifier.testTag("message_pinned_badge_$messageId")
+                            } else {
+                                Modifier
+                            },
+                        ),
+            )
+        }
         if (isStreaming) {
             Surface(
                 shape = themedCorner(10.dp),

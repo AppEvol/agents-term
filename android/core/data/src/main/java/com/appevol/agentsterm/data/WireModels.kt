@@ -192,6 +192,14 @@ data class ChatMessage(
      * message.
      */
     val mergedClientMutationIds: List<String> = emptyList(),
+    /** True when the user pinned this message in the tab for quick reference. */
+    val pinned: Boolean = false,
+    /**
+     * Epoch milliseconds when this message was pinned, used to order pinned messages newest-first.
+     */
+    val pinnedAt: Long? = null,
+    /** Compact snapshot of the earlier message this user prompt replies to, if any. */
+    val replyTo: MessageReplyRef? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -428,6 +436,7 @@ data class InterruptTabRequest(
     val overridePermissionMode: PermissionMode? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
+    val replyToMessageId: String? = null,
     val clientMutationId: String? = null,
 )
 
@@ -438,6 +447,14 @@ data class MessageAttachment(
     val mimeType: String = "",
     val bytes: Long = 0L,
     val path: String? = null,
+)
+
+/** Compact snapshot of the earlier message a user prompt is replying to. */
+@JsonClass(generateAdapter = true)
+data class MessageReplyRef(
+    val messageId: String,
+    val role: MessageRole = MessageRole.ASSISTANT,
+    val preview: String = "",
 )
 
 /** Author role of a chat message. */
@@ -519,6 +536,19 @@ enum class PermissionMode(val wireValue: String) {
         }
     }
 }
+
+/**
+ * Compact summary of a pinned message so the tab's pinned banner stays complete even when the
+ * pinned message lives on an older, not-yet-loaded history page.
+ */
+@JsonClass(generateAdapter = true)
+data class PinnedMessageSummary(
+    val id: String,
+    val role: MessageRole = MessageRole.ASSISTANT,
+    val preview: String = "",
+    val createdAt: Long = 0L,
+    val pinnedAt: Long = 0L,
+)
 
 @JsonClass(generateAdapter = true)
 data class PtyCapabilities(
@@ -604,6 +634,7 @@ data class QueuedMessage(
     val createdAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
     val skills: List<MessageSkill> = emptyList(),
+    val replyTo: MessageReplyRef? = null,
     val clientMutationId: String? = null,
 )
 
@@ -612,6 +643,7 @@ data class ReviveTabResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage>,
     val artifacts: List<HtmlArtifact> = emptyList(),
+    val pinnedMessages: List<PinnedMessageSummary> = emptyList(),
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
     val seq: Long = 0L,
@@ -624,6 +656,7 @@ data class SendMessageRequest(
     val overridePermissionMode: PermissionMode? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
+    val replyToMessageId: String? = null,
     val clientMutationId: String? = null,
 )
 
@@ -686,6 +719,12 @@ data class SingleArtifactResponse(
     val artifact: HtmlArtifact,
 )
 
+/** Response for single-message mutations such as `PATCH /api/tabs/:id/messages/:message`. */
+@JsonClass(generateAdapter = true)
+data class SingleMessageResponse(
+    val message: ChatMessage,
+)
+
 @JsonClass(generateAdapter = true)
 data class SingleTabResponse(
     val tab: TabRecord,
@@ -702,6 +741,7 @@ data class TabMessagesResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage>,
     val artifacts: List<HtmlArtifact> = emptyList(),
+    val pinnedMessages: List<PinnedMessageSummary> = emptyList(),
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
     /** True when the response is an incremental catch-up after the requested `afterSeq`. */
@@ -821,6 +861,12 @@ enum class ToolCallStatus(val wireValue: String) {
         }
     }
 }
+
+/** Body of `PATCH /api/tabs/:id/messages/:message`. */
+@JsonClass(generateAdapter = true)
+data class UpdateMessageRequest(
+    val pinned: Boolean? = null,
+)
 
 @JsonClass(generateAdapter = true)
 data class UpdateTabRequest(
@@ -961,6 +1007,7 @@ sealed interface WsServerEvent {
         val artifacts: List<HtmlArtifact> = emptyList(),
         val hasMore: Boolean = false,
         val messages: List<ChatMessage> = emptyList(),
+        val pinnedMessages: List<PinnedMessageSummary> = emptyList(),
         val prevMessageId: String? = null,
         val seq: Long = 0L,
         val streamEpoch: String = "",

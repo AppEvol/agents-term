@@ -14,9 +14,11 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -83,6 +85,15 @@ class MainViewModel(
      * HTML artifacts for the currently selected tab only (including any not linked to a message).
      */
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = repo.activeArtifacts
+
+    /** Pinned message summaries for the currently selected tab only (newest pinned first). */
+    val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> = repo.activePinnedMessages
+
+    private val _replyTargetsByTab = MutableStateFlow<Map<String, MessageReplyRef>>(emptyMap())
+
+    /** Per-tab active reply quote target shown above the composer before sending. */
+    val replyTargetsByTab: StateFlow<Map<String, MessageReplyRef>> =
+        _replyTargetsByTab.asStateFlow()
 
     private val _route =
         MutableStateFlow<AppRoute>(
@@ -397,6 +408,7 @@ class MainViewModel(
                 ptySessions.remove(tabId)
                 chatFeedStore.removeTab(tabId)
                 skills.clear(tabId)
+                clearReplyTarget(tabId)
                 chatFeedStore.syncNow()
                 onDeleted?.invoke(archived)
             }
@@ -438,6 +450,7 @@ class MainViewModel(
                     ptySessions.remove(tabId)
                     chatFeedStore.removeTab(tabId)
                     skills.clear(tabId)
+                    clearReplyTarget(tabId)
                     if (closedTab != null) {
                         archived += closedTab
                     }
@@ -450,12 +463,33 @@ class MainViewModel(
         }
     }
 
+    fun setReplyTarget(tabId: String, replyTo: MessageReplyRef) {
+        _replyTargetsByTab.update { it + (tabId to replyTo) }
+    }
+
+    fun clearReplyTarget(tabId: String) {
+        _replyTargetsByTab.update { if (tabId in it) it - tabId else it }
+    }
+
+    fun setMessagePinned(
+        tabId: String,
+        messageId: String,
+        pinned: Boolean,
+        onUpdated: ((ChatMessage) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            repo.setMessagePinned(tabId, messageId, pinned).onSuccess { onUpdated?.invoke(it) }
+        }
+    }
+
     fun sendMessage(text: String, overridePermissionMode: PermissionMode? = null) {
         val currentState = chromeState.value
-        val tabId = currentState.activeTab?.id ?: return
+        val activeTab = currentState.activeTab ?: return
+        val tabId = activeTab.id
         val readyAttachments = attachments.takeReady(tabId)
         if (text.isBlank() && readyAttachments.isEmpty()) return
         val activeSkills = skills.takeActivePayloads(tabId, currentState.serverInfo)
+        val replyTo = if (activeTab.agent.isShell) null else consumeReplyTarget(tabId)
         viewModelScope.launch {
             repo.sendMessage(
                 tabId = tabId,
@@ -463,6 +497,7 @@ class MainViewModel(
                 overridePermissionMode = overridePermissionMode,
                 skills = activeSkills,
                 attachments = readyAttachments,
+                replyTo = replyTo,
             )
         }
     }
@@ -487,18 +522,22 @@ class MainViewModel(
                 overridePermissionMode = overridePermissionMode,
                 skills = retrySkills,
                 attachments = lastUser.attachments,
+                replyTo = if (activeTab.agent.isShell) null else lastUser.replyTo,
             )
         }
     }
 
     fun interruptActiveTab(processQueue: Boolean = false, text: String? = null) {
         val currentState = chromeState.value
-        val tabId = currentState.activeTab?.id ?: return
+        val activeTab = currentState.activeTab ?: return
+        val tabId = activeTab.id
         val readyAttachments = if (processQueue) attachments.takeReady(tabId) else emptyList()
         val hasMessage = processQueue && (!text.isNullOrBlank() || readyAttachments.isNotEmpty())
         val activeSkills =
             if (hasMessage) skills.takeActivePayloads(tabId, currentState.serverInfo)
             else emptyList()
+        val replyTo =
+            if (hasMessage && !activeTab.agent.isShell) consumeReplyTarget(tabId) else null
         viewModelScope.launch {
             repo.interruptTab(
                 tabId = tabId,
@@ -506,8 +545,15 @@ class MainViewModel(
                 text = text,
                 skills = activeSkills,
                 attachments = readyAttachments,
+                replyTo = replyTo,
             )
         }
+    }
+
+    private fun consumeReplyTarget(tabId: String): MessageReplyRef? {
+        val current = _replyTargetsByTab.value[tabId] ?: return null
+        clearReplyTarget(tabId)
+        return current
     }
 
     fun retryPendingOutgoing(clientMutationId: String) {

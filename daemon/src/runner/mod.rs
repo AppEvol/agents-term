@@ -22,7 +22,7 @@ pub(crate) use status::STATUS_DETAIL_THROTTLE;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) use stream::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
 
-use crate::protocol::{MessageAttachment, MessageSkillInput, PermissionMode};
+use crate::protocol::{MessageAttachment, MessageReplyRef, MessageSkillInput, PermissionMode};
 use shell::ShellSessionPool;
 use status::StatusCoalescer;
 use turns::TurnRegistry;
@@ -36,6 +36,7 @@ pub struct InterruptRequest<'a> {
     pub override_permission_mode: Option<PermissionMode>,
     pub attachments: &'a [MessageAttachment],
     pub skills: &'a [MessageSkillInput],
+    pub reply_to: Option<&'a MessageReplyRef>,
     pub client_mutation_id: Option<&'a str>,
 }
 
@@ -173,6 +174,43 @@ impl AgentRunner {
         }
     }
 
+    /// Sets or clears the `pinned` flag on `message_id` inside `tab_id`, updating both any
+    /// active streaming turn and the persistent store, and broadcasts `message_updated` when
+    /// the pin state changed.
+    pub fn set_message_pinned(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        pinned: bool,
+    ) -> Option<ChatMessage> {
+        let now = now_ms();
+        if let Some(msg_arc) = self.turns.active_message_arc(tab_id, Some(message_id)) {
+            let mut m = msg_arc.lock_recovered();
+            if m.pinned != pinned {
+                m.pinned = pinned;
+                m.pinned_at = if pinned {
+                    Some(m.pinned_at.unwrap_or(now))
+                } else {
+                    None
+                };
+                m.updated_at = now;
+            }
+        }
+        let _pub_guard = self.store.lock_publish();
+        let (updated, changed_seq) = self
+            .store
+            .set_message_pinned(tab_id, message_id, pinned, now)?;
+        let summary = updated.to_wire_summary();
+        if let Some(seq) = changed_seq {
+            (self.broadcast)(WsServerEvent::MessageUpdated {
+                tab_id: tab_id.to_string(),
+                seq,
+                message: summary.clone(),
+            });
+        }
+        Some(summary)
+    }
+
     pub fn mark_system_prompt_updated(&self, tab_id: &str) {
         self.turns.mark_system_prompt_dirty(tab_id);
     }
@@ -207,6 +245,9 @@ impl AgentRunner {
             sign_in_command: None,
             client_mutation_id: None,
             merged_client_mutation_ids: Vec::new(),
+            pinned: false,
+            pinned_at: None,
+            reply_to: None,
         }
     }
 }

@@ -5,19 +5,24 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.key
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.appendDraftText
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
@@ -40,6 +45,8 @@ internal data class TabContentSource(
     val messages: StateFlow<List<ChatMessage>> = EMPTY_MESSAGES,
     val pendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = EMPTY_PENDING_OUTGOING,
     val artifacts: StateFlow<List<HtmlArtifact>> = EMPTY_ARTIFACTS,
+    val pinnedMessages: StateFlow<List<PinnedMessageSummary>> = EMPTY_PINNED_MESSAGES,
+    val replyTargetsByTab: StateFlow<Map<String, MessageReplyRef>> = EMPTY_REPLY_TARGETS,
     val statusDetail: StateFlow<String?> = EMPTY_STATUS_DETAIL,
     val history: StateFlow<TabHistoryUiState> = EMPTY_HISTORY,
     val toolCallDetails: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>> =
@@ -58,6 +65,10 @@ internal data class TabContentSource(
         private val EMPTY_PENDING_OUTGOING: StateFlow<List<PendingOutgoingMessage>> =
             MutableStateFlow(emptyList())
         private val EMPTY_ARTIFACTS: StateFlow<List<HtmlArtifact>> = MutableStateFlow(emptyList())
+        private val EMPTY_PINNED_MESSAGES: StateFlow<List<PinnedMessageSummary>> =
+            MutableStateFlow(emptyList())
+        private val EMPTY_REPLY_TARGETS: StateFlow<Map<String, MessageReplyRef>> =
+            MutableStateFlow(emptyMap())
         private val EMPTY_STATUS_DETAIL: StateFlow<String?> = MutableStateFlow(null)
         private val EMPTY_HISTORY: StateFlow<TabHistoryUiState> =
             MutableStateFlow(TabHistoryUiState())
@@ -71,6 +82,8 @@ internal data class TabContentSource(
             messages: List<ChatMessage> = emptyList(),
             pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
             artifacts: List<HtmlArtifact> = emptyList(),
+            pinnedMessages: List<PinnedMessageSummary> = emptyList(),
+            replyTargetsByTab: Map<String, MessageReplyRef> = emptyMap(),
             statusDetail: String? = null,
             history: TabHistoryUiState = TabHistoryUiState(),
             toolCallDetails: Map<ToolCallDetailKey, ToolCallDetailState> = emptyMap(),
@@ -82,6 +95,12 @@ internal data class TabContentSource(
                     else MutableStateFlow(pendingOutgoing),
                 artifacts =
                     if (artifacts.isEmpty()) EMPTY_ARTIFACTS else MutableStateFlow(artifacts),
+                pinnedMessages =
+                    if (pinnedMessages.isEmpty()) EMPTY_PINNED_MESSAGES
+                    else MutableStateFlow(pinnedMessages),
+                replyTargetsByTab =
+                    if (replyTargetsByTab.isEmpty()) EMPTY_REPLY_TARGETS
+                    else MutableStateFlow(replyTargetsByTab),
                 statusDetail =
                     if (statusDetail == null) EMPTY_STATUS_DETAIL
                     else MutableStateFlow(statusDetail),
@@ -165,6 +184,12 @@ internal data class WorkspaceChatActions(
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
     val onRetryHistory: () -> Unit = {},
     val onLoadOlderMessages: () -> Unit = {},
+    val onSetReplyTarget: ((MessageReplyRef) -> Unit)? = null,
+    val onClearReplyTarget: (() -> Unit)? = null,
+    val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
+    val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,
+    val onShareText: ((String) -> Unit)? = null,
+    val onShowMessage: (String) -> Unit = {},
     val onLoadToolDetails:
         ((
             messageId: String,
@@ -177,15 +202,38 @@ internal data class WorkspaceChatActions(
         null,
 )
 
+/**
+ * Holds per-tab [TextFieldState] instances composed above route transitions so drafts survive
+ * Settings navigation and cross-tab forwarding can synchronously prefill any open tab's composer.
+ */
+@Stable
+internal data class TabDraftRegistry(
+    val activeDraft: TextFieldState?,
+    private val draftsByTabId: Map<String, TextFieldState>,
+) {
+    fun prefillDraft(tabId: String, text: String): Boolean {
+        val target = draftsByTabId[tabId] ?: return false
+        val next = appendDraftText(target.text.toString(), text)
+        target.setTextAndPlaceCursorAtEnd(next)
+        return true
+    }
+}
+
 // Keep the editors composed while their tabs are open, including while Settings covers the
 // workspace.
 @Composable
-internal fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? {
+internal fun rememberTabDrafts(state: WorkspaceChromeState): TabDraftRegistry {
     var activeDraft: TextFieldState? = null
     val selectedId = state.activeTab?.id
+    val draftsByTabId = LinkedHashMap<String, TextFieldState>(state.tabs.size)
     for (tab in state.tabs) {
         val draft = key(state.config.host, state.config.port, tab.id) { rememberTextFieldState() }
+        draftsByTabId[tab.id] = draft
         if (tab.id == selectedId) activeDraft = draft
     }
-    return activeDraft
+    return TabDraftRegistry(activeDraft = activeDraft, draftsByTabId = draftsByTabId)
 }
+
+@Composable
+internal fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? =
+    rememberTabDrafts(state).activeDraft

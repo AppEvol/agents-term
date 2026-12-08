@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.chat
 
+import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,8 +45,11 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -54,15 +59,20 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.derivePinnedMessages
 import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.formatMessagesForForward
 import com.appevol.agentsterm.data.hasServerHistory
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.sync.ToolCallDetailKey
@@ -79,6 +89,7 @@ import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 private const val CHAT_BOTTOM_SENTINEL_KEY = "__chat_bottom_sentinel__"
 
@@ -225,6 +236,12 @@ data class ChatWorkspaceActions(
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
     val onRetryHistory: () -> Unit = {},
     val onLoadOlderMessages: () -> Unit = {},
+    val onSetReplyTarget: ((MessageReplyRef) -> Unit)? = null,
+    val onClearReplyTarget: (() -> Unit)? = null,
+    val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
+    val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,
+    val onShareText: ((String) -> Unit)? = null,
+    val onShowMessage: (String) -> Unit = {},
     val onLoadToolDetails:
         ((
             messageId: String,
@@ -261,6 +278,11 @@ fun ChatWorkspace(
     draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
     throughput: Map<String, String> = emptyMap(),
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
+    pinnedMessages: List<PinnedMessageSummary> =
+        remember(messages) { derivePinnedMessages(messages) },
+    replyTarget: MessageReplyRef? = null,
+    forwardableTabs: List<TabRecord> =
+        remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
 ) {
     val standaloneFeed =
         rememberStandaloneChatFeed(
@@ -291,6 +313,9 @@ fun ChatWorkspace(
         draft = draft,
         keyboard = keyboard,
         selectionBlocksLookup = standaloneFeed.selectionBlocksLookup,
+        pinnedMessages = pinnedMessages,
+        replyTarget = replyTarget,
+        forwardableTabs = forwardableTabs,
     )
 }
 
@@ -379,6 +404,10 @@ internal fun ChatWorkspaceContent(
     draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
     selectionBlocksLookup: ChatSelectionBlocksLookup? = null,
+    pinnedMessages: List<PinnedMessageSummary> = emptyList(),
+    replyTarget: MessageReplyRef? = null,
+    forwardableTabs: List<TabRecord> =
+        remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
 ) {
     val listState =
         rememberSaveable(tab.id, saver = LazyListState.Saver) {
@@ -452,6 +481,39 @@ internal fun ChatWorkspaceContent(
             markdownCommitVersion = feedSnapshot.commitVersion,
         )
 
+    val messageUi = rememberChatMessageUiState(tab.id)
+    val effectiveReplyTarget =
+        if (tab.agent.isShell) null
+        else if (actions.onSetReplyTarget != null) replyTarget else messageUi.localReplyTarget
+    val clipboard = LocalClipboard.current
+    val resources = LocalResources.current
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(pinnedMessages.size) {
+        if (pinnedMessages.isEmpty()) {
+            messageUi.activePinnedBannerIndex = 0
+            messageUi.showPinnedSheet = false
+        } else if (messageUi.activePinnedBannerIndex >= pinnedMessages.size) {
+            messageUi.activePinnedBannerIndex = 0
+        }
+    }
+
+    BackHandler(enabled = messageUi.isMultiSelectActive) {
+        messageUi.selectedMessageIds = emptySet()
+    }
+
+    ChatMessageJumpEffects(
+        tabId = tab.id,
+        uiState = messageUi,
+        feedItems = feedItems,
+        headerItemCount = headerItemCount,
+        historyState = historyState,
+        listState = listState,
+        autoScroll = autoScroll,
+        onLoadOlderMessages = actions.onLoadOlderMessages,
+        onShowMessage = actions.onShowMessage,
+    )
+
     // Keep the viewport anchored to the previous top message when older pages are prepended.
     val firstMessageId = messages.firstOrNull()?.id
     var previousFirstMessageId by remember(tab.id) { mutableStateOf(firstMessageId) }
@@ -459,7 +521,8 @@ internal fun ChatWorkspaceContent(
         LaunchedEffect(tab.id, firstMessageId) {
             val prevId = previousFirstMessageId
             val curFirstId = firstMessageId
-            if (prevId != null && curFirstId != null && curFirstId != prevId) {
+            val hasPrependedPage = prevId != null && curFirstId != null && curFirstId != prevId
+            if (messageUi.pendingJumpMessageId == null && hasPrependedPage) {
                 val anchorIdx = feedItems.indexOfFirst { item ->
                     if (item is ChatFeedItem.UserMessage) item.messageId == prevId
                     else item.key.startsWith("$prevId:")
@@ -484,6 +547,7 @@ internal fun ChatWorkspaceContent(
     val latestFeedSnapshotState = rememberUpdatedState(feedSnapshot)
     val latestHeaderItemCountState = rememberUpdatedState(headerItemCount)
     val latestSelectionBlocksLookupState = rememberUpdatedState(selectionBlocksLookup)
+    val latestMessageUiState = rememberUpdatedState(messageUi)
     val selectionSheetStateHolder = remember { SelectionSheetStateHolder() }
     val selectionSheetTargetState =
         remember(tab.id) { mutableStateOf<ChatMessageSelectionTarget?>(null) }
@@ -507,25 +571,83 @@ internal fun ChatWorkspaceContent(
                 ?.let(openSelectionForMessage)
         }
     }
-    val onLongPressSelectMessage: (ChatMessage) -> Unit = remember {
+    val onLongPressMessage: (ChatMessage) -> Unit = remember {
         { message ->
             hapticState.value.performHapticFeedback(HapticFeedbackType.LongPress)
-            openSelectionForMessage(message)
+            latestMessageUiState.value.actionOverlayMessage = message
         }
     }
     val headerItemCountProvider: () -> Int = remember { { latestHeaderItemCountState.value } }
     val feedSnapshotProvider: () -> ChatFeedSnapshot = remember {
         { latestFeedSnapshotState.value }
     }
+    val longPressEnabledProvider: () -> Boolean = remember {
+        { !latestMessageUiState.value.isMultiSelectActive }
+    }
+    val jumpToMessage: (String) -> Unit =
+        remember(messageUi) { { id -> messageUi.requestJump(id) } }
     val feedBottomPadding = if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp
     val feedContentPadding =
         remember(feedBottomPadding) {
             PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = feedBottomPadding)
         }
+    val isMultiSelectActive = messageUi.isMultiSelectActive
+    val selectedMessageIds = messageUi.selectedMessageIds
+    val highlightedMessageId = messageUi.highlightedMessageId
 
     Column(
         modifier = modifier.fillMaxSize().imePadding(),
     ) {
+        if (isMultiSelectActive) {
+            val selectableMessages =
+                remember(messages, pendingFeedMessages) {
+                    collectSelectableMessages(messages, pendingFeedMessages)
+                }
+            val selectableIds =
+                remember(selectableMessages) {
+                    selectableMessages.mapTo(LinkedHashSet(selectableMessages.size)) { it.id }
+                }
+            val allSelected =
+                selectableIds.isNotEmpty() && selectableIds.all { it in selectedMessageIds }
+            ChatMultiSelectTopBar(
+                selectedCount = selectedMessageIds.size,
+                allSelected = allSelected,
+                onExit = { messageUi.selectedMessageIds = emptySet() },
+                onToggleSelectAll = {
+                    messageUi.selectedMessageIds = if (allSelected) emptySet() else selectableIds
+                },
+            )
+        } else if (pinnedMessages.isNotEmpty()) {
+            ChatPinnedBanner(
+                pinnedMessages = pinnedMessages,
+                activeIndex = messageUi.activePinnedBannerIndex,
+                agentLabel = agentLabel,
+                isJumping = messageUi.pendingJumpMessageId != null,
+                onTapBanner = {
+                    val idx =
+                        messageUi.activePinnedBannerIndex.coerceIn(0, pinnedMessages.lastIndex)
+                    val target = pinnedMessages[idx]
+                    messageUi.requestJump(target.id)
+                    if (pinnedMessages.size > 1) {
+                        messageUi.activePinnedBannerIndex = (idx + 1) % pinnedMessages.size
+                    }
+                },
+                onOpenAllPinned = { messageUi.showPinnedSheet = true },
+                onUnpinSingle = { summary ->
+                    val targetMsg =
+                        messages.lastOrNull { it.id == summary.id }
+                            ?: ChatMessage(
+                                id = summary.id,
+                                tabId = tab.id,
+                                role = summary.role,
+                                pinned = true,
+                                pinnedAt = summary.pinnedAt,
+                            )
+                    actions.onTogglePinMessage?.invoke(targetMsg, false)
+                },
+            )
+        }
+
         Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
@@ -546,7 +668,8 @@ internal fun ChatWorkspaceContent(
                                 listState = listState,
                                 headerItemCountProvider = headerItemCountProvider,
                                 feedSnapshotProvider = feedSnapshotProvider,
-                                onLongPressMessage = onLongPressSelectMessage,
+                                onLongPressMessage = onLongPressMessage,
+                                isEnabledProvider = longPressEnabledProvider,
                             )
                             .testTag("chat_message_list"),
                     contentPadding = feedContentPadding,
@@ -590,6 +713,9 @@ internal fun ChatWorkspaceContent(
                                 item is ChatFeedItem.CodeBlockChunk -> 0.dp
                                 else -> 10.dp
                             }
+                        val actionMsgId = item.actionMessageId
+                        val isHighlighted =
+                            highlightedMessageId != null && actionMsgId == highlightedMessageId
                         Box(
                             modifier =
                                 Modifier.fillMaxWidth()
@@ -602,14 +728,41 @@ internal fun ChatWorkspaceContent(
                             Box(
                                 modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
                             ) {
-                                ChatFeedItemContent(
-                                    item = item,
-                                    markdownStyle = markdownStyle,
-                                    actions = actions,
-                                    activeStatusDetailFlow = activeStatusDetailFlow,
-                                    onSelectMessage = openSelectionForMessage,
-                                    onSelectMessageById = openSelectionByMessageId,
-                                )
+                                if (isMultiSelectActive || isHighlighted) {
+                                    ChatFeedDecoratedItem(
+                                        item = item,
+                                        isMultiSelectActive = isMultiSelectActive,
+                                        isSelected =
+                                            isMultiSelectActive &&
+                                                actionMsgId != null &&
+                                                actionMsgId in selectedMessageIds,
+                                        isHighlighted = isHighlighted,
+                                        onToggleSelection = messageUi::toggleSelection,
+                                    ) {
+                                        ChatFeedItemContent(
+                                            item = item,
+                                            markdownStyle = markdownStyle,
+                                            actions = actions,
+                                            agentLabel = agentLabel,
+                                            activeStatusDetailFlow = activeStatusDetailFlow,
+                                            onSelectMessage = openSelectionForMessage,
+                                            onSelectMessageById = openSelectionByMessageId,
+                                            onJumpToMessage =
+                                                if (isMultiSelectActive) null else jumpToMessage,
+                                        )
+                                    }
+                                } else {
+                                    ChatFeedItemContent(
+                                        item = item,
+                                        markdownStyle = markdownStyle,
+                                        actions = actions,
+                                        agentLabel = agentLabel,
+                                        activeStatusDetailFlow = activeStatusDetailFlow,
+                                        onSelectMessage = openSelectionForMessage,
+                                        onSelectMessageById = openSelectionByMessageId,
+                                        onJumpToMessage = jumpToMessage,
+                                    )
+                                }
                             }
                         }
                     }
@@ -627,6 +780,18 @@ internal fun ChatWorkspaceContent(
                         onDismiss = { selectionSheetTargetState.value = null },
                     )
                 }
+
+                ChatMessageModalsHost(
+                    tab = tab,
+                    agentLabel = agentLabel,
+                    messages = messages,
+                    pinnedMessages = pinnedMessages,
+                    forwardableTabs = forwardableTabs,
+                    draft = draft,
+                    uiState = messageUi,
+                    actions = actions,
+                    onOpenSelectionForMessage = openSelectionForMessage,
+                )
             }
 
             if (effectiveIsLoading && hasEmptyFeedContent) {
@@ -686,6 +851,8 @@ internal fun ChatWorkspaceContent(
                 hasCustomModel = hasCustomModel,
                 showShellStdinControls = showShellStdinControls,
                 shellComposerMode = shellComposerMode,
+                replyTarget = effectiveReplyTarget,
+                replyAgentLabel = agentLabel,
             )
         val composerActions =
             remember(
@@ -695,6 +862,7 @@ internal fun ChatWorkspaceContent(
                 draft,
                 attachments,
                 forceInterruptAction,
+                messageUi,
             ) {
                 ChatComposerActions(
                     onOpenModelPicker = actions.onOpenModelPicker,
@@ -710,6 +878,9 @@ internal fun ChatWorkspaceContent(
                             val text = draft.text.toString().trim()
                             if (text.isNotEmpty() || attachments?.hasReady == true) {
                                 draft.setTextAndPlaceCursorAtEnd("")
+                                if (actions.onClearReplyTarget == null) {
+                                    messageUi.localReplyTarget = null
+                                }
                                 autoScroll.onUserSentMessage()
                                 actions.onSendMessage(text)
                             }
@@ -718,24 +889,74 @@ internal fun ChatWorkspaceContent(
                     onForceInterrupt = { draftText ->
                         if (!draftText.isNullOrBlank()) {
                             draft.setTextAndPlaceCursorAtEnd("")
+                            if (actions.onClearReplyTarget == null) {
+                                messageUi.localReplyTarget = null
+                            }
                         }
                         forceInterruptAction(draftText)
                     },
                     onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
                     onRetryPendingOutgoing = actions.onRetryPendingOutgoing,
                     onDismissPendingOutgoing = actions.onDismissPendingOutgoing,
+                    onClearReplyTarget = {
+                        if (actions.onClearReplyTarget != null) {
+                            actions.onClearReplyTarget.invoke()
+                        } else {
+                            messageUi.localReplyTarget = null
+                        }
+                    },
                 )
             }
 
-        ActiveChatComposer(
-            baseState = baseComposerState,
-            activeStatusDetailFlow = activeStatusDetailFlow,
-            draft = draft,
-            keyboard = keyboard,
-            actions = composerActions,
-            attachments = attachments,
-            skills = skills,
-        )
+        if (isMultiSelectActive) {
+            val selectedMessages =
+                remember(messages, pendingFeedMessages, selectedMessageIds) {
+                    collectSelectableMessages(messages, pendingFeedMessages).filter {
+                        it.id in selectedMessageIds
+                    }
+                }
+            val formattedSelectedText =
+                remember(selectedMessages, agentLabel) {
+                    formatMessagesForForward(selectedMessages, agentLabel)
+                }
+            ChatMultiSelectBottomBar(
+                hasCopyableSelection = formattedSelectedText.isNotBlank(),
+                onCopy = {
+                    val label = resources.getString(R.string.message_action_copy)
+                    val count = selectedMessages.size
+                    coroutineScope.launch {
+                        clipboard.setClipEntry(
+                            ClipEntry(ClipData.newPlainText(label, formattedSelectedText)),
+                        )
+                    }
+                    actions.onShowMessage(
+                        resources.getQuantityString(
+                            R.plurals.snackbar_messages_copied,
+                            count,
+                            count,
+                        ),
+                    )
+                    messageUi.selectedMessageIds = emptySet()
+                },
+                onForward = {
+                    messageUi.forwardTarget =
+                        ChatForwardTarget(
+                            text = formattedSelectedText,
+                            messageCount = selectedMessages.size,
+                        )
+                },
+            )
+        } else {
+            ActiveChatComposer(
+                baseState = baseComposerState,
+                activeStatusDetailFlow = activeStatusDetailFlow,
+                draft = draft,
+                keyboard = keyboard,
+                actions = composerActions,
+                attachments = attachments,
+                skills = skills,
+            )
+        }
     }
 }
 

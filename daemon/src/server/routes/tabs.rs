@@ -21,7 +21,8 @@ use super::super::auth::{
 };
 use super::super::AppState;
 use super::{
-    create_tab_error_response, enqueue_error_response, message_attachments, message_skills,
+    create_tab_error_response, enqueue_error_response, message_attachments, message_reply_to,
+    message_skills,
 };
 
 pub(in crate::server) async fn get_tabs(State(st): State<Arc<AppState>>) -> Response {
@@ -237,19 +238,27 @@ pub(in crate::server) async fn post_revive_closed_tab(
     };
     match revived {
         Ok((tab, snap)) => {
-            let (messages, has_more, total_count, seq, stream_epoch) = match snap {
+            let (messages, pinned_messages, has_more, total_count, seq, stream_epoch) = match snap {
                 Some(s) => (
                     s.page
                         .messages
                         .iter()
                         .map(|m| m.to_wire_summary())
                         .collect(),
+                    s.pinned_messages,
                     s.page.has_more,
                     s.page.total_count,
                     s.seq,
                     s.stream_epoch,
                 ),
-                None => (Vec::new(), false, 0, tab.seq, st.store.stream_epoch()),
+                None => (
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                    0,
+                    tab.seq,
+                    st.store.stream_epoch(),
+                ),
             };
             let artifacts = st.list_tab_artifacts(&tab_id).await;
             json_status(
@@ -258,6 +267,7 @@ pub(in crate::server) async fn post_revive_closed_tab(
                     tab,
                     messages,
                     artifacts,
+                    pinned_messages,
                     has_more,
                     total_count,
                     seq,
@@ -379,12 +389,22 @@ pub(in crate::server) async fn post_tab_interrupt(
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
+    let reply_to = match message_reply_to(&st.store, &tab, req.reply_to_message_id.as_deref()) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
     let process_queue = req.process_queue.unwrap_or(false);
     let text = req.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if !skills.is_empty() && text.is_none() && attachments.is_empty() {
         return error_status(
             StatusCode::BAD_REQUEST,
             "Skills require message text or an image attachment",
+        );
+    }
+    if reply_to.is_some() && text.is_none() && attachments.is_empty() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Reply requires message text or an image attachment",
         );
     }
     if let Err(err) = st.runner.interrupt_request(InterruptRequest {
@@ -394,6 +414,7 @@ pub(in crate::server) async fn post_tab_interrupt(
         override_permission_mode: req.override_permission_mode,
         attachments: &attachments,
         skills: &skills,
+        reply_to: reply_to.as_ref(),
         client_mutation_id: client_mutation_id.as_deref(),
     }) {
         return enqueue_error_response(err);

@@ -273,6 +273,7 @@ internal class TabMessageSyncTracker(
                     tab = syncedTab,
                     messages = event.messages,
                     artifacts = event.artifacts,
+                    pinnedMessages = event.pinnedMessages,
                     hasMore = event.hasMore,
                     totalCount =
                         if (event.totalCount > 0) event.totalCount else event.messages.size,

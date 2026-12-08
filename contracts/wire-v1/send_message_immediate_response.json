@@ -28,6 +28,8 @@
     "id": "msg_a1",
     "model": "sonnet",
     "permissionMode": "full-access",
+    "pinned": true,
+    "pinnedAt": 1700000007000,
     "role": "assistant",
     "segments": [
       {
@@ -86,6 +88,11 @@
     "error": null,
     "id": "msg_u1",
     "permissionMode": "full-access",
+    "replyTo": {
+      "messageId": "msg_a0",
+      "preview": "Earlier summary to follow up on.",
+      "role": "assistant"
+    },
     "role": "user",
     "segments": [],
     "skills": [

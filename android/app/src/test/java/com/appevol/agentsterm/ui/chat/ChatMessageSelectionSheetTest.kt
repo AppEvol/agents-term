@@ -175,10 +175,13 @@ class ChatMessageSelectionSheetTest {
         composeRule.setContent { TestChat(messages = messages, haptic = haptic) }
         composeRule.waitForIdle()
 
-        // 1. Long-press virtualized code chunk at the bottom of the feed.
+        // 1. Long-press virtualized code chunk at the bottom of the feed -> overlay -> Select text.
         composeRule.onNodeWithText("val line_30", substring = true).performTouchInput {
             longClick()
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
         composeRule
@@ -196,8 +199,11 @@ class ChatMessageSelectionSheetTest {
         composeRule.onNodeWithTag("chat_message_list").performScrollToIndex(0)
         composeRule.waitForIdle()
 
-        // 2. Long-press user message bubble.
+        // 2. Long-press user message bubble -> overlay -> Select text.
         composeRule.onNodeWithText("User prompt omega").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
         composeRule
@@ -209,11 +215,14 @@ class ChatMessageSelectionSheetTest {
         composeRule.onNodeWithTag("select_text_done_button").performClick()
         composeRule.waitForIdle()
 
-        // 3. Long-press markdown paragraph, list item, and table row.
+        // 3. Long-press markdown paragraph, list item, and table row -> overlay -> Select text.
         for (targetText in listOf("Paragraph alpha content.", "List item beta", "CellGamma")) {
             composeRule.onNodeWithText(targetText, substring = true).performTouchInput {
                 longClick()
             }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+            composeRule.onNodeWithTag("message_action_select_text").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("select_text_done_button").performClick()
@@ -265,26 +274,11 @@ class ChatMessageSelectionSheetTest {
         }
         composeRule.waitForIdle()
 
-        // Non-selectable items: history banner, load-earlier header, assistant header, tool card,
-        // and footer metadata must NOT open the Select Text sheet on long-press.
-        for (tag in
-            listOf(
-                "chat_history_error_banner",
-                "load_earlier_messages_button",
-                "tool_call_card_tool_1",
-            )) {
+        // Non-message leading headers must NOT open the message action overlay or selection sheet.
+        for (tag in listOf("chat_history_error_banner", "load_earlier_messages_button")) {
             composeRule.onNodeWithTag(tag).performTouchInput { longClick() }
             composeRule.waitForIdle()
-            composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
-        }
-        for (chromeText in listOf("Claude", "55 in")) {
-            composeRule
-                .onNode(
-                    hasAnyAncestor(hasTestTag("chat_message_list")) and
-                        hasText(chromeText, substring = true),
-                )
-                .performTouchInput { longClick() }
-            composeRule.waitForIdle()
+            composeRule.onAllNodesWithTag("chat_message_action_overlay").assertCountEquals(0)
             composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
         }
 
@@ -293,6 +287,9 @@ class ChatMessageSelectionSheetTest {
         composeRule.onNodeWithText("Selectable reply below headers.").performTouchInput {
             longClick()
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
     }
@@ -339,10 +336,11 @@ class ChatMessageSelectionSheetTest {
             "Expected horizontal table scroll (delta=${beforeLeft - afterLeft})",
             beforeLeft - afterLeft > 20f,
         )
+        composeRule.onAllNodesWithTag("chat_message_action_overlay").assertCountEquals(0)
         composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
 
         // 2. Slow vertical drag (> longPressTimeoutMillis) past touch slop scrolls the feed and
-        // does NOT trigger the long-press Select Text sheet.
+        // does NOT trigger the long-press overlay.
         composeRule.onNodeWithTag("chat_message_list").performTouchInput {
             swipeDown(
                 startY = height * 0.25f,
@@ -351,6 +349,7 @@ class ChatMessageSelectionSheetTest {
             )
         }
         composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("chat_message_action_overlay").assertCountEquals(0)
         composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
     }
 
@@ -377,22 +376,26 @@ class ChatMessageSelectionSheetTest {
         composeRule.setContent { TestChat(messages = messages, uriHandler = handler) }
         composeRule.waitForIdle()
 
-        // Short tap opens the link and does not open the Select Text sheet.
+        // Short tap opens the link and does not open the action overlay or Select Text sheet.
         composeRule.onNodeWithText("Open docs").performTouchInput { click() }
         composeRule.waitForIdle()
         assertEquals(listOf("https://example.com/select-sheet"), openedUris)
+        composeRule.onAllNodesWithTag("chat_message_action_overlay").assertCountEquals(0)
         composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
 
-        // Long-pressing the same link opens the Select Text sheet and suppresses the link click on
-        // finger-up.
+        // Long-pressing the same link opens the action overlay (and Select Text) while suppressing
+        // the link click on finger-up.
         composeRule.onNodeWithText("Open docs").performTouchInput { longClick() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
         assertEquals(
             "Long-press finger-up must not also fire the underlying Markdown link",
             1,
             openedUris.size,
         )
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
     }
 
     @Test
@@ -430,6 +433,9 @@ class ChatMessageSelectionSheetTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
         composeRule
             .onNode(
@@ -613,9 +619,14 @@ class ChatMessageSelectionSheetTest {
         composeRule.onNodeWithText("OK_TOOL_OUTPUT_BODY", substring = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("chat_message_selection_sheet").assertCountEquals(0)
 
-        // Long-pressing an optimistic pending user message (not yet in server `messages`) still
-        // opens Select Text with the optimistic prompt text.
+        // Long-pressing an optimistic pending user message (not yet in server `messages`) opens
+        // the action overlay (with Select text available and Reply/Pin gated until committed).
         composeRule.onNodeWithText("Optimistic pending command").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("message_action_reply").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("message_action_pin").assertCountEquals(0)
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
         composeRule

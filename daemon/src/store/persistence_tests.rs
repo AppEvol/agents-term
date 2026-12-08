@@ -65,6 +65,9 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     }
 }
 
@@ -145,13 +148,13 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
     assert!(store.pop_next_queued_message(&tab_id).is_none());
 
     store
-        .enqueue_message(&tab_id, "first", None, &[], &[], None)
+        .enqueue_message(&tab_id, "first", None, &[], &[], None, None)
         .unwrap();
     store
-        .enqueue_message(&tab_id, "second", None, &[], &[], None)
+        .enqueue_message(&tab_id, "second", None, &[], &[], None, None)
         .unwrap();
     store
-        .enqueue_message(&tab_id, "third", None, &[], &[], None)
+        .enqueue_message(&tab_id, "third", None, &[], &[], None, None)
         .unwrap();
 
     let (tab1, item1, _) = store.pop_next_queued_message(&tab_id).unwrap();
@@ -222,7 +225,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
                 for i in 0..per_worker {
                     let msg = format!("w{worker}-m{i}");
                     store
-                        .enqueue_message(&tab_id, &msg, None, &[], &[], None)
+                        .enqueue_message(&tab_id, &msg, None, &[], &[], None, None)
                         .expect("enqueue_message failed");
                 }
             })
@@ -241,7 +244,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
 
     // Once at MAX_QUEUED_MESSAGES_PER_TAB, additional enqueues are rejected cleanly.
     assert_eq!(
-        store.enqueue_message(&tab_id, "overflow", None, &[], &[], None),
+        store.enqueue_message(&tab_id, "overflow", None, &[], &[], None, None),
         Err(EnqueueMessageError::QueueFull)
     );
 
@@ -292,6 +295,9 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         sign_in_command: None,
         client_mutation_id: None,
         merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
     };
     store.add_message(&tab_id, msg);
 
@@ -362,7 +368,7 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
         )
         .unwrap();
     store
-        .enqueue_message(&tab_a, "queued", None, &[], &[], None)
+        .enqueue_message(&tab_a, "queued", None, &[], &[], None, None)
         .unwrap();
     let _ = store.pop_next_queued_message(&tab_a).unwrap();
     store.add_message(&tab_a, sample_msg("m1", "hello"));
@@ -939,7 +945,15 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
     );
 
     let (_, q1) = store
-        .enqueue_message(&tab_id, "queued prompt", None, &[], &[], Some("mut-q-1"))
+        .enqueue_message(
+            &tab_id,
+            "queued prompt",
+            None,
+            &[],
+            &[],
+            None,
+            Some("mut-q-1"),
+        )
         .unwrap();
     assert_eq!(q1.client_mutation_id.as_deref(), Some("mut-q-1"));
 

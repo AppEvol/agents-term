@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -90,6 +92,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.MessageReplyRef
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.QueuedMessage
@@ -127,6 +131,8 @@ internal data class ChatComposerState(
     val hasCustomModel: Boolean = false,
     val showShellStdinControls: Boolean = false,
     val shellComposerMode: ShellComposerMode = ShellComposerMode.QUEUE,
+    val replyTarget: MessageReplyRef? = null,
+    val replyAgentLabel: String = "",
 )
 
 @Immutable
@@ -139,6 +145,7 @@ internal data class ChatComposerActions(
     val onRemoveQueuedMessage: (String) -> Unit = {},
     val onRetryPendingOutgoing: (String) -> Unit = {},
     val onDismissPendingOutgoing: (String) -> Unit = {},
+    val onClearReplyTarget: () -> Unit = {},
 )
 
 /**
@@ -306,6 +313,26 @@ private fun QueuedMessagesTray(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
+                            item.replyTo?.let { reply ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Reply,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = reply.preview.ifBlank { reply.messageId },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             Text(
                                 text = queuedMessageLabel(item),
                                 style = MaterialTheme.typography.bodySmall,
@@ -848,6 +875,14 @@ internal fun ChatComposer(
                     }
                 }
 
+                state.replyTarget?.let { reply ->
+                    ComposerReplyBanner(
+                        replyTarget = reply,
+                        agentLabel = state.replyAgentLabel,
+                        onClear = actions.onClearReplyTarget,
+                    )
+                }
+
                 if (attachments != null && attachments.pending.isNotEmpty()) {
                     PendingAttachmentsRow(
                         pending = attachments.pending,
@@ -1192,6 +1227,90 @@ internal fun ChatComposer(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun ComposerReplyBanner(
+    replyTarget: MessageReplyRef,
+    agentLabel: String,
+    onClear: () -> Unit,
+) {
+    val senderName =
+        if (replyTarget.role == MessageRole.USER) {
+            stringResource(R.string.reply_sender_you)
+        } else {
+            agentLabel.ifBlank { "Assistant" }
+        }
+    Surface(
+        shape = themedCorner(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("composer_reply_banner"),
+    ) {
+        Row(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 10.dp, top = 7.dp, end = 6.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier.width(3.dp)
+                        .height(30.dp)
+                        .clip(themedCorner(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Reply,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.reply_banner_title, senderName),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (replyTarget.preview.isNotBlank()) {
+                    Text(
+                        text = replyTarget.preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier.size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClear)
+                        .testTag("composer_reply_clear_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.reply_clear_description),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

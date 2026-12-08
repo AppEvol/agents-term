@@ -234,8 +234,8 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         composeRule.waitForIdle()
 
         // Scrolling feed does not wrap LazyColumn in a SelectionContainer: long-pressing a
-        // virtualized Markdown block opens the on-demand Select Text sheet instead of activating
-        // an inline feed selection toolbar.
+        // virtualized Markdown block opens the message action overlay (and from it the on-demand
+        // Select Text sheet) instead of activating an inline feed selection toolbar.
         composeRule.onNodeWithText("Run", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertNull(
@@ -244,6 +244,9 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 selection.toolbar.action(TextContextMenuKeys.SelectAllKey)
             },
         )
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_action_select_text").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_selection_sheet").assertIsDisplayed()
 
         // Inside the sheet's MarkdownSelectionContainer, long-press + SelectAll + Copy copies

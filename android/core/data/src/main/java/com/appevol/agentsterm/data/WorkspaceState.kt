@@ -45,6 +45,7 @@ data class WorkspaceState(
     val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
     val pendingOutgoingByTab: Map<String, List<PendingOutgoingMessage>> = emptyMap(),
     val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
+    val pinnedMessagesByTab: Map<String, List<PinnedMessageSummary>> = emptyMap(),
     val loadingTabIds: Set<String> = emptySet(),
     val syncedTabIds: Set<String> = emptySet(),
     val loadingOlderTabIds: Set<String> = emptySet(),
@@ -76,6 +77,9 @@ data class WorkspaceState(
 
     val activeArtifacts: List<HtmlArtifact>
         get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
+
+    val activePinnedMessages: List<PinnedMessageSummary>
+        get() = activeTab?.let { pinnedMessagesByTab[it.id] }.orEmpty()
 
     val activeTabHistoryState: TabHistoryUiState
         get() = activeTab?.let(::historyStateFor) ?: TabHistoryUiState()
@@ -275,9 +279,13 @@ internal fun applyToolUpdate(
     return existing
 }
 
-internal fun applyMessageUpdated(existing: List<ChatMessage>, msg: ChatMessage): List<ChatMessage> =
+internal fun applyMessageUpdated(
+    existing: List<ChatMessage>,
+    msg: ChatMessage,
+    hasMoreBefore: Boolean = false,
+): List<ChatMessage> {
     if (existing.any { it.id == msg.id }) {
-        existing.map { cur ->
+        return existing.map { cur ->
             if (cur.id == msg.id) {
                 val reconciled = reconcileUpdatedMessageSegments(cur, msg)
                 if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
@@ -289,9 +297,12 @@ internal fun applyMessageUpdated(existing: List<ChatMessage>, msg: ChatMessage):
                 cur
             }
         }
-    } else {
-        existing + msg
     }
+    if (hasMoreBefore && existing.isNotEmpty() && msg.createdAt <= existing.first().createdAt) {
+        return existing
+    }
+    return existing + msg
+}
 
 fun mergeArtifactLists(
     existing: List<HtmlArtifact>,
