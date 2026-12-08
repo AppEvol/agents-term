@@ -85,7 +85,7 @@ impl DaemonBuilder {
     }
 
     pub fn start(self) -> TestDaemon {
-        super::stub_gh(&self.home);
+        super::stub_host_clis(&self.home, self.extra_bin.as_deref());
         let port = super::free_port();
         let mut cmd = Command::new(super::bin_path());
         cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()]);

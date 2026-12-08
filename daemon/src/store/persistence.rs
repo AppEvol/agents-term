@@ -2,7 +2,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -150,6 +151,7 @@ pub(super) enum SaveRequest {
 
 pub(super) fn run_writer(
     requests: mpsc::Receiver<SaveRequest>,
+    flush_requested: Arc<AtomicBool>,
     next_due: impl Fn() -> Option<Instant>,
     save: impl Fn(bool) -> io::Result<()>,
 ) {
@@ -157,13 +159,35 @@ pub(super) fn run_writer(
     let mut retry_flush_all = false;
     let mut retry_delay = SAVE_DEBOUNCE;
     loop {
+        if flush_requested.swap(false, Ordering::AcqRel) {
+            if let Err(err) = save(true) {
+                retry_until = Some(Instant::now() + retry_delay);
+                retry_flush_all = true;
+                retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
+                log_error(&format!("Immediate store flush failed: {err}"));
+            } else {
+                retry_until = None;
+                retry_flush_all = false;
+                retry_delay = SAVE_DEBOUNCE;
+            }
+            continue;
+        }
         let wait_deadline = retry_until.or_else(&next_due);
         let request = match wait_deadline {
             None => match requests.recv() {
                 Ok(request) => Some(request),
                 Err(_) => return,
             },
-            Some(at) if Instant::now() >= at => None,
+            Some(at) if Instant::now() >= at => match requests.try_recv() {
+                Ok(request) => Some(request),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if let Err(err) = save(true) {
+                        log_error(&format!("Final store save failed: {err}"));
+                    }
+                    return;
+                }
+            },
             Some(at) => match requests.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(request) => Some(request),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,

@@ -88,11 +88,30 @@ pub fn trace_args() -> Vec<OsString> {
 /// Without it the daemon runs the host's `gh auth token` with the temporary home, which on some
 /// machines waits a long time for a credential store and holds up `/api/info` and snapshots.
 pub fn stub_gh(home: &Path) {
-    let gh = home.join(".local/bin/gh");
-    if gh.exists() {
+    stub_cli(home, "gh");
+}
+
+/// Gives a test daemon's home stub host CLIs (`gh`, `agy`, `claude`, `codex`) unless the test
+/// already placed a binary of that name in `$HOME/.local/bin` or `extra_bin`.
+///
+/// Without these stubs, a host with those CLIs installed spawns the real binaries during
+/// background model/status discovery with `HOME=<temp_dir>`, which can launch detached updaters
+/// or write `.gemini`/`.claude` files back into `<temp_dir>` after the test removes it.
+pub fn stub_host_clis(home: &Path, extra_bin: Option<&Path>) {
+    for bin in ["gh", "agy", "claude", "codex"] {
+        if extra_bin.is_some_and(|dir| dir.join(bin).exists()) {
+            continue;
+        }
+        stub_cli(home, bin);
+    }
+}
+
+fn stub_cli(home: &Path, name: &str) {
+    let path = home.join(".local/bin").join(name);
+    if path.exists() {
         return;
     }
-    fs::create_dir_all(gh.parent().unwrap()).unwrap();
-    fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }

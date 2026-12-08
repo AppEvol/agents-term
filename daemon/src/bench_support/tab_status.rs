@@ -38,8 +38,15 @@ pub struct BroadcastBenchStats {
     pub cpu_us: u64,
 }
 
+struct TempBenchDir(PathBuf);
+
+impl Drop for TempBenchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct BenchHarness {
-    _tmp_dir: PathBuf,
     store: StateStore,
     runner: AgentRunner,
     working_tab_ids: Vec<String>,
@@ -47,12 +54,8 @@ struct BenchHarness {
     ws_bytes: Arc<AtomicUsize>,
     index_writes: Arc<AtomicUsize>,
     index_bytes: Arc<AtomicUsize>,
-}
-
-impl Drop for BenchHarness {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self._tmp_dir);
-    }
+    // Dropped last so `runner` and `store` stop the writer thread before cleanup.
+    _tmp_dir: TempBenchDir,
 }
 
 impl BenchHarness {
@@ -156,7 +159,7 @@ impl BenchHarness {
         index_bytes.store(0, Ordering::SeqCst);
 
         Self {
-            _tmp_dir: tmp_dir,
+            _tmp_dir: TempBenchDir(tmp_dir),
             store,
             runner,
             working_tab_ids,

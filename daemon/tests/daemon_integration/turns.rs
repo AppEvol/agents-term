@@ -88,6 +88,7 @@ sleep 10
         "Expected explicit restart interruption reason (#61), got: {err_reason:?}"
     );
 
+    drop(daemon2);
     let _ = fs::remove_dir_all(&home);
 }
 
@@ -208,6 +209,7 @@ esac
         "Expected token inside code block to be preserved: {msg3_text}"
     );
 
+    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
 
@@ -318,6 +320,7 @@ esac
         .unwrap_or("")
         .contains("not supported"));
 
+    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
 

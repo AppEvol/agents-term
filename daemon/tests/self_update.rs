@@ -177,6 +177,7 @@ struct IsolatedEnv {
 impl IsolatedEnv {
     fn new(prefix: &str) -> Self {
         let root = make_temp_dir(prefix);
+        common::stub_host_clis(&root, None);
         let app_home = root.join("agents-term-home");
         fs::create_dir_all(app_home.join("bin")).unwrap();
         Self {
@@ -216,6 +217,7 @@ impl Drop for IsolatedEnv {
             let _ = child.wait();
         }
         let my_pid = std::process::id() as i32;
+        let mut killed_pids = Vec::new();
         for pid_file in [
             self.app_home.join("daemon.lock"),
             self.app_home.join("daemon.pid"),
@@ -225,10 +227,31 @@ impl Drop for IsolatedEnv {
                     unsafe {
                         let _ = libc::kill(pid, libc::SIGKILL);
                     }
+                    killed_pids.push(pid);
                 }
             }
         }
-        let _ = fs::remove_dir_all(&self.root);
+        // Wait briefly for SIGKILLed processes (e.g. re-exec'd daemon or rollback watchdog)
+        // to exit so they cannot race with `remove_dir_all` and recreate files under `root`.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !killed_pids.is_empty() && Instant::now() < deadline {
+            killed_pids.retain(|&pid| unsafe {
+                let reaped = libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG);
+                if reaped == pid {
+                    return false;
+                }
+                libc::kill(pid, 0) == 0
+            });
+            if !killed_pids.is_empty() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        for _ in 0..5 {
+            if fs::remove_dir_all(&self.root).is_ok() || !self.root.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -413,7 +436,7 @@ fn spawn_installed_daemon(
 ) -> String {
     let stderr_path = iso.root.join("daemon-stderr.log");
     let stderr_file = File::create(&stderr_path).expect("create stderr log");
-    common::stub_gh(&iso.root);
+    common::stub_host_clis(&iso.root, None);
     let mut cmd = Command::new(iso.installed_bin());
     cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
         .args(common::trace_args())
