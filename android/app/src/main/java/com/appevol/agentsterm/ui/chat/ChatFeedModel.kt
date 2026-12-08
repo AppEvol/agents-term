@@ -246,6 +246,7 @@ internal sealed interface ChatFeedItem {
         val text: String,
         val usageSummary: String?,
         val exitCode: Int? = null,
+        val timestampMs: Long = 0L,
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_footer"

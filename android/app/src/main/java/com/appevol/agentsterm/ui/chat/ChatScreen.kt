@@ -388,6 +388,7 @@ internal fun ChatWorkspaceContent(
     val textMeasurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
+    val messageTimeFormatter = LocalMessageTimeFormatter.current ?: rememberMessageTimeFormatter()
     val markdownStyle =
         rememberMarkdownStyle(
             textColor = MaterialTheme.colorScheme.onSurface,
@@ -533,6 +534,7 @@ internal fun ChatWorkspaceContent(
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,
+                LocalMessageTimeFormatter provides messageTimeFormatter,
                 LocalToolCallDetailsFlow provides toolCallDetailsFlow,
             ) {
                 LazyColumn(

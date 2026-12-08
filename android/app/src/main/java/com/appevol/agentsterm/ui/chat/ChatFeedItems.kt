@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -177,6 +178,10 @@ private fun UserMessageBubble(
     val bubbleAlpha = if (isSending) 0.78f else 1f
     val bubbleBorder =
         if (isFailed) BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.7f)) else null
+    val hasTextBubble = message.text.isNotBlank() || message.attachments.isEmpty()
+    val timestampMs = resolveUserMessageTimestampMs(message)
+    val timeFormatter = LocalMessageTimeFormatter.current ?: rememberMessageTimeFormatter()
+    val formattedTime = remember(timestampMs, timeFormatter) { timeFormatter.format(timestampMs) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
@@ -197,25 +202,48 @@ private fun UserMessageBubble(
             )
         }
         // A message can be images only, in which case there is no text bubble to draw.
-        if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+        if (hasTextBubble) {
             Surface(
                 shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = bubbleAlpha),
                 border = bubbleBorder,
                 modifier = Modifier.widthIn(max = 320.dp),
             ) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha),
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                )
+                Column(
+                    modifier =
+                        Modifier.padding(
+                            start = 15.dp,
+                            end = 15.dp,
+                            top = 10.dp,
+                            bottom = if (formattedTime != null) 7.dp else 10.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
+                        color =
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha),
+                    )
+                    if (formattedTime != null) {
+                        MessageTimestampText(
+                            text = formattedTime,
+                            messageId = item.messageId,
+                            color =
+                                MaterialTheme.colorScheme.onPrimaryContainer.copy(
+                                    alpha = 0.72f * bubbleAlpha,
+                                ),
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                }
             }
         }
         UserMessageFooterRow(
             item = item,
             isSending = isSending,
             isFailed = isFailed,
+            timestampText = if (hasTextBubble) null else formattedTime,
             onRetryPending = onRetryPending,
             onDismissPending = onDismissPending,
             onSelectMessage = onSelectMessage,
@@ -228,13 +256,15 @@ private fun UserMessageFooterRow(
     item: ChatFeedItem.UserMessage,
     isSending: Boolean,
     isFailed: Boolean,
+    timestampText: String?,
     onRetryPending: (String) -> Unit,
     onDismissPending: (String) -> Unit,
     onSelectMessage: ((ChatMessage) -> Unit)? = null,
 ) {
     val mutId = item.clientMutationId
     val hasCopy = item.message.text.isNotBlank()
-    if (!hasCopy && !isSending && !isFailed) return
+    val hasStatus = isSending || isFailed
+    if (!hasCopy && !hasStatus && timestampText == null) return
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -290,6 +320,12 @@ private fun UserMessageFooterRow(
                 }
                 MessageCopyButton(item.message.text, stringResource(R.string.action_copy_command))
             }
+        }
+        if (timestampText != null) {
+            MessageTimestampText(
+                text = timestampText,
+                messageId = item.messageId,
+            )
         }
     }
 }
@@ -418,6 +454,7 @@ internal fun ChatFeedItemContent(
                 text = item.text,
                 usageSummary = item.usageSummary,
                 exitCode = item.exitCode,
+                timestampMs = item.timestampMs,
                 onSelectMessageById = onSelectMessageById,
             )
 
@@ -561,48 +598,85 @@ private fun AssistantMessageFooter(
     text: String,
     usageSummary: String?,
     exitCode: Int? = null,
+    timestampMs: Long = 0L,
     onSelectMessageById: ((String) -> Unit)? = null,
 ) {
+    val timeFormatter = LocalMessageTimeFormatter.current ?: rememberMessageTimeFormatter()
+    val formattedTime = remember(timestampMs, timeFormatter) { timeFormatter.format(timestampMs) }
+    val hasActions = text.isNotBlank()
+    val hasLeftMeta = exitCode != null || usageSummary != null
+    if (!hasLeftMeta && !hasActions && formattedTime == null) return
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement =
+            if (hasLeftMeta || hasActions) Arrangement.SpaceBetween else Arrangement.End,
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (exitCode != null) {
-                ShellExitCodeBadge(
-                    messageId = messageId,
-                    exitCode = exitCode,
-                )
-            }
-            if (usageSummary != null) {
-                Text(
-                    text = usageSummary,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = MonoFontFamily,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (text.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onSelectMessageById != null) {
-                    MessageSelectTextButton(
+        if (hasLeftMeta) {
+            Row(
+                modifier = Modifier.weight(1f).padding(end = if (hasActions) 4.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (exitCode != null) {
+                    ShellExitCodeBadge(
                         messageId = messageId,
-                        contentDescription = stringResource(R.string.action_select_text),
-                        onClick = { onSelectMessageById(messageId) },
+                        exitCode = exitCode,
                     )
                 }
-                MessageCopyButton(text, stringResource(R.string.action_copy_message))
+                if (usageSummary != null) {
+                    Text(
+                        text = usageSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = MonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else if (hasActions) {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        if (hasActions || formattedTime != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasActions) {
+                    if (onSelectMessageById != null) {
+                        MessageSelectTextButton(
+                            messageId = messageId,
+                            contentDescription = stringResource(R.string.action_select_text),
+                            onClick = { onSelectMessageById(messageId) },
+                        )
+                    }
+                    MessageCopyButton(text, stringResource(R.string.action_copy_message))
+                }
+                if (formattedTime != null) {
+                    MessageTimestampText(
+                        text = formattedTime,
+                        messageId = messageId,
+                        modifier = if (!hasActions) Modifier.padding(vertical = 2.dp) else Modifier,
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun MessageTimestampText(
+    text: String,
+    messageId: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.testTag("message_timestamp_$messageId"),
+    )
 }
 
 @Composable
