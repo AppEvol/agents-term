@@ -107,7 +107,6 @@ internal data class WorkspaceChromeUiState(
     val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
     val interruptedTabsUiState: InterruptedTabsUiState = InterruptedTabsUiState(),
     val ptyPalette: TerminalThemePalette? = null,
-    val imeVisibleOverride: Boolean? = null,
 )
 
 internal fun dismissSoftKeyboard(

@@ -758,8 +758,15 @@ class PtySessionManagerTest {
             val producerDone = CountDownLatch(1)
             val producer = Thread {
                 try {
+                    var nextSeq = 0L
                     repeat(40) {
-                        session.injectOfflineVtOutput(chunk, flushImmediately = (it % 4 == 0))
+                        val framed = ByteArray(8 + chunk.size)
+                        java.nio.ByteBuffer.wrap(framed, 0, 8)
+                            .order(java.nio.ByteOrder.BIG_ENDIAN)
+                            .putLong(nextSeq)
+                        chunk.copyInto(framed, destinationOffset = 8)
+                        nextSeq += chunk.size
+                        serverSocket?.send(framed.toByteString())
                     }
                 } finally {
                     producerDone.countDown()
@@ -776,6 +783,7 @@ class PtySessionManagerTest {
 
             assertTrue("VT producer thread stalled", producerDone.await(10, TimeUnit.SECONDS))
             waitUntil { receivedBinaries.size >= 40 }
+            waitUntil { session.frameState.value?.detectedLinks != null }
             val latestFrame = session.frameState.value
             assertTrue(
                 "Expected frames with precomputed detectedLinks",

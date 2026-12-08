@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.workspace
 
+import android.view.View
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -8,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -18,6 +20,9 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -80,8 +85,9 @@ class TabSummaryUiTest {
         initialSelectedId: String,
         messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
         initialSummaryTabId: String? = null,
-        imeVisibleOverride: Boolean? = null,
+        onHostView: ((View) -> Unit)? = null,
     ) {
+        onHostView?.invoke(LocalView.current)
         var selectedId by remember { mutableStateOf(initialSelectedId) }
         var summaryTabId by remember { mutableStateOf(initialSummaryTabId) }
         var allowEmpty by remember { mutableStateOf(false) }
@@ -108,7 +114,6 @@ class TabSummaryUiTest {
                     WorkspaceChromeUiState(
                         showTaskSummary = summaryTabId == selectedId,
                         showTaskSummaryWhenEmpty = allowEmpty,
-                        imeVisibleOverride = imeVisibleOverride,
                     ),
                 actions =
                     WorkspaceActions(
@@ -320,27 +325,43 @@ class TabSummaryUiTest {
 
     @Test
     fun taskSummaryAutoCollapsesWhileSoftKeyboardIsVisibleAndRestoresOnDismiss() {
-        var imeVisible by mutableStateOf(false)
+        var hostView: View? = null
 
         composeRule.setContent {
             TestWorkspaceHost(
                 tabs = listOf(tabA, tabB),
                 initialSelectedId = tabA.id,
                 initialSummaryTabId = tabA.id,
-                imeVisibleOverride = imeVisible,
+                onHostView = { hostView = it },
             )
         }
 
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
 
-        imeVisible = true
+        composeRule.runOnUiThread {
+            val view = requireNotNull(hostView)
+            val shown =
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 600))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build()
+            ViewCompat.dispatchApplyWindowInsets(view.rootView, shown)
+        }
         composeRule.waitForIdle()
         assertTrue(
             "Task summary card should auto-collapse while soft keyboard is visible",
             composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
         )
 
-        imeVisible = false
+        composeRule.runOnUiThread {
+            val view = requireNotNull(hostView)
+            val hidden =
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                    .setVisible(WindowInsetsCompat.Type.ime(), false)
+                    .build()
+            ViewCompat.dispatchApplyWindowInsets(view.rootView, hidden)
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
     }
