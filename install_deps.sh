@@ -66,6 +66,8 @@ RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver carg
 # keep in step with .github/actions/setup-rust-fuzz/action.yml.
 RUST_FUZZ_NIGHTLY=nightly-2026-11-20
 CARGO_FUZZ_VERSION=0.13.2
+# Pinned cargo-anneal version for specs/anneal; keep in step with scripts/run-anneal-checks.sh.
+CARGO_ANNEAL_VERSION=0.2.0-alpha.16
 SYSTEM_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 LOCAL_BIN_DIR=/usr/local/bin
 GRADLE_ROOT=/opt/gradle
@@ -343,6 +345,11 @@ cargo_fuzz_ok() {
     [ "$(cargo-fuzz --version 2>/dev/null | awk '{print $2}')" = "$CARGO_FUZZ_VERSION" ]
 }
 
+cargo_anneal_ok() {
+  has cargo-anneal &&
+    [ "$(cargo-anneal --version 2>/dev/null | awk '{print $2}')" = "$CARGO_ANNEAL_VERSION" ]
+}
+
 gradle_ok() {
   has gradle && gradle --version 2>/dev/null | grep -qx "Gradle $GRADLE_VERSION"
 }
@@ -416,6 +423,14 @@ run_checks() {
   else
     printf '  absent   Rust %s + cargo-fuzz %s\n' "$RUST_FUZZ_NIGHTLY" "$CARGO_FUZZ_VERSION"
     note "Rust fuzzing toolchain is not installed; sudo ./install_deps.sh installs it (stable cargo test still runs deterministic corpus replay)."
+  fi
+
+  echo "Anneal formal verification (optional: Rust MIR proofs in specs/anneal/)"
+  if cargo_anneal_ok; then
+    ok "cargo-anneal $CARGO_ANNEAL_VERSION"
+  else
+    printf '  absent   cargo-anneal %s\n' "$CARGO_ANNEAL_VERSION"
+    note "cargo-anneal $CARGO_ANNEAL_VERSION is not installed; run scripts/run-anneal-checks.sh --ensure-tools to install it on demand."
   fi
 
   echo "Android"

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../../daemon/src/store",
+    "crate_root": "page_plan.rs",
+    "crate_name": "page_plan",
+    "crate_type": "lib",
+    "panic": "unwind",
+    "overflow_checks": true,
+    "edition": "2021",
+    "target": "x86_64-unknown-linux-gnu",
+    "cfg": [],
+    "env": {},
+    "source_files": [
+      "page_plan.rs"
+    ]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "clamp_page_limit",
+      "plan_after_seq_page",
+      "plan_before_page",
+      "plan_latest_page",
+      "should_compact_log"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "specification": "Spec.specs",
+    "theorem": "Proof.verify",
+    "specification_module": "Spec",
+    "theorem_module": "Proof",
+    "sources": [
+      {
+        "module": "Spec",
+        "path": "Spec.lean",
+        "role": "specification"
+      },
+      {
+        "module": "StepLemmas",
+        "path": "StepLemmas.lean",
+        "role": "proof"
+      },
+      {
+        "module": "Proof",
+        "path": "Proof.lean",
+        "role": "proof"
+      }
+    ]
+  }
+}

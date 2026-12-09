@@ -21,6 +21,7 @@ ENSURE_KEYSTORE = REPO_ROOT / "scripts" / "ensure-debug-keystore.sh"
 INSTALL_SDK = REPO_ROOT / "scripts" / "install-android-sdk.sh"
 BUILD_GHOSTTY_VT = REPO_ROOT / "scripts" / "build-libghostty-vt.sh"
 STATIC_CHECKS = REPO_ROOT / "scripts" / "static-checks.sh"
+RUN_ANNEAL_CHECKS = REPO_ROOT / "scripts" / "run-anneal-checks.sh"
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -558,6 +559,149 @@ class LocalScriptsTest(unittest.TestCase):
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
                 _stdout, _stderr = proc.communicate(timeout=10)
                 self.assertEqual(proc.returncode, 42)
+
+    def _seed_fake_cargo_anneal(
+        self,
+        log_path: Path,
+        *,
+        skip_receipt: bool = False,
+        fail_inspect: bool = False,
+    ) -> str:
+        script_text = RUN_ANNEAL_CHECKS.read_text(encoding="utf-8")
+        version = next(
+            line.split("=", 1)[1].strip().strip('"')
+            for line in script_text.splitlines()
+            if line.startswith("CARGO_ANNEAL_VERSION=")
+        )
+        _write_executable(
+            self.fake_bin / "cargo-anneal",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                if [ "${{1:-}}" = "--version" ]; then
+                  echo "cargo-anneal {version}"
+                  exit 0
+                fi
+                printf '%s\\n' "$*" >> "{log_path}"
+                case "${{1:-}}" in
+                  setup)
+                    exit 0
+                    ;;
+                  verify)
+                    manifest=""
+                    shift
+                    while [ $# -gt 0 ]; do
+                      if [ "$1" = "--batch" ]; then manifest="$2"; shift 2; else shift; fi
+                    done
+                    if [ "{1 if skip_receipt else 0}" = "0" ]; then
+                      python3 - "$manifest" <<'PY'
+import json, sys
+from pathlib import Path
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for unit in data["units"]:
+    Path(unit["receipt_out"]).write_text(json.dumps({{"id": unit["id"]}}), encoding="utf-8")
+PY
+                    fi
+                    exit 0
+                    ;;
+                  inspect)
+                    if [ "{1 if fail_inspect else 0}" = "1" ]; then
+                      echo "tainted receipt" >&2
+                      exit 1
+                    fi
+                    exit 0
+                    ;;
+                  *)
+                    exit 99
+                    ;;
+                esac
+                """
+            ),
+        )
+        return version
+
+    def test_run_anneal_checks_verifies_batch_and_audits_all_receipts(self) -> None:
+        log = self.tmp / "anneal.log"
+        self._seed_fake_cargo_anneal(log)
+        olean_cache = self.tmp / "olean-cache"
+
+        proc = subprocess.run(
+            [str(RUN_ANNEAL_CHECKS), "--jobs", "3"],
+            env=self._base_env(ANNEAL_OLEAN_CACHE_DIR=str(olean_cache)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        calls = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls[0], "setup --clear-old")
+        self.assertIn("verify --batch ", calls[1])
+        self.assertIn("--batch-jobs 3", calls[1])
+        self.assertIn(f"--olean-cache-dir {olean_cache}", calls[1])
+        inspect_calls = [line for line in calls if line.startswith("inspect ")]
+        self.assertEqual(len(inspect_calls), 3)
+        for uid, line in zip(("pty_ring_math", "store_page_plan", "security_checks"), inspect_calls):
+            self.assertIn(f"{uid}.receipt.json", line)
+            self.assertIn("--require-untainted", line)
+            self.assertIn("--require-containment", line)
+            self.assertIn("--allow-anneal-unstable=mir_ast,mir_semantics", line)
+
+    def test_run_anneal_checks_unit_filter_and_unknown_unit_fail_closed(self) -> None:
+        log = self.tmp / "anneal-unit.log"
+        self._seed_fake_cargo_anneal(log)
+        olean_cache = self.tmp / "olean-cache"
+
+        ok_proc = subprocess.run(
+            [str(RUN_ANNEAL_CHECKS), "--unit", "security_checks"],
+            env=self._base_env(ANNEAL_OLEAN_CACHE_DIR=str(olean_cache)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_proc.returncode, 0, msg=f"stdout={ok_proc.stdout}\nstderr={ok_proc.stderr}")
+        inspect_calls = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("inspect ")]
+        self.assertEqual(len(inspect_calls), 1)
+        self.assertIn("security_checks.receipt.json", inspect_calls[0])
+
+        log.unlink()
+        bad_proc = subprocess.run(
+            [str(RUN_ANNEAL_CHECKS), "--unit", "nonexistent_unit"],
+            env=self._base_env(ANNEAL_OLEAN_CACHE_DIR=str(olean_cache)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertIn("unknown Anneal unit", bad_proc.stderr)
+        self.assertNotIn("verify ", log.read_text(encoding="utf-8"))
+
+    def test_run_anneal_checks_fails_on_missing_receipt_or_inspect_failure(self) -> None:
+        olean_cache = self.tmp / "olean-cache"
+
+        log_missing = self.tmp / "anneal-missing.log"
+        self._seed_fake_cargo_anneal(log_missing, skip_receipt=True)
+        proc_missing = subprocess.run(
+            [str(RUN_ANNEAL_CHECKS), "--unit", "pty_ring_math"],
+            env=self._base_env(ANNEAL_OLEAN_CACHE_DIR=str(olean_cache)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc_missing.returncode, 0)
+        self.assertIn("missing receipt", proc_missing.stderr)
+
+        log_tainted = self.tmp / "anneal-tainted.log"
+        self._seed_fake_cargo_anneal(log_tainted, fail_inspect=True)
+        proc_tainted = subprocess.run(
+            [str(RUN_ANNEAL_CHECKS), "--unit", "pty_ring_math"],
+            env=self._base_env(ANNEAL_OLEAN_CACHE_DIR=str(olean_cache)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc_tainted.returncode, 0)
+        self.assertIn("tainted receipt", proc_tainted.stderr)
 
 
 if __name__ == "__main__":

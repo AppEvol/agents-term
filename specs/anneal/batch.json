@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "units": [
+    {
+      "id": "pty_ring_math",
+      "request": "pty_ring_math/request.json"
+    },
+    {
+      "id": "store_page_plan",
+      "request": "store_page_plan/request.json"
+    },
+    {
+      "id": "security_checks",
+      "request": "security_checks/request.json"
+    }
+  ]
+}

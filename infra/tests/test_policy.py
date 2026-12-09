@@ -37,6 +37,7 @@ ALL_GREEN_GATE_ENV: Dict[str, str] = {
     "RUN_ANDROID_BENCHMARKS": "true",
     "RUN_RUST_DAEMON_BUILD": "true",
     "RUN_RUST_DAEMON_FUZZ": "true",
+    "RUN_RUST_DAEMON_ANNEAL": "true",
     "RUN_DAEMON_VM_E2E": "true",
     "RUN_INSTALLER_TESTS": "true",
 }
@@ -75,6 +76,7 @@ class CiGateTest(unittest.TestCase):
             RUST_DAEMON_SUITES="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
+            RUN_RUST_DAEMON_ANNEAL="false",
             RUN_DAEMON_VM_E2E="false",
             RUN_INSTALLER_TESTS="false",
         )
@@ -90,6 +92,7 @@ class CiGateTest(unittest.TestCase):
     def test_daemon_skipped_rejected_when_any_daemon_workflow_flag_not_false(self) -> None:
         all_false = {
             "RUN_RUST_DAEMON_FUZZ": "false",
+            "RUN_RUST_DAEMON_ANNEAL": "false",
             "RUN_DAEMON_VM_E2E": "false",
             "RUN_INSTALLER_TESTS": "false",
         }
@@ -113,6 +116,7 @@ class CiGateTest(unittest.TestCase):
             RUST_DAEMON_SUITES="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
+            RUN_RUST_DAEMON_ANNEAL="false",
             RUN_DAEMON_VM_E2E="false",
             RUN_INSTALLER_TESTS="false",
         )
@@ -194,6 +198,7 @@ class CiGateTest(unittest.TestCase):
                     RUST_DAEMON_SUITES=bad_state,
                     RUN_RUST_DAEMON_BUILD="false",
                     RUN_RUST_DAEMON_FUZZ="false",
+                    RUN_RUST_DAEMON_ANNEAL="false",
                     RUN_DAEMON_VM_E2E="false",
                     RUN_INSTALLER_TESTS="false",
                 )
@@ -390,6 +395,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "binary_changed": "false",
                 "run_rust_daemon_build": "false",
                 "run_rust_daemon_fuzz": "false",
+                "run_rust_daemon_anneal": "false",
                 "run_daemon_vm_e2e": "false",
                 "run_installer_tests": "false",
                 "docs_only": "false",
@@ -410,6 +416,7 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["binary_changed"], "true")
         self.assertEqual(outputs["run_rust_daemon_build"], "true")
         self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
+        self.assertEqual(outputs["run_rust_daemon_anneal"], "true")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
         self.assertEqual(outputs["run_installer_tests"], "true")
         self.assertEqual(outputs["docs_only"], "false")
@@ -480,6 +487,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "binary_changed": "false",
                         "run_rust_daemon_build": "false",
                         "run_rust_daemon_fuzz": "false",
+                        "run_rust_daemon_anneal": "false",
                         "run_daemon_vm_e2e": "false",
                         "run_installer_tests": "false",
                         "docs_only": "true",
@@ -501,6 +509,7 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs_no_gh["binary_changed"], "true")
         self.assertEqual(outputs_no_gh["run_rust_daemon_build"], "false")
         self.assertEqual(outputs_no_gh["run_rust_daemon_fuzz"], "false")
+        self.assertEqual(outputs_no_gh["run_rust_daemon_anneal"], "false")
         self.assertEqual(outputs_no_gh["run_daemon_vm_e2e"], "false")
         self.assertEqual(outputs_no_gh["run_installer_tests"], "false")
         self.assertEqual(outputs_no_gh["run_android_build"], "false")
@@ -565,24 +574,26 @@ class ChangeCheckTest(unittest.TestCase):
     def test_non_android_tooling_only_skips_android_across_pr_merge_group_and_main_push(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         cases = (
-            ("install_deps.sh", "false", "false", "false"),
-            ("pyproject.toml", "false", "false", "false"),
-            ("scripts/static-checks.sh", "false", "false", "false"),
-            ("scripts/tests/test_supply_chain_invariants.py", "false", "false", "false"),
-            ("artifact-viewer/index.html", "false", "false", "false"),
-            ("daemon/installer/install.sh", "false", "false", "true"),
-            ("e2e/docker-vm/test_lifecycle_e2e.py", "false", "true", "false"),
-            ("e2e/docker-vm/vm_harness.py", "false", "true", "false"),
-            ("specs/tla/TabHistorySync.tla", "false", "false", "false"),
-            ("infra/reporting/ci_timing.py", "true", "true", "true"),
-            ("infra/tests/test_policy.py", "false", "false", "false"),
+            ("install_deps.sh", "false", "false", "false", "false"),
+            ("pyproject.toml", "false", "false", "false", "false"),
+            ("scripts/static-checks.sh", "false", "false", "false", "false"),
+            ("scripts/run-anneal-checks.sh", "false", "true", "false", "false"),
+            ("scripts/tests/test_supply_chain_invariants.py", "false", "false", "false", "false"),
+            ("artifact-viewer/index.html", "false", "false", "false", "false"),
+            ("daemon/installer/install.sh", "false", "false", "false", "true"),
+            ("e2e/docker-vm/test_lifecycle_e2e.py", "false", "false", "true", "false"),
+            ("e2e/docker-vm/vm_harness.py", "false", "false", "true", "false"),
+            ("specs/tla/TabHistorySync.tla", "false", "false", "false", "false"),
+            ("specs/anneal/pty_ring_math/Proof.lean", "false", "true", "false", "false"),
+            ("infra/reporting/ci_timing.py", "true", "true", "true", "true"),
+            ("infra/tests/test_policy.py", "false", "false", "false", "false"),
         )
         events = (
             ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
             ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
             ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
         )
-        for path, exp_rust, exp_vm, exp_inst in cases:
+        for path, exp_rust, exp_anneal, exp_vm, exp_inst in cases:
             self._git("reset", "--hard", "-q", self.base_sha)
             self._commit_change(path, "# tooling update\n")
             for event_label, extra_env in events:
@@ -592,6 +603,7 @@ class ChangeCheckTest(unittest.TestCase):
                     self.assertEqual(outputs["binary_changed"], "false")
                     self.assertEqual(outputs["run_rust_daemon_build"], exp_rust)
                     self.assertEqual(outputs["run_rust_daemon_fuzz"], exp_rust)
+                    self.assertEqual(outputs["run_rust_daemon_anneal"], exp_anneal)
                     self.assertEqual(outputs["run_daemon_vm_e2e"], exp_vm)
                     self.assertEqual(outputs["run_installer_tests"], exp_inst)
                     self.assertEqual(outputs["run_android_build"], "false")
@@ -685,6 +697,7 @@ class ChangeCheckTest(unittest.TestCase):
             "infra/runners/android_e2e.py",
             "infra/runners/rust_fuzz.py",
             "infra/policy/change_check.py",
+            ".github/actions/setup-anneal/action.yml",
             ".github/workflows/ci.yml",
             "VERSION",
             "contracts/wire-v1/server_info.json",
@@ -723,6 +736,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "binary_changed": "true",
                         "run_rust_daemon_build": "true",
                         "run_rust_daemon_fuzz": "true",
+                        "run_rust_daemon_anneal": "true",
                         "run_daemon_vm_e2e": "true",
                         "run_installer_tests": "true",
                         "docs_only": "false",
@@ -757,6 +771,7 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["binary_changed"], "false")
         self.assertEqual(outputs["run_rust_daemon_build"], "false")
         self.assertEqual(outputs["run_rust_daemon_fuzz"], "false")
+        self.assertEqual(outputs["run_rust_daemon_anneal"], "false")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "false")
         self.assertEqual(outputs["run_installer_tests"], "false")
         self.assertEqual(outputs["docs_only"], "false")
@@ -768,35 +783,45 @@ class ChangeCheckTest(unittest.TestCase):
         self._install_fake_gh(published_hash=EXPECTED_HASH)
 
         cases = [
-            ("contracts/wire-v1/server_info.json", "true", "false", "false"),
+            ("contracts/wire-v1/server_info.json", "true", "false", "false", "false"),
             (
                 "android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels.kt",
                 "true",
                 "false",
                 "false",
+                "false",
             ),
-            ("android/core/data/src/main/java/com/appevol/agentsterm/data/WireJson.kt", "false", "false", "false"),
-            ("daemon/tests/integration.rs", "true", "false", "false"),
-            ("rust-toolchain.toml", "true", "false", "false"),
-            ("infra/release/build_daemon.py", "true", "false", "false"),
-            (".github/actions/setup-rust/action.yml", "true", "false", "false"),
-            (".github/workflows/_daemon.yml", "true", "false", "false"),
-            ("daemon/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false"),
-            (".github/actions/setup-rust-fuzz/action.yml", "true", "false", "false"),
-            ("infra/runners/rust_fuzz.py", "true", "true", "true"),
-            ("e2e/docker-vm/test_e2e.py", "false", "true", "false"),
-            ("scripts/daemon_build_hash.py", "false", "true", "false"),
-            ("infra/retry.py", "true", "true", "true"),
-            ("infra/cli.py", "true", "true", "true"),
-            ("infra/github.py", "true", "true", "true"),
-            ("infra/runners/native_retries.py", "true", "true", "true"),
-            ("infra/reporting/ci_report.py", "true", "true", "true"),
-            ("infra/policy/change_check.py", "true", "true", "true"),
-            ("infra/release/cleanup.py", "false", "false", "false"),
-            ("daemon/installer/install.sh", "false", "false", "true"),
-            ("daemon/installer/test_install.py", "false", "false", "true"),
+            (
+                "android/core/data/src/main/java/com/appevol/agentsterm/data/WireJson.kt",
+                "false",
+                "false",
+                "false",
+                "false",
+            ),
+            ("daemon/tests/integration.rs", "true", "false", "false", "false"),
+            ("rust-toolchain.toml", "true", "true", "false", "false"),
+            ("infra/release/build_daemon.py", "true", "false", "false", "false"),
+            (".github/actions/setup-rust/action.yml", "true", "true", "false", "false"),
+            (".github/actions/setup-anneal/action.yml", "false", "true", "false", "false"),
+            (".github/workflows/_daemon.yml", "true", "true", "false", "false"),
+            ("specs/anneal/security_checks/Spec.lean", "false", "true", "false", "false"),
+            ("scripts/run-anneal-checks.sh", "false", "true", "false", "false"),
+            ("daemon/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false", "false"),
+            (".github/actions/setup-rust-fuzz/action.yml", "true", "false", "false", "false"),
+            ("infra/runners/rust_fuzz.py", "true", "true", "true", "true"),
+            ("e2e/docker-vm/test_e2e.py", "false", "false", "true", "false"),
+            ("scripts/daemon_build_hash.py", "false", "false", "true", "false"),
+            ("infra/retry.py", "true", "true", "true", "true"),
+            ("infra/cli.py", "true", "true", "true", "true"),
+            ("infra/github.py", "true", "true", "true", "true"),
+            ("infra/runners/native_retries.py", "true", "true", "true", "true"),
+            ("infra/reporting/ci_report.py", "true", "true", "true", "true"),
+            ("infra/policy/change_check.py", "true", "true", "true", "true"),
+            ("infra/release/cleanup.py", "false", "false", "false", "false"),
+            ("daemon/installer/install.sh", "false", "false", "false", "true"),
+            ("daemon/installer/test_install.py", "false", "false", "false", "true"),
         ]
-        for path, exp_rust, exp_vm, exp_inst in cases:
+        for path, exp_rust, exp_anneal, exp_vm, exp_inst in cases:
             with self.subTest(path=path):
                 self._git("reset", "--hard", "-q", self.base_sha)
                 self._commit_change(path, "# changed\n")
@@ -804,6 +829,7 @@ class ChangeCheckTest(unittest.TestCase):
                 self.assertEqual(outputs["binary_changed"], "false")
                 self.assertEqual(outputs["run_rust_daemon_build"], exp_rust)
                 self.assertEqual(outputs["run_rust_daemon_fuzz"], exp_rust)
+                self.assertEqual(outputs["run_rust_daemon_anneal"], exp_anneal)
                 self.assertEqual(outputs["run_daemon_vm_e2e"], exp_vm)
                 self.assertEqual(outputs["run_installer_tests"], exp_inst)
 
@@ -812,6 +838,7 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["binary_changed"], "false")
         self.assertEqual(outputs["run_rust_daemon_build"], "true")
         self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
+        self.assertEqual(outputs["run_rust_daemon_anneal"], "true")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
         self.assertEqual(outputs["run_installer_tests"], "true")
 

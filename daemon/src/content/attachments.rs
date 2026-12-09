@@ -52,20 +52,16 @@ pub fn supported_mime_types() -> Vec<&'static str> {
 /// Identifies the image type from the file's leading bytes. The type the client claims is
 /// never trusted.
 pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    let ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "png"
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "jpg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "gif"
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "webp"
-    } else if bytes.starts_with(b"BM") && bytes.len() >= 26 {
-        "bmp"
-    } else {
-        return None;
+    use crate::sys::security_checks::{sniff_image_kind, ImageKind};
+
+    let idx = match sniff_image_kind(bytes)? {
+        ImageKind::Png => 0,
+        ImageKind::Jpg => 1,
+        ImageKind::Gif => 2,
+        ImageKind::Webp => 3,
+        ImageKind::Bmp => 4,
     };
-    IMAGE_TYPES.iter().find(|(e, _)| *e == ext).copied()
+    Some(IMAGE_TYPES[idx])
 }
 
 pub fn is_safe_attachment_id(id: &str) -> bool {

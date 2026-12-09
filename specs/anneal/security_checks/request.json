@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../../daemon/src/sys",
+    "crate_root": "security_checks.rs",
+    "crate_name": "security_checks",
+    "crate_type": "lib",
+    "panic": "unwind",
+    "overflow_checks": true,
+    "edition": "2021",
+    "target": "x86_64-unknown-linux-gnu",
+    "cfg": [],
+    "env": {},
+    "source_files": [
+      "security_checks.rs"
+    ]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "ct_diff_32",
+      "is_safe_tab_id_bytes",
+      "sniff_image_kind"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "specification": "Spec.specs",
+    "theorem": "Proof.verify",
+    "specification_module": "Spec",
+    "theorem_module": "Proof",
+    "sources": [
+      {
+        "module": "Spec",
+        "path": "Spec.lean",
+        "role": "specification"
+      },
+      {
+        "module": "StepLemmas",
+        "path": "StepLemmas.lean",
+        "role": "proof"
+      },
+      {
+        "module": "Proof",
+        "path": "Proof.lean",
+        "role": "proof"
+      }
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../../daemon/src/pty",
+    "crate_root": "ring_math.rs",
+    "crate_name": "ring_math",
+    "crate_type": "lib",
+    "panic": "unwind",
+    "overflow_checks": true,
+    "edition": "2021",
+    "target": "x86_64-unknown-linux-gnu",
+    "cfg": [],
+    "env": {},
+    "source_files": [
+      "ring_math.rs"
+    ]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "clamp_cols",
+      "clamp_rows",
+      "plan_append",
+      "plan_replay",
+      "next_replay_chunk"
+    ]
+  },
+  "proof": {
+    "source_root": ".",
+    "specification": "Spec.specs",
+    "theorem": "Proof.verify",
+    "specification_module": "Spec",
+    "theorem_module": "Proof",
+    "sources": [
+      {
+        "module": "Spec",
+        "path": "Spec.lean",
+        "role": "specification"
+      },
+      {
+        "module": "StepLemmas",
+        "path": "StepLemmas.lean",
+        "role": "proof"
+      },
+      {
+        "module": "Proof",
+        "path": "Proof.lean",
+        "role": "proof"
+      }
+    ]
+  }
+}

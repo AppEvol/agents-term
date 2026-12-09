@@ -159,13 +159,7 @@ pub fn tabs_root() -> PathBuf {
 }
 
 pub fn is_safe_tab_id(tab_id: &str) -> bool {
-    !tab_id.is_empty()
-        && tab_id.len() <= 128
-        && !tab_id.starts_with('.')
-        && !tab_id.contains("..")
-        && tab_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    crate::sys::security_checks::is_safe_tab_id_bytes(tab_id.as_bytes())
 }
 
 /// Validates a host string accepted on CLI flags, `AGENTSTERM_HOST`, `config.json`, or HTTP
