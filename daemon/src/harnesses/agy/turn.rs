@@ -12,8 +12,8 @@ use crate::protocol::{
     AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
 };
 use crate::sys::util::{
-    block_separator, is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex,
-    summarize_tool_input, BlockBreaks,
+    is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex, summarize_tool_input,
+    BlockBreaks,
 };
 
 /// Builds the CLI arguments for one turn and the parser for its output.
@@ -178,7 +178,7 @@ impl TurnParser for AgyTurn {
         let ev: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(_) => {
-                let has_prev = !sink.message().text.is_empty();
+                let has_prev = sink.has_text();
                 let delta = if has_prev {
                     format!("\n{trimmed}")
                 } else {
@@ -468,7 +468,7 @@ impl TurnParser for AgyTurn {
                     sink.persist_session_ref(&mut self.session_ref, "agy", cid);
                 }
                 let response_text = res.get("response").and_then(Value::as_str).unwrap_or("");
-                let cur_empty = sink.message().text.trim().is_empty();
+                let cur_empty = sink.is_text_empty();
                 if !response_text.trim().is_empty() && cur_empty {
                     self.saw_text = true;
                     sink.emit_delta(Some(response_text.to_string()), None, false);
@@ -484,11 +484,10 @@ impl TurnParser for AgyTurn {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    sink.message().error = Some(err_s.to_string());
+                    sink.set_error(err_s.to_string());
                 } else if matches!(res_status.as_str(), "ERROR" | "FAILED") {
-                    let mut m = sink.message();
-                    if m.error.is_none() {
-                        let msg_err = if !response_text.trim().is_empty() {
+                    sink.set_error_if_unset(|| {
+                        if !response_text.trim().is_empty() {
                             response_text.trim().to_string()
                         } else {
                             format!(
@@ -497,9 +496,8 @@ impl TurnParser for AgyTurn {
                                     .map(json_scalar_string)
                                     .unwrap_or_default()
                             )
-                        };
-                        m.error = Some(msg_err);
-                    }
+                        }
+                    });
                 }
                 if let Some(denials) = res.get("permission_denials").and_then(Value::as_array) {
                     for d in denials {
@@ -588,16 +586,7 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let maybe_sep = {
-                                    let msg = sink.message();
-                                    let existing = msg.thinking.as_deref();
-                                    if !existing.is_some_and(|e| e.contains(th)) {
-                                        Some(block_separator(existing))
-                                    } else {
-                                        None
-                                    }
-                                };
-                                if let Some(sep) = maybe_sep {
+                                if let Some(sep) = sink.thinking_separator_if_missing(th) {
                                     sink.emit_delta(None, Some(prepend_separator(sep, th)), false);
                                 }
                             }
@@ -709,12 +698,12 @@ impl TurnParser for AgyTurn {
 
         if ev_type == "result" {
             if let Some(res_val) = obj.get("result").and_then(Value::as_str) {
-                let cur_empty = sink.message().text.trim().is_empty();
+                let cur_empty = sink.is_text_empty();
                 if !res_val.is_empty() && cur_empty {
                     sink.emit_delta(Some(res_val.to_string()), None, false);
                 }
                 if json_flag_present(obj.get("is_error")) {
-                    sink.message().error = Some(res_val.to_string());
+                    sink.set_error(res_val.to_string());
                 }
             }
             if let Some(denials) = obj.get("permission_denials").and_then(Value::as_array) {
@@ -961,7 +950,7 @@ mod tests {
         for line in lines {
             turn.parser.handle_line(line, &env.sink);
         }
-        let msg = env.sink.message();
+        let msg = env.sink.snapshot_message();
         assert_eq!(msg.thinking.as_deref(), Some("thought 1\n\nthought 2"));
         assert_eq!(msg.text, "first\n\nsecond");
     }

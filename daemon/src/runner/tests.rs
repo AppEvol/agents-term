@@ -75,14 +75,14 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         pinned_at: None,
         reply_to: None,
     };
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
 
     // 20 minutes wall time, but only 10 seconds pure LLM generation for 800 tokens = 80 tok/s.
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg_arc,
+            &msg_id,
             TurnOutcome {
                 exit_code: Some(0),
                 duration_ms: 1_200_000,
@@ -147,8 +147,8 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
 
     // Turn 1: fresh Claude session, cumulative cost $0.01.
     let msg1 = make_msg("m1");
-    env.store.add_message(&tab_id, msg1.clone());
-    let msg1_arc = Arc::new(Mutex::new(msg1));
+    let msg1_id = msg1.id.clone();
+    env.store.add_message(&tab_id, msg1);
     let tab1 = env.store.get_tab(&tab_id).unwrap();
     let mut prepared1 = harness.prepare_turn(TurnRequest {
         fallback_model: None,
@@ -161,7 +161,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         system_prompt_dirty: false,
         attachments_dir: None,
     });
-    let sink1 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg1_arc.clone());
+    let sink1 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg1_id.clone());
     prepared1.parser.handle_line(
         r#"{"type":"result","session_id":"sess-claude-1","duration_ms":1000,"total_cost_usd":0.01,"usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":20}}"#,
         &sink1,
@@ -170,7 +170,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg1_arc,
+            &msg1_id,
             TurnOutcome::from_harness(false, Some(0), String::new(), 1000, out1),
         )
         .await;
@@ -187,8 +187,8 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
 
     // Turn 2: resumed Claude session, cumulative cost $0.03 -> per-message $0.02.
     let msg2 = make_msg("m2");
-    env.store.add_message(&tab_id, msg2.clone());
-    let msg2_arc = Arc::new(Mutex::new(msg2));
+    let msg2_id = msg2.id.clone();
+    env.store.add_message(&tab_id, msg2);
     let mut prepared2 = harness.prepare_turn(TurnRequest {
         fallback_model: None,
         prior_session_usage: tab_after_1.session_usage.clone(),
@@ -200,7 +200,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         system_prompt_dirty: false,
         attachments_dir: None,
     });
-    let sink2 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg2_arc.clone());
+    let sink2 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg2_id.clone());
     prepared2.parser.handle_line(
         r#"{"type":"result","session_id":"sess-claude-1","duration_ms":1500,"total_cost_usd":0.03,"usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":30}}"#,
         &sink2,
@@ -209,7 +209,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg2_arc,
+            &msg2_id,
             TurnOutcome::from_harness(false, Some(0), String::new(), 1500, out2),
         )
         .await;
@@ -226,8 +226,8 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
 
     // Turn 3: interrupted mid-turn invalidates the stored baseline.
     let msg3 = make_msg("m3");
-    env.store.add_message(&tab_id, msg3.clone());
-    let msg3_arc = Arc::new(Mutex::new(msg3));
+    let msg3_id = msg3.id.clone();
+    env.store.add_message(&tab_id, msg3);
     let tab_after_2 = env.store.get_tab(&tab_id).unwrap();
     let prepared3 = harness.prepare_turn(TurnRequest {
         fallback_model: None,
@@ -244,7 +244,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg3_arc,
+            &msg3_id,
             TurnOutcome::from_harness(true, None, String::new(), 400, out3),
         )
         .await;
@@ -267,11 +267,10 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg.clone()));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
     let turn = Arc::new(Mutex::new(ActiveTurn::new(
-        msg.id.clone(),
-        msg_arc.clone(),
+        msg_id.clone(),
         "agy".to_string(),
     )));
     env.runner.turns.insert(tab_id.clone(), turn.clone());
@@ -288,7 +287,7 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg_arc,
+            &msg_id,
             TurnOutcome {
                 stderr_text: stderr.to_string(),
                 duration_ms: 500,
@@ -327,12 +326,12 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
             1,
         );
         msg.error = parser_error.map(str::to_string);
-        env.store.add_message(&tab_id, msg.clone());
-        let msg_arc = Arc::new(Mutex::new(msg.clone()));
+        let msg_id = msg.id.clone();
+        env.store.add_message(&tab_id, msg);
         env.runner
             .finalize_turn(
                 &tab_id,
-                &msg_arc,
+                &msg_id,
                 TurnOutcome {
                     exit_code: Some(1),
                     stderr_text: stderr.to_string(),
@@ -342,7 +341,7 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
             )
             .await;
         let stored = env.store.get_messages(&tab_id);
-        let last = stored.iter().find(|m| m.id == msg.id).unwrap();
+        let last = stored.iter().find(|m| m.id == msg_id).unwrap();
         assert_eq!(last.status, MessageStatus::Error);
         assert_eq!(last.error.as_deref(), Some(expected));
     }
@@ -518,20 +517,20 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
     env.runner.run_harness_turn(StartTurnRequest {
         harness: harnesses::get("claude").unwrap(),
         tab: bad_model_tab,
-        msg_arc: msg_arc.clone(),
+        msg_id: msg_id.clone(),
         prompt: "hi".to_string(),
         cwd: env.root.to_string_lossy().into_owned(),
         permission_mode: PermissionMode::Plan,
         filters: TurnStreamFilters::new(true),
     });
-    assert_eq!(msg_arc.lock_recovered().status, MessageStatus::Error);
-    assert!(msg_arc
-        .lock_recovered()
+    let stored_msg = env.store.get_message(&tab_id, &msg_id).unwrap();
+    assert_eq!(stored_msg.status, MessageStatus::Error);
+    assert!(stored_msg
         .error
         .as_deref()
         .unwrap_or("")
@@ -560,20 +559,20 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
         MessageStatus::Streaming,
         2,
     );
-    env.store.add_message(&tab_id, msg2.clone());
-    let msg2_arc = Arc::new(Mutex::new(msg2));
+    let msg2_id = msg2.id.clone();
+    env.store.add_message(&tab_id, msg2);
     env.runner.run_harness_turn(StartTurnRequest {
         harness: harnesses::get("claude").unwrap(),
         tab: bad_session_tab,
-        msg_arc: msg2_arc.clone(),
+        msg_id: msg2_id.clone(),
         prompt: "hi".to_string(),
         cwd: env.root.to_string_lossy().into_owned(),
         permission_mode: PermissionMode::Plan,
         filters: TurnStreamFilters::new(false),
     });
-    assert_eq!(msg2_arc.lock_recovered().status, MessageStatus::Error);
-    assert!(msg2_arc
-        .lock_recovered()
+    let stored_msg2 = env.store.get_message(&tab_id, &msg2_id).unwrap();
+    assert_eq!(stored_msg2.status, MessageStatus::Error);
+    assert!(stored_msg2
         .error
         .as_deref()
         .unwrap_or("")
@@ -596,11 +595,7 @@ async fn active_turn_count_tracks_active_turns() {
         MessageStatus::Streaming,
         1,
     );
-    let turn = Arc::new(Mutex::new(ActiveTurn::new(
-        msg.id.clone(),
-        Arc::new(Mutex::new(msg)),
-        "claude".to_string(),
-    )));
+    let turn = Arc::new(Mutex::new(ActiveTurn::new(msg.id, "claude".to_string())));
     env.runner.turns.insert(tab.id.clone(), turn);
     assert_eq!(env.runner.active_turn_count(), 1);
     assert_eq!(
@@ -781,12 +776,12 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg.clone()));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
 
     let escalation_fired = Arc::new(AtomicBool::new(false));
     let fired_bg = Arc::clone(&escalation_fired);
-    let mut active_turn = ActiveTurn::new(msg.id.clone(), msg_arc.clone(), "claude".to_string());
+    let mut active_turn = ActiveTurn::new(msg_id.clone(), "claude".to_string());
     // Simulate an active interrupt escalation timer scheduled to fire in 250ms.
     active_turn.escalation_handle = Some(tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -813,7 +808,7 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
     let runner_bg = env.runner.clone();
     let tid_bg = tab_id.clone();
     let active_bg = Arc::clone(&active_arc);
-    let msg_bg = Arc::clone(&msg_arc);
+    let msg_bg = msg_id.clone();
     let cwd_bg = env.root.to_string_lossy().into_owned();
     let started = Instant::now();
     let proc_task = tokio::spawn(async move {
@@ -822,7 +817,7 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
                 SpawnHarnessRequest {
                     tab_id: tid_bg,
                     active_arc: active_bg,
-                    msg_arc: msg_bg,
+                    msg_id: msg_bg,
                     argv,
                     cwd: cwd_bg,
                     label: "test".to_string(),
@@ -1005,10 +1000,10 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, active_msg.clone());
+    let active_msg_id = active_msg.id.clone();
+    env.store.add_message(&tab_id, active_msg);
     let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
-        active_msg.id.clone(),
-        Arc::new(Mutex::new(active_msg)),
+        active_msg_id,
         "claude".to_string(),
     )));
     env.runner.turns.insert(tab_id.clone(), active_arc);
@@ -1116,12 +1111,12 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&combine_tab.id, active_m2.clone());
+    let active_m2_id = active_m2.id.clone();
+    env.store.add_message(&combine_tab.id, active_m2);
     env.runner.turns.insert(
         combine_tab.id.clone(),
         Arc::new(Mutex::new(ActiveTurn::new(
-            active_m2.id.clone(),
-            Arc::new(Mutex::new(active_m2)),
+            active_m2_id,
             "claude".to_string(),
         ))),
     );
@@ -1185,10 +1180,10 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, turn1_msg.clone());
+    let turn1_msg_id = turn1_msg.id.clone();
+    env.store.add_message(&tab_id, turn1_msg);
     let turn1_arc = Arc::new(Mutex::new(ActiveTurn::new(
-        turn1_msg.id.clone(),
-        Arc::new(Mutex::new(turn1_msg)),
+        turn1_msg_id,
         "claude".to_string(),
     )));
     env.runner.turns.insert(tab_id.clone(), turn1_arc.clone());
@@ -1241,17 +1236,17 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
         MessageStatus::Streaming,
         3,
     );
+    let turn2_msg_id = turn2_msg.id.clone();
     env.store.add_message(&tab_id, user2.clone());
-    env.store.add_message(&tab_id, turn2_msg.clone());
+    env.store.add_message(&tab_id, turn2_msg);
     env.store.record_turn_mutations(
         &tab_id,
         &["mut-int-1".to_string()],
         &user2.id,
-        &turn2_msg.id,
+        &turn2_msg_id,
     );
     let turn2_arc = Arc::new(Mutex::new(ActiveTurn::new(
-        turn2_msg.id.clone(),
-        Arc::new(Mutex::new(turn2_msg)),
+        turn2_msg_id,
         "claude".to_string(),
     )));
     env.runner.turns.insert(tab_id.clone(), turn2_arc.clone());
@@ -1372,13 +1367,13 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         pinned_at: None,
         reply_to: None,
     };
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
 
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg_arc,
+            &msg_id,
             TurnOutcome {
                 exit_code: Some(0),
                 duration_ms: 120,
@@ -1435,12 +1430,12 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         pinned_at: None,
         reply_to: None,
     };
-    env.store.add_message(&tab_id, msg2.clone());
-    let msg2_arc = Arc::new(Mutex::new(msg2));
+    let msg2_id = msg2.id.clone();
+    env.store.add_message(&tab_id, msg2);
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg2_arc,
+            &msg2_id,
             TurnOutcome {
                 exit_code: Some(0),
                 duration_ms: 50,
@@ -1511,8 +1506,7 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
         if agent == "claude" {
             msg.model = Some("sonnet".to_string());
         }
-        env.store.add_message(&tab.id, msg.clone());
-        let msg_arc = Arc::new(Mutex::new(msg));
+        env.store.add_message(&tab.id, msg);
         let _ = env.store.update_tab(
             &tab.id,
             TabPatch {
@@ -1524,20 +1518,19 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
             tab.id.clone(),
             Arc::new(Mutex::new(ActiveTurn::new(
                 msg_id.to_string(),
-                msg_arc,
                 agent.to_string(),
             ))),
         );
     }
 
     // User manually stops user_stopped tab -> must NOT be marked interrupted_by_restart.
-    let stopped_msg = env
+    let stopped_msg_id = env
         .store
         .get_messages(&user_stopped.id)
         .into_iter()
         .next()
-        .unwrap();
-    let stopped_arc = Arc::new(Mutex::new(stopped_msg));
+        .unwrap()
+        .id;
     let _ = env.runner.interrupt_request(InterruptRequest {
         tab_id: &user_stopped.id,
         process_queue: false,
@@ -1551,7 +1544,7 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
     env.runner
         .finalize_turn(
             &user_stopped.id,
-            &stopped_arc,
+            &stopped_msg_id,
             TurnOutcome {
                 interrupted: true,
                 duration_ms: 25,
@@ -1747,7 +1740,6 @@ fn turn_registry_owns_stream_filters_and_isolates_replacement_turns() {
     let msg1_id = msg1.id.clone();
     let turn1 = Arc::new(Mutex::new(ActiveTurn::with_filters(
         msg1_id.clone(),
-        Arc::new(Mutex::new(msg1)),
         "claude".to_string(),
         Some(TurnStreamFilters::new(true)),
     )));
@@ -1770,7 +1762,6 @@ fn turn_registry_owns_stream_filters_and_isolates_replacement_turns() {
     let msg2_id = msg2.id.clone();
     let turn2 = Arc::new(Mutex::new(ActiveTurn::with_filters(
         msg2_id.clone(),
-        Arc::new(Mutex::new(msg2)),
         "claude".to_string(),
         Some(TurnStreamFilters::new(false)),
     )));
@@ -1818,11 +1809,10 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
         MessageStatus::Streaming,
         1,
     );
-    env.store.add_message(&tab_id, msg.clone());
-    let msg_arc = Arc::new(Mutex::new(msg.clone()));
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
     let turn = Arc::new(Mutex::new(ActiveTurn::with_filters(
-        msg.id.clone(),
-        Arc::clone(&msg_arc),
+        msg_id.clone(),
         "claude".to_string(),
         Some(TurnStreamFilters::new(true)),
     )));
@@ -1832,14 +1822,14 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
     // Stream chunked task summary + text + chunked work-done token across deltas.
     env.runner.emit_delta(
         &tab_id,
-        &msg_arc,
+        &msg_id,
         Some(format!("{TASK_SUMMARY_OPEN_TAG}Refactor runner")),
         None,
         false,
     );
     env.runner.emit_delta(
         &tab_id,
-        &msg_arc,
+        &msg_id,
         Some(format!(
             "{TASK_SUMMARY_CLOSE_TAG}\nDone refactoring.\n{done_head}"
         )),
@@ -1847,7 +1837,7 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
         false,
     );
     env.runner
-        .emit_delta(&tab_id, &msg_arc, Some(done_tail.to_string()), None, false);
+        .emit_delta(&tab_id, &msg_id, Some(done_tail.to_string()), None, false);
 
     assert_eq!(
         env.store.get_tab(&tab_id).unwrap().task_summary.as_deref(),
@@ -1857,7 +1847,7 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
     env.runner
         .finalize_turn(
             &tab_id,
-            &msg_arc,
+            &msg_id,
             TurnOutcome {
                 exit_code: Some(0),
                 duration_ms: 42,
@@ -1872,4 +1862,186 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
     let saved = env.store.get_messages(&tab_id);
     assert_eq!(saved[0].text, "Done refactoring.");
     assert!(!env.runner.is_running(&tab_id));
+}
+
+#[tokio::test]
+async fn per_tab_publish_locks_isolate_concurrent_tabs_and_workspace_snapshots() {
+    let env = ScratchRunner::new();
+    let tab_a = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let tab_b = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let msg_b = AgentRunner::new_message(
+        &tab_b.id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
+    let msg_b_id = msg_b.id.clone();
+    env.store.add_message(&tab_b.id, msg_b);
+
+    // Hold tab A's publish lock on this thread.
+    let pub_a = env.store.tab_publish_lock(&tab_a.id).expect("tab A lock");
+    let _guard_a = pub_a.lock();
+
+    // Another thread must be able to stream on tab B AND acquire the workspace publish lock
+    // without blocking on tab A.
+    let runner_b = env.runner.clone();
+    let store_b = env.store.clone();
+    let tab_b_id = tab_b.id.clone();
+    let msg_b_id_bg = msg_b_id.clone();
+    let handle = std::thread::spawn(move || {
+        let _ws_guard = store_b.lock_workspace_publish();
+        drop(_ws_guard);
+        runner_b.emit_delta(
+            &tab_b_id,
+            &msg_b_id_bg,
+            Some("hello B".to_string()),
+            None,
+            true,
+        );
+    });
+    handle.join().expect("tab B thread should not deadlock");
+
+    let stored_b = env.store.get_message(&tab_b.id, &msg_b_id).unwrap();
+    assert_eq!(stored_b.text, "hello B");
+}
+
+#[tokio::test]
+async fn active_turn_preserves_pins_and_artifacts_across_streaming_and_finalization() {
+    use crate::protocol::HtmlArtifact;
+
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
+    env.runner.turns.insert(
+        tab_id.clone(),
+        Arc::new(Mutex::new(ActiveTurn::with_filters(
+            msg_id.clone(),
+            "claude".to_string(),
+            Some(TurnStreamFilters::new(false)),
+        ))),
+    );
+
+    env.runner
+        .emit_delta(&tab_id, &msg_id, Some("Part 1".to_string()), None, false);
+
+    // Mutate pin and attach + refresh an artifact out-of-band while the turn is streaming.
+    let pinned = env
+        .runner
+        .set_message_pinned(&tab_id, &msg_id, true)
+        .expect("pin active message");
+    assert!(pinned.pinned);
+
+    let artifact_v1 = HtmlArtifact {
+        id: "art_1".to_string(),
+        tab_id: tab_id.clone(),
+        title: "Report v1".to_string(),
+        mime_type: "text/html".to_string(),
+        bytes: 128,
+        sha256: Some("abc1".to_string()),
+        created_at: 10,
+        updated_at: Some(10),
+        message_id: Some(msg_id.clone()),
+        gist_id: None,
+        gist_url: None,
+    };
+    env.runner
+        .attach_artifact_to_message(&tab_id, &msg_id, artifact_v1);
+
+    let artifact_v2 = HtmlArtifact {
+        id: "art_1".to_string(),
+        tab_id: tab_id.clone(),
+        title: "Report v2".to_string(),
+        mime_type: "text/html".to_string(),
+        bytes: 256,
+        sha256: Some("abc2".to_string()),
+        created_at: 10,
+        updated_at: Some(20),
+        message_id: Some(msg_id.clone()),
+        gist_id: Some("gist123".to_string()),
+        gist_url: Some("https://gist.github.com/gist123".to_string()),
+    };
+    env.runner
+        .refresh_artifact_in_messages(&tab_id, &artifact_v2);
+
+    env.runner
+        .emit_delta(&tab_id, &msg_id, Some(" Part 2".to_string()), None, false);
+
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg_id,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 50,
+                ..Default::default()
+            },
+        )
+        .await;
+
+    let saved = env.store.get_message(&tab_id, &msg_id).unwrap();
+    assert_eq!(saved.status, MessageStatus::Complete);
+    assert_eq!(saved.text, "Part 1 Part 2");
+    assert!(saved.pinned);
+    assert!(saved.pinned_at.is_some());
+    assert_eq!(saved.artifacts.len(), 1);
+    assert_eq!(saved.artifacts[0].title, "Report v2");
+    assert_eq!(saved.artifacts[0].gist_id.as_deref(), Some("gist123"));
+
+    // Also verify finish_turn_with_error preserves pin and artifact on canonical message.
+    let err_msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "partial",
+        MessageStatus::Streaming,
+        30,
+    );
+    let err_msg_id = err_msg.id.clone();
+    env.store.add_message(&tab_id, err_msg);
+    env.runner.set_message_pinned(&tab_id, &err_msg_id, true);
+    env.runner.attach_artifact_to_message(
+        &tab_id,
+        &err_msg_id,
+        HtmlArtifact {
+            id: "art_2".to_string(),
+            tab_id: tab_id.clone(),
+            title: "Error artifact".to_string(),
+            mime_type: "text/html".to_string(),
+            bytes: 64,
+            sha256: Some("def2".to_string()),
+            created_at: 31,
+            updated_at: Some(31),
+            message_id: Some(err_msg_id.clone()),
+            gist_id: None,
+            gist_url: None,
+        },
+    );
+    env.runner
+        .finish_turn_with_error(&tab_id, &err_msg_id, "boom");
+
+    let saved_err = env.store.get_message(&tab_id, &err_msg_id).unwrap();
+    assert_eq!(saved_err.status, MessageStatus::Error);
+    assert_eq!(saved_err.error.as_deref(), Some("boom"));
+    assert!(saved_err.pinned);
+    assert_eq!(saved_err.artifacts.len(), 1);
+    assert_eq!(saved_err.artifacts[0].id, "art_2");
 }

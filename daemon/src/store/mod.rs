@@ -206,19 +206,35 @@ impl Drop for StoreWriter {
     }
 }
 
+/// Per-tab publish lock handle serializing sequenced mutations + WS broadcasts (and `tab_sync`
+/// subscriptions) for a single tab without contending with other tabs or workspace snapshots.
+///
+/// Lock order: `submit_lock` -> `workspace_publish_lock` -> `TabPublishLock` (at most one tab) ->
+/// `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot::state` (all released) ->
+/// `ws_clients` (released).
+/// Never hold the returned guard across `.await` or disk I/O.
+pub struct TabPublishLock(Arc<Mutex<()>>);
+
+impl TabPublishLock {
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock_or_recover(&self.0)
+    }
+}
+
 /// Lock-partitioned persistent daemon state store.
 ///
 /// Three independent lock domains eliminate global lock contention during streaming:
 /// 1. `index` (`WorkspaceIndex`): open/closed tab records, active tab, queued skill instructions,
 ///    and workspace/index/deletion dirty state.
 /// 2. `messages` (`TabMessageRegistry`): `RwLock<HashMap<tab_id, Arc<TabMessageSlot>>>` where each
-///    tab owns an independent `Mutex<TabMessageState>` plus an `AtomicU64` sequence counter.
-///    Hot streaming ops (`append_message_delta`, `upsert_tool_call`) acquire only that tab's slot
-///    and never lock `WorkspaceIndex`.
+///    tab owns an independent `publish_lock`, `Mutex<TabMessageState>`, and `AtomicU64` sequence
+///    counter. Hot streaming ops (`append_message_delta`, `upsert_tool_call`) acquire only that
+///    tab's publish lock and slot, never locking `workspace_publish_lock` or `WorkspaceIndex`.
 /// 3. `throughput` (`ThroughputStore`): independent leaf lock.
 ///
 /// Strict lock order:
-/// `submit_lock` -> `publish_lock` -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`.
+/// `submit_lock` -> `workspace_publish_lock` -> `TabPublishLock` (at most one tab) ->
+/// `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot::state`.
 #[derive(Clone)]
 pub struct StateStore {
     index: Arc<Mutex<WorkspaceIndex>>,
@@ -226,7 +242,7 @@ pub struct StateStore {
     throughput: Arc<Mutex<ThroughputStore>>,
     writer: Arc<StoreWriter>,
     stream_epoch: Arc<String>,
-    publish_lock: Arc<Mutex<()>>,
+    workspace_publish_lock: Arc<Mutex<()>>,
 }
 
 impl StateStore {
@@ -238,14 +254,23 @@ impl StateStore {
         (*self.stream_epoch).clone()
     }
 
-    /// Serializes sequenced store mutations + WS broadcasts (and WS Snapshot + client subscribe)
-    /// so every connected WS client observes per-tab events in strict `seq` order without gaps.
+    /// Serializes workspace-level tab membership mutations (`create_tab`, `delete_tab`,
+    /// `revive_tab`) + WS broadcasts against `/ws` initial `Snapshot` + client registration.
     ///
-    /// Lock ordering: `publish_lock` -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`
-    /// (all released) -> `ws_clients` (released).
-    /// Never hold this guard across `.await` or disk I/O.
-    pub fn lock_publish(&self) -> std::sync::MutexGuard<'_, ()> {
-        lock_or_recover(&self.publish_lock)
+    /// Hot per-tab streaming operations never acquire this lock; they use [`Self::tab_publish_lock`]
+    /// instead. Never hold this guard across `.await` or disk I/O.
+    pub fn lock_workspace_publish(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock_or_recover(&self.workspace_publish_lock)
+    }
+
+    /// Returns the per-tab publish lock for `tab_id` if a tab slot exists.
+    ///
+    /// Serializes sequenced mutations + WS broadcasts (and `tab_sync` + client subscribe) for
+    /// `tab_id` so every subscriber observes per-tab events in strict gapless `seq` order while
+    /// allowing other tabs to stream independently.
+    pub fn tab_publish_lock(&self, tab_id: &str) -> Option<TabPublishLock> {
+        let slot = self.messages.get(tab_id)?;
+        Some(TabPublishLock(Arc::clone(&slot.publish_lock)))
     }
 
     #[cfg(any(test, feature = "bench-support"))]
@@ -296,7 +321,7 @@ impl StateStore {
                 prune_task: OnceLock::new(),
             }),
             stream_epoch: Arc::new(rand_hex(8)),
-            publish_lock: Arc::new(Mutex::new(())),
+            workspace_publish_lock: Arc::new(Mutex::new(())),
         };
         let recovered = store.load(&files);
         let index = Arc::clone(&store.index);
@@ -885,8 +910,20 @@ impl StateStore {
         )
     }
 
+    /// Validates and resolves `cwd` asynchronously on Tokio's blocking pool so callers can
+    /// acquire `lock_workspace_publish()` only around the synchronous tab insert + broadcast.
+    pub async fn resolve_new_tab_cwd_async(cwd: Option<&str>) -> Result<String, CreateTabError> {
+        match trim_non_empty(cwd) {
+            Some(raw_cwd) => validate_working_dir_async(raw_cwd)
+                .await
+                .map_err(CreateTabError::InvalidCwd),
+            None => Ok(resolve_abs_path(&home_dir().to_string_lossy())),
+        }
+    }
+
     /// Async version of `create_tab` that validates `cwd` on Tokio's blocking pool so HTTP
     /// handler tasks never stall on synchronous `fs::metadata`.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub async fn create_tab_async(
         &self,
@@ -898,13 +935,33 @@ impl StateStore {
         system_prompt: Option<&str>,
         shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
+        let resolved_cwd = Self::resolve_new_tab_cwd_async(cwd).await?;
+        self.create_tab_with_resolved_cwd(
+            agent,
+            title,
+            resolved_cwd,
+            permission_mode,
+            model,
+            system_prompt,
+            shell_mode,
+        )
+    }
+
+    /// Synchronous tab creation using an already-validated `resolved_cwd` (e.g. from
+    /// [`Self::resolve_new_tab_cwd_async`]), safe to call while holding
+    /// `lock_workspace_publish()`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_tab_with_resolved_cwd(
+        &self,
+        agent: &str,
+        title: Option<&str>,
+        resolved_cwd: String,
+        permission_mode: Option<PermissionMode>,
+        model: Option<&str>,
+        system_prompt: Option<&str>,
+        shell_mode: Option<ShellMode>,
+    ) -> Result<TabRecord, CreateTabError> {
         let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
-        let resolved_cwd = match trim_non_empty(cwd) {
-            Some(raw_cwd) => validate_working_dir_async(raw_cwd)
-                .await
-                .map_err(CreateTabError::InvalidCwd)?,
-            None => resolve_abs_path(&home_dir().to_string_lossy()),
-        };
         self.create_tab_with_cwd(
             agent,
             title,
@@ -1830,41 +1887,92 @@ impl StateStore {
         Some(seq)
     }
 
-    /// Replaces a streaming/finalizing assistant message while preserving any user-toggled
-    /// `pinned`/`pinned_at` metadata already committed in the store.
-    pub fn replace_turn_message(
+    /// Inspects a stored message in-place under only the target tab's `TabMessageSlot` lock,
+    /// avoiding a full `ChatMessage` clone or `WorkspaceIndex` lock.
+    pub fn inspect_message<R>(
         &self,
         tab_id: &str,
-        mut updated: ChatMessage,
-    ) -> Option<(ChatMessage, u64)> {
-        let (merged, seq, should_wake) = {
-            let mut idx = lock_or_recover(&self.index);
-            if !idx.tabs.iter().any(|t| t.id == tab_id) {
-                return None;
-            }
-            let slot = self.messages.get_or_insert_open(tab_id);
+        message_id: &str,
+        f: impl FnOnce(&ChatMessage) -> R,
+    ) -> Option<R> {
+        let slot = self.messages.get(tab_id)?;
+        let state = lock_or_recover(&slot.state);
+        let pos = state.find_msg_pos(message_id)?;
+        Some(f(&state.messages[pos]))
+    }
+
+    /// Mutates non-sequenced streaming metadata (such as `model` or `error` discovered mid-turn)
+    /// directly on the canonical stored message without bumping `seq` or broadcasting immediately.
+    /// Marks the message dirty for debounced persistence when `f` returns `true`.
+    pub fn mutate_message_metadata(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut ChatMessage) -> bool,
+    ) -> bool {
+        let Some(slot) = self.messages.get(tab_id) else {
+            return false;
+        };
+        let (changed, should_wake) = {
             let mut state = lock_or_recover(&slot.state);
-            if let Some(pos) = state.find_msg_pos(&updated.id) {
-                let existing = &state.messages[pos];
-                updated.pinned = existing.pinned;
-                updated.pinned_at = existing.pinned_at;
+            if !state.is_open {
+                return false;
             }
-            let seq = slot.bump_seq_locked(&state);
-            let msg_id = updated.id.clone();
-            let merged = updated.clone();
-            state.replace_or_push(updated, seq);
-            sync_tab_message_meta(&mut idx.tabs, tab_id, &state.messages);
-            if let Some(tab) = idx.tabs.iter_mut().find(|t| t.id == tab_id) {
-                tab.seq = seq;
+            let Some(pos) = state.find_msg_pos(message_id) else {
+                return false;
+            };
+            let changed = f(Arc::make_mut(&mut state.messages[pos]));
+            if !changed {
+                return false;
             }
-            let wake = state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
+            let wake = state.mark_msg_dirty(message_id.to_string(), STREAMING_SAVE_DEBOUNCE);
             slot.set_dirty_hint(true);
-            (merged, seq, wake)
+            (true, wake)
         };
         if should_wake {
             self.schedule_save();
         }
-        Some((merged, seq))
+        changed
+    }
+
+    /// Atomically mutates an existing message in an open tab in-place, bumps the tab's `seq`,
+    /// marks the message dirty with `SAVE_DEBOUNCE`, and returns the updated message, its assigned
+    /// `seq`, and any caller-defined value computed from the message.
+    ///
+    /// Because edits apply directly to the canonical `ChatMessage` inside `TabMessageSlot`,
+    /// out-of-band fields (`pinned`, `pinned_at`, `artifacts`, etc.) are preserved automatically.
+    pub fn update_message<R>(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut ChatMessage) -> R,
+    ) -> Option<(ChatMessage, u64, R)> {
+        let slot = self.messages.get(tab_id)?;
+        let (updated, seq, extra, should_wake) = {
+            let mut state = lock_or_recover(&slot.state);
+            if !state.is_open {
+                return None;
+            }
+            let pos = state.find_msg_pos(message_id)?;
+            let seq = slot.bump_seq_locked(&state);
+            let (cloned, extra) = {
+                let msg = Arc::make_mut(&mut state.messages[pos]);
+                let extra = f(msg);
+                (msg.clone(), extra)
+            };
+            let len = state.messages.len();
+            if state.message_seqs.len() < len {
+                state.message_seqs.resize(len, 0);
+            }
+            state.message_seqs[pos] = seq;
+            let wake = state.mark_msg_dirty(cloned.id.clone(), SAVE_DEBOUNCE);
+            slot.set_dirty_hint(true);
+            (cloned, seq, extra, wake)
+        };
+        if should_wake {
+            self.schedule_save();
+        }
+        Some((updated, seq, extra))
     }
 
     /// Appends or updates an artifact summary on a tab's persisted message.

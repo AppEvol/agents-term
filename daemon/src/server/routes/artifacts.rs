@@ -63,8 +63,8 @@ pub(in crate::server) async fn post_tab_artifact(
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
             }
-            {
-                let _pub_guard = st.store.lock_publish();
+            if let Some(tab_pub) = st.store.tab_publish_lock(&tab_id) {
+                let _pub_guard = tab_pub.lock();
                 if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
                     st.broadcast_event(&WsServerEvent::ArtifactCreated {
                         tab_id,
@@ -152,8 +152,8 @@ pub(in crate::server) async fn put_tab_artifact(
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
             }
-            {
-                let _pub_guard = st.store.lock_publish();
+            if let Some(tab_pub) = st.store.tab_publish_lock(&tab_id) {
+                let _pub_guard = tab_pub.lock();
                 if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
                     st.broadcast_event(&WsServerEvent::ArtifactUpdated {
                         tab_id,
@@ -261,8 +261,8 @@ pub(in crate::server) async fn post_tab_artifact_publish_gist(
                         .attach_artifact_to_message(&tab_id, mid, artifact.clone());
                 }
                 st.runner.refresh_artifact_in_messages(&tab_id, &artifact);
-                {
-                    let _pub_guard = st.store.lock_publish();
+                if let Some(tab_pub) = st.store.tab_publish_lock(&tab_id) {
+                    let _pub_guard = tab_pub.lock();
                     if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
                         st.broadcast_event(&WsServerEvent::ArtifactUpdated {
                             tab_id,

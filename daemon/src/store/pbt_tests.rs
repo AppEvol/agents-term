@@ -636,14 +636,17 @@ fn run_store_actions(actions: &[StoreAction]) {
                             last.status = MessageStatus::Complete;
                         }
                         last.text.push('!');
-                        // Simulate a turn finalization carrying stale pin metadata;
-                        // replace_turn_message must preserve the authoritative store pin state.
-                        let mut stale_copy = last.clone();
-                        stale_copy.pinned = false;
-                        stale_copy.pinned_at = None;
+                        // Mutating the canonical message in place via `update_message` must
+                        // automatically preserve out-of-band pin metadata.
+                        let finalize_flag = *finalize;
                         let stored = store
-                            .replace_turn_message(&tab.id, stale_copy)
-                            .map(|(m, _)| m)
+                            .update_message(&tab.id, &last.id, |m| {
+                                if finalize_flag {
+                                    m.status = MessageStatus::Complete;
+                                }
+                                m.text.push('!');
+                            })
+                            .map(|(m, _, _)| m)
                             .expect("message exists");
                         assert_eq!(stored.pinned, last.pinned);
                         assert_eq!(stored.pinned_at, last.pinned_at);

@@ -470,7 +470,7 @@ proptest! {
                 .create_tab("claude", None, None, None, Some("claude-test"), None, None)
                 .expect("create tab")
                 .id;
-            let mut active_msg: Option<Arc<Mutex<ChatMessage>>> = None;
+            let mut active_msg: Option<String> = None;
 
             for action in actions {
                 match action {
@@ -530,11 +530,10 @@ proptest! {
                                 MessageStatus::Streaming,
                                 now_ms(),
                             );
-                            store.add_message(&tab_id, msg.clone());
-                            let msg_arc = Arc::new(Mutex::new(msg.clone()));
+                            let msg_id = msg.id.clone();
+                            store.add_message(&tab_id, msg);
                             let turn = Arc::new(Mutex::new(ActiveTurn::new(
-                                msg.id,
-                                msg_arc.clone(),
+                                msg_id.clone(),
                                 "claude".to_string(),
                             )));
                             runner.turns.insert(tab_id.clone(), turn);
@@ -545,7 +544,7 @@ proptest! {
                                     ..Default::default()
                                 },
                             );
-                            active_msg = Some(msg_arc);
+                            active_msg = Some(msg_id);
                         }
                     }
                     RunnerAction::Interrupt {
@@ -577,9 +576,15 @@ proptest! {
                         work_done,
                         denied,
                     } => {
-                        if let Some(msg_arc) = active_msg.take() {
+                        if let Some(msg_id) = active_msg.take() {
                             if work_done {
-                                msg_arc.lock_recovered().text.push_str("\n<this-work-is-done-172728>");
+                                runner.emit_delta(
+                                    &tab_id,
+                                    &msg_id,
+                                    Some("\n<this-work-is-done-172728>".to_string()),
+                                    None,
+                                    true,
+                                );
                             }
                             let denied_vec = if denied {
                                 vec![DeniedAction {
@@ -598,7 +603,7 @@ proptest! {
                             runner
                                 .finalize_turn(
                                     &tab_id,
-                                    &msg_arc,
+                                    &msg_id,
                                     TurnOutcome {
                                         interrupted,
                                         exit_code,
@@ -667,20 +672,19 @@ proptest! {
                 MessageStatus::Streaming,
                 now_ms() + 1,
             );
-            store.add_message(&tab_id, m1.clone());
-            store.add_message(&tab_id, m2.clone());
-            let m1_arc = Arc::new(Mutex::new(m1));
-            let m2_arc = Arc::new(Mutex::new(m2.clone()));
+            let m1_id = m1.id.clone();
+            let m2_id = m2.id.clone();
+            store.add_message(&tab_id, m1);
+            store.add_message(&tab_id, m2);
             let turn2 = Arc::new(Mutex::new(ActiveTurn::new(
-                m2.id.clone(),
-                m2_arc,
+                m2_id.clone(),
                 "claude".to_string(),
             )));
             runner.turns.insert(tab_id.clone(), turn2);
             runner
                 .finalize_turn(
                     &tab_id,
-                    &m1_arc,
+                    &m1_id,
                     TurnOutcome {
                         interrupted: true,
                         duration_ms: 10,
@@ -690,7 +694,7 @@ proptest! {
                 .await;
             assert_eq!(
                 runner.active_message_id(&tab_id).as_deref(),
-                Some(m2.id.as_str()),
+                Some(m2_id.as_str()),
                 "stale turn finalization must not evict a newer active turn"
             );
 

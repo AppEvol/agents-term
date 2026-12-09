@@ -677,11 +677,13 @@ impl TabMessageState {
     }
 }
 
-/// Per-tab message lock domain: independent mutex for message history + atomic `seq`
-/// so `list_tabs`/`get_tab` hydrate `tab.seq` in O(1) without locking `TabMessageState`.
+/// Per-tab message lock domain: independent mutex for message history, per-tab publish lock
+/// serializing sequenced mutations + WS broadcasts for this tab, and atomic `seq` so
+/// `list_tabs`/`get_tab` hydrate `tab.seq` in O(1) without locking `TabMessageState`.
 pub(super) struct TabMessageSlot {
     pub(super) seq: AtomicU64,
     pub(super) dirty_hint: AtomicBool,
+    pub(super) publish_lock: Arc<Mutex<()>>,
     pub(super) state: Mutex<TabMessageState>,
 }
 
@@ -697,6 +699,7 @@ impl TabMessageSlot {
         Self {
             seq: AtomicU64::new(initial_seq),
             dirty_hint: AtomicBool::new(dirty_hint),
+            publish_lock: Arc::new(Mutex::new(())),
             state: Mutex::new(state),
         }
     }
@@ -724,6 +727,7 @@ impl TabMessageSlot {
         Self {
             seq: AtomicU64::new(initial_seq),
             dirty_hint: AtomicBool::new(has_dirty),
+            publish_lock: Arc::new(Mutex::new(())),
             state: Mutex::new(state),
         }
     }
