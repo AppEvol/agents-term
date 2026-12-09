@@ -1,17 +1,15 @@
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 use crate::harnesses::turn::validate_session_id;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, TabPatch, TabRecord, ToolCallItem, ToolCallStatus, WsServerEvent,
+    AgentSessionRef, TabPatch, TabRecord, ToolCallItem, ToolCallStatus, WsServerEvent,
 };
-use crate::store::{apply_message_delta, apply_tool_call_upsert, TabStatusUpdate};
+use crate::store::TabStatusUpdate;
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::trace;
 use crate::sys::util::{
-    json_pretty, json_scalar_string, lock_or_recover, now_ms, rand_hex, summarize_tool_input,
-    truncate, MutexExt,
+    json_pretty, json_scalar_string, now_ms, rand_hex, summarize_tool_input, truncate,
 };
 
 use super::AgentRunner;
@@ -74,20 +72,19 @@ impl AgentRunner {
     pub(crate) fn emit_delta(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<ChatMessage>>,
+        msg_id: &str,
         text_delta: Option<String>,
         thinking_delta: Option<String>,
         bypass_filters: bool,
     ) {
         let _span = trace::span("turn.emit_delta");
-        let msg_id = msg_arc.lock_recovered().id.clone();
 
         let mut final_text = text_delta;
         if !bypass_filters {
             if let Some(raw_td) = final_text.as_deref() {
                 if !raw_td.is_empty() {
                     let (filtered, extracted_summary) =
-                        self.turns.filter_text_delta(tab_id, &msg_id, raw_td);
+                        self.turns.filter_text_delta(tab_id, msg_id, raw_td);
                     if let Some(summary) = extracted_summary {
                         if let Some(updated_tab) = self.store.update_tab(
                             tab_id,
@@ -117,79 +114,54 @@ impl AgentRunner {
         }
 
         let updated_at = now_ms();
-        {
-            let mut m = lock_or_recover(msg_arc);
-            apply_message_delta(
-                &mut m,
-                final_text.as_deref(),
-                thinking_delta.as_deref(),
-                updated_at,
-            );
-        }
-
-        let _pub_guard = self.store.lock_publish();
-        let seq = self
-            .store
-            .append_message_delta(
-                tab_id,
-                &msg_id,
-                final_text.as_deref(),
-                thinking_delta.as_deref(),
-                updated_at,
-            )
-            .or_else(|| {
-                let snapshot = lock_or_recover(msg_arc).clone();
-                self.store.replace_message(tab_id, snapshot)
-            });
-        if let Some(seq) = seq {
+        let Some(tab_pub) = self.store.tab_publish_lock(tab_id) else {
+            return;
+        };
+        let _pub_guard = tab_pub.lock();
+        if let Some(seq) = self.store.append_message_delta(
+            tab_id,
+            msg_id,
+            final_text.as_deref(),
+            thinking_delta.as_deref(),
+            updated_at,
+        ) {
             (self.broadcast)(WsServerEvent::MessageDelta {
                 tab_id: tab_id.to_string(),
                 seq,
-                message_id: msg_id,
+                message_id: msg_id.to_string(),
                 text_delta: final_text.filter(|s| !s.is_empty()),
                 thinking_delta: thinking_delta.filter(|s| !s.is_empty()),
             });
         }
     }
 
-    pub(crate) fn upsert_tool_call(
-        &self,
-        tab_id: &str,
-        msg_arc: &Arc<Mutex<ChatMessage>>,
-        tool_call: ToolCallItem,
-    ) {
+    pub(crate) fn upsert_tool_call(&self, tab_id: &str, msg_id: &str, tool_call: ToolCallItem) {
         let updated_at = now_ms();
         let wire_summary = tool_call.to_wire_summary();
-        let msg_id = {
-            let mut m = msg_arc.lock_recovered();
-            let msg_id = m.id.clone();
-            apply_tool_call_upsert(&mut m, tool_call.clone(), updated_at);
-            msg_id
+        let Some(tab_pub) = self.store.tab_publish_lock(tab_id) else {
+            return;
         };
-        let _pub_guard = self.store.lock_publish();
-        let seq = self
+        let _pub_guard = tab_pub.lock();
+        if let Some(seq) = self
             .store
-            .upsert_tool_call(tab_id, &msg_id, tool_call, updated_at)
-            .or_else(|| {
-                let snapshot = msg_arc.lock_recovered().clone();
-                self.store.replace_message(tab_id, snapshot)
-            });
-        if let Some(seq) = seq {
+            .upsert_tool_call(tab_id, msg_id, tool_call, updated_at)
+        {
             (self.broadcast)(WsServerEvent::ToolUpdate {
                 tab_id: tab_id.to_string(),
                 seq,
-                message_id: msg_id,
+                message_id: msg_id.to_string(),
                 tool_call: wire_summary,
             });
         }
     }
 
     pub(crate) fn find_tool(
-        msg_arc: &Arc<Mutex<ChatMessage>>,
+        &self,
+        tab_id: &str,
+        msg_id: &str,
         tool_id: &str,
     ) -> Option<ToolCallItem> {
-        let m = msg_arc.lock_recovered();
-        m.tool_calls.iter().find(|t| t.id == tool_id).cloned()
+        self.store.get_tool_call(tab_id, msg_id, tool_id)
     }
 
     pub(crate) fn set_status_detail(&self, tab_id: &str, detail: &str) {
@@ -214,7 +186,7 @@ impl AgentRunner {
     pub(crate) fn tool_use_started(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<ChatMessage>>,
+        msg_id: &str,
         tool_starts: &mut HashMap<String, i64>,
         raw_id: Option<&Value>,
         raw_name: Option<&Value>,
@@ -233,7 +205,7 @@ impl AgentRunner {
         self.running_status(tab_id, &name, &summary);
         self.upsert_tool_call(
             tab_id,
-            msg_arc,
+            msg_id,
             ToolCallItem {
                 id: tool_id,
                 name,

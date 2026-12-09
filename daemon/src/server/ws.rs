@@ -95,7 +95,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket) {
     let server_info = st.server_info().await;
 
     let client_id = {
-        let _pub_guard = st.store.lock_publish();
+        let _pub_guard = st.store.lock_workspace_publish();
         let listing = st.store.list_tabs();
         let rates = st.store.throughput_rates();
         let snapshot = WsServerEvent::Snapshot {
@@ -264,8 +264,15 @@ async fn handle_tab_subscribe(
             let _ = st.list_tab_artifacts(tab_id).await;
         }
 
+        let Some(tab_pub) = st.store.tab_publish_lock(tab_id) else {
+            let mut clients = lock_or_recover(&st.ws_clients);
+            if let Some(client) = clients.get_mut(&client_id) {
+                client.subscribed_tab_id = None;
+            }
+            return;
+        };
         let evicted_client = {
-            let _pub_guard = st.store.lock_publish();
+            let _pub_guard = tab_pub.lock();
             let artifacts = match st.artifacts_cache.get(tab_id) {
                 Some(arts) => arts,
                 None if attempt == 0 => continue,

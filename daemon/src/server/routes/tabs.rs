@@ -12,8 +12,8 @@ use crate::protocol::{
 };
 use crate::runner::InterruptRequest;
 use crate::store::{
-    validate_working_dir_async, MutationOutcome, ReviveTabError, DEFAULT_MESSAGES_PAGE_LIMIT,
-    MAX_OPEN_TABS,
+    validate_working_dir_async, MutationOutcome, ReviveTabError, StateStore, TabPublishLock,
+    DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
 };
 
 use super::super::auth::{
@@ -48,24 +48,28 @@ pub(in crate::server) async fn post_tabs(
         },
         None => None,
     };
-    let tab = match st
-        .store
-        .create_tab_async(
+    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(req.cwd.as_deref()).await {
+        Ok(cwd) => cwd,
+        Err(err) => return create_tab_error_response(err),
+    };
+    let tab = {
+        let _ws_guard = st.store.lock_workspace_publish();
+        let tab = match st.store.create_tab_with_resolved_cwd(
             agent,
             req.title.as_deref(),
-            req.cwd.as_deref(),
+            resolved_cwd,
             req.permission_mode,
             model.as_deref(),
             req.system_prompt.as_deref(),
             req.shell_mode,
-        )
-        .await
-    {
-        Ok(tab) => tab,
-        Err(err) => return create_tab_error_response(err),
+        ) {
+            Ok(tab) => tab,
+            Err(err) => return create_tab_error_response(err),
+        };
+        st.artifacts_cache.seed_empty(tab.id.clone());
+        st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+        tab
     };
-    st.artifacts_cache.seed_empty(tab.id.clone());
-    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
@@ -179,7 +183,9 @@ pub(in crate::server) async fn delete_tab(
 ) -> Response {
     st.runner.kill_if_running(&tab_id).await;
     let (closed_tab, pruned_tab_ids) = {
-        let _pub_guard = st.store.lock_publish();
+        let _ws_guard = st.store.lock_workspace_publish();
+        let tab_pub = st.store.tab_publish_lock(&tab_id);
+        let _tab_guard = tab_pub.as_ref().map(TabPublishLock::lock);
         let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
         let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
         st.clear_tab_subscriptions(&tab_id);
@@ -221,7 +227,9 @@ pub(in crate::server) async fn post_revive_closed_tab(
         return *resp;
     }
     let revived = {
-        let _pub_guard = st.store.lock_publish();
+        let _ws_guard = st.store.lock_workspace_publish();
+        let tab_pub = st.store.tab_publish_lock(&tab_id);
+        let _tab_guard = tab_pub.as_ref().map(TabPublishLock::lock);
         match st.store.revive_tab(&tab_id) {
             Ok(tab) => {
                 let snap = st.store.get_tab_messages_page(
@@ -321,26 +329,30 @@ pub(in crate::server) async fn post_tab_sign_in(
         );
     };
     let title = format!("Sign in · {}", harness.label());
-    let tab = match st
-        .store
-        .create_tab_async(
+    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(Some(&agent_tab.cwd)).await {
+        Ok(cwd) => cwd,
+        Err(err) => return create_tab_error_response(err),
+    };
+    let tab = {
+        let _ws_guard = st.store.lock_workspace_publish();
+        let tab = match st.store.create_tab_with_resolved_cwd(
             AgentKind::SHELL,
             Some(&title),
-            Some(&agent_tab.cwd),
+            resolved_cwd,
             None,
             None,
             None,
             Some(ShellMode::Pty),
-        )
-        .await
-    {
-        Ok(tab) => tab,
-        Err(err) => return create_tab_error_response(err),
+        ) {
+            Ok(tab) => tab,
+            Err(err) => return create_tab_error_response(err),
+        };
+        st.pty
+            .set_startup_command(&tab.id, harness.sign_in_command());
+        st.artifacts_cache.seed_empty(tab.id.clone());
+        st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+        tab
     };
-    st.pty
-        .set_startup_command(&tab.id, harness.sign_in_command());
-    st.artifacts_cache.seed_empty(tab.id.clone());
-    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 

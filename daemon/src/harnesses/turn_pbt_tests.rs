@@ -336,7 +336,7 @@ proptest! {
         let _outcome = parser.finish();
 
         // Check structural invariants on the accumulated ChatMessage.
-        let msg = env.sink.message();
+        let msg = env.sink.snapshot_message();
         let tool_ids: Vec<&str> = msg.tool_calls.iter().map(|t| t.id.as_str()).collect();
         let tool_id_set: HashSet<&str> = tool_ids.iter().copied().collect();
         prop_assert_eq!(tool_id_set.len(), tool_ids.len(), "duplicate tool call IDs");

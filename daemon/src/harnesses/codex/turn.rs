@@ -173,18 +173,12 @@ impl TurnParser for CodexTurn {
                 }
                 if item_type == "reasoning" && completed {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
-                        let has_prev = sink
-                            .message()
-                            .thinking
-                            .as_deref()
-                            .is_some_and(|s| !s.is_empty());
-                        let prefix = if has_prev { "\n" } else { "" };
+                        let prefix = if sink.has_thinking() { "\n" } else { "" };
                         sink.emit_delta(None, Some(format!("{prefix}{t}")), false);
                     }
                 } else if item_type == "agent_message" && completed {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
-                        let has_prev = !sink.message().text.is_empty();
-                        let prefix = if has_prev { "\n\n" } else { "" };
+                        let prefix = if sink.has_text() { "\n\n" } else { "" };
                         sink.emit_delta(Some(format!("{prefix}{t}")), None, false);
                     }
                 } else if item_type == "command_execution" {
@@ -241,7 +235,7 @@ impl TurnParser for CodexTurn {
             }
         } else if ev_type == "error" {
             if let Some(err_msg) = obj.get("message").and_then(Value::as_str) {
-                sink.message().error = Some(err_msg.to_string());
+                sink.set_error(err_msg.to_string());
             }
         }
     }

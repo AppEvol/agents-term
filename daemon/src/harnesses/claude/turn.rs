@@ -153,10 +153,7 @@ impl TurnParser for ClaudeTurn {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             {
-                let mut message = sink.message();
-                if message.model.is_none() {
-                    message.model = Some(model.to_string());
-                }
+                sink.set_model_if_unset(model);
             }
         }
         if ev_type == "stream_event" {
@@ -274,12 +271,12 @@ impl TurnParser for ClaudeTurn {
             }
         } else if ev_type == "result" {
             if let Some(res_val) = obj.get("result").and_then(Value::as_str) {
-                let cur_empty = sink.message().text.trim().is_empty();
+                let cur_empty = sink.is_text_empty();
                 if !res_val.is_empty() && cur_empty {
                     sink.emit_delta(Some(res_val.to_string()), None, false);
                 }
                 if json_flag_present(obj.get("is_error")) {
-                    sink.message().error = Some(res_val.to_string());
+                    sink.set_error(res_val.to_string());
                 }
             }
             if let Some(u) = obj.get("usage").and_then(Value::as_object) {
@@ -795,7 +792,7 @@ mod tests {
         for line in lines {
             turn.parser.handle_line(line, &env.sink);
         }
-        let msg = env.sink.message();
+        let msg = env.sink.snapshot_message();
         assert_eq!(msg.thinking.as_deref(), Some("step 1\n\nstep 2"));
         assert_eq!(msg.text, "para 1 cont\n\npara 2\n\npara 3");
     }

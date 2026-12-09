@@ -474,7 +474,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
 pub struct ToolUpsertBench {
     runner: AgentRunner,
     tab_id: String,
-    msg_arc: Arc<Mutex<ChatMessage>>,
+    msg_id: String,
     // Dropped last so `runner`'s `StateStore` stops its writer thread before cleanup.
     _dir: TempBenchDir,
 }
@@ -501,14 +501,15 @@ impl ToolUpsertBench {
             prior_tool_output_bytes,
             MessageStatus::Streaming,
         );
-        store.add_message(&tab_id, msg.clone());
+        let msg_id = msg.id.clone();
+        store.add_message(&tab_id, msg);
         store.save_now().expect("seed save_now");
         let runner = AgentRunner::new(store, Arc::new(|_| {}));
         Self {
             _dir: dir,
             runner,
             tab_id,
-            msg_arc: Arc::new(Mutex::new(msg)),
+            msg_id,
         }
     }
 
@@ -519,7 +520,7 @@ impl ToolUpsertBench {
             let tool_id = format!("bench_tc_{i}");
             self.runner.upsert_tool_call(
                 &self.tab_id,
-                &self.msg_arc,
+                &self.msg_id,
                 ToolCallItem {
                     id: tool_id.clone(),
                     name: "Bash".to_string(),
@@ -533,7 +534,7 @@ impl ToolUpsertBench {
             );
             self.runner.upsert_tool_call(
                 &self.tab_id,
-                &self.msg_arc,
+                &self.msg_id,
                 ToolCallItem {
                     id: tool_id,
                     name: "Bash".to_string(),
@@ -546,7 +547,10 @@ impl ToolUpsertBench {
                 },
             );
         }
-        self.msg_arc.lock().unwrap().tool_calls.len()
+        self.runner
+            .store()
+            .inspect_message(&self.tab_id, &self.msg_id, |m| m.tool_calls.len())
+            .unwrap_or(0)
     }
 }
 

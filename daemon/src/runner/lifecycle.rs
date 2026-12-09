@@ -1,5 +1,4 @@
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
 use crate::content::replies::{message_reply_excerpt, prompt_with_reply};
@@ -214,8 +213,8 @@ impl AgentRunner {
         } else {
             None
         };
-        let working_tab = {
-            let _pub_guard = self.store.lock_publish();
+        let working_tab = self.store.tab_publish_lock(&tab_id).and_then(|tab_pub| {
+            let _pub_guard = tab_pub.lock();
             if let Some(seq) = self.store.add_message(&tab_id, user_message.clone()) {
                 (self.broadcast)(WsServerEvent::MessageCreated {
                     tab_id: tab_id.clone(),
@@ -248,7 +247,7 @@ impl AgentRunner {
                     ..Default::default()
                 },
             )
-        };
+        });
         if let Some(wt) = working_tab {
             self.broadcast_tab_updated(wt, false);
         }
@@ -260,11 +259,10 @@ impl AgentRunner {
         };
 
         let msg_id = assistant_message.id.clone();
-        let msg_arc = Arc::new(Mutex::new(assistant_message));
 
         let response = SendMessageResponse::Immediate {
             user_message: Box::new(user_message),
-            assistant_message: Box::new(msg_arc.lock_recovered().clone()),
+            assistant_message: Box::new(assistant_message),
         };
 
         // Agents are handed any quoted reply excerpt, image file paths, and active per-message
@@ -282,7 +280,7 @@ impl AgentRunner {
 
         match agent.as_str() {
             AgentKind::SHELL => {
-                self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), raw_cwd)
+                self.run_shell_turn(tab.clone(), msg_id, prompt_text.to_string(), raw_cwd)
             }
             other => match harnesses::get(other) {
                 Some(harness) => {
@@ -296,7 +294,7 @@ impl AgentRunner {
                     self.run_harness_turn(StartTurnRequest {
                         harness,
                         tab: tab.clone(),
-                        msg_arc,
+                        msg_id,
                         prompt: cli_prompt,
                         cwd: raw_cwd,
                         permission_mode: effective_mode,
@@ -306,7 +304,7 @@ impl AgentRunner {
                 None => {
                     self.finish_turn_with_error(
                         &tab_id,
-                        &msg_arc,
+                        &msg_id,
                         &format!("Unsupported agent type: {other}"),
                     );
                 }
@@ -376,8 +374,8 @@ impl AgentRunner {
         assistant_message.segments = vec![MessageSegment::text(reply)];
         assistant_message.status = MessageStatus::Complete;
         assistant_message.updated_at = now_ms();
-        {
-            let _pub_guard = self.store.lock_publish();
+        if let Some(tab_pub) = self.store.tab_publish_lock(tab_id) {
+            let _pub_guard = tab_pub.lock();
             if let Some(seq) = self.store.add_message(tab_id, user_message.clone()) {
                 (self.broadcast)(WsServerEvent::MessageCreated {
                     tab_id: tab_id.to_string(),
@@ -409,28 +407,17 @@ impl AgentRunner {
         }
     }
 
-    pub(super) fn finish_turn_with_error(
-        &self,
-        tab_id: &str,
-        msg_arc: &Arc<Mutex<ChatMessage>>,
-        error_text: &str,
-    ) {
-        let (msg_id, final_msg) = {
-            let mut m = msg_arc.lock_recovered();
-            let msg_id = m.id.clone();
-            m.status = MessageStatus::Error;
-            m.error = Some(error_text.to_string());
-            m.updated_at = now_ms();
-            (msg_id, m.clone())
-        };
+    pub(super) fn finish_turn_with_error(&self, tab_id: &str, msg_id: &str, error_text: &str) {
         log_error(&format!(
             "Turn error tab={tab_id} msg={msg_id}: {error_text}"
         ));
-        let updated_tab = {
-            let _pub_guard = self.store.lock_publish();
-            if let Some((merged_msg, seq)) =
-                self.store.replace_turn_message(tab_id, final_msg.clone())
-            {
+        let updated_tab = self.store.tab_publish_lock(tab_id).and_then(|tab_pub| {
+            let _pub_guard = tab_pub.lock();
+            if let Some((merged_msg, seq, ())) = self.store.update_message(tab_id, msg_id, |m| {
+                m.status = MessageStatus::Error;
+                m.error = Some(error_text.to_string());
+                m.updated_at = now_ms();
+            }) {
                 (self.broadcast)(WsServerEvent::MessageUpdated {
                     tab_id: tab_id.to_string(),
                     seq,
@@ -446,7 +433,7 @@ impl AgentRunner {
                     ..Default::default()
                 },
             )
-        };
+        });
         self.store.flush_nonblocking();
         if let Some(ut) = updated_tab {
             self.broadcast_tab_updated(ut, true);
@@ -454,12 +441,7 @@ impl AgentRunner {
         self.notify_if_idle();
     }
 
-    pub(super) async fn finalize_turn(
-        &self,
-        tab_id: &str,
-        msg_arc: &Arc<Mutex<ChatMessage>>,
-        outcome: TurnOutcome,
-    ) {
+    pub(super) async fn finalize_turn(&self, tab_id: &str, msg_id: &str, outcome: TurnOutcome) {
         let TurnOutcome {
             interrupted,
             exit_code,
@@ -472,9 +454,8 @@ impl AgentRunner {
             throughput,
             session_usage,
         } = outcome;
-        let msg_id = msg_arc.lock_recovered().id.clone();
         let (active_arc, newer_turn_running) =
-            match self.turns.take_if_message_matches(tab_id, &msg_id) {
+            match self.turns.take_if_message_matches(tab_id, msg_id) {
                 TakeTurnResult::Removed(arc) => (Some(arc), false),
                 TakeTurnResult::NewerTurnRunning => (None, true),
                 TakeTurnResult::NotFound => (None, false),
@@ -504,30 +485,7 @@ impl AgentRunner {
             return;
         };
         if !leftover.is_empty() {
-            self.emit_delta(tab_id, msg_arc, Some(leftover), None, true);
-        }
-        if work_done_detected {
-            let mut m = msg_arc.lock_recovered();
-            m.text = m.text.trim_end().to_string();
-            if let Some(last) = m.segments.last_mut() {
-                if last.seg_type == MessageSegmentType::Text {
-                    let trimmed = last
-                        .text
-                        .as_deref()
-                        .map(|s| s.trim_end().to_string())
-                        .unwrap_or_default();
-                    if trimmed.is_empty() {
-                        m.segments.pop();
-                    } else {
-                        last.text = Some(trimmed);
-                    }
-                }
-            }
-        } else if !tab.is_shell() {
-            let mut m = msg_arc.lock_recovered();
-            if strip_work_done_from_message(&mut m) {
-                work_done_detected = true;
-            }
+            self.emit_delta(tab_id, msg_id, Some(leftover), None, true);
         }
 
         let final_usage = match usage {
@@ -543,164 +501,170 @@ impl AgentRunner {
             },
         };
 
-        let (msg_text, existing_err, existing_denied, msg_permission_mode) = {
-            let m = msg_arc.lock_recovered();
-            (
-                m.text.clone(),
-                m.error.clone(),
-                m.denied_actions.clone(),
-                m.permission_mode,
-            )
-        };
-        let denied = if !denied_actions.is_empty() {
-            denied_actions
-        } else {
-            existing_denied
-        };
-        let turn_permission_mode = msg_permission_mode.unwrap_or(tab.permission_mode);
-        let denied_under_full_access = turn_permission_mode == PermissionMode::FullAccess;
-
         let is_shell = tab.is_shell();
         let failed = exit_code.map(|c| c != 0).unwrap_or(false);
-        let mut final_status = MessageStatus::Complete;
-        let mut final_error = existing_err;
-        let mut tab_status = TabStatus::Idle;
-        let mut status_detail: Option<String> = None;
         let sign_in = sign_in_required
             .then(|| harnesses::get(&tab.agent))
             .flatten()
             .filter(|_| !interrupted);
-        let mut sign_in_command: Option<String> = None;
-
         let is_shutdown_interrupt =
             shutdown_reason.is_some() || self.shutting_down.load(Ordering::SeqCst);
         let interrupted_by_restart = interrupted && !is_shell && is_shutdown_interrupt;
-        if let Some(harness) = sign_in {
-            // The CLI's own output (a sign-in URL it waited on, or a 401) is noise once the
-            // app offers to sign in, so it is replaced with a short explanation.
-            final_status = MessageStatus::Error;
-            final_error = Some(format!("{} is not signed in on this VM.", harness.name()));
-            sign_in_command = Some(harness.sign_in_command().to_string());
-            tab_status = TabStatus::Blocked;
-            status_detail = Some("Sign-in required".to_string());
-        } else if interrupted {
-            final_status = MessageStatus::Interrupted;
-            tab_status = TabStatus::Idle;
-            if final_error.is_none() {
-                if let Some(reason) = shutdown_reason {
-                    final_error = Some(reason);
-                } else if self.shutting_down.load(Ordering::SeqCst) {
-                    final_error = Some(RESTART_INTERRUPTED_REASON.to_string());
+
+        struct FinalizedMeta {
+            final_status: MessageStatus,
+            tab_status: TabStatus,
+            status_detail: Option<String>,
+            msg_text: String,
+        }
+
+        let finalized = self.store.tab_publish_lock(tab_id).and_then(|tab_pub| {
+            let _pub_guard = tab_pub.lock();
+            let (merged_msg, seq, meta) = self.store.update_message(tab_id, msg_id, |m| {
+                let mut done_detected = work_done_detected;
+                if done_detected {
+                    m.text = m.text.trim_end().to_string();
+                    if let Some(last) = m.segments.last_mut() {
+                        if last.seg_type == MessageSegmentType::Text {
+                            let trimmed = last
+                                .text
+                                .as_deref()
+                                .map(|s| s.trim_end().to_string())
+                                .unwrap_or_default();
+                            if trimmed.is_empty() {
+                                m.segments.pop();
+                            } else {
+                                last.text = Some(trimmed);
+                            }
+                        }
+                    }
+                } else if !is_shell && strip_work_done_from_message(m) {
+                    done_detected = true;
                 }
-            }
-        } else if is_shell {
-            match exit_code {
-                Some(0) => {
-                    final_status = MessageStatus::Complete;
-                    final_error = None;
-                    tab_status = TabStatus::Idle;
-                }
-                Some(code) => {
-                    final_status = MessageStatus::Error;
-                    final_error = Some(format!("Exited with code {code}"));
-                    tab_status = TabStatus::Idle;
-                }
-                None => {
-                    final_status = MessageStatus::Error;
-                    final_error = Some(if !stderr_text.trim().is_empty() {
-                        truncate(stderr_text.trim(), 240)
-                    } else {
-                        "Shell process terminated unexpectedly".to_string()
-                    });
-                    tab_status = TabStatus::Idle;
-                }
-            }
-        } else if !denied.is_empty() && !denied_under_full_access {
-            final_status = MessageStatus::Complete;
-            tab_status = TabStatus::Blocked;
-            status_detail = Some("Waiting for approval".to_string());
-        } else if failed && msg_text.trim().is_empty() {
-            final_status = MessageStatus::Error;
-            // An error the CLI reported in its output (e.g. an unsupported model) explains the
-            // failure better than stderr chatter or the exit code.
-            final_error = final_error.or_else(|| {
-                Some(if !stderr_text.trim().is_empty() {
-                    stderr_text.trim().to_string()
+
+                let denied = if !denied_actions.is_empty() {
+                    denied_actions
                 } else {
-                    format!("Process exited with code {}", exit_code.unwrap_or(-1))
-                })
+                    m.denied_actions.clone()
+                };
+                let turn_permission_mode = m.permission_mode.unwrap_or(tab.permission_mode);
+                let denied_under_full_access = turn_permission_mode == PermissionMode::FullAccess;
+
+                let mut final_status = MessageStatus::Complete;
+                let mut final_error = m.error.clone();
+                let mut tab_status = TabStatus::Idle;
+                let mut status_detail: Option<String> = None;
+                let mut sign_in_command: Option<String> = None;
+
+                if let Some(harness) = sign_in {
+                    // The CLI's own output (a sign-in URL it waited on, or a 401) is noise once
+                    // the app offers to sign in, so it is replaced with a short explanation.
+                    final_status = MessageStatus::Error;
+                    final_error = Some(format!("{} is not signed in on this VM.", harness.name()));
+                    sign_in_command = Some(harness.sign_in_command().to_string());
+                    tab_status = TabStatus::Blocked;
+                    status_detail = Some("Sign-in required".to_string());
+                } else if interrupted {
+                    final_status = MessageStatus::Interrupted;
+                    tab_status = TabStatus::Idle;
+                    if final_error.is_none() {
+                        if let Some(reason) = shutdown_reason {
+                            final_error = Some(reason);
+                        } else if self.shutting_down.load(Ordering::SeqCst) {
+                            final_error = Some(RESTART_INTERRUPTED_REASON.to_string());
+                        }
+                    }
+                } else if is_shell {
+                    match exit_code {
+                        Some(0) => {
+                            final_status = MessageStatus::Complete;
+                            final_error = None;
+                            tab_status = TabStatus::Idle;
+                        }
+                        Some(code) => {
+                            final_status = MessageStatus::Error;
+                            final_error = Some(format!("Exited with code {code}"));
+                            tab_status = TabStatus::Idle;
+                        }
+                        None => {
+                            final_status = MessageStatus::Error;
+                            final_error = Some(if !stderr_text.trim().is_empty() {
+                                truncate(stderr_text.trim(), 240)
+                            } else {
+                                "Shell process terminated unexpectedly".to_string()
+                            });
+                            tab_status = TabStatus::Idle;
+                        }
+                    }
+                } else if !denied.is_empty() && !denied_under_full_access {
+                    final_status = MessageStatus::Complete;
+                    tab_status = TabStatus::Blocked;
+                    status_detail = Some("Waiting for approval".to_string());
+                } else if failed && m.text.trim().is_empty() {
+                    final_status = MessageStatus::Error;
+                    // An error the CLI reported in its output (e.g. an unsupported model) explains
+                    // the failure better than stderr chatter or the exit code.
+                    final_error = final_error.or_else(|| {
+                        Some(if !stderr_text.trim().is_empty() {
+                            stderr_text.trim().to_string()
+                        } else {
+                            format!("Process exited with code {}", exit_code.unwrap_or(-1))
+                        })
+                    });
+                    tab_status = TabStatus::Error;
+                } else if failed && final_error.is_none() && !stderr_text.trim().is_empty() {
+                    final_error = Some(format!(
+                        "Exited with code {}: {}",
+                        exit_code.unwrap_or(-1),
+                        truncate(stderr_text.trim(), 240)
+                    ));
+                } else if !failed && done_detected {
+                    tab_status = TabStatus::Done;
+                    status_detail = Some("Task finished".to_string());
+                }
+
+                m.denied_actions = denied;
+                m.status = final_status;
+                m.error = final_error;
+                m.sign_in_command = sign_in_command;
+                if is_shell && !interrupted {
+                    if let Some(code) = exit_code {
+                        m.exit_code = Some(code);
+                    }
+                }
+                m.usage = Some(final_usage);
+                m.updated_at = now_ms();
+
+                FinalizedMeta {
+                    final_status,
+                    tab_status,
+                    status_detail,
+                    msg_text: m.text.clone(),
+                }
+            })?;
+
+            (self.broadcast)(WsServerEvent::MessageUpdated {
+                tab_id: tab_id.to_string(),
+                seq,
+                message: merged_msg.to_wire_summary(),
             });
-            tab_status = TabStatus::Error;
-        } else if failed && final_error.is_none() && !stderr_text.trim().is_empty() {
-            final_error = Some(format!(
-                "Exited with code {}: {}",
-                exit_code.unwrap_or(-1),
-                truncate(stderr_text.trim(), 240)
-            ));
-        } else if !failed && work_done_detected {
-            tab_status = TabStatus::Done;
-            status_detail = Some("Task finished".to_string());
-        }
 
-        let final_msg = {
-            let mut m = msg_arc.lock_recovered();
-            m.denied_actions = denied;
-            m.status = final_status;
-            m.error = final_error;
-            m.sign_in_command = sign_in_command;
-            if is_shell && !interrupted {
-                if let Some(code) = exit_code {
-                    m.exit_code = Some(code);
-                }
-            }
-            m.usage = Some(final_usage);
-            m.updated_at = now_ms();
-            m.clone()
-        };
-
-        log_info(&format!(
-            "Turn finished tab={tab_id} msg={msg_id} status={final_status} tab_status={tab_status} exit_code={exit_code:?} interrupted={interrupted} duration_ms={duration_ms}"
-        ));
-
-        if !interrupted && !failed && final_status == MessageStatus::Complete {
-            if let (Some(model), Some(sample)) = (final_msg.model.as_deref(), throughput) {
-                if let Some(rates) = self.store.record_throughput(
-                    &tab.agent,
-                    model,
-                    sample.output_tokens,
-                    sample.duration_ms,
-                ) {
-                    (self.broadcast)(WsServerEvent::ModelThroughput { throughput: rates });
-                }
-            }
-        }
-        let updated_tab = {
-            let _pub_guard = self.store.lock_publish();
-            if let Some((merged_msg, seq)) =
-                self.store.replace_turn_message(tab_id, final_msg.clone())
-            {
-                (self.broadcast)(WsServerEvent::MessageUpdated {
-                    tab_id: tab_id.to_string(),
-                    seq,
-                    message: merged_msg.to_wire_summary(),
-                });
-            }
-            if newer_turn_running {
+            let updated_tab = if newer_turn_running {
                 None
             } else {
                 let mut patch = TabPatch {
-                    status: Some(tab_status),
-                    status_detail: Some(status_detail),
+                    status: Some(meta.tab_status),
+                    status_detail: Some(meta.status_detail.clone()),
                     unread: Some(true),
                     interrupted_by_restart: Some(interrupted_by_restart),
                     session_ref: session_ref.map(Some),
                     cwd: new_cwd,
-                    last_message_preview: (!msg_text.trim().is_empty())
-                        .then(|| Some(truncate(&msg_text, 120))),
+                    last_message_preview: (!meta.msg_text.trim().is_empty())
+                        .then(|| Some(truncate(&meta.msg_text, 120))),
                     ..Default::default()
                 };
                 if let Some(mut su) = session_usage {
-                    if interrupted || failed || final_status != MessageStatus::Complete {
+                    if interrupted || failed || meta.final_status != MessageStatus::Complete {
                         su.valid = false;
                     }
                     patch.session_usage = Some(Some(su));
@@ -713,8 +677,33 @@ impl AgentRunner {
                     }
                 }
                 self.store.update_tab(tab_id, patch)
-            }
+            };
+
+            Some((merged_msg.model, meta, updated_tab))
+        });
+
+        let Some((final_model, meta, updated_tab)) = finalized else {
+            self.notify_if_idle();
+            return;
         };
+
+        log_info(&format!(
+            "Turn finished tab={tab_id} msg={msg_id} status={} tab_status={} exit_code={exit_code:?} interrupted={interrupted} duration_ms={duration_ms}",
+            meta.final_status, meta.tab_status
+        ));
+
+        if !interrupted && !failed && meta.final_status == MessageStatus::Complete {
+            if let (Some(model), Some(sample)) = (final_model.as_deref(), throughput) {
+                if let Some(rates) = self.store.record_throughput(
+                    &tab.agent,
+                    model,
+                    sample.output_tokens,
+                    sample.duration_ms,
+                ) {
+                    (self.broadcast)(WsServerEvent::ModelThroughput { throughput: rates });
+                }
+            }
+        }
         if let Err(err) = self.store.save_now_async().await {
             log_error(&format!("Immediate store flush failed: {err}"));
         }
@@ -728,7 +717,7 @@ impl AgentRunner {
                 .as_ref()
                 .is_some_and(|t| !t.queued_messages.is_empty());
             let should_drain = (!interrupted
-                && matches!(tab_status, TabStatus::Idle | TabStatus::Done))
+                && matches!(meta.tab_status, TabStatus::Idle | TabStatus::Done))
                 || (interrupted && drain_queue_on_exit);
             if should_drain && has_queue {
                 self.drain_and_start_queued(tab_id);

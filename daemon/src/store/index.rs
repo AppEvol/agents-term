@@ -112,7 +112,8 @@ pub(super) fn finish_dirty_slot(slot: &mut Option<DirtyState>, saved_rev: u64) {
 /// Lock domain 1: workspace active tab, open/closed tab records, queued skill instructions,
 /// and workspace/index/deletion dirty state.
 ///
-/// Lock order: `submit_lock` -> `publish_lock` -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot`.
+/// Lock order: `submit_lock` -> `workspace_publish_lock` -> `TabPublishLock` (at most one tab) ->
+/// `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot::state`.
 #[derive(Default)]
 pub(super) struct WorkspaceIndex {
     pub(super) tabs: Vec<TabRecord>,

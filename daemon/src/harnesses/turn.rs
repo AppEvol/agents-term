@@ -3,7 +3,8 @@
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+use std::sync::{Arc, Mutex};
 
 pub(crate) use crate::protocol::SessionUsageBaseline;
 #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -16,10 +17,10 @@ use crate::runner::AgentRunner as Runner;
 use crate::store::{apply_message_delta, apply_tool_call_upsert};
 use crate::sys::util::{
     block_separator, is_finite_number, json_compact, json_pretty, json_scalar_string,
-    summarize_tool_input, MutexExt,
+    summarize_tool_input,
 };
 #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
-use crate::sys::util::{now_ms, rand_hex, TaskSummaryStreamFilter, WorkDoneStreamFilter};
+use crate::sys::util::{now_ms, rand_hex, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter};
 
 /// Tool output longer than this many characters is truncated in the chat.
 pub(crate) const MAX_TOOL_OUTPUT: usize = 12_000;
@@ -155,9 +156,11 @@ enum TurnSinkBackend {
     Live {
         runner: Runner,
         tab_id: String,
+        msg_id: String,
     },
     #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
     InMemory {
+        message: Arc<Mutex<ChatMessage>>,
         summary_filter: Mutex<TaskSummaryStreamFilter>,
         done_filter: Mutex<WorkDoneStreamFilter>,
     },
@@ -166,14 +169,16 @@ enum TurnSinkBackend {
 /// The chat message and tab a turn reports to.
 pub(crate) struct TurnSink {
     backend: TurnSinkBackend,
-    message: Arc<Mutex<ChatMessage>>,
 }
 
 impl TurnSink {
-    pub(crate) fn new(runner: Runner, tab_id: String, message: Arc<Mutex<ChatMessage>>) -> Self {
+    pub(crate) fn new(runner: Runner, tab_id: String, msg_id: String) -> Self {
         Self {
-            backend: TurnSinkBackend::Live { runner, tab_id },
-            message,
+            backend: TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            },
         }
     }
 
@@ -184,30 +189,130 @@ impl TurnSink {
     pub(crate) fn in_memory(message: Arc<Mutex<ChatMessage>>) -> Self {
         Self {
             backend: TurnSinkBackend::InMemory {
+                message,
                 summary_filter: Mutex::new(TaskSummaryStreamFilter::new()),
                 done_filter: Mutex::new(WorkDoneStreamFilter::new()),
             },
-            message,
         }
     }
 
-    /// The assistant message being built.
-    pub(crate) fn message(&self) -> MutexGuard<'_, ChatMessage> {
-        self.message.lock_recovered()
+    fn inspect_message<R>(&self, default: R, f: impl FnOnce(&ChatMessage) -> R) -> R {
+        match &self.backend {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => runner
+                .store()
+                .inspect_message(tab_id, msg_id, f)
+                .unwrap_or(default),
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+            TurnSinkBackend::InMemory { message, .. } => f(&message.lock_recovered()),
+        }
     }
 
-    /// Computes the block separator for `message.text` without cloning the accumulated text,
-    /// releasing the message mutex immediately before returning.
+    fn mutate_metadata(&self, f: impl FnOnce(&mut ChatMessage) -> bool) {
+        match &self.backend {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                runner.store().mutate_message_metadata(tab_id, msg_id, f);
+            }
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+            TurnSinkBackend::InMemory { message, .. } => {
+                let mut m = message.lock_recovered();
+                let _ = f(&mut m);
+            }
+        }
+    }
+
+    /// Computes the block separator for `message.text` without cloning the accumulated text.
     pub(crate) fn text_block_separator(&self) -> &'static str {
-        let msg = self.message.lock_recovered();
-        block_separator(Some(msg.text.as_str()))
+        self.inspect_message("", |msg| block_separator(Some(msg.text.as_str())))
     }
 
-    /// Computes the block separator for `message.thinking` without cloning the accumulated text,
-    /// releasing the message mutex immediately before returning.
+    /// Computes the block separator for `message.thinking` without cloning the accumulated text.
     pub(crate) fn thinking_block_separator(&self) -> &'static str {
-        let msg = self.message.lock_recovered();
-        block_separator(msg.thinking.as_deref())
+        self.inspect_message("", |msg| block_separator(msg.thinking.as_deref()))
+    }
+
+    /// Returns `true` when the accumulated assistant text is empty or whitespace-only.
+    pub(crate) fn is_text_empty(&self) -> bool {
+        self.inspect_message(true, |msg| msg.text.trim().is_empty())
+    }
+
+    /// Returns `true` when any assistant text has been accumulated.
+    pub(crate) fn has_text(&self) -> bool {
+        self.inspect_message(false, |msg| !msg.text.is_empty())
+    }
+
+    /// Returns `true` when any thinking text has been accumulated.
+    pub(crate) fn has_thinking(&self) -> bool {
+        self.inspect_message(false, |msg| {
+            msg.thinking.as_deref().is_some_and(|s| !s.is_empty())
+        })
+    }
+
+    /// Returns the block separator for appending `needle` to `message.thinking` if `needle` is not
+    /// already contained in the accumulated thinking text, or `None` if already present.
+    pub(crate) fn thinking_separator_if_missing(&self, needle: &str) -> Option<&'static str> {
+        self.inspect_message(Some(""), |msg| {
+            let existing = msg.thinking.as_deref();
+            if existing.is_some_and(|e| e.contains(needle)) {
+                None
+            } else {
+                Some(block_separator(existing))
+            }
+        })
+    }
+
+    /// Records the discovered model on the assistant message if no model is set yet.
+    pub(crate) fn set_model_if_unset(&self, model: &str) {
+        self.mutate_metadata(|msg| {
+            if msg.model.is_none() {
+                msg.model = Some(model.to_string());
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    /// Records an error reported by the CLI on the assistant message.
+    pub(crate) fn set_error(&self, err: String) {
+        self.mutate_metadata(|msg| {
+            msg.error = Some(err);
+            true
+        });
+    }
+
+    /// Records an error on the assistant message only when no error is already set.
+    pub(crate) fn set_error_if_unset(&self, err: impl FnOnce() -> String) {
+        self.mutate_metadata(|msg| {
+            if msg.error.is_none() {
+                msg.error = Some(err());
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_message(&self) -> ChatMessage {
+        match &self.backend {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => runner
+                .store()
+                .get_message(tab_id, msg_id)
+                .expect("test message should exist in store"),
+            TurnSinkBackend::InMemory { message, .. } => message.lock_recovered().clone(),
+        }
     }
 
     pub(crate) fn emit_delta(
@@ -217,11 +322,16 @@ impl TurnSink {
         bypass_filters: bool,
     ) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
-                runner.emit_delta(tab_id, &self.message, text, thinking, bypass_filters);
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                runner.emit_delta(tab_id, msg_id, text, thinking, bypass_filters);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory {
+                message,
                 summary_filter,
                 done_filter,
             } => {
@@ -245,7 +355,7 @@ impl TurnSink {
                 if !has_text && !has_think {
                     return;
                 }
-                let mut m = self.message.lock_recovered();
+                let mut m = message.lock_recovered();
                 apply_message_delta(&mut m, final_text.as_deref(), thinking.as_deref(), now_ms());
             }
         }
@@ -253,12 +363,16 @@ impl TurnSink {
 
     pub(crate) fn upsert_tool_call(&self, tool_call: ToolCallItem) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
-                runner.upsert_tool_call(tab_id, &self.message, tool_call);
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                runner.upsert_tool_call(tab_id, msg_id, tool_call);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
-            TurnSinkBackend::InMemory { .. } => {
-                let mut m = self.message.lock_recovered();
+            TurnSinkBackend::InMemory { message, .. } => {
+                let mut m = message.lock_recovered();
                 apply_tool_call_upsert(&mut m, tool_call, now_ms());
             }
         }
@@ -272,15 +386,12 @@ impl TurnSink {
         input: Option<&Value>,
     ) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
-                runner.tool_use_started(
-                    tab_id,
-                    &self.message,
-                    tool_starts,
-                    raw_id,
-                    raw_name,
-                    input,
-                );
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                runner.tool_use_started(tab_id, msg_id, tool_starts, raw_id, raw_name, input);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
             TurnSinkBackend::InMemory { .. } => {
@@ -309,7 +420,18 @@ impl TurnSink {
     }
 
     pub(crate) fn find_tool(&self, tool_id: &str) -> Option<ToolCallItem> {
-        Runner::find_tool(&self.message, tool_id)
+        match &self.backend {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => runner.find_tool(tab_id, msg_id, tool_id),
+            #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
+            TurnSinkBackend::InMemory { message, .. } => {
+                let m = message.lock_recovered();
+                m.tool_calls.iter().find(|t| t.id == tool_id).cloned()
+            }
+        }
     }
 
     /// Records the harness's session ID on the tab so the next turn resumes it.
@@ -320,7 +442,7 @@ impl TurnSink {
         value: &str,
     ) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
+            TurnSinkBackend::Live { runner, tab_id, .. } => {
                 runner.persist_session_ref(tab_id, current, kind, value);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -343,7 +465,7 @@ impl TurnSink {
 
     pub(crate) fn set_status_detail(&self, detail: &str) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
+            TurnSinkBackend::Live { runner, tab_id, .. } => {
                 runner.set_status_detail(tab_id, detail);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -353,7 +475,7 @@ impl TurnSink {
 
     pub(crate) fn running_status(&self, name: &str, summary: &str) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id } => {
+            TurnSinkBackend::Live { runner, tab_id, .. } => {
                 runner.running_status(tab_id, name, summary);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -654,9 +776,10 @@ impl TestTurnEnv {
             pinned_at: None,
             reply_to: None,
         };
-        store.add_message(&tab_id, msg.clone());
+        let msg_id = msg.id.clone();
+        store.add_message(&tab_id, msg);
         let runner = Runner::new(store, Arc::new(|_| {}));
-        let sink = TurnSink::new(runner, tab_id, Arc::new(Mutex::new(msg)));
+        let sink = TurnSink::new(runner, tab_id, msg_id);
         Self {
             sink,
             _cleanup: cleanup,

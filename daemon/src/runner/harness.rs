@@ -10,7 +10,7 @@ use crate::harnesses::turn::{
     TurnRequest, TurnSink,
 };
 use crate::harnesses::{Harness, OutputStream};
-use crate::protocol::{ChatMessage, PermissionMode, TabRecord};
+use crate::protocol::{PermissionMode, TabRecord};
 use crate::pty::open_pidfd;
 use crate::pty::shell::signal_process_group;
 use crate::store::validate_working_dir;
@@ -31,7 +31,7 @@ use super::AgentRunner;
 pub(super) struct SpawnHarnessRequest {
     pub(super) tab_id: String,
     pub(super) active_arc: Arc<Mutex<ActiveTurn>>,
-    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
+    pub(super) msg_id: String,
     pub(super) argv: Vec<String>,
     pub(super) cwd: String,
     pub(super) label: String,
@@ -41,7 +41,7 @@ pub(super) struct SpawnHarnessRequest {
 pub(super) struct StartTurnRequest {
     pub(super) harness: &'static dyn Harness,
     pub(super) tab: TabRecord,
-    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
+    pub(super) msg_id: String,
     pub(super) prompt: String,
     pub(super) cwd: String,
     pub(super) permission_mode: PermissionMode,
@@ -64,12 +64,11 @@ impl AgentRunner {
         let SpawnHarnessRequest {
             tab_id,
             active_arc,
-            msg_arc,
+            msg_id,
             argv,
             cwd,
             label,
         } = req;
-        let msg_id = msg_arc.lock_recovered().id.clone();
         let runner = self.clone();
         let mut turn_span = trace::async_span("turn", label.clone());
         let mut cmd = Command::new(&argv[0]);
@@ -105,7 +104,7 @@ impl AgentRunner {
                 runner.turns.remove_if_same(&tab_id, &active_arc);
                 runner.finish_turn_with_error(
                     &tab_id,
-                    &msg_arc,
+                    &msg_id,
                     &format!("Failed to start {label}: {err}"),
                 );
                 return;
@@ -302,7 +301,7 @@ impl AgentRunner {
         let StartTurnRequest {
             harness,
             tab,
-            msg_arc,
+            msg_id,
             prompt,
             cwd,
             permission_mode,
@@ -311,7 +310,7 @@ impl AgentRunner {
         let tab_id = tab.id.clone();
         if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
             if let Err(err) = validate_model_name(model) {
-                self.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                self.finish_turn_with_error(&tab_id, &msg_id, &err);
                 return;
             }
         }
@@ -322,14 +321,12 @@ impl AgentRunner {
             .map(|s| s.value.as_str())
         {
             if let Err(err) = validate_session_id(sid) {
-                self.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                self.finish_turn_with_error(&tab_id, &msg_id, &err);
                 return;
             }
         }
-        let msg_id = msg_arc.lock_recovered().id.clone();
         let active_arc = Arc::new(Mutex::new(ActiveTurn::with_filters(
-            msg_id,
-            Arc::clone(&msg_arc),
+            msg_id.clone(),
             harness.kind().to_string(),
             Some(filters),
         )));
@@ -355,7 +352,7 @@ impl AgentRunner {
                     runner.turns.remove_if_same(&tab_id, &active_arc);
                     runner.finish_turn_with_error(
                         &tab_id,
-                        &msg_arc,
+                        &msg_id,
                         &format!("Failed to prepare {}: {err}", harness.kind()),
                     );
                     return;
@@ -369,7 +366,7 @@ impl AgentRunner {
                 runner
                     .finalize_turn(
                         &tab_id,
-                        &msg_arc,
+                        &msg_id,
                         TurnOutcome {
                             interrupted: true,
                             ..Default::default()
@@ -383,7 +380,7 @@ impl AgentRunner {
                 Ok(valid) => valid,
                 Err(err) => {
                     runner.turns.remove_if_same(&tab_id, &active_arc);
-                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    runner.finish_turn_with_error(&tab_id, &msg_id, &err);
                     return;
                 }
             };
@@ -392,7 +389,7 @@ impl AgentRunner {
                 runner.turns.remove_if_same(&tab_id, &active_arc);
                 runner.finish_turn_with_error(
                     &tab_id,
-                    &msg_arc,
+                    &msg_id,
                     &format!(
                         "'{}' binary not found in PATH on this VM.",
                         harness.binary()
@@ -418,7 +415,7 @@ impl AgentRunner {
             runner.set_status_detail(&tab_id, prepared.status);
 
             let parser = Arc::new(Mutex::new(Some(prepared.parser)));
-            let sink = TurnSink::new(runner.clone(), tab_id.clone(), msg_arc.clone());
+            let sink = TurnSink::new(runner.clone(), tab_id.clone(), msg_id.clone());
             let parser_line = parser.clone();
             let runner_out = runner.clone();
             let tid_out = tab_id.clone();
@@ -440,7 +437,7 @@ impl AgentRunner {
 
             let runner_fin = runner.clone();
             let tid_fin = tab_id.clone();
-            let msg_fin = msg_arc.clone();
+            let msg_fin = msg_id.clone();
             let finish =
                 move |code: Option<i32>, interrupted: bool, stderr: String, duration: i64| {
                     let parsed = lock_or_recover(&parser)
@@ -467,7 +464,7 @@ impl AgentRunner {
                     SpawnHarnessRequest {
                         tab_id,
                         active_arc,
-                        msg_arc,
+                        msg_id,
                         argv,
                         cwd,
                         label: harness.kind().to_string(),

@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::protocol::ChatMessage;
 use crate::pty::shell::{signal_process_group, StdinState};
 use crate::sys::util::{lock_or_recover, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter};
 
@@ -58,7 +57,6 @@ impl TurnStreamFilters {
 
 pub(super) struct ActiveTurn {
     pub(super) assistant_msg_id: String,
-    pub(super) msg_arc: Arc<Mutex<ChatMessage>>,
     pub(super) agent: String,
     pub(super) pid: Option<u32>,
     pub(super) interrupted: bool,
@@ -75,23 +73,17 @@ pub(super) struct ActiveTurn {
 }
 
 impl ActiveTurn {
-    pub(super) fn new(
-        assistant_msg_id: String,
-        msg_arc: Arc<Mutex<ChatMessage>>,
-        agent: String,
-    ) -> Self {
-        Self::with_filters(assistant_msg_id, msg_arc, agent, None)
+    pub(super) fn new(assistant_msg_id: String, agent: String) -> Self {
+        Self::with_filters(assistant_msg_id, agent, None)
     }
 
     pub(super) fn with_filters(
         assistant_msg_id: String,
-        msg_arc: Arc<Mutex<ChatMessage>>,
         agent: String,
         filters: Option<TurnStreamFilters>,
     ) -> Self {
         Self {
             assistant_msg_id,
-            msg_arc,
             agent,
             pid: None,
             interrupted: false,
@@ -244,19 +236,6 @@ impl TurnRegistry {
             None
         } else {
             Some(id.to_string())
-        }
-    }
-
-    pub(super) fn active_message_arc(
-        &self,
-        tab_id: &str,
-        expected_msg_id: Option<&str>,
-    ) -> Option<Arc<Mutex<ChatMessage>>> {
-        let turn_arc = self.get(tab_id)?;
-        let turn = turn_arc.lock_recovered();
-        match expected_msg_id {
-            Some(id) if turn.assistant_msg_id != id => None,
-            _ => Some(Arc::clone(&turn.msg_arc)),
         }
     }
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::protocol::{ChatMessage, TabRecord};
+use crate::protocol::TabRecord;
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::validate_working_dir_async;
 use crate::sys::trace;
@@ -154,7 +154,7 @@ impl AgentRunner {
     pub(super) fn run_shell_turn(
         &self,
         tab: TabRecord,
-        msg_arc: Arc<Mutex<ChatMessage>>,
+        msg_id: String,
         command: String,
         cwd: String,
     ) {
@@ -162,12 +162,9 @@ impl AgentRunner {
         let start = now_ms();
         self.set_status_detail(&tab_id, &format!("$ {}", truncate(&command, 60)));
 
-        let msg_id = msg_arc.lock_recovered().id.clone();
-
         let (stdin_tx, stdin_rx) = tokio::sync::watch::channel(StdinState::Pending);
         let mut active_turn = ActiveTurn::new(
-            msg_id,
-            Arc::clone(&msg_arc),
+            msg_id.clone(),
             crate::protocol::AgentKind::SHELL.to_string(),
         );
         active_turn.stdin_rx = Some(stdin_rx);
@@ -182,7 +179,7 @@ impl AgentRunner {
                 Err(err) => {
                     let _ = stdin_tx.send(StdinState::Closed);
                     runner.turns.remove_if_same(&tab_id, &active_arc);
-                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    runner.finish_turn_with_error(&tab_id, &msg_id, &err);
                     return;
                 }
             };
@@ -195,7 +192,7 @@ impl AgentRunner {
                 Err(err) => {
                     let _ = stdin_tx.send(StdinState::Closed);
                     runner.turns.remove_if_same(&tab_id, &active_arc);
-                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    runner.finish_turn_with_error(&tab_id, &msg_id, &err);
                     return;
                 }
             };
@@ -221,10 +218,10 @@ impl AgentRunner {
             let append_text = {
                 let runner = runner.clone();
                 let tid = tab_id.clone();
-                let ma = msg_arc.clone();
+                let mid = msg_id.clone();
                 move |state: &mut ShellState, chunk: &str| {
                     if let Some(delta) = state.output.push_chunk(chunk) {
-                        runner.emit_delta(&tid, &ma, Some(delta), None, false);
+                        runner.emit_delta(&tid, &mid, Some(delta), None, false);
                     }
                 }
             };
@@ -291,7 +288,7 @@ impl AgentRunner {
             };
 
             if let Some(fence) = closing_fence {
-                runner.emit_delta(&tab_id, &msg_arc, Some(fence.to_string()), None, false);
+                runner.emit_delta(&tab_id, &msg_id, Some(fence.to_string()), None, false);
             }
 
             match outcome {
@@ -299,7 +296,7 @@ impl AgentRunner {
                     runner
                         .finalize_turn(
                             &tab_id,
-                            &msg_arc,
+                            &msg_id,
                             TurnOutcome {
                                 interrupted,
                                 exit_code: outcome.exit_code,
@@ -313,7 +310,7 @@ impl AgentRunner {
                 }
                 Err(err) => {
                     runner.turns.remove_if_same(&tab_id, &active_arc);
-                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    runner.finish_turn_with_error(&tab_id, &msg_id, &err);
                 }
             }
         });
