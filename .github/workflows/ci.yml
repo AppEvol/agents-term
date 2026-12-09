@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       force_daemon_tests:
-        description: 'Run all Rust VM daemon jobs (build, fuzz, installer, Linux VM E2E) even if binaries are unchanged'
+        description: 'Run all Rust VM daemon jobs (build, fuzz, Anneal, installer, Linux VM E2E) even if binaries are unchanged'
         type: boolean
         required: false
         default: false
@@ -62,6 +62,7 @@ jobs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
       run_rust_daemon_build: ${{ steps.detect.outputs.run_rust_daemon_build }}
       run_rust_daemon_fuzz: ${{ steps.detect.outputs.run_rust_daemon_fuzz }}
+      run_rust_daemon_anneal: ${{ steps.detect.outputs.run_rust_daemon_anneal }}
       run_daemon_vm_e2e: ${{ steps.detect.outputs.run_daemon_vm_e2e }}
       run_installer_tests: ${{ steps.detect.outputs.run_installer_tests }}
       run_android_build: ${{ steps.detect.outputs.run_android_build }}
@@ -130,11 +131,13 @@ jobs:
       needs.change-check.result == 'success' &&
       (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
       (needs.change-check.outputs.run_rust_daemon_fuzz == 'true' ||
+       needs.change-check.outputs.run_rust_daemon_anneal == 'true' ||
        needs.change-check.outputs.run_daemon_vm_e2e == 'true' ||
        needs.change-check.outputs.run_installer_tests == 'true')
     uses: ./.github/workflows/_daemon.yml
     with:
       run_rust_daemon_fuzz: ${{ needs.change-check.outputs.run_rust_daemon_fuzz == 'true' }}
+      run_rust_daemon_anneal: ${{ needs.change-check.outputs.run_rust_daemon_anneal == 'true' }}
       run_daemon_vm_e2e: ${{ needs.change-check.outputs.run_daemon_vm_e2e == 'true' }}
       run_installer_tests: ${{ needs.change-check.outputs.run_installer_tests == 'true' }}
 
@@ -364,6 +367,7 @@ jobs:
           RUN_ANDROID_BENCHMARKS: ${{ needs.change-check.outputs.run_android_benchmarks }}
           RUN_RUST_DAEMON_BUILD: ${{ needs.change-check.outputs.run_rust_daemon_build }}
           RUN_RUST_DAEMON_FUZZ: ${{ needs.change-check.outputs.run_rust_daemon_fuzz }}
+          RUN_RUST_DAEMON_ANNEAL: ${{ needs.change-check.outputs.run_rust_daemon_anneal }}
           RUN_DAEMON_VM_E2E: ${{ needs.change-check.outputs.run_daemon_vm_e2e }}
           RUN_INSTALLER_TESTS: ${{ needs.change-check.outputs.run_installer_tests }}
         run: python3 -W error::ResourceWarning -m infra ci-gate

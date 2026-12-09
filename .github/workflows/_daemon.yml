@@ -7,6 +7,10 @@ on:
         description: Whether to run Rust daemon libFuzzer + ASan targets
         type: boolean
         required: true
+      run_rust_daemon_anneal:
+        description: Whether to run Anneal formal verification proofs for the Rust daemon
+        type: boolean
+        required: true
       run_daemon_vm_e2e:
         description: Whether to run the multi-distro Linux VM E2E matrix
         type: boolean
@@ -49,6 +53,27 @@ jobs:
           path: daemon/fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 14
+
+  rust-daemon-anneal:
+    name: Formal Verification (Anneal)
+    runs-on: ubuntu-latest
+    if: inputs.run_rust_daemon_anneal
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up pinned Anneal toolchain
+        uses: ./.github/actions/setup-anneal
+
+      - name: Run Anneal formal verification proofs and audit receipts
+        run: scripts/run-anneal-checks.sh
 
   installer-tests:
     name: Installer Tests (Python ${{ matrix.python }})

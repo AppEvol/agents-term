@@ -21,6 +21,7 @@ Our testing strategy is built around three core principles:
 | Chrome visual goldens | Pixel-diff Roborazzi snapshots of the theme-dependent app chrome in every theme (`ChromeGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*'` | `android-build-and-unit` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `android-build-and-unit` |
+| Anneal formal verification (`daemon`) | Lean 4 proofs over Rust MIR (`specs/anneal/`) for `pty/ring_math.rs`, `store/page_plan.rs`, `sys/security_checks.rs` under `-Coverflow-checks=yes` | `scripts/run-anneal-checks.sh` | `rust-daemon-anneal` |
 | Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --features fuzzing --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `android-build-and-unit` |
@@ -198,6 +199,26 @@ gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'
 
 ---
 
+## Anneal Formal Verification (`daemon`)
+
+Formal MIR-level Lean 4 proofs for safety- and security-critical pure logic in the Rust VM daemon live under `specs/anneal/` (see [`specs/anneal/README.md`](../specs/anneal/README.md)) and verify the exact production `.rs` modules directly with `cargo-anneal` (`0.2.0-alpha.16`) under `-Coverflow-checks=yes`:
+
+- **`specs/anneal/pty_ring_math/` → `daemon/src/pty/ring_math.rs`:** Proves overflow-free clamping (`clamp_cols`, `clamp_rows`), ring-buffer append window preservation (`plan_append`), replay slice bounds (`plan_replay_tail`), and monotonic saturating cursor advance (`advance_cursor`).
+- **`specs/anneal/store_page_plan/` → `daemon/src/store/page_plan.rs`:** Proves overflow-free page-size clamping (`clamp_page_limit`), guarded `afterSeq` / `before` / latest pagination slice bounds (`plan_after_seq_page`, `plan_before_page`, `plan_latest_page`), and saturating compaction thresholds (`should_compact_log`).
+- **`specs/anneal/security_checks/` → `daemon/src/sys/security_checks.rs`:** Proves panic-free execution and exact functional contracts for 32-byte constant-time bearer-token diffing (`ct_diff_32`), path-traversal-safe tab ID validation (`is_safe_tab_id_bytes`), and PNG/JPEG/GIF/WebP attachment magic-byte sniffing (`sniff_image_kind`).
+
+Run locally (`scripts/run-anneal-checks.sh` verifies all units in batch mode and audits every Receipt Schema v3 output with `--require-untainted --require-containment --allow-anneal-unstable=mir_ast,mir_semantics`):
+
+```bash
+scripts/run-anneal-checks.sh --ensure-tools   # first run: install pinned cargo-anneal + toolchain
+scripts/run-anneal-checks.sh                  # verify all 3 units untainted + inspect receipts
+scripts/run-anneal-checks.sh --unit pty_ring_math
+```
+
+**Scope caveats:** Proofs run under Anneal Stage-0 Alpha experimental MIR Profile v2 (`mir_ast`, `mir_semantics`) for `x86_64-unknown-linux-gnu` (`selected_unit` scope, 0 `sorry`, multi-kernel replay, sandboxed elaboration). Profile v2 does not model Stacked/Tree Borrows aliasing and leaves `correspondence` inapplicable; I/O, locking, filesystem syscalls, and networking remain covered by Rust unit/PBT/crash/soak tests, libFuzzer + ASan, and multi-distro Docker VM E2E suites.
+
+---
+
 ## Coverage-Guided Fuzzing (`daemon`)
 
 Because a panic in `agentsterm-daemon` terminates every active coding agent session on the VM, parser and untrusted-input boundaries in `daemon/` are protected by a hybrid fuzzing architecture:
@@ -344,9 +365,9 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/wo
 1. **Always-run jobs:** `static-checks`, `verification-and-tooling` (`tla-verification`, `python-tooling-tests`), `change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
 2. **Parallel Android DAG:** After `change-check` completes, `android-build-and-unit` and `android-benchmarks` (3× sharded microbenchmarks + 3× sharded macrobenchmarks) start immediately in parallel, while `android-e2e` and `release-apk-e2e` start as soon as `daemon-binaries` is ready (immediately after `change-check` when the daemon is unchanged, or after `rust-daemon-build-and-test` when daemon binaries are rebuilt).
 3. **Change-aware component routing:** `change-check` (`python3 -m infra change-check`) uses fail-closed path classification and signed `latest` release binary verification:
-   - **Daemon binaries & suites:** On PRs and `merge_group`, unchanged daemon binaries are verified and reused, skipping `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `linux-vm-e2e` unless their test/fuzz/harness paths changed (or `force_daemon_tests` is set). Non-fast-path pushes to `main` and `workflow_dispatch` compile fresh daemon binaries (with parallel dual-target musl builds and concurrent libFuzzer execution).
+   - **Daemon binaries & suites:** On PRs and `merge_group`, unchanged daemon binaries are verified and reused, skipping `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `rust-daemon-anneal`, `installer-tests`, and `linux-vm-e2e` unless their test/fuzz/spec/harness paths changed (or `force_daemon_tests` is set). Non-fast-path pushes to `main` and `workflow_dispatch` compile fresh daemon binaries (with parallel dual-target musl builds and concurrent libFuzzer execution).
    - **Docs-only fast path:** Changes touching only `docs/` and top-level `*.md` (excluding `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which `daemon/build.rs` embeds) skip daemon builds, Android builds, E2E, benchmarks, release, and Pages overwrite on PRs, `merge_group`, and `push` to `main`.
-   - **Non-Android tooling fast path:** Changes restricted to the explicit non-Android allowlist (`install_deps.sh`, non-Android `scripts/`, `artifact-viewer/`, `daemon/installer/`, `e2e/docker-vm/` tests, non-trace `specs/tla/`, `infra/reporting/`) skip Android jobs when the daemon binary is unchanged.
+   - **Non-Android tooling fast path:** Changes restricted to the explicit non-Android allowlist (`install_deps.sh`, non-Android `scripts/`, `artifact-viewer/`, `daemon/installer/`, `e2e/docker-vm/` tests, non-trace `specs/tla/`, `specs/anneal/`, `infra/reporting/`) skip Android jobs when the daemon binary is unchanged.
    - **Daemon-only PRs:** On PRs and `merge_group` that change only `daemon/` / `rust-toolchain.toml` (no Android/Gradle/contract/workflow changes), `android-build-and-unit`, `android-e2e`, and `release-apk-e2e` still run against the new daemon, while offline `android-benchmarks` are skipped.
 4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `python3 -m infra ci-gate` (`infra/policy/ci_gate.py`) to require that every applicable job succeeded and optional jobs (`rust-daemon-*`, `android-build-and-unit`, `android-e2e`, `release-apk-e2e`, `android-benchmarks`) were only skipped when their corresponding `change-check` output explicitly permitted it.
 
@@ -390,4 +411,5 @@ python3 -m infra ci-timing --run-id <run-id> --output-dir /tmp/ci-timing
 - [Interactive PTY Architecture](pty-architecture.md) — PTY daemon/JNI architecture and PTY-specific test matrix
 - [Live Debugging](live-debugging.md) — Inspecting and driving the live phone app via `agents_term_app_cli`
 - [TLA+ Specs README](../specs/tla/README.md) — Formal TLA+ models and TLC configurations
+- [Anneal Specs README](../specs/anneal/README.md) — Formal Lean 4 MIR proofs for Rust daemon modules
 - [Docker VM E2E README](../e2e/docker-vm/README.md) — Multi-distro Linux Docker VM test harness

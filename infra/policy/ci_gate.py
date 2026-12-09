@@ -22,6 +22,7 @@ ANDROID_JOB_GATES: Tuple[Tuple[str, str, str], ...] = (
 
 DAEMON_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
     "RUN_RUST_DAEMON_FUZZ",
+    "RUN_RUST_DAEMON_ANNEAL",
     "RUN_DAEMON_VM_E2E",
     "RUN_INSTALLER_TESTS",
 )
@@ -59,8 +60,8 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
         allow_skipped=env.get("RUN_RUST_DAEMON_BUILD", "") == "false",
     )
 
-    # The secondary daemon workflow (fuzz, installer, Linux VM E2E) may only be skipped when
-    # all three run flags are explicitly "false".
+    # The secondary daemon workflow (fuzz, Anneal verification, installer, Linux VM E2E) may only
+    # be skipped when all four run flags are explicitly "false".
     allow_daemon_suites_skipped = all(env.get(flag, "") == "false" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
     check("rust-daemon-suites", "RUST_DAEMON_SUITES", allow_skipped=allow_daemon_suites_skipped)
 

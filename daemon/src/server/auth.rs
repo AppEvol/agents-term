@@ -27,10 +27,7 @@ pub(crate) fn token_digest(token: &str) -> Option<[u8; 32]> {
 }
 
 pub(super) fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
+    let diff = crate::sys::security_checks::ct_diff_32(a, b);
     std::hint::black_box(diff) == 0
 }
 

@@ -1,0 +1,35 @@
+name: Set up Anneal formal verification toolchain
+description: >-
+  Cache the pinned cargo-anneal binary and shared .olean cache, then install
+  or verify cargo-anneal and its pinned omnibus Lean/MIR toolchain.
+
+runs:
+  using: composite
+  steps:
+    - name: Cache cargo-anneal binary and shared .olean artifacts
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/.cargo/bin/cargo-anneal
+          ~/.cache/agentsterm-anneal-olean
+        key: cargo-anneal-${{ runner.os }}-${{ hashFiles('.github/actions/setup-anneal/action.yml', 'scripts/run-anneal-checks.sh', 'rust-toolchain.toml') }}
+
+    - name: Install pinned cargo-anneal and omnibus toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        expected_version="$(sed -n 's/^CARGO_ANNEAL_VERSION="\(.*\)"$/\1/p' scripts/run-anneal-checks.sh)"
+        installed_version=""
+        if command -v cargo-anneal >/dev/null 2>&1; then
+          installed_version="$(cargo-anneal --version 2>/dev/null | awk '{print $2}' || true)"
+        fi
+        if [ "${installed_version}" != "${expected_version}" ]; then
+          rust_channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          if [ -z "${rust_channel}" ]; then
+            echo "Failed to read Rust channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          rustup toolchain install "${rust_channel}" --profile minimal --no-self-update
+          export RUSTUP_TOOLCHAIN="${rust_channel}"
+        fi
+        scripts/run-anneal-checks.sh --ensure-tools

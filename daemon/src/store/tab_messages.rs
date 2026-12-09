@@ -10,13 +10,13 @@ use crate::protocol::{
 use crate::sys::util::{lock_or_recover, sanitize_persisted_assistant_text, strip_work_done_token};
 
 use super::index::trim_non_empty;
-use super::{
-    MessagesPage, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_MESSAGES_PAGE_LIMIT, MAX_MUTATIONS_PER_TAB,
-    SAVE_DEBOUNCE,
+use super::page_plan::{
+    plan_after_seq_page, plan_before_page, plan_latest_page, should_compact_log,
 };
-
-pub(super) const COMPACTION_DEAD_RECORDS_THRESHOLD: usize = 16;
-pub(super) const COMPACTION_DEAD_BYTES_THRESHOLD: usize = 64 * 1024;
+pub(super) use super::page_plan::{
+    COMPACTION_DEAD_BYTES_THRESHOLD, COMPACTION_DEAD_RECORDS_THRESHOLD,
+};
+use super::{MessagesPage, MAX_MUTATIONS_PER_TAB, SAVE_DEBOUNCE};
 
 pub(super) fn sanitize_persisted_assistant_message(msg: &mut ChatMessage) -> bool {
     if msg.role != MessageRole::Assistant {
@@ -184,11 +184,12 @@ impl LogStats {
     }
 
     pub(super) fn should_compact(&self) -> bool {
-        let dead_records = self.dead_records();
-        let dead_bytes = self.dead_bytes();
-        dead_records >= COMPACTION_DEAD_RECORDS_THRESHOLD
-            || (dead_bytes >= COMPACTION_DEAD_BYTES_THRESHOLD
-                && self.total_bytes >= self.live_bytes.saturating_mul(2))
+        should_compact_log(
+            self.live_records,
+            self.live_bytes,
+            self.total_records,
+            self.total_bytes,
+        )
     }
 
     /// Returns true if appending the given dirty message IDs would cross a compaction threshold.
@@ -469,98 +470,31 @@ impl TabMessageState {
         limit: Option<usize>,
     ) -> MessagesPage {
         let all = &self.messages;
-        let clone_slice = |slice: &[Arc<ChatMessage>]| -> Vec<ChatMessage> {
-            slice.iter().map(|m| (**m).clone()).collect()
-        };
         let total_count = all.len();
-        let clamped_limit = limit.map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT));
-
-        if let Some(after_seq) = after_seq {
-            if after_seq == tab_seq {
-                return MessagesPage {
-                    messages: Vec::new(),
-                    has_more: false,
-                    total_count,
-                    incremental: true,
-                    prev_message_id: all.last().map(|m| m.id.clone()),
-                };
-            }
-            if after_seq < tab_seq {
-                let first_pos = self.message_seqs.iter().position(|&v| v > after_seq);
-                match first_pos {
-                    None => {
-                        return MessagesPage {
-                            messages: Vec::new(),
-                            has_more: false,
-                            total_count,
-                            incremental: true,
-                            prev_message_id: all.last().map(|m| m.id.clone()),
-                        };
-                    }
-                    Some(pos) => {
-                        let max_inc = clamped_limit.unwrap_or(MAX_MESSAGES_PAGE_LIMIT);
-                        if total_count - pos <= max_inc {
-                            return MessagesPage {
-                                messages: clone_slice(&all[pos..]),
-                                has_more: pos > 0,
-                                total_count,
-                                incremental: true,
-                                prev_message_id: pos.checked_sub(1).map(|i| all[i].id.clone()),
-                            };
-                        }
-                    }
-                }
-            }
-            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
-            let start = total_count.saturating_sub(page_size);
-            return MessagesPage {
-                messages: clone_slice(&all[start..]),
-                has_more: start > 0,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
+        let window = if let Some(after_seq) = after_seq {
+            let first_pos = if after_seq < tab_seq {
+                self.message_seqs.iter().position(|&v| v > after_seq)
+            } else {
+                None
             };
-        }
-
-        if let Some(before_id) = before.map(str::trim).filter(|s| !s.is_empty()) {
-            let Some(pos) = all.iter().position(|m| m.id == before_id) else {
-                return MessagesPage {
-                    messages: Vec::new(),
-                    has_more: false,
-                    total_count,
-                    incremental: false,
-                    prev_message_id: None,
-                };
-            };
-            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
-            let start = pos.saturating_sub(page_size);
-            return MessagesPage {
-                messages: clone_slice(&all[start..pos]),
-                has_more: start > 0,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
-            };
-        }
-
-        match clamped_limit {
-            Some(page_size) => {
-                let start = total_count.saturating_sub(page_size);
-                MessagesPage {
-                    messages: clone_slice(&all[start..]),
-                    has_more: start > 0,
-                    total_count,
-                    incremental: false,
-                    prev_message_id: None,
-                }
-            }
-            None => MessagesPage {
-                messages: clone_slice(all),
-                has_more: false,
-                total_count,
-                incremental: false,
-                prev_message_id: None,
-            },
+            plan_after_seq_page(total_count, tab_seq, after_seq, first_pos, limit)
+        } else if let Some(before_id) = before.map(str::trim).filter(|s| !s.is_empty()) {
+            let before_pos = all.iter().position(|m| m.id == before_id);
+            plan_before_page(total_count, before_pos, limit)
+        } else {
+            plan_latest_page(total_count, limit)
+        };
+        let messages = all[window.start..window.end]
+            .iter()
+            .map(|m| (**m).clone())
+            .collect();
+        let prev_message_id = window.prev_index.map(|i| all[i].id.clone());
+        MessagesPage {
+            messages,
+            has_more: window.has_more,
+            total_count,
+            incremental: window.incremental,
+            prev_message_id,
         }
     }
 

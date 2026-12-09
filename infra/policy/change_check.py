@@ -35,6 +35,10 @@ DAEMON_RS_TESTS_RE = re.compile(
 )
 WIRE_MODELS_RE = re.compile(r"^android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels\.kt$")
 DAEMON_FUZZ_RE = re.compile(r"^(daemon/fuzz/|\.github/actions/setup-rust-fuzz/|infra/runners/rust_fuzz\.py$)")
+DAEMON_ANNEAL_RE = re.compile(
+    r"^(specs/anneal/|scripts/run-anneal-checks\.sh$|rust-toolchain\.toml$|"
+    r"\.github/actions/(setup-rust|setup-anneal)/|\.github/workflows/_daemon\.yml$)"
+)
 DAEMON_E2E_HARNESS_RE = re.compile(r"^(e2e/docker-vm/|scripts/daemon_build_hash\.py$)")
 INSTALLER_TESTS_RE = re.compile(r"^daemon/installer/")
 COMMON_INFRA_RE = re.compile(r"^infra/([^/]+\.py$|(runners|reporting|policy)/)")
@@ -61,6 +65,7 @@ NON_ANDROID_TOOLING_RE = re.compile(
     r"daemon/installer/|"
     r"e2e/docker-vm/(test_[^/]+\.py|vm_harness\.py|README\.md)$|"
     r"specs/tla/|"
+    r"specs/anneal/|"
     r"infra/reporting/|"
     r"infra/tests/)"
 )
@@ -99,6 +104,7 @@ def _is_daemon_only_path(rel: str) -> bool:
 class PathClassification:
     daemon_rs_tests_changed: bool = False
     daemon_fuzz_changed: bool = False
+    daemon_anneal_changed: bool = False
     daemon_e2e_harness_changed: bool = False
     installer_tests_changed: bool = False
     docs_only: bool = False
@@ -113,6 +119,7 @@ class ChangeCheckResult:
     binary_changed: bool
     run_rust_daemon_build: bool
     run_rust_daemon_fuzz: bool
+    run_rust_daemon_anneal: bool
     run_daemon_vm_e2e: bool
     run_installer_tests: bool
     docs_only: bool
@@ -125,6 +132,7 @@ class ChangeCheckResult:
             "binary_changed": _bool_str(self.binary_changed),
             "run_rust_daemon_build": _bool_str(self.run_rust_daemon_build),
             "run_rust_daemon_fuzz": _bool_str(self.run_rust_daemon_fuzz),
+            "run_rust_daemon_anneal": _bool_str(self.run_rust_daemon_anneal),
             "run_daemon_vm_e2e": _bool_str(self.run_daemon_vm_e2e),
             "run_installer_tests": _bool_str(self.run_installer_tests),
             "docs_only": _bool_str(self.docs_only),
@@ -142,6 +150,7 @@ class ChangeCheckResult:
                 f"- Binary changed: `{_bool_str(self.binary_changed)}`",
                 f"- Run Rust daemon build & tests: `{_bool_str(self.run_rust_daemon_build)}`",
                 f"- Run Rust daemon fuzzing: `{_bool_str(self.run_rust_daemon_fuzz)}`",
+                f"- Run Rust daemon Anneal verification: `{_bool_str(self.run_rust_daemon_anneal)}`",
                 f"- Run multi-distro Linux VM E2E matrix: `{_bool_str(self.run_daemon_vm_e2e)}`",
                 f"- Run installer tests: `{_bool_str(self.run_installer_tests)}`",
                 f"- Documentation-only change: `{_bool_str(self.docs_only)}`",
@@ -185,6 +194,7 @@ def classify_changed_files(
     """Classify changed repo-relative paths into CI suite triggers and routing fast paths."""
     daemon_rs_tests_changed = False
     daemon_fuzz_changed = False
+    daemon_anneal_changed = False
     daemon_e2e_harness_changed = False
     installer_tests_changed = False
 
@@ -193,12 +203,15 @@ def classify_changed_files(
             daemon_rs_tests_changed = True
         if DAEMON_FUZZ_RE.search(rel):
             daemon_fuzz_changed = True
+        if DAEMON_ANNEAL_RE.search(rel):
+            daemon_anneal_changed = True
         if DAEMON_E2E_HARNESS_RE.search(rel):
             daemon_e2e_harness_changed = True
         if INSTALLER_TESTS_RE.search(rel):
             installer_tests_changed = True
         if COMMON_INFRA_RE.search(rel):
             daemon_rs_tests_changed = True
+            daemon_anneal_changed = True
             daemon_e2e_harness_changed = True
             installer_tests_changed = True
 
@@ -212,6 +225,7 @@ def classify_changed_files(
     return PathClassification(
         daemon_rs_tests_changed=daemon_rs_tests_changed,
         daemon_fuzz_changed=daemon_fuzz_changed,
+        daemon_anneal_changed=daemon_anneal_changed,
         daemon_e2e_harness_changed=daemon_e2e_harness_changed,
         installer_tests_changed=installer_tests_changed,
         docs_only=docs_only,
@@ -449,6 +463,7 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
     if classification.docs_only:
         run_rust_daemon_build = False
         run_rust_daemon_fuzz = False
+        run_rust_daemon_anneal = False
         run_daemon_vm_e2e = False
         run_installer_tests = False
         run_android_build = False
@@ -462,6 +477,7 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
             or force_daemon_tests
         )
         run_rust_daemon_fuzz = run_rust_daemon_build
+        run_rust_daemon_anneal = binary_changed or classification.daemon_anneal_changed or force_daemon_tests
         run_daemon_vm_e2e = binary_changed or classification.daemon_e2e_harness_changed or force_daemon_tests
         run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
 
@@ -479,6 +495,7 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         binary_changed=binary_changed,
         run_rust_daemon_build=run_rust_daemon_build,
         run_rust_daemon_fuzz=run_rust_daemon_fuzz,
+        run_rust_daemon_anneal=run_rust_daemon_anneal,
         run_daemon_vm_e2e=run_daemon_vm_e2e,
         run_installer_tests=run_installer_tests,
         docs_only=classification.docs_only,

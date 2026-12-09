@@ -1,4 +1,9 @@
+mod ring_math;
 pub(crate) mod shell;
+
+pub use ring_math::{clamp_cols, clamp_rows, PTY_MAX_COLS, PTY_MAX_ROWS};
+#[cfg(any(test, feature = "fuzzing"))]
+pub use ring_math::{PTY_MIN_COLS, PTY_MIN_ROWS};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
@@ -23,10 +28,6 @@ use crate::sys::util::{rand_hex, MutexExt};
 pub const PTY_PROTOCOL_VERSION: u32 = 1;
 pub const PTY_DEFAULT_COLS: u16 = 80;
 pub const PTY_DEFAULT_ROWS: u16 = 24;
-pub const PTY_MIN_COLS: u16 = 10;
-pub const PTY_MAX_COLS: u16 = 512;
-pub const PTY_MIN_ROWS: u16 = 4;
-pub const PTY_MAX_ROWS: u16 = 256;
 pub const PTY_BUFFER_BYTES: usize = 2 * 1024 * 1024;
 pub const PTY_REPLAY_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -44,14 +45,6 @@ const PTY_EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
 /// Bounded grace period between SIGHUP+SIGCONT and SIGKILL escalation on `terminate()`.
 const PTY_TERMINATE_GRACE: Duration = Duration::from_millis(100);
 const PTY_TERMINATE_POLL: Duration = Duration::from_millis(5);
-
-pub fn clamp_cols(cols: u16) -> u16 {
-    cols.clamp(PTY_MIN_COLS, PTY_MAX_COLS)
-}
-
-pub fn clamp_rows(rows: u16) -> u16 {
-    rows.clamp(PTY_MIN_ROWS, PTY_MAX_ROWS)
-}
 
 #[derive(Debug, Clone)]
 pub enum PtyServerEvent {
@@ -113,27 +106,27 @@ impl PtyRingBuffer {
 
     pub(crate) fn append(&mut self, chunk: &[u8]) -> u64 {
         let start_seq = self.next_seq;
-        if self.capacity == 0 {
+        let plan = ring_math::plan_append(
+            self.capacity,
+            self.buffer.len(),
+            self.base_seq,
+            self.next_seq,
+            chunk.len(),
+        );
+        if plan.clear_existing {
             self.buffer.clear();
-            self.base_seq = start_seq.saturating_add(chunk.len() as u64);
-            self.next_seq = self.base_seq;
-            return start_seq;
-        }
-        if chunk.len() >= self.capacity {
-            let keep_from = chunk.len() - self.capacity;
-            self.buffer.clear();
-            self.buffer.extend(&chunk[keep_from..]);
-            self.base_seq = start_seq.saturating_add(keep_from as u64);
-        } else {
-            let total = self.buffer.len() + chunk.len();
-            if total > self.capacity {
-                let drop_n = total - self.capacity;
-                self.buffer.drain(..drop_n);
-                self.base_seq = self.base_seq.saturating_add(drop_n as u64);
+            if plan.keep_from < chunk.len() {
+                self.buffer.extend(&chunk[plan.keep_from..]);
             }
-            self.buffer.extend(chunk);
+        } else {
+            if plan.drop_existing > 0 {
+                self.buffer.drain(..plan.drop_existing);
+            }
+            self.buffer.extend(&chunk[plan.keep_from..]);
         }
-        self.next_seq = start_seq.saturating_add(chunk.len() as u64);
+        debug_assert_eq!(self.buffer.len(), plan.new_len);
+        self.base_seq = plan.new_base_seq;
+        self.next_seq = plan.new_next_seq;
         start_seq
     }
 
@@ -143,20 +136,22 @@ impl PtyRingBuffer {
         after_seq: u64,
         chunk_bytes: usize,
     ) -> (u64, bool, Vec<(u64, Vec<u8>)>) {
-        let chunk_bytes = chunk_bytes.max(1);
-        let out_of_range = after_seq < self.base_seq || after_seq > self.next_seq;
-        let truncated = session_mismatch || out_of_range;
-        let replay_from = if truncated { self.base_seq } else { after_seq };
-
-        let start_idx = (replay_from - self.base_seq) as usize;
-        let total_replay = self.buffer.len().saturating_sub(start_idx);
+        let plan = ring_math::plan_replay(
+            self.base_seq,
+            self.next_seq,
+            self.buffer.len(),
+            session_mismatch,
+            after_seq,
+        );
         let mut replay_chunks = Vec::new();
-        if total_replay > 0 {
-            let mut cursor = start_idx;
-            let mut chunk_seq = replay_from;
+        if plan.start_idx < self.buffer.len() {
+            let mut cursor = plan.start_idx;
+            let mut chunk_seq = plan.replay_from;
             let (head, tail) = self.buffer.as_slices();
             while cursor < self.buffer.len() {
-                let end = (cursor + chunk_bytes).min(self.buffer.len());
+                let step =
+                    ring_math::next_replay_chunk(cursor, self.buffer.len(), chunk_bytes, chunk_seq);
+                let end = step.end;
                 let mut data = Vec::with_capacity(end - cursor);
                 if cursor < head.len() {
                     let h_end = end.min(head.len());
@@ -169,13 +164,12 @@ impl PtyRingBuffer {
                     let t_end = end - head.len();
                     data.extend_from_slice(&tail[t_start..t_end]);
                 }
-                let len = data.len() as u64;
                 replay_chunks.push((chunk_seq, data));
-                chunk_seq += len;
+                chunk_seq = step.next_seq;
                 cursor = end;
             }
         }
-        (replay_from, truncated, replay_chunks)
+        (plan.replay_from, plan.truncated, replay_chunks)
     }
 }
 

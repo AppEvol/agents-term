@@ -9,6 +9,7 @@ use std::{fs, io};
 
 mod index;
 mod migration;
+mod page_plan;
 mod persistence;
 mod tab_messages;
 mod throughput;
@@ -53,8 +54,9 @@ pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_QUEUED_MESSAGES_PER_TAB: usize = 32;
 pub const MAX_MUTATIONS_PER_TAB: usize = 128;
 pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
-pub const DEFAULT_MESSAGES_PAGE_LIMIT: usize = 20;
-pub const MAX_MESSAGES_PAGE_LIMIT: usize = 200;
+pub use page_plan::DEFAULT_MESSAGES_PAGE_LIMIT;
+#[cfg(test)]
+pub use page_plan::MAX_MESSAGES_PAGE_LIMIT;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 const STREAMING_SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
