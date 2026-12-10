@@ -14,7 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Answers a full update request with the whole screen and every incremental one with the
-/// next 16x16 square, so each acknowledged update produces exactly one more tile.
+/// next 16x16 square, so each acknowledged update produces exactly one more tile. Pointer and
+/// key events are appended to `fake-xvnc-input.log`.
 const FAKE_XVNC: &str = r#"#!/usr/bin/env python3
 import os, socket, struct, sys, threading
 
@@ -36,6 +37,10 @@ def read(conn, n):
             raise ConnectionError
         data += chunk
     return data
+
+def record(line):
+    with open(os.path.join(home, "fake-xvnc-input.log"), "a") as f:
+        f.write(line + "\n")
 
 def serve(conn):
     try:
@@ -62,6 +67,11 @@ def serve(conn):
                     x, y, w, h = 16 * updates, 8, 16, 16
                 pixel = bytes([(40 * updates) % 256, 128, 255 - updates, 0])
                 conn.sendall(struct.pack(">BxHHHHHi", 0, 1, x, y, w, h, 0) + pixel * (w * h))
+            elif kind == 4:
+                down, keysym = struct.unpack(">BxxI", read(conn, 7))
+                record("key %d 0x%x" % (down, keysym))
+            elif kind == 5:
+                record("pointer %d %d %d" % struct.unpack(">BHH", read(conn, 5)))
     except (ConnectionError, OSError):
         pass
 
@@ -278,6 +288,30 @@ fn desktop_starts_streams_with_acknowledged_updates_and_stops() {
     assert_eq!(read_tile(&mut second), full_screen);
     stream.send_binary(&[1]);
     assert_eq!(read_tile(&mut stream).rect, (64, 8, 16, 16));
+
+    // Taps and keys go to the display in the order they were sent, and at once: the first
+    // viewer has an update it has not acknowledged, and the display must not wait for that.
+    // Only the viewer that sent them acts; messages that are not input are skipped.
+    let input: [&[u8]; 6] = [
+        &[2, 1, 0x01, 0x2C, 0, 2],
+        &[2, 0, 0x01, 0x2C, 0, 2],
+        &[3, 1, 0, 0, 0, 0x41],
+        &[7, 7, 7],
+        &[3, 0, 0, 0, 0, 0x41],
+        &[3, 1, 0x01, 0, 0x20, 0xAC],
+    ];
+    for message in input {
+        stream.send_binary(message);
+    }
+    let input_log = home.join("fake-xvnc-input.log");
+    let expected = "pointer 1 300 2\npointer 0 300 2\nkey 1 0x41\nkey 0 0x41\nkey 1 0x10020ac\n";
+    wait_until("the display got the input", || {
+        fs::read_to_string(&input_log).is_ok_and(|log| log.len() >= expected.len())
+    });
+    assert_eq!(fs::read_to_string(&input_log).unwrap(), expected);
+    // The stream goes on as before.
+    stream.send_binary(&[1]);
+    assert_eq!(read_tile(&mut stream).rect, (80, 8, 16, 16));
 
     // Starting a running desktop changes nothing, whatever size is asked for.
     let (st, again) = daemon.json_api(

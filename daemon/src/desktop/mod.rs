@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf};
 use tokio::net::UnixStream;
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
@@ -34,7 +35,8 @@ use crate::sys::util::{fill_random_bytes, lock_or_recover};
 use process::{BrowserLaunch, DisplayLaunch};
 use rfb::{Framebuffer, RfbClient};
 
-pub(crate) use frame::ACK_MESSAGE;
+pub(crate) use frame::{parse_viewer_message, ViewerMessage};
+pub(crate) use rfb::InputEvent;
 
 pub(crate) const DEFAULT_WIDTH: u16 = 1280;
 pub(crate) const DEFAULT_HEIGHT: u16 = 720;
@@ -42,6 +44,10 @@ pub(crate) const DEFAULT_HEIGHT: u16 = 720;
 const MIN_EDGE: u16 = 320;
 const MAX_EDGE: u16 = rfb::MAX_SCREEN_EDGE;
 const VIEWER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Messages for the display that may wait for it to read them. Typed text arrives as two
+/// messages per character, all at once, so this is several times the longest text the app
+/// sends. A display that falls this far behind a viewer's input is stuck.
+const DISPLAY_QUEUE_MESSAGES: usize = 4096;
 
 const UNAVAILABLE_DETAIL: &str = "The desktop needs TigerVNC on the VM. Install it (for example \
 `sudo apt install tigervnc-standalone-server`) and try again.";
@@ -432,9 +438,13 @@ impl DesktopManager {
                 log_warn(&format!("Desktop viewer could not connect: {err}"));
                 DesktopError::NotRunning
             })?;
+        let (client, writer) = client.into_split();
+        let (to_display, messages) = mpsc::channel(DISPLAY_QUEUE_MESSAGES);
+        tokio::spawn(write_to_display(writer, messages));
         self.inner.viewers.fetch_add(1, Ordering::Relaxed);
         Ok(Viewer {
             client,
+            to_display,
             framebuffer,
             needs_full_update: true,
             stopped,
@@ -528,9 +538,47 @@ async fn reopen_browser(inner: &Inner, supervised: &mut Supervised) {
     });
 }
 
+/// Writes a viewer's messages to the display in the order they were queued, until the viewer
+/// is gone or the display stops taking them.
+///
+/// Update requests and input share the connection, and an update that is being read cannot be
+/// interrupted to write. With one writer, input reaches the display at once and no message is
+/// ever cut in half.
+async fn write_to_display(
+    mut writer: impl AsyncWrite + Unpin,
+    mut messages: mpsc::Receiver<Vec<u8>>,
+) {
+    while let Some(message) = messages.recv().await {
+        if writer.write_all(&message).await.is_err() {
+            break;
+        }
+    }
+}
+
+/// The display no longer takes this viewer's messages.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DisplayGone;
+
+/// Passes one viewer's taps and keys on to the display.
+#[derive(Clone)]
+pub(crate) struct ViewerInput {
+    to_display: mpsc::Sender<Vec<u8>>,
+}
+
+impl ViewerInput {
+    /// Queues `event` for the display. Never waits: a display that has stopped reading must
+    /// not hold up the viewer's stream.
+    pub(crate) fn send(&self, event: InputEvent) -> Result<(), DisplayGone> {
+        self.to_display
+            .try_send(event.encode())
+            .map_err(|_| DisplayGone)
+    }
+}
+
 /// One viewer's connection to the display.
 pub(crate) struct Viewer {
-    client: RfbClient<UnixStream>,
+    client: RfbClient<ReadHalf<UnixStream>>,
+    to_display: mpsc::Sender<Vec<u8>>,
     framebuffer: Framebuffer,
     needs_full_update: bool,
     stopped: tokio::sync::watch::Receiver<u64>,
@@ -543,16 +591,24 @@ impl Viewer {
         let _ = self.stopped.changed().await;
     }
 
+    /// The way for this viewer's input to reach the display.
+    pub(crate) fn input(&self) -> ViewerInput {
+        ViewerInput {
+            to_display: self.to_display.clone(),
+        }
+    }
+
     /// Waits until the screen has changed and returns the stream messages that bring the
     /// viewer up to date. The first call returns the whole screen.
     ///
     /// Not cancel-safe: a caller that drops the future must drop the viewer too.
     pub(crate) async fn next_update(&mut self) -> Result<Vec<Vec<u8>>, String> {
         loop {
-            self.client
-                .request_update(&self.framebuffer, !self.needs_full_update)
+            let request = rfb::update_request(&self.framebuffer, !self.needs_full_update);
+            self.to_display
+                .send(request.to_vec())
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|_| "The display stopped taking requests".to_string())?;
             let update = self
                 .client
                 .read_update(&mut self.framebuffer)

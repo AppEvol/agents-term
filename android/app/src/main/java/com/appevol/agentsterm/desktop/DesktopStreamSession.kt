@@ -77,7 +77,7 @@ class DesktopFrame(val bitmap: Bitmap, val revision: Long)
  * ([setSource]), at least one part of the UI shows it ([watch]) and the app is in the foreground.
  * Otherwise the socket is closed, because every update costs the user's bandwidth.
  *
- * Screen contents are never written to logs or the debug recorder.
+ * Screen contents and the user's input are never written to logs or the debug recorder.
  */
 class DesktopStreamSession(
     private val socketClient: DesktopSocketClient,
@@ -141,6 +141,40 @@ class DesktopStreamSession(
             this.inForeground = inForeground
             reconcileLocked()
         }
+    }
+
+    /** Clicks the left mouse button on the pixel ([x], [y]) of the desktop's screen. */
+    fun tap(x: Int, y: Int) =
+        sendInput(
+            listOf(
+                desktopPointerMessage(DESKTOP_BUTTON_LEFT, x, y),
+                desktopPointerMessage(buttons = 0, x, y),
+            ),
+        )
+
+    /** Types [text] on the desktop, one key press per character. */
+    fun typeText(text: String) =
+        sendInput(
+            text
+                .codePoints()
+                .toArray()
+                .toList()
+                .mapNotNull(::keysymForCodePoint)
+                .flatMap(::keyPress),
+        )
+
+    fun pressKey(key: DesktopKey) = sendInput(keyPress(key.keysym))
+
+    private fun keyPress(keysym: Int): List<ByteString> =
+        listOf(desktopKeyMessage(down = true, keysym), desktopKeyMessage(down = false, keysym))
+
+    /**
+     * Sends input to the desktop the picture comes from. Without a connection it is dropped: input
+     * that arrived later would act on a screen the user has not seen.
+     */
+    private fun sendInput(messages: List<ByteString>) {
+        val current = synchronized(lock) { socket } ?: return
+        messages.forEach(current::send)
     }
 
     override fun close() {

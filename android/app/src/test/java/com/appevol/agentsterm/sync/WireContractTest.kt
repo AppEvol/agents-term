@@ -67,6 +67,8 @@ import com.appevol.agentsterm.data.supportsSelfUpdate
 import com.appevol.agentsterm.desktop.DESKTOP_STREAM_ACK
 import com.appevol.agentsterm.desktop.DESKTOP_TILE_HEADER_BYTES
 import com.appevol.agentsterm.desktop.DesktopTile
+import com.appevol.agentsterm.desktop.desktopKeyMessage
+import com.appevol.agentsterm.desktop.desktopPointerMessage
 import com.appevol.agentsterm.desktop.parseDesktopTile
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Types
@@ -369,6 +371,15 @@ class WireContractTest {
             parseDesktopTile(message),
         )
         assertEquals(stream["ackHex"], DESKTOP_STREAM_ACK.hex())
+        // Input goes the other way: the app writes these bytes and the daemon parses them.
+        val pointer = stream["pointer"] as Map<*, *>
+        fun Map<*, *>.int(name: String) = (this[name] as Number).toInt()
+        assertEquals(
+            pointer["hex"],
+            desktopPointerMessage(pointer.int("buttons"), pointer.int("x"), pointer.int("y")).hex(),
+        )
+        val key = stream["key"] as Map<*, *>
+        assertEquals(key["hex"], desktopKeyMessage(key["down"] as Boolean, key.int("keysym")).hex())
     }
 
     @Test

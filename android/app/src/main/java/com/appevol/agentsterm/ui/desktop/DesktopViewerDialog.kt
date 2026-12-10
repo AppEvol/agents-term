@@ -7,12 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -40,16 +49,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.desktop.DesktopKey
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
+import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
+import com.appevol.agentsterm.ui.theme.ThemedTextField
+
+/** Longest text sent at once. The field is for a code, a password or a search, not for prose. */
+private const val DESKTOP_TEXT_MAX_CHARS = 200
 
 /**
  * The desktop on the whole screen: the live picture with pinch-to-zoom while it runs, and otherwise
- * what is needed to get it running.
+ * what is needed to get it running. **Control** makes taps and typed text act on the desktop.
  */
 @Composable
 internal fun DesktopViewerDialog(
@@ -59,25 +74,54 @@ internal fun DesktopViewerDialog(
 ) {
     // Makes the daemon look again for a display server, in case one was just installed.
     LaunchedEffect(Unit) { source.onRefresh() }
+    // Off every time the view opens: a stray tap would land in a signed-in browser.
+    var controlling by rememberSaveable { mutableStateOf(false) }
+    val running = status.state == DesktopState.RUNNING
+    LaunchedEffect(running) { if (!running) controlling = false }
     Dialog(
         onDismissRequest = onDismiss,
         properties =
             DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        // A surface, so that text without a colour of its own contrasts with the background.
-        Surface(
-            color = MaterialTheme.colorScheme.background,
-            modifier = Modifier.fillMaxSize().testTag("desktop_viewer_dialog"),
-        ) {
-            Column(modifier = Modifier.statusBarsPadding().navigationBarsPadding()) {
-                DesktopViewerTitleBar(status = status, source = source, onDismiss = onDismiss)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                DesktopViewerContent(
-                    status = status,
-                    source = source,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            }
+        DesktopViewer(
+            status = status,
+            source = source,
+            controlling = controlling && running,
+            onSetControlling = { controlling = it },
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+/** What [DesktopViewerDialog] shows. [controlling] is whether taps and text act on the desktop. */
+@Composable
+internal fun DesktopViewer(
+    status: DesktopStatus,
+    source: DesktopUiSource,
+    controlling: Boolean,
+    onSetControlling: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    // A surface, so that text without a colour of its own contrasts with the background.
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().testTag("desktop_viewer_dialog"),
+    ) {
+        Column(modifier = Modifier.statusBarsPadding().navigationBarsPadding().imePadding()) {
+            DesktopViewerTitleBar(
+                status = status,
+                source = source,
+                controlling = controlling,
+                onSetControlling = onSetControlling,
+                onDismiss = onDismiss,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DesktopViewerContent(
+                status = status,
+                source = source,
+                controlling = controlling,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
     }
 }
@@ -86,6 +130,8 @@ internal fun DesktopViewerDialog(
 private fun DesktopViewerTitleBar(
     status: DesktopStatus,
     source: DesktopUiSource,
+    controlling: Boolean,
+    onSetControlling: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isBusy by source.isBusy.collectAsStateWithLifecycle()
@@ -122,6 +168,12 @@ private fun DesktopViewerTitleBar(
                 }
             }
             if (status.state == DesktopState.RUNNING) {
+                ThemedFilterChip(
+                    selected = controlling,
+                    onClick = { onSetControlling(!controlling) },
+                    label = { Text(stringResource(R.string.desktop_action_control)) },
+                    modifier = Modifier.testTag("desktop_control_toggle"),
+                )
                 ThemedTextButton(
                     onClick = { confirmStop = true },
                     enabled = !isBusy,
@@ -164,6 +216,7 @@ private fun DesktopViewerTitleBar(
 private fun DesktopViewerContent(
     status: DesktopStatus,
     source: DesktopUiSource,
+    controlling: Boolean,
     modifier: Modifier = Modifier,
 ) {
     when (status.state) {
@@ -182,11 +235,14 @@ private fun DesktopViewerContent(
                         )
                     }
                 }
+                if (controlling) DesktopControlBanner()
                 DesktopLiveView(
                     source = source,
                     zoomable = true,
+                    controlling = controlling,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("desktop_viewer_picture"),
                 )
+                if (controlling) DesktopTextInputBar(source)
             }
         DesktopState.STARTING ->
             DesktopViewerMessage(
@@ -226,6 +282,90 @@ private fun DesktopViewerContent(
                     Text(stringResource(R.string.desktop_action_check_again))
                 }
             }
+    }
+}
+
+/** Says, for as long as it is true, that touching the picture acts on the desktop. */
+@Composable
+private fun DesktopControlBanner() {
+    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+        Text(
+            text = stringResource(R.string.desktop_control_banner),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            textAlign = TextAlign.Center,
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("desktop_control_banner"),
+        )
+    }
+}
+
+/**
+ * Types on the desktop: text is written here first and sent as a whole, so a code or a password can
+ * be checked before it lands in a page. Backspace and Enter are sent as they are tapped.
+ */
+@Composable
+private fun DesktopTextInputBar(source: DesktopUiSource) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val send = {
+        if (text.isNotEmpty()) {
+            source.onTypeText(text)
+            text = ""
+        }
+    }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp),
+        ) {
+            ThemedTextField(
+                value = text,
+                onValueChange = { text = it.take(DESKTOP_TEXT_MAX_CHARS) },
+                placeholder = { Text(stringResource(R.string.desktop_text_placeholder)) },
+                singleLine = true,
+                // What goes here is mostly codes and passwords, which a keyboard should neither
+                // correct nor remember.
+                keyboardOptions =
+                    KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Send,
+                    ),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                modifier = Modifier.weight(1f).padding(bottom = 6.dp).testTag("desktop_text_field"),
+            )
+            IconButton(
+                onClick = send,
+                enabled = text.isNotEmpty(),
+                modifier = Modifier.testTag("desktop_text_send"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = stringResource(R.string.desktop_action_type_text),
+                )
+            }
+            DesktopKeyButton("⌫", R.string.desktop_key_backspace, "desktop_key_backspace") {
+                source.onPressKey(DesktopKey.BACKSPACE)
+            }
+            DesktopKeyButton("↵", R.string.desktop_key_enter, "desktop_key_enter") {
+                source.onPressKey(DesktopKey.ENTER)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopKeyButton(symbol: String, description: Int, tag: String, onClick: () -> Unit) {
+    val label = stringResource(description)
+    IconButton(onClick = onClick, modifier = Modifier.testTag(tag)) {
+        Text(
+            text = symbol,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
     }
 }
 

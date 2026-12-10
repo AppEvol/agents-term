@@ -581,7 +581,9 @@ Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or d
 Virtual desktop: for browser or GUI work the user should be able to watch live in the app, run \
 `agentsterm-daemon desktop start` and use what it prints: attach browser tools to `browserDebugUrl` \
 instead of launching another browser, and set `DISPLAY` and `XAUTHORITY` for other GUI programs \
-(`agentsterm-daemon desktop --help`).\n\n\
+(`agentsterm-daemon desktop --help`). The user can also tap and type on that desktop from the app \
+(**Control** in its full-screen view), so ask them to do a sign-in, 2FA prompt or CAPTCHA there \
+rather than asking for the secret in chat.\n\n\
 VM state rule: treat `{}/` as read-only — never create, edit, or delete files inside it directly; \
 only `agentsterm-daemon` manages files in that directory.",
         dumps_latest.display(),

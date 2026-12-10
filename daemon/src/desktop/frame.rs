@@ -17,15 +17,54 @@
 //! The viewer answers the last tile of each update with the one-byte message [`ACK_MESSAGE`].
 //! The daemon reads the next update from the display only after that, so a slow connection
 //! gets fewer, larger updates instead of a growing backlog.
+//!
+//! A viewer that lets its user act on the desktop also sends input. Both messages are six
+//! bytes, and the daemon passes them on to the display as they arrive:
+//!
+//! | Kind                | Byte 1                     | Bytes 2..6                       |
+//! |---------------------|----------------------------|----------------------------------|
+//! | [`POINTER_MESSAGE`] | Buttons held, bit 0 = left | x (2 bytes), y (2 bytes)         |
+//! | [`KEY_MESSAGE`]     | 1 = pressed, 0 = released  | X11 keysym of the key (4 bytes)  |
 
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
-use super::rfb::{Framebuffer, Rect};
+use super::rfb::{Framebuffer, InputEvent, Rect};
 
 pub(crate) const TILE_MESSAGE: u8 = 1;
 pub(crate) const TILE_FLAG_LAST: u8 = 1;
 pub(crate) const TILE_HEADER_BYTES: usize = 14;
 pub(crate) const ACK_MESSAGE: u8 = 1;
+pub(crate) const POINTER_MESSAGE: u8 = 2;
+pub(crate) const KEY_MESSAGE: u8 = 3;
+
+/// A message from the viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ViewerMessage {
+    /// The last update has been shown.
+    Ack,
+    Input(InputEvent),
+}
+
+/// Reads a message from the viewer. `None` for anything else, which the stream skips.
+pub(crate) fn parse_viewer_message(message: &[u8]) -> Option<ViewerMessage> {
+    match *message {
+        [ACK_MESSAGE] => Some(ViewerMessage::Ack),
+        [POINTER_MESSAGE, buttons, x0, x1, y0, y1] => {
+            Some(ViewerMessage::Input(InputEvent::Pointer {
+                buttons,
+                x: u16::from_be_bytes([x0, x1]),
+                y: u16::from_be_bytes([y0, y1]),
+            }))
+        }
+        [KEY_MESSAGE, down @ (0 | 1), k0, k1, k2, k3] => {
+            Some(ViewerMessage::Input(InputEvent::Key {
+                down: down == 1,
+                keysym: u32::from_be_bytes([k0, k1, k2, k3]),
+            }))
+        }
+        _ => None,
+    }
+}
 
 /// An update is sent as at most this many tiles.
 const MAX_TILES: usize = 6;
@@ -170,7 +209,46 @@ mod tests {
                 "lastOfUpdate": true,
             },
             "ackHex": hex(&[ACK_MESSAGE]),
+            "pointer": { "hex": "0201012c0002", "buttons": 1, "x": 300, "y": 2 },
+            "key": { "hex": "0301010020ac", "down": true, "keysym": 0x0100_20AC },
         });
+        // The input messages are written by the app, so here the daemon reads the fixture.
+        let unhex = |hex: &str| -> Vec<u8> {
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        assert_eq!(
+            parse_viewer_message(&unhex("0201012c0002")),
+            Some(ViewerMessage::Input(InputEvent::Pointer {
+                buttons: 1,
+                x: 300,
+                y: 2
+            }))
+        );
+        assert_eq!(
+            parse_viewer_message(&unhex("0301010020ac")),
+            Some(ViewerMessage::Input(InputEvent::Key {
+                down: true,
+                keysym: 0x0100_20AC
+            }))
+        );
+        assert_eq!(
+            parse_viewer_message(&[ACK_MESSAGE]),
+            Some(ViewerMessage::Ack)
+        );
+        // Messages of the wrong length or with a state that is neither up nor down are not
+        // guessed at.
+        for bad in [
+            &[][..],
+            &[1, 0],
+            &[2, 1, 0, 0, 0],
+            &[3, 2, 0, 0, 0, 0x41],
+            &[9],
+        ] {
+            assert_eq!(parse_viewer_message(bad), None, "{bad:?}");
+        }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../contracts/wire-v1/desktop_stream.json");
         if std::env::var("UPDATE_CONTRACT_FIXTURES").as_deref() == Ok("1") {

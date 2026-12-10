@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import struct
+import time
 
 import vm_harness
 
@@ -36,6 +38,36 @@ class DesktopDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         self.assertEqual((st, err["code"]), (409, "desktop_unavailable"))
         with self.assertRaises(ConnectionError):
             self.open_stream()
+
+    def check_input_reaches_the_display(self, stream: vm_harness.MinimalWsClient, running: dict) -> None:
+        """A viewer's tap and keys arrive at the real display as the events an X client sees.
+
+        `xev` on the root window stands in for the browser. That the display server accepts a
+        keysym it has no key for yet (the euro sign) differs between TigerVNC versions.
+        """
+        env = f"DISPLAY={running['display']} XAUTHORITY={running['xauthority']}"
+        started = self.docker_exec(f"{env} nohup xev -root > /tmp/xev.log 2>&1 &")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        expected = [
+            r"ButtonPress event.*?\(200,150\).*?button 1,",
+            r"ButtonRelease event.*?\(200,150\).*?button 1,",
+            r"KeyPress event.*?\(keysym 0x61, a\)",
+            r"KeyRelease event.*?\(keysym 0x61, a\)",
+            r"KeyPress event.*?\(keysym 0x10020ac, U20AC\)",
+        ]
+        log = ""
+        # `xev` needs a moment to start listening, so the input is repeated until it is seen.
+        for _ in range(40):
+            stream.send_binary(struct.pack(">BBHH", 2, 1, 200, 150))
+            stream.send_binary(struct.pack(">BBHH", 2, 0, 200, 150))
+            for keysym in (0x61, 0x010020AC):
+                stream.send_binary(struct.pack(">BBI", 3, 1, keysym))
+                stream.send_binary(struct.pack(">BBI", 3, 0, keysym))
+            time.sleep(0.25)
+            log = self.docker_exec("cat /tmp/xev.log").stdout
+            if all(re.search(pattern, log, re.DOTALL) for pattern in expected):
+                return
+        self.fail(f"the display did not get the viewer's input; xev saw:\n{log[-2000:]}")
 
     def check_desktop_starts_streams_and_stops(self) -> None:
         st, status = self.api("GET", "/api/desktop")
@@ -79,6 +111,8 @@ class DesktopDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         stream.send_binary(b"\x01")
         with self.assertRaises(socket.timeout):
             stream.recv_binary(timeout=1.5)
+
+        self.check_input_reaches_the_display(stream, running)
 
         st, stopped = self.api("POST", "/api/desktop/stop")
         self.assertEqual((st, stopped["state"]), (200, "stopped"))

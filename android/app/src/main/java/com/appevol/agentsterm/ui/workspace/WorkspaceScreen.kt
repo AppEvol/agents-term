@@ -735,6 +735,9 @@ internal fun desktopUiSource(desktop: DesktopController, onOpenViewer: () -> Uni
         onStart = desktop::start,
         onStop = desktop::stop,
         onRefresh = desktop::refresh,
+        onTap = desktop.stream::tap,
+        onTypeText = desktop.stream::typeText,
+        onPressKey = desktop.stream::pressKey,
     )
 
 private fun handleChatSendMessage(

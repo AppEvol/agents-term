@@ -58,6 +58,7 @@ import com.appevol.agentsterm.ui.chat.VoiceRecognizerCallbacks
 import com.appevol.agentsterm.ui.chat.VoiceRecognizerEngine
 import com.appevol.agentsterm.ui.desktop.DesktopPane
 import com.appevol.agentsterm.ui.desktop.DesktopUiSource
+import com.appevol.agentsterm.ui.desktop.DesktopViewer
 import com.appevol.agentsterm.ui.desktop.DesktopViewerDialog
 import com.appevol.agentsterm.ui.workspace.ActiveTabSummaryBanner
 import com.appevol.agentsterm.ui.workspace.QuickTabStrip
@@ -233,6 +234,24 @@ internal fun DesktopPaneScene() {
         DesktopPane(status = runningDesktop, source = folded)
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** The full-screen desktop view while taps and text go to the desktop. */
+@Composable
+internal fun DesktopControlScene() {
+    val live = remember {
+        DesktopUiSource(
+            frame = MutableStateFlow(desktopGoldenFrame()),
+            streamState = MutableStateFlow(DesktopStreamState.LIVE),
+        )
+    }
+    DesktopViewer(
+        status = runningDesktop,
+        source = live,
+        controlling = true,
+        onSetControlling = {},
+        onDismiss = {},
+    )
 }
 
 /** The full-screen desktop view while the desktop is stopped after a failed start. */

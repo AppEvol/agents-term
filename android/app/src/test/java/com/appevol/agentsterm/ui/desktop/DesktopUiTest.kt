@@ -4,13 +4,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.graphics.createBitmap
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.desktop.DesktopFrame
 import com.appevol.agentsterm.desktop.DesktopStreamState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,5 +150,66 @@ class DesktopUiTest {
         composeRule.runOnIdle {
             assertEquals(listOf("refresh", "refresh", "start", "stop", "dismiss"), recorder.calls)
         }
+    }
+
+    @Test
+    fun tapsAndTextActOnTheDesktopOnlyWhileControlIsOn() {
+        val recorder = Recorder()
+        val source =
+            recorder.source.copy(
+                frame =
+                    MutableStateFlow(
+                        DesktopFrame(createBitmap(1280, 720), revision = 1),
+                    ),
+                onTap = { x, y -> recorder.calls += "tap $x,$y" },
+                onTypeText = { recorder.calls += "type $it" },
+                onPressKey = { recorder.calls += "key $it" },
+            )
+        var status by mutableStateOf(running)
+        composeRule.setContent {
+            AgentsTermTheme {
+                DesktopViewerDialog(status = status, source = source, onDismiss = {})
+            }
+        }
+        composeRule.runOnIdle { recorder.calls.clear() }
+
+        // Watching is the default. A tap on the picture must not reach the browser.
+        composeRule.onNodeWithTag("desktop_control_toggle").assertIsNotSelected()
+        composeRule.onNodeWithTag("desktop_control_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("desktop_text_field").assertDoesNotExist()
+        composeRule.onNodeWithTag("desktop_picture").performTouchInput { click(center) }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        composeRule.runOnIdle { assertEquals(emptyList<String>(), recorder.calls) }
+
+        composeRule.onNodeWithTag("desktop_control_toggle").performClick()
+        composeRule.onNodeWithTag("desktop_control_toggle").assertIsSelected()
+        composeRule.onNodeWithTag("desktop_control_banner").assertIsDisplayed()
+        // The middle of the view is the middle of the screen, whatever the view's size.
+        composeRule.onNodeWithTag("desktop_picture").performTouchInput { click(center) }
+        composeRule.runOnIdle { assertEquals(listOf("tap 640,360"), recorder.calls) }
+        // The bars beside the picture are not part of the desktop.
+        composeRule.onNodeWithTag("desktop_picture").performTouchInput { click(topCenter) }
+        composeRule.runOnIdle { assertEquals(listOf("tap 640,360"), recorder.calls) }
+
+        // Text is sent as a whole and the field is ready for the next one.
+        composeRule.onNodeWithTag("desktop_text_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("desktop_text_field").performTextInput("482913")
+        composeRule.onNodeWithTag("desktop_text_send").performClick()
+        composeRule.onNodeWithTag("desktop_text_send").assertIsNotEnabled()
+        composeRule.onNodeWithTag("desktop_key_backspace").performClick()
+        composeRule.onNodeWithTag("desktop_key_enter").performClick()
+        composeRule.runOnIdle {
+            assertEquals(
+                listOf("tap 640,360", "type 482913", "key BACKSPACE", "key ENTER"),
+                recorder.calls,
+            )
+        }
+
+        // A desktop that stopped and came back is one the user has not looked at yet.
+        status = DesktopStatus(state = DesktopState.STOPPED)
+        composeRule.onNodeWithTag("desktop_control_toggle").assertDoesNotExist()
+        status = running
+        composeRule.onNodeWithTag("desktop_control_toggle").assertIsNotSelected()
+        composeRule.onNodeWithTag("desktop_control_banner").assertDoesNotExist()
     }
 }

@@ -175,6 +175,38 @@ class DesktopStreamSessionTest {
     }
 
     @Test
+    fun tapsAndTextReachTheDaemonInOrderAndOnlyWhileConnected() {
+        // With no stream there is no picture to act on, so input goes nowhere.
+        session.tap(1, 1)
+        session.typeText("x")
+
+        val daemon = expectConnection()
+        session.setSource(config)
+        val watching = session.watch()
+        daemon.socket()
+        session.tap(300, 2)
+        // The bell character has no key and is left out; the euro sign needs a Unicode keysym.
+        session.typeText("a\u0007€")
+        session.pressKey(DesktopKey.ENTER)
+        val received = List(8) { daemon.received.poll(5, TimeUnit.SECONDS)?.hex() }
+        assertEquals(
+            listOf(
+                "0201012c0002",
+                "0200012c0002",
+                "030100000061",
+                "030000000061",
+                "0301010020ac",
+                "0300010020ac",
+                "03010000ff0d",
+                "03000000ff0d",
+            ),
+            received,
+        )
+        assertNull(daemon.received.poll(200, TimeUnit.MILLISECONDS))
+        watching.close()
+    }
+
+    @Test
     fun connectsOnlyWhileWatchedInTheForegroundWithARunningDesktop() {
         // Nothing to watch yet: the desktop is not running.
         val watching = session.watch()

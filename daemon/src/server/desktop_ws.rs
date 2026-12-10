@@ -10,14 +10,14 @@ use std::time::Duration;
 use yawc::frame::{Frame, OpCode};
 use yawc::{HttpWebSocket, IncomingUpgrade, Options};
 
-use crate::desktop::{Viewer, ACK_MESSAGE};
+use crate::desktop::{parse_viewer_message, Viewer, ViewerInput, ViewerMessage};
 
 use super::auth::error_status;
 use super::routes::desktop_error_response;
 use super::ws::{finish_ws_close, ws_send_with_timeout};
 use super::{AppState, PING_INTERVAL};
 
-/// The viewer only sends one-byte acknowledgements.
+/// The viewer only sends acknowledgements and input events of a few bytes each.
 const DESKTOP_WS_MAX_MESSAGE_BYTES: usize = 1024;
 /// Shortest time between two updates. Changes within it reach the viewer as one update.
 const MIN_UPDATE_INTERVAL: Duration = Duration::from_millis(40);
@@ -65,9 +65,11 @@ enum Wake {
     Closed(bool),
 }
 
-/// Waits for the viewer's next message while keeping the connection alive.
+/// Waits for the viewer's next acknowledgement while keeping the connection alive and passing
+/// the viewer's input on to the display.
 async fn next_wake(
     socket: &mut HttpWebSocket,
+    input: &ViewerInput,
     ping_interval: &mut tokio::time::Interval,
     ws_shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Wake {
@@ -88,7 +90,18 @@ async fn next_wake(
             }
             incoming = socket.next_frame() => match incoming {
                 Ok(frame) => match frame.opcode() {
-                    OpCode::Binary if frame.payload().as_ref() == [ACK_MESSAGE] => return Wake::Ack,
+                    OpCode::Binary => {
+                        let delivered = match parse_viewer_message(frame.payload().as_ref()) {
+                            Some(ViewerMessage::Ack) => return Wake::Ack,
+                            Some(ViewerMessage::Input(event)) => input.send(event).is_ok(),
+                            None => true,
+                        };
+                        // A display that no longer takes input no longer shows the viewer
+                        // what its taps do either.
+                        if !delivered {
+                            return Wake::Closed(false);
+                        }
+                    }
                     OpCode::Close => return Wake::Closed(true),
                     _ => {}
                 },
@@ -104,16 +117,17 @@ async fn stream_desktop(st: &AppState, socket: &mut HttpWebSocket, mut viewer: V
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.tick().await;
     let mut ws_shutdown = st.ws_shutdown.clone();
+    let input = viewer.input();
     loop {
         let messages = {
             // Reading an update cannot be resumed once dropped, so the future stays pinned
-            // while pings and stray messages are handled.
+            // while pings, input and stray messages are handled.
             let update = viewer.next_update();
             tokio::pin!(update);
             loop {
                 tokio::select! {
                     result = &mut update => break result,
-                    wake = next_wake(socket, &mut ping_interval, &mut ws_shutdown) => {
+                    wake = next_wake(socket, &input, &mut ping_interval, &mut ws_shutdown) => {
                         if let Wake::Closed(flush) = wake {
                             return flush;
                         }
@@ -135,7 +149,7 @@ async fn stream_desktop(st: &AppState, socket: &mut HttpWebSocket, mut viewer: V
             }
         }
         tokio::select! {
-            wake = next_wake(socket, &mut ping_interval, &mut ws_shutdown) => {
+            wake = next_wake(socket, &input, &mut ping_interval, &mut ws_shutdown) => {
                 if let Wake::Closed(flush) = wake {
                     return flush;
                 }

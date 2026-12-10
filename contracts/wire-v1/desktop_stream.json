@@ -1,5 +1,16 @@
 {
   "ackHex": "01",
+  "key": {
+    "down": true,
+    "hex": "0301010020ac",
+    "keysym": 16785580
+  },
+  "pointer": {
+    "buttons": 1,
+    "hex": "0201012c0002",
+    "x": 300,
+    "y": 2
+  },
   "tile": {
     "headerHex": "0101012c00c80010002000400030",
     "height": 48,

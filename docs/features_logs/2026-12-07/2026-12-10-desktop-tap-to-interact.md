@@ -1,0 +1,4 @@
+- **Tap and type on the virtual desktop from the phone** ([#455](https://github.com/AppEvol/agents-term/issues/455)):
+  - **App:** The full-screen desktop view has a **Control** toggle, off every time the view opens. While it is on, a red bar says so, a tap clicks on that spot of the desktop (through zoom and letterboxing), and a field under the picture types short text, with Backspace and Enter keys. The pane above the chat stays view-only.
+  - **Daemon:** `WS /api/desktop/stream` accepts pointer and key messages from the viewer and passes them to `Xvnc` as RFB events on that viewer's connection, without waiting for the picture.
+  - **Agents:** The default system prompt tells agents to hand sign-ins, 2FA prompts and CAPTCHAs to the user on the desktop instead of asking for secrets in chat. See [Virtual Desktop](../../virtual-desktop.md).
