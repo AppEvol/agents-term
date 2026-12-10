@@ -76,6 +76,7 @@ fn register_app_wire_types(
     add::<AgentUsageResponse>(generator, field_orders);
     add::<AgentUsageItem>(generator, field_orders);
     add::<DaemonUpdateStatus>(generator, field_orders);
+    add::<DesktopStatus>(generator, field_orders);
     add::<DaemonUpdateRequest>(generator, field_orders);
     add::<DaemonRollbackRequest>(generator, field_orders);
     add::<ErrorResponse>(generator, field_orders);

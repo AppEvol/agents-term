@@ -28,6 +28,7 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
+import com.appevol.agentsterm.ui.desktop.DesktopUiSource
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -158,6 +159,7 @@ internal data class WorkspaceActions(
     val onDeleteTab: (String) -> Unit = {},
     val onCloseFinishedTabs: () -> Unit = {},
     val onOpenRecentlyClosed: () -> Unit = {},
+    val onOpenDesktop: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onUpdateDaemon: (() -> Unit)? = null,
     val onContinueInterruptedTabs: () -> Unit = {},
@@ -200,6 +202,8 @@ internal data class WorkspaceChatActions(
         null,
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
         null,
+    /** The VM's virtual desktop, shown above the chat of agent tabs while it runs. */
+    val desktop: DesktopUiSource? = null,
 )
 
 /**

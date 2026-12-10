@@ -191,6 +191,7 @@ class MainViewModel(
             clockMs = container.clockMs,
         )
     val ptySessions = container.createPtySessionManager()
+    val desktop = container.createDesktopController(repo = repo, scope = viewModelScope)
     internal val chatFeedStore: ChatFeedStore = container.createChatFeedStore(viewModelScope)
     internal val activeChatFeed: StateFlow<ActiveChatFeedState> = chatFeedStore.activeFeed
     val createTabError: StateFlow<String?> = newTabController.error
@@ -222,6 +223,7 @@ class MainViewModel(
         debugController.initialize()
         repo.initializeAutoConnect()
         ptySessions.observeWorkspace(viewModelScope, repo.chromeState)
+        desktop.observeWorkspace(repo.chromeState)
         chatFeedStore.observeWorkspace(
             chromeState = repo.chromeState,
             tabStoreFor = repo::tabStore,
@@ -237,6 +239,7 @@ class MainViewModel(
 
     fun onForegroundChanged(inForeground: Boolean) {
         ptySessions.onForegroundChanged(inForeground)
+        desktop.stream.onForegroundChanged(inForeground)
         if (inForeground) {
             debugRecorder.record("lifecycle", "on_foreground", "App resumed to foreground")
             repo.ensureConnectedOnForeground()
@@ -251,6 +254,7 @@ class MainViewModel(
         debugController.onCleared()
         chatFeedStore.close()
         ptySessions.closeAll()
+        desktop.close()
         repo.close()
         super.onCleared()
     }

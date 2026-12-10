@@ -9,7 +9,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -28,6 +30,8 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
@@ -50,6 +54,8 @@ import com.appevol.agentsterm.debug.ScreenRecording
 import com.appevol.agentsterm.debug.ScreenRecordingPlatform
 import com.appevol.agentsterm.debug.UiSnapshot
 import com.appevol.agentsterm.debug.UiWindow
+import com.appevol.agentsterm.desktop.DesktopController
+import com.appevol.agentsterm.desktop.DesktopStreamSession
 import com.appevol.agentsterm.di.AppContainer
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.CachedAppUpdateState
@@ -68,6 +74,8 @@ import com.appevol.agentsterm.updates.AppReleaseFetcher
 import com.appevol.agentsterm.updates.AppReleaseInfo
 import java.io.File
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -316,6 +324,67 @@ class ChatRouteCacheSurvivalUiTest {
         assertEquals(0, renderCacheA.horizontalScrollStore.entryCount)
         assertFalse(renderCacheA.linkRouter.isAttached)
     }
+
+    /**
+     * The desktop through the whole app: the daemon's status alone brings up the pane above the
+     * chat, and both ways into the full-screen view work.
+     */
+    @Test
+    fun desktopPaneAndViewerFollowTheDaemonsDesktopThroughMainViewModel() {
+        val container =
+            RouteSurvivalAppContainer(
+                initialConfig = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "t"),
+                artifactCacheDir = tempFolder.root,
+            )
+        val viewModel =
+            ViewModelProvider(viewModelStore, MainViewModel.Factory(container))[
+                MainViewModel::class.java,
+            ]
+        val tab =
+            TabRecord(
+                id = "tab_desktop",
+                title = "Desktop Tab",
+                agent = AgentKind.Claude,
+                cwd = "/workspace/app",
+                status = TabStatus.IDLE,
+            )
+        val running = DesktopStatus(state = DesktopState.RUNNING, width = 1280, height = 720)
+        val socket = requireNotNull(container.fakeApi.latestSocket)
+        socket.registerTabMessages(tab, emptyList())
+        socket.emitOpen()
+        socket.emitEvent(WsServerEvent.Snapshot(tabs = listOf(tab), activeTabId = tab.id))
+        composeRule.setContent { AgentsTermTheme { AgentsTermApp(viewModel = viewModel) } }
+        composeRule.onNodeWithTag("desktop_pane").assertDoesNotExist()
+        assertEquals(0, container.desktopStreamsOpened.get())
+
+        // An agent starts the desktop on the VM. The pane appears and the stream opens.
+        container.fakeApi.desktop = running
+        socket.emitEvent(WsServerEvent.DesktopStatus(desktop = running))
+        composeRule.onNodeWithTag("desktop_pane_picture").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_message_list").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, container.desktopStreamsOpened.get()) }
+
+        composeRule.onNodeWithTag("desktop_fullscreen_button").performClick()
+        composeRule.onNodeWithTag("desktop_viewer_picture").assertIsDisplayed()
+        composeRule.onNodeWithTag("desktop_viewer_close").performClick()
+        composeRule.onNodeWithTag("desktop_viewer_dialog").assertDoesNotExist()
+
+        // Once it stops, the menu still leads to the view, which offers to start it again.
+        container.fakeApi.desktop = DesktopStatus(state = DesktopState.STOPPED)
+        socket.emitEvent(WsServerEvent.DesktopStatus(desktop = container.fakeApi.desktop))
+        composeRule.onNodeWithTag("desktop_pane").assertDoesNotExist()
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("menu_desktop").performClick()
+        composeRule.onNodeWithTag("desktop_start_button").performClick()
+        composeRule.runOnIdle {
+            socket.emitEvent(WsServerEvent.DesktopStatus(desktop = container.fakeApi.desktop))
+        }
+        composeRule.onNodeWithTag("desktop_viewer_picture").assertIsDisplayed()
+        composeRule.runOnIdle {
+            // Each time the view opens it asks the daemon for the current state.
+            assertEquals(listOf("status", "status", "start"), container.fakeApi.desktopCalls)
+        }
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -360,6 +429,28 @@ private class RouteSurvivalAppContainer(
             onOperationalError = onOperationalError,
             clockMs = clockMs,
             ioDispatcher = ioDispatcher,
+        )
+
+    /** Counts the desktop streams the app opens. They go nowhere, as no daemon is listening. */
+    val desktopStreamsOpened = AtomicInteger()
+
+    override fun createDesktopController(
+        repo: AgentsTermRepository,
+        scope: CoroutineScope,
+    ): DesktopController =
+        DesktopController(
+            repo = repo,
+            api = api,
+            stream =
+                DesktopStreamSession(
+                    socketClient = { _, _ ->
+                        desktopStreamsOpened.incrementAndGet()
+                        RouteSurvivalNoOpWebSocket()
+                    },
+                    ioDispatcher = unconfined,
+                    presentDispatcher = unconfined,
+                ),
+            scope = scope,
         )
 
     override fun createPtySessionManager(): PtySessionManager =
@@ -460,8 +551,23 @@ private class RouteSurvivalApiClient(
     debugRecorder: DebugRecorder,
 ) : AgentsTermApiClient(debugRecorder) {
     var latestSocket: RouteSurvivalSocket? = null
+    val desktopCalls = CopyOnWriteArrayList<String>()
+
+    /** The desktop as the daemon would report it. */
+    var desktop = DesktopStatus(state = DesktopState.STOPPED)
 
     override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
+
+    override suspend fun getDesktopStatus(config: ConnectionConfig): DesktopStatus {
+        desktopCalls += "status"
+        return desktop
+    }
+
+    override suspend fun startDesktop(config: ConnectionConfig): DesktopStatus {
+        desktopCalls += "start"
+        desktop = desktop.copy(state = DesktopState.RUNNING, width = 1280, height = 720)
+        return desktop
+    }
 
     override fun openWebSocket(
         config: ConnectionConfig,

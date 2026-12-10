@@ -424,6 +424,18 @@ fn sample_throughput() -> ModelThroughput {
     }
 }
 
+fn sample_desktop_status() -> DesktopStatus {
+    DesktopStatus {
+        state: DesktopState::Running,
+        detail: None,
+        width: 1280,
+        height: 720,
+        display: Some(":1".to_string()),
+        xauthority: Some("/home/tester/.agents-term/desktop/Xauthority".to_string()),
+        browser_debug_url: Some("http://127.0.0.1:9222".to_string()),
+    }
+}
+
 fn sample_update_status() -> DaemonUpdateStatus {
     DaemonUpdateStatus {
         state: DaemonUpdatePhase::PendingRestart,
@@ -446,6 +458,15 @@ fn sample_update_status() -> DaemonUpdateStatus {
 fn server_http_contract_fixtures_match_rust_serialization() {
     verify_or_update_fixture("server_info.json", &sample_server_info());
     verify_or_update_fixture("daemon_update_status.json", &sample_update_status());
+    verify_or_update_fixture("desktop_status.json", &sample_desktop_status());
+    verify_or_update_fixture(
+        "desktop_status_unavailable.json",
+        &DesktopStatus {
+            state: DesktopState::Unavailable,
+            detail: Some("The desktop needs TigerVNC on the VM.".to_string()),
+            ..DesktopStatus::default()
+        },
+    );
     verify_or_update_fixture(
         "agent_models_response.json",
         &AgentModelsResponse {
@@ -631,7 +652,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 15] = [
+    let ws_cases: [(&str, WsServerEvent); 16] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -641,6 +662,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 closed_tabs: vec![sample_closed_tab()],
                 throughput: vec![sample_throughput()],
                 stream_epoch: "epoch_0123456789ab".to_string(),
+                desktop: sample_desktop_status(),
                 ts: 1_700_000_025_000,
             },
         ),
@@ -752,6 +774,13 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             WsServerEvent::DaemonUpdateStatus {
                 update: sample_update_status(),
                 ts: 1_700_000_026_000,
+            },
+        ),
+        (
+            "desktop_status",
+            WsServerEvent::DesktopStatus {
+                desktop: sample_desktop_status(),
+                ts: 1_700_000_027_000,
             },
         ),
         (

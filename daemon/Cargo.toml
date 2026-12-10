@@ -37,6 +37,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 base64 = "0.22"
 ed25519-dalek = { version = "3", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated"] }
 libc = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }

@@ -14,7 +14,7 @@ Android App ──HTTP/WS (Tailscale)──▶ agentsterm-daemon (Rust) ──sp
 ```
 
 - **Android client (`android/app/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an opt-in interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
-- **VM daemon (`daemon/`):** Single static Rust binary (`agentsterm-daemon`) that owns tab lifecycle, message persistence, agent process execution, interactive Linux PTY sessions, uploaded debug dumps, and the app-inspection/control bridge.
+- **VM daemon (`daemon/`):** Single static Rust binary (`agentsterm-daemon`) that owns tab lifecycle, message persistence, agent process execution, interactive Linux PTY sessions, the [virtual desktop](virtual-desktop.md), uploaded debug dumps, and the app-inspection/control bridge.
 - **VM CLI (`agents_term_app_cli`):** Symlink to `agentsterm-daemon` (dispatched via `argv[0]`) so agents running on the VM can inspect or drive the connected Android app through the daemon without duplicating binaries.
 
 ---
@@ -38,7 +38,7 @@ Top-level directories separate runtime code, cross-component contracts and forma
 │   ├── release-e2e/          # Self-instrumenting UiAutomator helper (:release-e2e) for R8 release APK E2E
 │   └── build-logic/          # Included Gradle build for shared Android convention plugins & build tasks
 ├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), benchmarks, cargo-fuzz, & POSIX installer
-│   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `harnesses/`, `bench_support/`, ...)
+│   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `desktop/`, `harnesses/`, `bench_support/`, ...)
 │   ├── benches/              # Micro/stress benchmarks (`streaming_perf`, `tab_status_broadcast`, `runtime_blocking`)
 │   ├── fuzz/                 # Standalone `cargo-fuzz` libFuzzer + ASan targets and seed corpus
 │   ├── installer/            # POSIX shell installer (`install.sh`) and its Python unit tests
@@ -82,6 +82,10 @@ $HOME/.agents-term/                # mode 0700 (owner-only)
 ├── debug-dumps/                   # mode 0700 — uploaded Android debug bundles
 │   ├── <timestamp>_<dumpId>/
 │   └── latest -> <timestamp>_<dumpId>
+├── desktop/                       # mode 0700 — virtual desktop (present once it has been started)
+│   ├── Xauthority                 # mode 0600 — X cookie of the running display
+│   ├── rfb.sock                   # mode 0600 — viewer socket of the running display
+│   └── chrome-profile/            # persistent profile of the desktop's browser
 ├── traces/                        # Perfetto traces saved by `agentsterm-daemon trace start`
 ├── tmp/                           # ephemeral CLI outputs (e.g. default screenshots) & staging
 └── agents_tabs/                   # mode 0700 — tab index & per-tab state
@@ -118,6 +122,8 @@ Two categories stay outside `$HOME/.agents-term/`:
 **Only `agentsterm-daemon` writes to `$HOME/.agents-term/`.**
 
 Agents running inside tabs—and CLI tools they invoke—treat `$HOME/.agents-term/` as **read/execute-only**. Any state change (updating tab metadata, uploading a debug dump, etc.) goes through the daemon's HTTP API so concurrent agents never race on files or corrupt state.
+
+The one exception is `desktop/chrome-profile/`: the desktop's browser, a child of the daemon, writes its own profile there (see [Virtual Desktop](virtual-desktop.md)). Nothing else reads or writes it.
 
 ### Why Architectural Enforcement (Not OS Sandboxing)
 
@@ -205,6 +211,7 @@ For CI job topology, change-aware skipping, the docs-only fast path, isolated re
 ## Related Docs
 
 - [Testing Guide](testing.md) — testing philosophy, full test landscape (PBT, TLA+, fuzzing, crash-consistency, soak, E2E, benchmarks), Allure 3 reporting, and CI gating
+- [Virtual Desktop](virtual-desktop.md) — daemon-managed display and browser that the app shows live
 - [Interactive PTY Architecture](pty-architecture.md) — opt-in PTY daemon subsystem, WebSocket replay protocol, `libghostty-vt` JNI bridge, and mobile terminal UI
 - [Daemon API Contract](daemon-api.md) — HTTP and WebSocket endpoints served by `agentsterm-daemon`
 - [VM Daemon Setup & Operations](vm-daemon.md) — installation, service lifecycle, and CLI commands

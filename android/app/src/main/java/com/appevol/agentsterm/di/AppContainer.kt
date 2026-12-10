@@ -13,6 +13,9 @@ import com.appevol.agentsterm.debug.AndroidDebugPlatform
 import com.appevol.agentsterm.debug.DebugPlatform
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.JankStatsTracker
+import com.appevol.agentsterm.desktop.DesktopController
+import com.appevol.agentsterm.desktop.DesktopStreamSession
+import com.appevol.agentsterm.desktop.OkHttpDesktopSocketClient
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
@@ -54,6 +57,23 @@ interface AppContainer {
     fun createRepository(onOperationalError: (String) -> Unit): AgentsTermRepository
 
     fun createPtySessionManager(): PtySessionManager
+
+    /** The stream connects only while the desktop is on screen, so tests need no fake for it. */
+    fun createDesktopController(
+        repo: AgentsTermRepository,
+        scope: CoroutineScope,
+    ): DesktopController =
+        DesktopController(
+            repo = repo,
+            api = api,
+            stream =
+                DesktopStreamSession(
+                    socketClient = OkHttpDesktopSocketClient.fromBaseClient(api.httpClient),
+                    ioDispatcher = ioDispatcher,
+                    presentDispatcher = mainDispatcher,
+                ),
+            scope = scope,
+        )
 
     fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore
 

@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,8 @@ import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
@@ -35,6 +38,8 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.desktop.DesktopFrame
+import com.appevol.agentsterm.desktop.DesktopStreamState
 import com.appevol.agentsterm.skills.BuiltInSkill
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.SkillRegistry
@@ -51,6 +56,9 @@ import com.appevol.agentsterm.ui.chat.MessageActionOverlayCallbacks
 import com.appevol.agentsterm.ui.chat.MessageTimeFormatter
 import com.appevol.agentsterm.ui.chat.VoiceRecognizerCallbacks
 import com.appevol.agentsterm.ui.chat.VoiceRecognizerEngine
+import com.appevol.agentsterm.ui.desktop.DesktopPane
+import com.appevol.agentsterm.ui.desktop.DesktopUiSource
+import com.appevol.agentsterm.ui.desktop.DesktopViewerDialog
 import com.appevol.agentsterm.ui.workspace.ActiveTabSummaryBanner
 import com.appevol.agentsterm.ui.workspace.QuickTabStrip
 import com.appevol.agentsterm.ui.workspace.TabDrawerContent
@@ -58,6 +66,7 @@ import com.appevol.agentsterm.ui.workspace.WorkspaceActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceTopBar
 import java.util.TimeZone
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /*
  * The fixed app states that ChromeGoldenTest draws. Nothing here reads the clock, the network or
@@ -185,6 +194,59 @@ internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
 @Composable
 internal fun OverflowMenuScene() {
     Box(Modifier.fillMaxSize().screenBackdrop()) { WorkspaceBarScene(showOverflowMenu = true) }
+}
+
+/** A picture that is the same on every run: bands of colour with a block where a page would be. */
+private fun desktopGoldenFrame(): DesktopFrame {
+    val bitmap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val paint = android.graphics.Paint()
+    canvas.drawColor(0xFFF4F4F5.toInt())
+    paint.color = 0xFFD3E3FD.toInt()
+    canvas.drawRect(0f, 0f, 320f, 22f, paint)
+    paint.color = 0xFFFFFFFF.toInt()
+    canvas.drawRect(8f, 4f, 120f, 22f, paint)
+    paint.color = 0xFF1F6FEB.toInt()
+    canvas.drawRect(24f, 48f, 200f, 64f, paint)
+    paint.color = 0xFF9CA3AF.toInt()
+    for (line in 0 until 4) {
+        canvas.drawRect(24f, 80f + 18f * line, 296f - 40f * line, 88f + 18f * line, paint)
+    }
+    return DesktopFrame(bitmap, revision = 1)
+}
+
+private val runningDesktop = DesktopStatus(state = DesktopState.RUNNING, width = 1280, height = 720)
+
+/** The desktop pane as it sits above a chat: showing the live picture, then folded away. */
+@Composable
+internal fun DesktopPaneScene() {
+    val live = remember {
+        DesktopUiSource(
+            frame = MutableStateFlow(desktopGoldenFrame()),
+            streamState = MutableStateFlow(DesktopStreamState.LIVE),
+        )
+    }
+    val folded = remember { DesktopUiSource(isPaneExpanded = MutableStateFlow(false)) }
+    Column(Modifier.fillMaxWidth().screenBackdrop()) {
+        DesktopPane(status = runningDesktop, source = live)
+        Spacer(Modifier.height(24.dp))
+        DesktopPane(status = runningDesktop, source = folded)
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** The full-screen desktop view while the desktop is stopped after a failed start. */
+@Composable
+internal fun DesktopViewerScene() {
+    DesktopViewerDialog(
+        status =
+            DesktopStatus(
+                state = DesktopState.STOPPED,
+                detail = "The display server failed to start: (EE) no fonts found",
+            ),
+        source = remember { DesktopUiSource() },
+        onDismiss = {},
+    )
 }
 
 private val assistantActionMessage =

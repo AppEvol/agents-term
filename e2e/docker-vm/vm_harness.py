@@ -50,16 +50,18 @@ class DistroProfile:
     # True=must install @reboot, False=must fall back cleanly, None=either ok
     expect_cron: Optional[bool]
     expect_musl: bool
+    # Whether the image has TigerVNC's Xvnc, which the virtual desktop needs.
+    has_xvnc: bool = False
 
 
 DISTRO_PROFILES: Dict[str, DistroProfile] = {
-    "vm-ubuntu-2404": DistroProfile("vm-ubuntu-2404", True, True, False, True, False),
+    "vm-ubuntu-2404": DistroProfile("vm-ubuntu-2404", True, True, False, True, False, has_xvnc=True),
     "vm-ubuntu-2204": DistroProfile("vm-ubuntu-2204", True, True, False, True, False),
-    "vm-debian-12": DistroProfile("vm-debian-12", True, True, True, True, False),
+    "vm-debian-12": DistroProfile("vm-debian-12", True, True, True, True, False, has_xvnc=True),
     "vm-almalinux-9": DistroProfile("vm-almalinux-9", True, False, False, True, False),
-    "vm-fedora-41": DistroProfile("vm-fedora-41", True, True, False, False, False),
+    "vm-fedora-41": DistroProfile("vm-fedora-41", True, True, False, False, False, has_xvnc=True),
     "vm-amazonlinux-2023": DistroProfile("vm-amazonlinux-2023", True, False, False, False, False),
-    "vm-alpine-321": DistroProfile("vm-alpine-321", True, True, True, None, True),
+    "vm-alpine-321": DistroProfile("vm-alpine-321", True, True, True, None, True, has_xvnc=True),
 }
 
 SELECTED_TARGET = os.environ.get("E2E_VM_TARGET", "").strip()
@@ -199,6 +201,35 @@ class MinimalWsClient:
                         raise ConnectionError("Received compressed frame without permessage-deflate")
                     payload = self._inflater.decompress(payload + b"\x00\x00\xff\xff")
                 return json.loads(payload.decode("utf-8"))
+
+    def send_binary(self, payload: bytes) -> None:
+        """Sends one short binary message."""
+        assert len(payload) < 126
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(bytes([0x82, 0x80 | len(payload)]) + mask + masked)
+
+    def recv_binary(self, timeout: float = 15.0) -> Optional[bytes]:
+        """Returns the next binary message, or None when the server closes the connection.
+
+        Raises `socket.timeout` when nothing arrives in time.
+        """
+        self.sock.settimeout(timeout)
+        while True:
+            b0, b1 = self._read_exact(2)
+            opcode = b0 & 0x0F
+            length = b1 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read_exact(8))[0]
+            payload = self._read_exact(length)
+            if opcode == 0x9:
+                self._send_pong(payload)
+            elif opcode == 0x8:
+                return None
+            elif opcode == 0x2:
+                return payload
 
     def recv_until(self, predicate: Any, timeout: float = 10.0) -> Dict[str, Any]:
         deadline = time.time() + timeout

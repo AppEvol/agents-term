@@ -10,7 +10,7 @@ use crate::sys::config::{
     BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
 
-const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|trace] [options]\n\
+const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|trace|desktop] [options]\n\
 \n\
   serve           run the daemon (default); binds the Tailscale IPv4 unless --host is given\n\
   install         install/update systemd --user or detached+@reboot service and verify health\n\
@@ -23,6 +23,7 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
   artifact        create, list, or inspect HTML artifacts for the current tab\n\
   trace           start or stop a Perfetto trace of the running daemon (see 'trace --help')\n\
+  desktop         start, stop, or inspect the virtual desktop shown in the app (see 'desktop --help')\n\
 \n\
 Options:\n\
   --host HOST       bind/advertise address\n\
@@ -113,6 +114,13 @@ pub fn run_main() -> ExitCode {
                 Err(code) => return code,
             };
             return ExitCode::from(crate::sys::trace::run_trace_cli(&argv[1..], dp) as u8);
+        }
+        if first == "desktop" {
+            let dp = match resolve_default_port_or_exit() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            return ExitCode::from(crate::desktop::cli::run_desktop_cli(&argv[1..], dp) as u8);
         }
         if first == "rollback" {
             let dp = match resolve_default_port_or_exit() {

@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, HtmlArtifact, ModelThroughput,
-    PinnedMessageSummary, ServerInfo, TabRecord, TabStatus, TabSyncMode, ToolCallItem,
+    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, DesktopStatus, HtmlArtifact,
+    ModelThroughput, PinnedMessageSummary, ServerInfo, TabRecord, TabStatus, TabSyncMode,
+    ToolCallItem,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -24,6 +25,8 @@ pub enum WsServerEvent {
         throughput: Vec<ModelThroughput>,
         #[serde(default)]
         stream_epoch: String,
+        #[serde(default)]
+        desktop: DesktopStatus,
         #[serde(default)]
         ts: i64,
     },
@@ -127,6 +130,12 @@ pub enum WsServerEvent {
     DaemonUpdateStatus {
         #[serde(default)]
         update: DaemonUpdateStatus,
+        #[serde(default)]
+        ts: i64,
+    },
+    #[serde(rename_all = "camelCase")]
+    DesktopStatus {
+        desktop: DesktopStatus,
         #[serde(default)]
         ts: i64,
     },

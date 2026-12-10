@@ -48,6 +48,7 @@ import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.shareDebugBundleFile
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.WorkspaceModal
+import com.appevol.agentsterm.ui.desktop.DesktopViewerDialog
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
@@ -320,6 +321,16 @@ internal fun WorkspaceModalHost(
                     onDismiss = { showShareSheet = false },
                 )
             }
+        }
+
+        WorkspaceModal.DesktopViewer -> {
+            val source =
+                remember(viewModel) { desktopUiSource(viewModel.desktop, onOpenViewer = {}) }
+            DesktopViewerDialog(
+                status = state.desktopStatus,
+                source = source,
+                onDismiss = onDismiss,
+            )
         }
 
         is WorkspaceModal.ArtifactShare -> {

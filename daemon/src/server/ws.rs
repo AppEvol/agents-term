@@ -105,6 +105,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket) {
             closed_tabs: listing.closed_tabs,
             throughput: rates,
             stream_epoch: st.store.stream_epoch(),
+            desktop: st.desktop.status(),
             ts: now_ms(),
         };
         let Ok(snapshot_text) = serde_json::to_string(&snapshot) else {

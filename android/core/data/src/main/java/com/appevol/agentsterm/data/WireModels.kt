@@ -393,6 +393,45 @@ data class DeniedAction(
     val detail: String? = null,
 )
 
+/**
+ * Lifecycle of the daemon-managed virtual display. `unavailable` means the VM has no supported
+ * display server installed; `DesktopStatus::detail` then says what to install.
+ */
+@JsonClass(generateAdapter = false)
+enum class DesktopState(val wireValue: String) {
+    @Json(name = "unavailable") UNAVAILABLE("unavailable"),
+    @Json(name = "stopped") STOPPED("stopped"),
+    @Json(name = "starting") STARTING("starting"),
+    @Json(name = "running") RUNNING("running");
+
+    companion object {
+        fun fromWireValue(raw: String): DesktopState? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
+/**
+ * Current state of the virtual desktop, as returned by `/api/desktop` and broadcast in
+ * `desktop_status`.
+ */
+@JsonClass(generateAdapter = true)
+data class DesktopStatus(
+    val state: DesktopState = DesktopState.UNAVAILABLE,
+    /**
+     * A sentence for the user: what is missing, why the last start failed, or what could not be
+     * started next to the display.
+     */
+    val detail: String? = null,
+    /** Screen size in pixels. Zero unless `state` is `running`. */
+    val width: Int = 0,
+    val height: Int = 0,
+    /** X display of the desktop (`:1`), for `DISPLAY`. */
+    val display: String? = null,
+    /** Path of the X authority file, for `XAUTHORITY`. */
+    val xauthority: String? = null,
+    /** DevTools endpoint of the managed browser (`http://127.0.0.1:9222`), when it is running. */
+    val browserDebugUrl: String? = null,
+)
+
 @JsonClass(generateAdapter = true)
 data class ErrorResponse(
     val error: String,
@@ -963,6 +1002,8 @@ sealed interface WsServerEvent {
     data class Snapshot(
         val activeTabId: String? = null,
         val closedTabs: List<ClosedTabSummary> = emptyList(),
+        val desktop: com.appevol.agentsterm.data.DesktopStatus =
+            com.appevol.agentsterm.data.DesktopStatus(),
         val server: ServerInfo = ServerInfo(),
         val streamEpoch: String = "",
         val tabs: List<TabRecord> = emptyList(),
@@ -1073,6 +1114,12 @@ sealed interface WsServerEvent {
     ) : WsServerEvent
 
     @JsonClass(generateAdapter = true)
+    data class DesktopStatus(
+        val desktop: com.appevol.agentsterm.data.DesktopStatus,
+        val ts: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
     data class AppStateRequest(
         val command: String,
         val requestId: String,
@@ -1174,6 +1221,7 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.ArtifactUpdated::class.java, "artifact_updated")
         .withSubtype(WsServerEvent.ModelThroughput::class.java, "model_throughput")
         .withSubtype(WsServerEvent.DaemonUpdateStatus::class.java, "daemon_update_status")
+        .withSubtype(WsServerEvent.DesktopStatus::class.java, "desktop_status")
         .withSubtype(WsServerEvent.AppStateRequest::class.java, "app_state_request")
         .withFallbackJsonAdapter(unknownEnvelopeAdapter(WsServerEvent::Unknown))
 

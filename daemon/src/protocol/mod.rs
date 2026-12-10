@@ -15,6 +15,7 @@
 //! - The app reads `ServerInfo` and `DaemonUpdateStatus` from an older daemon in order to update
 //!   it, so every field of those stays optional when read (see `ServerInfo`).
 
+mod desktop;
 mod enums;
 mod http;
 mod server_info;
@@ -26,6 +27,7 @@ mod contract_tests;
 #[cfg(test)]
 mod kotlin_codegen;
 
+pub use desktop::*;
 pub use enums::{
     AgentKind, DaemonUpdatePhase, MessageRole, MessageSegmentType, MessageStatus, PermissionMode,
     ShellMode, TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,

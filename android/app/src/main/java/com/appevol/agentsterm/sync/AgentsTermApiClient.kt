@@ -14,6 +14,7 @@ import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -324,6 +325,34 @@ open class AgentsTermApiClient(
             method = "POST",
             body = body,
         )
+
+    /** The VM's virtual desktop. Also makes the daemon look again for a display server. */
+    open suspend fun getDesktopStatus(config: ConnectionConfig): DesktopStatus {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "desktop"))
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson(req)
+    }
+
+    /** Starts the desktop, or reopens the browser of a running one. */
+    open suspend fun startDesktop(config: ConnectionConfig): DesktopStatus =
+        postDesktop(config, "start")
+
+    open suspend fun stopDesktop(config: ConnectionConfig): DesktopStatus =
+        postDesktop(config, "stop")
+
+    private suspend fun postDesktop(config: ConnectionConfig, action: String): DesktopStatus {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "desktop", action))
+                .withAuth(config)
+                .post(ByteArray(0).toRequestBody(jsonMediaType))
+                .build()
+        return executeJson(req)
+    }
 
     open suspend fun getAgentModels(
         config: ConnectionConfig,
@@ -1022,6 +1051,7 @@ internal class WsFrameLogAggregator(
             is WsServerEvent.ArtifactCreated,
             is WsServerEvent.ArtifactUpdated,
             is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.DesktopStatus,
             is WsServerEvent.Unknown -> false
         }
 
@@ -1148,6 +1178,8 @@ internal class WsFrameLogAggregator(
                 formatDetail("artifact_updated", tabId = event.tabId)
             is WsServerEvent.ModelThroughput -> "type=model_throughput"
             is WsServerEvent.DaemonUpdateStatus -> "type=daemon_update_status"
+            is WsServerEvent.DesktopStatus ->
+                "type=desktop_status state=${event.desktop.state.wireValue}"
             is WsServerEvent.AppStateRequest -> "type=app_state_request"
             is WsServerEvent.Unknown -> "type=${event.type}"
         }

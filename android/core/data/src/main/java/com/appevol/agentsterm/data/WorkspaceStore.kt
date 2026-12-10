@@ -891,6 +891,13 @@ private fun applyEventToStoreLocked(
             }
             null
         }
+        is WsServerEvent.DesktopStatus -> {
+            val cur = store.mutableChromeState.value
+            if (cur.desktopStatus != event.desktop) {
+                store.mutableChromeState.value = cur.copy(desktopStatus = event.desktop)
+            }
+            null
+        }
         is WsServerEvent.ArtifactCreated -> {
             applyArtifactEventLocked(store, event.tabId, event.artifact)
             null
@@ -958,6 +965,7 @@ private fun applySnapshotEventLocked(
             closedTabs = event.closedTabs.map { it.toTabRecord() },
             selectedTabId = nextSelected,
             daemonUpdateStatus = nextUpdateStatus,
+            desktopStatus = event.desktop,
         )
     store.syncAllActiveAliasesLocked()
     return unreadVisibleId

@@ -319,6 +319,14 @@ private fun WorkspaceOverflowMenuButton(
                 modifier = Modifier.testTag("menu_recently_closed_tabs"),
             )
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_desktop)) },
+                onClick = {
+                    actions.onToggleOverflow(false)
+                    actions.onOpenDesktop()
+                },
+                modifier = Modifier.testTag("menu_desktop"),
+            )
+            DropdownMenuItem(
                 text = { Text(stringResource(R.string.action_app_settings)) },
                 onClick = {
                     actions.onToggleOverflow(false)

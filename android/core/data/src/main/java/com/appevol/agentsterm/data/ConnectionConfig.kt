@@ -23,6 +23,21 @@ data class ConnectionConfig(
         return "ws://$cleanHost:$port/ws"
     }
 
+    /** Address of the live picture of the VM's virtual desktop. */
+    fun desktopStreamWsUrl(): String {
+        val base =
+            httpBaseUrl().toHttpUrlOrNull()
+                ?: throw IllegalArgumentException("Invalid host URL: ${httpBaseUrl()}")
+        val httpUrl =
+            base
+                .newBuilder()
+                .addPathSegment("api")
+                .addPathSegment("desktop")
+                .addPathSegment("stream")
+                .build()
+        return httpUrl.toString().replaceFirst("http://", "ws://")
+    }
+
     fun ptyWsUrl(
         tabId: String,
         afterSeq: Long = 0L,

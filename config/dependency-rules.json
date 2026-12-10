@@ -20,6 +20,10 @@
         "protocol",
         "sys"
       ],
+      "desktop": [
+        "protocol",
+        "sys"
+      ],
       "store": [
         "content",
         "protocol",
@@ -51,6 +55,7 @@
       "server": [
         "app_state",
         "content",
+        "desktop",
         "harnesses",
         "protocol",
         "pty",
@@ -61,6 +66,7 @@
       ],
       "cli": [
         "content",
+        "desktop",
         "server",
         "sys",
         "update"
@@ -116,6 +122,9 @@
         "debug",
         "sync"
       ],
+      "desktop": [
+        "sync"
+      ],
       "connect": [
         "debug",
         "storage",
@@ -148,6 +157,11 @@
         "ui/icons",
         "ui/theme"
       ],
+      "ui/desktop": [
+        "desktop",
+        "ui/icons",
+        "ui/theme"
+      ],
       "ui/settings": [
         "connect",
         "debug",
@@ -168,10 +182,12 @@
         "artifacts",
         "connect",
         "debug",
+        "desktop",
         "skills",
         "sync",
         "terminal",
         "ui/chat",
+        "ui/desktop",
         "ui/icons",
         "ui/settings",
         "ui/terminal",
@@ -183,6 +199,7 @@
         "attachments",
         "connect",
         "debug",
+        "desktop",
         "storage",
         "sync",
         "terminal",
@@ -192,6 +209,7 @@
       "ui": [
         "connect",
         "debug",
+        "desktop",
         "di",
         "skills",
         "sync",

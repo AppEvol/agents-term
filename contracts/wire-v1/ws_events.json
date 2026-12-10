@@ -64,6 +64,19 @@
       "whenBusy": "defer"
     }
   },
+  "desktop_status": {
+    "desktop": {
+      "browserDebugUrl": "http://127.0.0.1:9222",
+      "detail": null,
+      "display": ":1",
+      "height": 720,
+      "state": "running",
+      "width": 1280,
+      "xauthority": "/home/tester/.agents-term/desktop/Xauthority"
+    },
+    "ts": 1700000027000,
+    "type": "desktop_status"
+  },
   "message_created": {
     "message": {
       "attachments": [
@@ -215,6 +228,15 @@
         "title": "Codex · old"
       }
     ],
+    "desktop": {
+      "browserDebugUrl": "http://127.0.0.1:9222",
+      "detail": null,
+      "display": ":1",
+      "height": 720,
+      "state": "running",
+      "width": 1280,
+      "xauthority": "/home/tester/.agents-term/desktop/Xauthority"
+    },
     "server": {
       "agents": [
         {

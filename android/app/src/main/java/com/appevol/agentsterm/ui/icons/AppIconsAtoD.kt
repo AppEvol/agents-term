@@ -656,6 +656,36 @@ private fun PathBuilder.appendDeleteSweepPart3() {
     close()
 }
 
+internal fun buildDesktopWindows(): ImageVector =
+    appIcon(name = "Filled.DesktopWindows") {
+        appIconPath() {
+            moveTo(21f, 2f)
+            horizontalLineTo(3f)
+            curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+            verticalLineToRelative(12f)
+            curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+            horizontalLineToRelative(7f)
+            verticalLineToRelative(2f)
+            horizontalLineTo(8f)
+            verticalLineToRelative(2f)
+            horizontalLineToRelative(8f)
+            verticalLineToRelative(-2f)
+            horizontalLineToRelative(-2f)
+            verticalLineToRelative(-2f)
+            horizontalLineToRelative(7f)
+            curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+            verticalLineTo(4f)
+            curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+            close()
+            moveTo(21f, 16f)
+            horizontalLineTo(3f)
+            verticalLineTo(4f)
+            horizontalLineToRelative(18f)
+            verticalLineToRelative(12f)
+            close()
+        }
+    }
+
 internal fun buildDescription(): ImageVector =
     appIcon(name = "Rounded.Description") {
         appIconPath() {

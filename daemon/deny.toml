@@ -26,6 +26,9 @@ allow = [
 ]
 exceptions = [
     { allow = ["MPL-2.0"], crate = "yawc" },
+    # The encoder's tables come from the Independent JPEG Group's library, whose permissive
+    # license asks for an acknowledgement in the documentation (see docs/virtual-desktop.md).
+    { allow = ["IJG"], crate = "jpeg-encoder" },
 ]
 confidence-threshold = 0.8
 

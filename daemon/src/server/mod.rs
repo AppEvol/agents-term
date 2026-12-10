@@ -1,5 +1,6 @@
 pub(crate) mod auth;
 pub(crate) mod debug_dumps;
+mod desktop_ws;
 mod fs;
 mod info;
 mod pty_ws;
@@ -23,6 +24,7 @@ use tokio::sync::{mpsc, Notify};
 use crate::app_state::AppStateBroker;
 use crate::content::artifacts::{list_artifacts_async, MAX_ARTIFACT_REQUEST_BODY};
 use crate::content::attachments::MAX_ATTACHMENT_BYTES;
+use crate::desktop::DesktopManager;
 use crate::harnesses::models::warm_agent_models_cache;
 use crate::protocol::{HtmlArtifact, WsServerEvent};
 use crate::pty::PtyManager;
@@ -31,7 +33,7 @@ use crate::store::StateStore;
 use crate::sys::config::{daemon_commit, ensure_debugging_docs, SERVER_VERSION};
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::trace::{self, TRACE_ROUTE};
-use crate::sys::util::lock_or_recover;
+use crate::sys::util::{lock_or_recover, now_ms};
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 
 pub(crate) use auth::token_digest;
@@ -47,17 +49,19 @@ pub(crate) use debug_dumps::sanitize_dump_segment;
 #[cfg(test)]
 pub(crate) use debug_dumps::save_debug_dump_in;
 
+use desktop_ws::desktop_ws_handler;
 use info::{build_server_info, build_server_info_with_probes, ServerInfoProbeCache};
 use pty_ws::pty_ws_handler;
 use routes::{
     delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
-    get_closed_tabs, get_daemon_update, get_dumps, get_fs, get_info, get_models, get_tab_artifact,
-    get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call,
-    get_tab_messages, get_tabs, get_usage, not_found, patch_tab, patch_tab_message,
-    post_app_command, post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps,
-    post_revive_closed_tab, post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment,
-    post_tab_interrupt, post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin,
-    post_tabs, put_tab_artifact,
+    get_closed_tabs, get_daemon_update, get_desktop, get_dumps, get_fs, get_info, get_models,
+    get_tab_artifact, get_tab_artifact_content, get_tab_artifacts, get_tab_attachment,
+    get_tab_message_tool_call, get_tab_messages, get_tabs, get_usage, not_found, patch_tab,
+    patch_tab_message, post_app_command, post_daemon_rollback, post_daemon_update,
+    post_debug_trace, post_desktop_start, post_desktop_stop, post_dumps, post_revive_closed_tab,
+    post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
+    post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
+    put_tab_artifact,
 };
 use ws::ws_handler;
 
@@ -143,6 +147,7 @@ pub(super) struct AppState {
     app_state: AppStateBroker,
     pub(super) runner: AgentRunner,
     pty: PtyManager,
+    pub(super) desktop: DesktopManager,
     pub(super) update_manager: Arc<UpdateManager>,
     pub(super) info_probe_cache: Arc<ServerInfoProbeCache>,
     artifacts_cache: TabArtifactsCache,
@@ -281,6 +286,7 @@ impl AppState {
         trace::counter("ws.clients", lock_or_recover(&self.ws_clients).len() as i64);
         trace::counter("turns.active", self.runner.active_turn_count() as i64);
         trace::counter("tabs.open", self.store.open_tab_count() as i64);
+        trace::counter("desktop.viewers", self.desktop.viewer_count() as i64);
     }
 }
 
@@ -337,6 +343,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             // `artifact_preview` carries a whole HTML artifact in its arguments.
             post(post_app_command).layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
         )
+        .route("/api/desktop", get(get_desktop))
+        .route("/api/desktop/start", post(post_desktop_start))
+        .route("/api/desktop/stop", post(post_desktop_stop))
+        .route("/api/desktop/stream", get(desktop_ws_handler))
         .route("/api/tabs", get(get_tabs).post(post_tabs))
         .route("/api/tabs/closed", get(get_closed_tabs))
         .route("/api/tabs/closed/{id}/revive", post(post_revive_closed_tab))
@@ -430,6 +440,13 @@ pub async fn run_daemon(
             }
         });
         let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast));
+        let desktop_broadcast = Arc::clone(&broadcast);
+        let desktop = DesktopManager::new(Arc::new(move |status| {
+            desktop_broadcast(WsServerEvent::DesktopStatus {
+                desktop: status,
+                ts: now_ms(),
+            });
+        }));
         let tx = lock_or_recover(&restart_tx_cell)
             .take()
             .expect("restart_tx already taken");
@@ -448,6 +465,7 @@ pub async fn run_daemon(
             app_state: app_state.clone(),
             runner,
             pty: PtyManager::new(),
+            desktop,
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -462,6 +480,12 @@ pub async fn run_daemon(
     }));
 
     spawn_trace_sampler(state.clone());
+    // Looks for a display server in the background so that the first snapshot can already say
+    // whether the desktop is available.
+    let desktop_probe = state.desktop.clone();
+    tokio::spawn(async move {
+        desktop_probe.refreshed_status().await;
+    });
     let app = build_router(state.clone());
 
     let bind_addr = format!("{host}:{port}");
@@ -516,6 +540,7 @@ pub async fn run_daemon(
         let _ = ws_shutdown_tx.send(true);
         state_shutdown.runner.shutdown_active_turns(reason).await;
         state_shutdown.pty.shutdown_all().await;
+        state_shutdown.desktop.shutdown().await;
         if let Err(err) = state_shutdown.store.save_now_async().await {
             log_warn(&format!("Shutdown store flush failed: {err}"));
         }
@@ -721,6 +746,7 @@ mod tests {
             app_state: app_state.clone(),
             runner,
             pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -881,6 +907,7 @@ mod tests {
             app_state,
             runner,
             pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1065,6 +1092,7 @@ mod tests {
             app_state,
             runner,
             pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),

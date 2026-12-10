@@ -4,6 +4,7 @@ mod helpers;
 
 mod artifacts;
 mod attachments_skills;
+mod desktop;
 mod message_actions;
 mod ops_tracing;
 mod pty;
