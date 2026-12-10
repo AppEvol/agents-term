@@ -1,4 +1,5 @@
 mod artifacts;
+mod desktop;
 mod messages;
 mod system;
 mod tabs;
@@ -19,6 +20,9 @@ use super::auth::error_status;
 pub(super) use artifacts::{
     get_tab_artifact, get_tab_artifact_content, get_tab_artifacts, post_tab_artifact,
     post_tab_artifact_publish_gist, put_tab_artifact,
+};
+pub(super) use desktop::{
+    desktop_error_response, get_desktop, post_desktop_start, post_desktop_stop,
 };
 pub(super) use messages::{
     get_tab_attachment, get_tab_message_tool_call, get_tab_messages, patch_tab_message,

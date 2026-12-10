@@ -4,6 +4,7 @@ mod app_state;
 pub mod bench_support;
 mod cli;
 mod content;
+mod desktop;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzz_targets;

@@ -64,7 +64,9 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
         CONNECT(windowHeightDp = 880, content = { ConnectScene() }),
         CONTROLS(content = { ControlsScene() }),
         ALERT_DIALOG(windowHeightDp = 420, floating = true, content = { AlertDialogScene() }),
-        OVERFLOW_MENU(windowHeightDp = 560, floating = true, content = { OverflowMenuScene() }),
+        OVERFLOW_MENU(windowHeightDp = 620, floating = true, content = { OverflowMenuScene() }),
+        DESKTOP_PANE(content = { DesktopPaneScene() }),
+        DESKTOP_VIEWER(windowHeightDp = 560, floating = true, content = { DesktopViewerScene() }),
         MESSAGE_ACTIONS_ASSISTANT(
             windowHeightDp = 760,
             floating = true,

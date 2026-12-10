@@ -45,6 +45,31 @@ class WorkspaceStoreTest {
     }
 
     @Test
+    fun desktopStatusFollowsSnapshotsAndStatusEvents() {
+        val store = WorkspaceStore()
+        assertEquals(DesktopState.UNAVAILABLE, store.chromeState.value.desktopStatus.state)
+
+        val running = DesktopStatus(state = DesktopState.RUNNING, width = 1280, height = 720)
+        store.applyEvent(
+            WsServerEvent.Snapshot(tabs = listOf(tab("t1")), activeTabId = "t1", desktop = running),
+        )
+        assertEquals(running, store.chromeState.value.desktopStatus)
+
+        // A repeated status must not replace the chrome state, which would recompose its readers.
+        val chromeRef = store.chromeState.value
+        store.applyEvent(WsServerEvent.DesktopStatus(desktop = running))
+        assertSame(chromeRef, store.chromeState.value)
+
+        val stopped = DesktopStatus(state = DesktopState.STOPPED, detail = "The display stopped.")
+        store.applyEvent(WsServerEvent.DesktopStatus(desktop = stopped))
+        assertEquals(stopped, store.chromeState.value.desktopStatus)
+
+        // A reconnect to a daemon whose desktop is gone must not keep showing the old one.
+        store.applyEvent(WsServerEvent.Snapshot(tabs = listOf(tab("t1")), activeTabId = "t1"))
+        assertEquals(DesktopState.UNAVAILABLE, store.chromeState.value.desktopStatus.state)
+    }
+
+    @Test
     fun ephemeralTabStatusAndTabUpdatedSkipChromeStateWhileUpdatingTabStoreAndSnapshot() {
         val store = WorkspaceStore()
         val t1 = tab("t1", status = TabStatus.WORKING, statusDetail = "Booting…", updatedAt = 10L)

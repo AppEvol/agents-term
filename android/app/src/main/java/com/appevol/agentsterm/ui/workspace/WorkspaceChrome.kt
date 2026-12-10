@@ -69,6 +69,7 @@ import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceContent
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.desktop.DesktopPane
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
@@ -300,18 +301,25 @@ internal fun WorkspaceScaffold(
                 )
             }
         } else {
-            ActiveTabChatContent(
-                tab = activeTab,
-                state = state,
-                draft = requireNotNull(activeDraft),
-                modelLabel = activeModelInfo,
-                onOpenModelPicker = if (!activeTab.agent.isShell) actions.onChangeModel else null,
-                tabContent = tabContent,
-                chatActions = chatActions,
-                attachments = composerAttachments,
-                skills = composerSkills,
-                modifier = Modifier.padding(innerPadding),
-            )
+            Column(modifier = Modifier.padding(innerPadding)) {
+                val desktop = chatActions.desktop
+                if (desktop != null && !activeTab.agent.isShell) {
+                    DesktopPane(status = state.desktopStatus, source = desktop)
+                }
+                ActiveTabChatContent(
+                    tab = activeTab,
+                    state = state,
+                    draft = requireNotNull(activeDraft),
+                    modelLabel = activeModelInfo,
+                    onOpenModelPicker =
+                        if (!activeTab.agent.isShell) actions.onChangeModel else null,
+                    tabContent = tabContent,
+                    chatActions = chatActions,
+                    attachments = composerAttachments,
+                    skills = composerSkills,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 

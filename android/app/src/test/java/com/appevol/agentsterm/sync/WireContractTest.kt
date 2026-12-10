@@ -16,6 +16,8 @@ import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
@@ -62,9 +64,14 @@ import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.supportsGistPublish
 import com.appevol.agentsterm.data.supportsSelfUpdate
+import com.appevol.agentsterm.desktop.DESKTOP_STREAM_ACK
+import com.appevol.agentsterm.desktop.DESKTOP_TILE_HEADER_BYTES
+import com.appevol.agentsterm.desktop.DesktopTile
+import com.appevol.agentsterm.desktop.parseDesktopTile
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Types
 import java.io.File
+import okio.ByteString.Companion.decodeHex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -330,6 +337,41 @@ class WireContractTest {
     }
 
     @Test
+    fun decodesDesktopStatusFixturesAndParsesTheStreamFixture() {
+        val running = decodeAgentsTermJson<DesktopStatus>(readFixture("desktop_status.json"))
+        assertEquals(DesktopState.RUNNING, running.state)
+        assertEquals(1280 to 720, running.width to running.height)
+        assertEquals(":1", running.display)
+        assertEquals("http://127.0.0.1:9222", running.browserDebugUrl)
+        val unavailable =
+            decodeAgentsTermJson<DesktopStatus>(readFixture("desktop_status_unavailable.json"))
+        assertEquals(DesktopState.UNAVAILABLE, unavailable.state)
+        assertEquals("The desktop needs TigerVNC on the VM.", unavailable.detail)
+        assertEquals(0, unavailable.width)
+
+        // The stream is binary, so its fixture holds the bytes the daemon writes as hex.
+        val stream = readObjectFixture("desktop_stream.json")
+        val expected = stream["tile"] as Map<*, *>
+        fun field(name: String) = (expected[name] as Number).toInt()
+        val header = (expected["headerHex"] as String).decodeHex()
+        val message = okio.Buffer().write(header).writeByte(0xFF).writeByte(0xD8).readByteString()
+        assertEquals(DESKTOP_TILE_HEADER_BYTES, header.size)
+        assertEquals(
+            DesktopTile(
+                screenWidth = field("screenWidth"),
+                screenHeight = field("screenHeight"),
+                x = field("x"),
+                y = field("y"),
+                width = field("width"),
+                height = field("height"),
+                isLastOfUpdate = expected["lastOfUpdate"] as Boolean,
+            ),
+            parseDesktopTile(message),
+        )
+        assertEquals(stream["ackHex"], DESKTOP_STREAM_ACK.hex())
+    }
+
+    @Test
     fun decodesAllWsServerEventsAndPtyControlFixturesAsSealedSubtypes() {
         val wsEvents = readObjectFixture("ws_events.json")
         val expectedSubtypes: Map<String, Class<out WsServerEvent>> =
@@ -348,6 +390,7 @@ class WireContractTest {
                 "artifact_updated" to WsServerEvent.ArtifactUpdated::class.java,
                 "model_throughput" to WsServerEvent.ModelThroughput::class.java,
                 "daemon_update_status" to WsServerEvent.DaemonUpdateStatus::class.java,
+                "desktop_status" to WsServerEvent.DesktopStatus::class.java,
                 "app_state_request" to WsServerEvent.AppStateRequest::class.java,
             )
         assertEquals(expectedSubtypes.keys, wsEvents.keys)

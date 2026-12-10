@@ -141,6 +141,11 @@ pub fn traces_dir() -> PathBuf {
     agents_term_home().join("traces")
 }
 
+/// Runtime files of the virtual desktop and the profile of its browser.
+pub fn desktop_dir() -> PathBuf {
+    agents_term_home().join("desktop")
+}
+
 pub fn tmp_dir() -> PathBuf {
     agents_term_home().join("tmp")
 }
@@ -573,6 +578,10 @@ Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or d
 (state, logs, logcat, crash traces, screenshots, UI tree/control) via `agents_term_app_cli` \
 (run `agents_term_app_cli --help` for usage, or `agentsterm-daemon app`) or check uploaded dumps in \
 `{}/`. For commands, prerequisites, and rules, read `{}`.\n\n\
+Virtual desktop: for browser or GUI work the user should be able to watch live in the app, run \
+`agentsterm-daemon desktop start` and use what it prints: attach browser tools to `browserDebugUrl` \
+instead of launching another browser, and set `DISPLAY` and `XAUTHORITY` for other GUI programs \
+(`agentsterm-daemon desktop --help`).\n\n\
 VM state rule: treat `{}/` as read-only — never create, edit, or delete files inside it directly; \
 only `agentsterm-daemon` manages files in that directory.",
         dumps_latest.display(),

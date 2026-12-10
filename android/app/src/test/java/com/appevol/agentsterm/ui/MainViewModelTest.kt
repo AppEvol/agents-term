@@ -20,6 +20,8 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
@@ -54,6 +56,7 @@ import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.CachedAppUpdateState
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.sync.HttpStatusException
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
@@ -154,6 +157,45 @@ class MainViewModelTest {
         assertEquals(AppRoute.Workspace, vmConfigured.route.value)
         assertEquals(1, configured.fakeApi.openedSockets.size)
         assertEquals(validConfig, configured.fakeApi.openedSockets.first().config)
+    }
+
+    @Test
+    fun desktopFollowsTheDaemonAndStartFailuresReachTheUser() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val savedConfig = ConnectionConfig(host = "vm.ts.net", port = 7501, token = "saved")
+        val container = createContainer(dispatcher = dispatcher, initialConfig = savedConfig)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+        val socket = container.fakeApi.openedSockets.single()
+        socket.deliverOpen()
+
+        // The desktop an agent started shows up through the workspace socket alone.
+        val running = DesktopStatus(state = DesktopState.RUNNING, width = 1280, height = 720)
+        socket.deliverEvent(WsServerEvent.Snapshot(desktop = running))
+        advanceUntilIdle()
+        assertEquals(running, vm.chromeState.value.desktopStatus)
+
+        // Stopping asks the daemon, and the daemon's announcement is what changes the state.
+        vm.desktop.stop()
+        assertTrue(vm.desktop.isBusy.value)
+        advanceUntilIdle()
+        assertFalse(vm.desktop.isBusy.value)
+        assertEquals(DesktopState.RUNNING, vm.chromeState.value.desktopStatus.state)
+        socket.deliverEvent(
+            WsServerEvent.DesktopStatus(desktop = DesktopStatus(state = DesktopState.STOPPED)),
+        )
+        advanceUntilIdle()
+        assertEquals(DesktopState.STOPPED, vm.chromeState.value.desktopStatus.state)
+
+        // What the daemon says about a failed start is what the user reads.
+        val missing = "The desktop needs TigerVNC on the VM."
+        container.fakeApi.onDesktopRequest = { throw HttpStatusException(409, missing) }
+        vm.desktop.start()
+        advanceUntilIdle()
+        assertEquals(missing, vm.chromeState.value.bannerMessage)
+        assertEquals(listOf("stop", "start"), container.fakeApi.desktopRequests)
+        assertFalse(vm.desktop.isBusy.value)
     }
 
     @Test
@@ -991,6 +1033,19 @@ private class FakeViewModelApiClient(
     var onGetTabMessages: (suspend () -> TabMessagesResponse)? = null
     var onGetToolCallDetails: (suspend () -> ToolCallItem)? = null
     var onReviveClosedTab: (suspend (String) -> ReviveTabResponse)? = null
+
+    val desktopRequests = CopyOnWriteArrayList<String>()
+    var onDesktopRequest: () -> DesktopStatus = { DesktopStatus() }
+
+    override suspend fun startDesktop(config: ConnectionConfig): DesktopStatus {
+        desktopRequests += "start"
+        return onDesktopRequest()
+    }
+
+    override suspend fun stopDesktop(config: ConnectionConfig): DesktopStatus {
+        desktopRequests += "stop"
+        return onDesktopRequest()
+    }
 
     override suspend fun getInfo(config: ConnectionConfig): ServerInfo {
         nextGetInfoError?.let { throw it }

@@ -84,6 +84,10 @@ object AppIcons {
     val DeleteSweep: ImageVector
         get() = _deleteSweep ?: buildDeleteSweep().also { _deleteSweep = it }
 
+    private var _desktopWindows: ImageVector? = null
+    val DesktopWindows: ImageVector
+        get() = _desktopWindows ?: buildDesktopWindows().also { _desktopWindows = it }
+
     private var _description: ImageVector? = null
     val Description: ImageVector
         get() = _description ?: buildDescription().also { _description = it }

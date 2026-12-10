@@ -106,6 +106,26 @@ const ALL_ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         method: "GET",
+        pattern: "/api/desktop",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/desktop/start",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/desktop/stop",
+        kind: RouteKind::JsonNoBody,
+    },
+    RouteSpec {
+        method: "GET",
+        pattern: "/api/desktop/stream",
+        kind: RouteKind::WebSocket,
+    },
+    RouteSpec {
+        method: "GET",
         pattern: "/api/app/status",
         kind: RouteKind::ReadOrDelete,
     },

@@ -54,6 +54,8 @@ data class WorkspaceState(
     val olderPageErrorByTab: Map<String, String> = emptyMap(),
     val bannerMessage: String? = null,
     val daemonUpdateStatus: DaemonUpdateStatus? = null,
+    /** The VM's virtual desktop, as last reported by the daemon. */
+    val desktopStatus: DesktopStatus = DesktopStatus(),
     val throughput: List<ModelThroughput> = emptyList(),
 ) {
     val canCreateTab: Boolean
@@ -156,6 +158,8 @@ data class WorkspaceChromeState(
     val lastCwd: String? = null,
     val bannerMessage: String? = null,
     val daemonUpdateStatus: DaemonUpdateStatus? = null,
+    /** The VM's virtual desktop, as last reported by the daemon. */
+    val desktopStatus: DesktopStatus = DesktopStatus(),
     val throughput: List<ModelThroughput> = emptyList(),
 ) {
     val canCreateTab: Boolean

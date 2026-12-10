@@ -37,6 +37,7 @@ internal val WsServerEvent.isLiveTailEvent: Boolean
             is WsServerEvent.TabSync,
             is WsServerEvent.ModelThroughput,
             is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.DesktopStatus,
             is WsServerEvent.AppStateRequest,
             is WsServerEvent.Unknown -> false
         }

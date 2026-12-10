@@ -76,4 +76,7 @@ sealed interface WorkspaceModal {
     data class ArtifactViewer(val artifact: HtmlArtifact) : WorkspaceModal
 
     data class ArtifactShare(val artifact: HtmlArtifact) : WorkspaceModal
+
+    /** The VM's virtual desktop on the whole screen. */
+    data object DesktopViewer : WorkspaceModal
 }

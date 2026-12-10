@@ -30,8 +30,8 @@ use crate::harnesses::{self, agy, claude, codex, OutputStream};
 use crate::protocol::{
     AgentKind, AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage,
     CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
-    DebugDumpUploadRequest, InterruptTabRequest, MessageReplyRef, MessageRole, MessageStatus,
-    PermissionMode, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
+    DebugDumpUploadRequest, DesktopStartRequest, InterruptTabRequest, MessageReplyRef, MessageRole,
+    MessageStatus, PermissionMode, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
     SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
     TabStatus, UpdateArtifactRequest, UpdateMessageRequest, UpdateTabRequest, WsClientMessage,
 };
@@ -434,6 +434,7 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     let _ = serde_json::from_slice::<DebugDumpUploadRequest>(data);
     let _ = serde_json::from_slice::<AppCommandRequest>(data);
     let _ = serde_json::from_slice::<StartTraceRequest>(data);
+    let _ = serde_json::from_slice::<DesktopStartRequest>(data);
     let _ = serde_json::from_slice::<TabRecord>(data);
     let _ = serde_json::from_slice::<QueuedMessage>(data);
 

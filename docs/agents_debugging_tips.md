@@ -34,6 +34,9 @@ less "$root/agents_tabs/$tab_id/messages.json"
   uploaded files in `attachments/`.
 - `debug-dumps/latest/` points to the most recent uploaded phone debug bundle,
   when available. For live phone inspection, see `live-debugging.md`.
+- `desktop/` holds the virtual desktop's X cookie, viewer socket and browser
+  profile while a desktop has been started. Use `agentsterm-daemon desktop
+  status` to find the display instead of reading these files.
 - `bin/` holds the daemon and app CLI, `config.json` holds connection settings
   and the bearer token, and `tmp/` holds temporary files. Detached daemons
   also write `daemon.log` and `daemon.pid`.

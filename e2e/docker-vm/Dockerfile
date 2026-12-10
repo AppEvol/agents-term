@@ -9,6 +9,9 @@
 #   vm-fedora-41       Fedora 41 (bash, curl, no cron -> detached-only fallback, zero git)
 #   vm-amazonlinux-2023 Amazon Linux 2023 / AWS EC2 (bash, curl, no cron, zero git)
 #   vm-alpine-321      Alpine Linux 3.21 (musl libc, BusyBox ash, wget-only/no curl, zero git/python3)
+#
+# Ubuntu 24.04, Debian 12, Fedora 41 and Alpine also carry TigerVNC's `Xvnc` for the virtual
+# desktop tests. The other targets do without it, as a VM does until someone installs it.
 
 # ---------------------------------------------------------------------------
 # 1. Ubuntu 24.04 LTS (zero git, zero python3, curl + dash + Vixie cron)
@@ -26,6 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-server \
     procps \
     socat \
+    tigervnc-standalone-server \
     && rm -rf /var/lib/apt/lists/* \
     && ! command -v git \
     && ! command -v python3
@@ -129,6 +133,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-server \
     procps \
     socat \
+    tigervnc-standalone-server \
     wget \
     && rm -rf /var/lib/apt/lists/* \
     && ! command -v git \
@@ -225,6 +230,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     procps-ng \
     shadow-utils \
     socat \
+    tigervnc-server-minimal \
     && dnf clean all \
     && ! command -v git \
     && ! command -v python3 \
@@ -320,6 +326,7 @@ RUN apk add --no-cache \
     openssh \
     procps-ng \
     socat \
+    tigervnc \
     && ! command -v git \
     && ! command -v python3 \
     && ! command -v curl

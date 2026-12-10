@@ -1,0 +1,13 @@
+{
+  "ackHex": "01",
+  "tile": {
+    "headerHex": "0101012c00c80010002000400030",
+    "height": 48,
+    "lastOfUpdate": true,
+    "screenHeight": 200,
+    "screenWidth": 300,
+    "width": 64,
+    "x": 16,
+    "y": 32
+  }
+}

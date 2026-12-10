@@ -46,6 +46,7 @@ import com.appevol.agentsterm.data.resolveModelIdFromQuery
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.captureWindowScreenshotBase64
+import com.appevol.agentsterm.desktop.DesktopController
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.SkillRegistry
 import com.appevol.agentsterm.skills.skillsEnabledForTab
@@ -53,6 +54,7 @@ import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.WorkspaceModal
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.desktop.DesktopUiSource
 import com.appevol.agentsterm.ui.settings.findActivityOrNull
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateActions
@@ -411,6 +413,7 @@ private fun buildWorkspaceActions(
             handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosedSheet)
         },
         onOpenRecentlyClosed = ::openRecentlyClosedSheet,
+        onOpenDesktop = { transientUi.activeModal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
         onContinueInterruptedTabs = { viewModel.interruptedTabsController.continueAllNow() },
@@ -712,9 +715,27 @@ private fun rememberWorkspaceChatActions(
                     palette,
                 )
             },
+            desktop =
+                desktopUiSource(viewModel.desktop) {
+                    activeModalState.value = WorkspaceModal.DesktopViewer
+                },
         )
     }
 }
+
+internal fun desktopUiSource(desktop: DesktopController, onOpenViewer: () -> Unit) =
+    DesktopUiSource(
+        frame = desktop.stream.frame,
+        streamState = desktop.stream.state,
+        isPaneExpanded = desktop.isPaneExpanded,
+        isBusy = desktop.isBusy,
+        watch = desktop.stream::watch,
+        onSetPaneExpanded = desktop::setPaneExpanded,
+        onOpenViewer = onOpenViewer,
+        onStart = desktop::start,
+        onStop = desktop::stop,
+        onRefresh = desktop::refresh,
+    )
 
 private fun handleChatSendMessage(
     viewModel: MainViewModel,
