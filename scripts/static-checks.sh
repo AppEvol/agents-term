@@ -291,9 +291,9 @@ run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Car
 run "cargo clippy (Rust lints, default features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
 run "cargo clippy (Rust lints, all features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets --all-features -- -D warnings
 if [ -x "$cargo_deny" ]; then
-  run "cargo-deny (Rust licenses, bans, sources)" "$cargo_deny" --manifest-path daemon/Cargo.toml --offline --config daemon/deny.toml check licenses bans sources
+  run "cargo-deny (Rust licenses, bans, sources)" "$cargo_deny" --manifest-path daemon/Cargo.toml --locked --config daemon/deny.toml check licenses bans sources
 elif command -v cargo-deny >/dev/null 2>&1; then
-  run "cargo-deny (Rust licenses, bans, sources)" cargo-deny --manifest-path daemon/Cargo.toml --offline --config daemon/deny.toml check licenses bans sources
+  run "cargo-deny (Rust licenses, bans, sources)" cargo-deny --manifest-path daemon/Cargo.toml --locked --config daemon/deny.toml check licenses bans sources
 else
   echo "error: cargo-deny binary unavailable for $(uname -s)-$(uname -m); install cargo-deny on PATH" >&2
   failed+=("cargo-deny (Rust licenses, bans, sources)")

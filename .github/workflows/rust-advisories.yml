@@ -43,4 +43,4 @@ jobs:
           set -euo pipefail
           cargo_deny_version="$(awk -F= '/^CARGO_DENY_VERSION=/{print $2; exit}' scripts/static-checks.sh)"
           cargo_deny="${HOME}/.cache/agentsterm-static-checks/bin/cargo-deny-${cargo_deny_version}"
-          "$cargo_deny" --manifest-path daemon/Cargo.toml --config daemon/deny.toml check advisories
+          "$cargo_deny" --manifest-path daemon/Cargo.toml --locked --config daemon/deny.toml check advisories
