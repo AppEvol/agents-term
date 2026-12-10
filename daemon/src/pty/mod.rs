@@ -310,33 +310,7 @@ fn set_winsize_fd(raw_fd: libc::c_int, cols: u16, rows: u16) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn open_pidfd(pid: u32) -> Option<OwnedFd> {
-    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
-        return None;
-    };
-    if pid_t <= 1 {
-        return None;
-    }
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0 as libc::c_uint) };
-    if fd >= 0 {
-        Some(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) })
-    } else {
-        None
-    }
-}
-
-pub(crate) fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            pidfd.as_raw_fd(),
-            sig,
-            std::ptr::null::<libc::siginfo_t>(),
-            0 as libc::c_uint,
-        )
-    };
-    rc == 0
-}
+use crate::sys::util::{open_pidfd, pidfd_send_signal};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProcStat {

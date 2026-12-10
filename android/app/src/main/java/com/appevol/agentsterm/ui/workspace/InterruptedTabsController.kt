@@ -8,7 +8,6 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.InterruptedTabsPreferences
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -56,7 +55,8 @@ data class InterruptedTabsUiState(
  */
 class InterruptedTabsController(
     private val repo: AgentsTermRepository,
-    private val prefs: InterruptedTabsPreferences,
+    loadAutoContinueEnabled: () -> Boolean,
+    private val saveAutoContinueEnabled: (Boolean) -> Unit,
     private val debugRecorder: DebugRecorder? = null,
     private val scope: CoroutineScope,
     private val isWorkspaceVisible: StateFlow<Boolean> = MutableStateFlow(true),
@@ -65,7 +65,7 @@ class InterruptedTabsController(
 ) {
     private val _uiState =
         MutableStateFlow(
-            InterruptedTabsUiState(isAutoContinueEnabled = prefs.loadAutoContinueInterruptedTabs()),
+            InterruptedTabsUiState(isAutoContinueEnabled = loadAutoContinueEnabled()),
         )
     val uiState: StateFlow<InterruptedTabsUiState> = _uiState.asStateFlow()
 
@@ -85,7 +85,7 @@ class InterruptedTabsController(
 
     fun setAutoContinueEnabled(enabled: Boolean) {
         if (_uiState.value.isAutoContinueEnabled == enabled) return
-        prefs.saveAutoContinueInterruptedTabs(enabled)
+        saveAutoContinueEnabled(enabled)
         _uiState.update { it.copy(isAutoContinueEnabled = enabled) }
         if (!enabled) {
             cancelCountdown()

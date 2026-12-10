@@ -38,6 +38,10 @@ from infra.runners.android_release_e2e import main as android_release_e2e_main
 from infra.runners.android_retries import main as android_retries_main
 from infra.runners.cargo_runner import parse_cargo_test_output, run_cargo_tests
 from infra.runners.docker_vm import main as docker_vm_main
+from infra.runners.native_retries import (
+    add_cargo_arguments,
+    add_unittest_arguments,
+)
 from infra.runners.native_retries import main as native_retries_main
 from infra.runners.rust_fuzz import main as rust_fuzz_main
 from infra.runners.unittest_runner import run_unittest_suite
@@ -45,27 +49,12 @@ from infra.runners.unittest_runner import run_unittest_suite
 CommandHandler = Callable[[Sequence[str]], int]
 
 
-def _add_unittest_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--start-dir", required=True, help="Directory to discover tests from")
-    parser.add_argument("--pattern", default="test*.py", help="Filename pattern (default: test*.py)")
-    parser.add_argument("--top-level-dir", default=None, help="Top-level project directory for imports")
-    parser.add_argument("--output", required=True, help="Allure results output directory")
-    parser.add_argument("--parent-suite", required=True, help="Top-level Allure parentSuite label")
-    parser.add_argument("--suite", default=None, help="Override suite label (e.g., matrix label)")
-    parser.add_argument("--variant", default=None, help="Unique matrix variant prefix for fullName/historyId")
-    parser.add_argument("--param", action="append", default=[], help="Test parameter KEY=VALUE (repeatable)")
-    parser.add_argument("--tag", action="append", default=[], help="Extra Allure tag label (repeatable)")
-    parser.add_argument("--verbosity", type=int, default=2, help="unittest verbosity (default: 2)")
-    parser.add_argument("--test-id", help="Run a single fully qualified unittest method")
-    parser.add_argument("--completion-file", help="Create this marker only after a complete unittest run")
-
-
 def _run_unittest_cmd(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m infra unittest",
         description="Run Python unittest discovery and emit Allure JSON",
     )
-    _add_unittest_arguments(parser)
+    add_unittest_arguments(parser)
     args = parser.parse_args(list(argv))
     params = [{"name": k, "value": v} for k, v in parse_key_values(args.param, "--param")]
     completion_file = Path(args.completion_file) if args.completion_file else None
@@ -119,22 +108,12 @@ def _run_junit_cmd(argv: Sequence[str]) -> int:
     return 0
 
 
-def _add_cargo_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--output", required=True, help="Allure results output directory")
-    parser.add_argument("--parent-suite", default="Rust VM Daemon", help="Top-level Allure parentSuite label")
-    parser.add_argument("--cwd", default=None, help="Working directory for cargo command")
-    parser.add_argument("--log-file", default=None, help="Parse an existing cargo test log instead of running")
-    parser.add_argument("--exit-code", type=int, default=0, help="Exit code to assume with --log-file")
-    parser.add_argument("--tag", action="append", default=[], help="Extra Allure tag label (repeatable)")
-    parser.add_argument("command", nargs=argparse.REMAINDER, help="Cargo command after `--`")
-
-
 def _run_cargo_cmd(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m infra cargo",
         description="Run cargo test (or parse log) and emit Allure JSON",
     )
-    _add_cargo_arguments(parser)
+    add_cargo_arguments(parser)
     args = parser.parse_args(list(argv))
     output_dir = Path(args.output)
     if args.log_file:
@@ -349,9 +328,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
     for name, (help_text, _handler) in COMMANDS.items():
         if name == "unittest":
-            _add_unittest_arguments(subparsers.add_parser(name, help=help_text))
+            add_unittest_arguments(subparsers.add_parser(name, help=help_text))
         elif name == "cargo":
-            _add_cargo_arguments(subparsers.add_parser(name, help=help_text))
+            add_cargo_arguments(subparsers.add_parser(name, help=help_text))
         else:
             subparsers.add_parser(name, help=help_text, add_help=False)
     return parser

@@ -1,0 +1,325 @@
+{
+  "schema_version": 1,
+  "rust_daemon": {
+    "ignored": [
+      "lib",
+      "main",
+      "bench_support",
+      "fuzz_targets"
+    ],
+    "allowed": {
+      "sys": [],
+      "protocol": [
+        "sys"
+      ],
+      "app_state": [
+        "protocol",
+        "sys"
+      ],
+      "content": [
+        "protocol",
+        "sys"
+      ],
+      "store": [
+        "content",
+        "protocol",
+        "sys"
+      ],
+      "pty": [
+        "store",
+        "sys"
+      ],
+      "harnesses": [
+        "protocol",
+        "store",
+        "sys"
+      ],
+      "runner": [
+        "content",
+        "harnesses",
+        "protocol",
+        "pty",
+        "store",
+        "sys"
+      ],
+      "update": [
+        "protocol",
+        "pty",
+        "runner",
+        "sys"
+      ],
+      "server": [
+        "app_state",
+        "content",
+        "harnesses",
+        "protocol",
+        "pty",
+        "runner",
+        "store",
+        "sys",
+        "update"
+      ],
+      "cli": [
+        "content",
+        "server",
+        "sys",
+        "update"
+      ]
+    },
+    "known_cycles": [],
+    "allow_edges": {
+      "daemon/src/harnesses/turn.rs": [
+        "runner"
+      ]
+    }
+  },
+  "android_gradle": {
+    "allowed": {
+      ":core-trace": [],
+      ":core-data": [
+        ":core-trace"
+      ],
+      ":core-markdown": [
+        ":core-trace"
+      ],
+      ":core-terminal": [
+        ":core-trace"
+      ],
+      ":app": [
+        ":core-data",
+        ":core-markdown",
+        ":core-terminal",
+        ":core-trace"
+      ]
+    },
+    "known_cycles": [],
+    "allow_edges": {}
+  },
+  "android_app": {
+    "allowed": {
+      "ui/icons": [],
+      "ui/theme": [],
+      "attachments": [],
+      "storage": [],
+      "ui/markdown": [
+        "ui/icons",
+        "ui/theme"
+      ],
+      "debug": [
+        "storage"
+      ],
+      "sync": [
+        "debug",
+        "storage"
+      ],
+      "terminal": [
+        "debug",
+        "sync"
+      ],
+      "connect": [
+        "debug",
+        "storage",
+        "sync",
+        "ui/icons",
+        "ui/theme"
+      ],
+      "updates": [
+        "connect",
+        "debug",
+        "storage",
+        "sync",
+        "ui/icons",
+        "ui/theme"
+      ],
+      "artifacts": [
+        "connect",
+        "debug",
+        "sync",
+        "ui/icons",
+        "ui/theme",
+        "updates"
+      ],
+      "skills": [
+        "ui/icons",
+        "ui/theme"
+      ],
+      "ui/terminal": [
+        "terminal",
+        "ui/icons",
+        "ui/theme"
+      ],
+      "ui/settings": [
+        "connect",
+        "debug",
+        "ui/icons",
+        "ui/theme",
+        "updates"
+      ],
+      "ui/chat": [
+        "artifacts",
+        "attachments",
+        "skills",
+        "sync",
+        "ui/icons",
+        "ui/markdown",
+        "ui/theme"
+      ],
+      "ui/workspace": [
+        "artifacts",
+        "connect",
+        "debug",
+        "skills",
+        "sync",
+        "terminal",
+        "ui/chat",
+        "ui/icons",
+        "ui/settings",
+        "ui/terminal",
+        "ui/theme",
+        "updates"
+      ],
+      "di": [
+        "artifacts",
+        "attachments",
+        "connect",
+        "debug",
+        "storage",
+        "sync",
+        "terminal",
+        "ui/chat",
+        "updates"
+      ],
+      "ui": [
+        "connect",
+        "debug",
+        "di",
+        "skills",
+        "sync",
+        "ui/chat",
+        "ui/icons",
+        "ui/settings",
+        "ui/terminal",
+        "ui/theme",
+        "ui/workspace",
+        "updates"
+      ],
+      "(root)": [
+        "debug",
+        "di",
+        "ui",
+        "ui/chat",
+        "ui/theme"
+      ]
+    },
+    "known_cycles": [],
+    "allow_edges": {
+      "android/app/src/main/java/com/appevol/agentsterm/connect/ConnectScreen.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/debug/AppStateReporter.kt": [
+        "artifacts"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/debug/DebugController.kt": [
+        "artifacts",
+        "connect",
+        "sync"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/debug/DebugPlatform.kt": [
+        "artifacts"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/debug/DebugTelemetry.kt": [
+        "connect"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/debug/ScreenRecording.kt": [
+        "connect"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/skills/ComposerSkillsUi.kt": [
+        "ui/chat"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/storage/SettingsStore.kt": [
+        "connect",
+        "debug",
+        "ui/theme"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/sync/AgentsTermApiClient.kt": [
+        "updates"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatFeedItems.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatFeedPipeline.kt": [
+        "ui/workspace"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatForwardSheet.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatMessageActionOverlay.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatToolCalls.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/NewTabSheet.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/QuickTabStrip.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/TabDrawer.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/WorkspaceModals.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/WorkspaceScreen.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/WorkspaceTopBar.kt": [
+        "ui"
+      ],
+      "android/app/src/main/java/com/appevol/agentsterm/updates/DaemonUpdateUi.kt": [
+        "ui"
+      ]
+    }
+  },
+  "python_infra": {
+    "allowed": {
+      "__init__": [],
+      "github": [],
+      "process": [],
+      "retry": [],
+      "policy": [
+        "__init__",
+        "github"
+      ],
+      "release": [
+        "__init__"
+      ],
+      "reporting": [
+        "__init__",
+        "retry"
+      ],
+      "runners": [
+        "__init__",
+        "process",
+        "reporting",
+        "retry"
+      ],
+      "cli": [
+        "github",
+        "policy",
+        "release",
+        "reporting",
+        "runners"
+      ],
+      "__main__": [
+        "cli"
+      ]
+    },
+    "known_cycles": [],
+    "allow_edges": {}
+  }
+}

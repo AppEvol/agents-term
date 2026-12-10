@@ -12,7 +12,9 @@
 #            vulture (dead code)
 #   Kotlin   ktfmt (formatting, import order, unused imports),
 #            detekt (code smells, unused private code)
-#   Rust     rustfmt (formatting), clippy (lints, -D warnings)
+#   Rust     rustfmt (formatting), clippy (lints, -D warnings),
+#            cargo-deny (licenses, bans, sources)
+#   Arch     check_dependencies.py (Rust, Android, Python layering rules)
 #   Shell    shellcheck
 #   CI       actionlint (workflow syntax + embedded shell)
 #
@@ -42,6 +44,10 @@ ACTIONLINT_SHA256_LINUX_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b0
 ACTIONLINT_SHA256_LINUX_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
 ACTIONLINT_SHA256_DARWIN_AMD64=5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644
 ACTIONLINT_SHA256_DARWIN_ARM64=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
+CARGO_DENY_VERSION=0.22.3
+CARGO_DENY_SHA256_LINUX_X86_64=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+CARGO_DENY_SHA256_LINUX_AARCH64=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
+CARGO_DENY_SHA256_DARWIN_ARM64=be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9
 
 fix=false
 ensure_tools_only=false
@@ -66,24 +72,32 @@ case "$(uname -s)-$(uname -m)" in
     sc_sha256="$SHELLCHECK_SHA256_LINUX_X86_64"
     al_platform=linux_amd64
     al_sha256="$ACTIONLINT_SHA256_LINUX_AMD64"
+    cd_target=x86_64-unknown-linux-musl
+    cd_sha256="$CARGO_DENY_SHA256_LINUX_X86_64"
     ;;
   Linux-aarch64)
     sc_platform=linux.aarch64
     sc_sha256="$SHELLCHECK_SHA256_LINUX_AARCH64"
     al_platform=linux_arm64
     al_sha256="$ACTIONLINT_SHA256_LINUX_ARM64"
+    cd_target=aarch64-unknown-linux-musl
+    cd_sha256="$CARGO_DENY_SHA256_LINUX_AARCH64"
     ;;
   Darwin-x86_64)
     sc_platform=darwin.x86_64
     sc_sha256="$SHELLCHECK_SHA256_DARWIN_X86_64"
     al_platform=darwin_amd64
     al_sha256="$ACTIONLINT_SHA256_DARWIN_AMD64"
+    cd_target=""
+    cd_sha256=""
     ;;
   Darwin-arm64)
     sc_platform=darwin.aarch64
     sc_sha256="$SHELLCHECK_SHA256_DARWIN_AARCH64"
     al_platform=darwin_arm64
     al_sha256="$ACTIONLINT_SHA256_DARWIN_ARM64"
+    cd_target=aarch64-apple-darwin
+    cd_sha256="$CARGO_DENY_SHA256_DARWIN_ARM64"
     ;;
   *)
     echo "unsupported platform: $(uname -s)-$(uname -m)" >&2
@@ -154,6 +168,7 @@ ktfmt="$bin/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
 detekt="$bin/detekt-cli-$DETEKT_VERSION-all.jar"
 shellcheck="$bin/shellcheck-$SHELLCHECK_VERSION"
 actionlint="$bin/actionlint-$ACTIONLINT_VERSION"
+cargo_deny="$bin/cargo-deny-$CARGO_DENY_VERSION"
 
 ensure_tools_locked() {
   if [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/ty" ] || [ ! -x "$venv/bin/vulture" ]; then
@@ -205,6 +220,22 @@ ensure_tools_locked() {
     tar -xzf "$al_archive" -C "$al_stage" actionlint
     mv "$al_stage/actionlint" "$actionlint"
     rm -rf "$al_stage" "$al_archive"
+  fi
+
+  if [ -n "$cd_target" ] && [ ! -x "$cargo_deny" ]; then
+    local cd_archive="$bin/cargo-deny-$CARGO_DENY_VERSION.tar.gz.$$"
+    local cd_stage="$bin/.extract-cd.$$"
+    local cd_dir="cargo-deny-$CARGO_DENY_VERSION-$cd_target"
+    fetch_verified \
+      "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/${cd_dir}.tar.gz" \
+      "$cd_archive" \
+      "$cd_sha256"
+    rm -rf "$cd_stage"
+    mkdir -p "$cd_stage"
+    tar -xzf "$cd_archive" -C "$cd_stage" --strip-components=1 "$cd_dir/cargo-deny"
+    mv "$cd_stage/cargo-deny" "$cargo_deny"
+    chmod +x "$cargo_deny"
+    rm -rf "$cd_stage" "$cd_archive"
   fi
 }
 
@@ -259,6 +290,15 @@ run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon/Cargo.toml --
 run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Cargo.toml --check
 run "cargo clippy (Rust lints, default features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
 run "cargo clippy (Rust lints, all features)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets --all-features -- -D warnings
+if [ -x "$cargo_deny" ]; then
+  run "cargo-deny (Rust licenses, bans, sources)" "$cargo_deny" --manifest-path daemon/Cargo.toml --locked --config daemon/deny.toml check licenses bans sources
+elif command -v cargo-deny >/dev/null 2>&1; then
+  run "cargo-deny (Rust licenses, bans, sources)" cargo-deny --manifest-path daemon/Cargo.toml --locked --config daemon/deny.toml check licenses bans sources
+else
+  echo "error: cargo-deny binary unavailable for $(uname -s)-$(uname -m); install cargo-deny on PATH" >&2
+  failed+=("cargo-deny (Rust licenses, bans, sources)")
+fi
+run "dependency rules (Rust, Android, Python)" python3 scripts/check_dependencies.py
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"
 

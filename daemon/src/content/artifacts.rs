@@ -961,12 +961,6 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
     }
 
     let subcmd = args[0].as_str();
-    if subcmd == "preview" {
-        // Previews are rendered by the phone app, so they go through the app command channel.
-        let mut forwarded = vec!["artifact-preview".to_string()];
-        forwarded.extend_from_slice(&args[1..]);
-        return crate::cli::app::run_app_cli(prog, &forwarded);
-    }
     let mut host: Option<String> = None;
     let mut port: Option<u16> = None;
     let mut token: Option<String> = None;

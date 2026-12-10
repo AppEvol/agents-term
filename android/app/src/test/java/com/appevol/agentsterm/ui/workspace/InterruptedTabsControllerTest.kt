@@ -24,7 +24,6 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.storage.ConnectionSettings
-import com.appevol.agentsterm.storage.InterruptedTabsPreferences
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.ui.settings.SettingsScreen
@@ -140,7 +139,8 @@ class InterruptedTabsControllerTest {
         val controller =
             InterruptedTabsController(
                 repo = repo,
-                prefs = prefs,
+                loadAutoContinueEnabled = prefs::loadAutoContinueInterruptedTabs,
+                saveAutoContinueEnabled = prefs::saveAutoContinueInterruptedTabs,
                 scope = backgroundScope,
                 countdownSeconds = 5,
                 countdownTickMs = 1_000L,
@@ -182,7 +182,8 @@ class InterruptedTabsControllerTest {
             val controller =
                 InterruptedTabsController(
                     repo = repo,
-                    prefs = prefs,
+                    loadAutoContinueEnabled = prefs::loadAutoContinueInterruptedTabs,
+                    saveAutoContinueEnabled = prefs::saveAutoContinueInterruptedTabs,
                     scope = backgroundScope,
                     countdownSeconds = 5,
                     countdownTickMs = 1_000L,
@@ -234,7 +235,8 @@ class InterruptedTabsControllerTest {
         val controller =
             InterruptedTabsController(
                 repo = repo,
-                prefs = prefs,
+                loadAutoContinueEnabled = prefs::loadAutoContinueInterruptedTabs,
+                saveAutoContinueEnabled = prefs::saveAutoContinueInterruptedTabs,
                 scope = backgroundScope,
                 countdownSeconds = 5,
                 countdownTickMs = 1_000L,
@@ -275,7 +277,8 @@ class InterruptedTabsControllerTest {
         val controller =
             InterruptedTabsController(
                 repo = repo,
-                prefs = prefs,
+                loadAutoContinueEnabled = prefs::loadAutoContinueInterruptedTabs,
+                saveAutoContinueEnabled = prefs::saveAutoContinueInterruptedTabs,
                 scope = backgroundScope,
                 isWorkspaceVisible = visible,
                 countdownSeconds = 5,
@@ -505,10 +508,10 @@ private class RecordingApiClient(
 
 private class FakeInterruptedPrefs(
     private var enabled: Boolean = true,
-) : InterruptedTabsPreferences {
-    override fun loadAutoContinueInterruptedTabs(): Boolean = enabled
+) {
+    fun loadAutoContinueInterruptedTabs(): Boolean = enabled
 
-    override fun saveAutoContinueInterruptedTabs(enabled: Boolean) {
+    fun saveAutoContinueInterruptedTabs(enabled: Boolean) {
         this.enabled = enabled
     }
 }

@@ -30,10 +30,10 @@ use throughput::ThroughputStore;
 
 use crate::content::skills::skill_summaries;
 use crate::protocol::{
-    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageReplyRef, MessageSegment,
-    MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput, PermissionMode,
-    PinnedMessageSummary, QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord,
-    TabStatus, TabsResponse, ToolCallItem,
+    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageReplyRef, MessageRole,
+    MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput,
+    PermissionMode, PinnedMessageSummary, QueuedMessage, SendMessageResponse, ShellMode, TabPatch,
+    TabRecord, TabStatus, TabsResponse, ToolCallItem,
 };
 use crate::sys::config::{
     agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
@@ -42,9 +42,25 @@ use crate::sys::config::{
 use crate::sys::failpoint;
 use crate::sys::log::{log_error, log_warn};
 use crate::sys::util::{
-    derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex,
-    sanitize_persisted_assistant_text,
+    is_model_slash_command, lock_or_recover, now_ms, rand_hex, sanitize_persisted_assistant_text,
+    summarize_task_prompt,
 };
+
+fn derive_task_summary_from_messages(messages: &[ChatMessage], max_len: usize) -> Option<String> {
+    for msg in messages {
+        if msg.role != MessageRole::User {
+            continue;
+        }
+        let trimmed = msg.text.trim();
+        if trimmed.is_empty() || is_model_slash_command(trimmed) {
+            continue;
+        }
+        if let Some(summary) = summarize_task_prompt(trimmed, max_len) {
+            return Some(summary);
+        }
+    }
+    None
+}
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
@@ -114,10 +130,10 @@ pub enum EnqueueMessageError {
 }
 
 pub fn default_agent_label(agent: &str) -> &str {
-    if let Some(harness) = crate::harnesses::get(agent) {
-        return harness.label();
-    }
     match agent {
+        AgentKind::CLAUDE => "Claude",
+        AgentKind::CODEX => "Codex",
+        AgentKind::AGY => "Antigravity",
         AgentKind::SHELL => "Shell",
         other => other,
     }

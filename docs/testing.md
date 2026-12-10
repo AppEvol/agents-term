@@ -49,7 +49,8 @@ gradle lintAllDebug               # Android Lint across all Android modules (req
 Tools enforced:
 - **Python:** `ruff` (lint, import order, formatting), `ty` (type checking), `vulture` (dead code), configured in `pyproject.toml`.
 - **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle lintAllDebug` (shared rules in `android/build-logic/`).
-- **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`) and `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`).
+- **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`), `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`), and offline `cargo-deny` (`licenses bans sources` against `daemon/deny.toml`; RustSec `advisories` run daily in `.github/workflows/rust-advisories.yml`).
+- **Dependency Rules:** `scripts/check_dependencies.py` enforces declarative internal layering DAGs and per-file ratchets in `config/dependency-rules.json` across `daemon/src/`, `android/core/*` Gradle modules, `android/app/` packages, and `infra/`.
 - **Shell & Workflows:** `shellcheck` over `git ls-files '*.sh'` (stage new shell scripts with `git add` before running) and `actionlint` over `.github/workflows/*.yml`.
 
 **Rules:**

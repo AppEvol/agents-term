@@ -168,7 +168,8 @@ class MainViewModel(
     val interruptedTabsController =
         InterruptedTabsController(
             repo = repo,
-            prefs = settings,
+            loadAutoContinueEnabled = settings::loadAutoContinueInterruptedTabs,
+            saveAutoContinueEnabled = settings::saveAutoContinueInterruptedTabs,
             debugRecorder = debugRecorder,
             scope = viewModelScope,
             isWorkspaceVisible =
