@@ -1,6 +1,6 @@
 //! Shared helpers for agent usage checks; each harness fetches its own limits.
 
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -57,15 +57,16 @@ pub(crate) fn clamp_percent(v: f64) -> f64 {
 }
 
 pub(crate) fn parse_rfc3339_ms(raw: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(raw.trim())
+    raw.trim()
+        .parse::<Timestamp>()
         .ok()
-        .map(|dt| dt.timestamp_millis())
+        .map(Timestamp::as_millisecond)
 }
 
 pub(crate) fn epoch_secs_to_iso(secs: i64) -> Option<String> {
-    Utc.timestamp_opt(secs, 0)
-        .single()
-        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    Timestamp::from_second(secs)
+        .ok()
+        .map(|ts| ts.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 pub(crate) fn format_window_label(seconds: i64) -> String {
@@ -469,6 +470,24 @@ pub async fn get_agent_usage(agent: &str) -> AgentUsageResponse {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn parses_rfc3339_and_formats_epoch_iso() {
+        assert_eq!(
+            epoch_secs_to_iso(1_700_000_000).as_deref(),
+            Some("2023-11-14T22:13:20Z")
+        );
+        assert_eq!(
+            parse_rfc3339_ms("2023-11-14T22:13:20Z"),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(
+            parse_rfc3339_ms(" 2023-11-15T00:13:20.456+02:00 "),
+            Some(1_700_000_000_456)
+        );
+        assert_eq!(parse_rfc3339_ms("2023-11-14T22:13:20"), None);
+        assert_eq!(parse_rfc3339_ms("not-a-timestamp"), None);
+    }
 
     #[test]
     fn parses_final_http_status_from_wget_stderr() {
