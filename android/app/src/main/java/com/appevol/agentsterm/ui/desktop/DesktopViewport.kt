@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,8 +30,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.desktop.DesktopFrame
 import com.appevol.agentsterm.desktop.DesktopStreamState
@@ -60,6 +63,34 @@ internal fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
     return Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
 }
 
+/**
+ * The pixel of the picture under a touch at [position], or null when the touch is beside the
+ * picture.
+ *
+ * [position] is in the coordinates of the [container] the picture is fitted into, before the zoom
+ * ([scale] around the container's centre, then moved by [pan]) is applied.
+ */
+internal fun picturePixelAt(
+    position: Offset,
+    scale: Float,
+    pan: Offset,
+    container: IntSize,
+    pictureWidth: Int,
+    pictureHeight: Int,
+): IntOffset? {
+    if (scale <= 0f) return null
+    val center = Offset(container.width / 2f, container.height / 2f)
+    val unzoomed = center + (position - pan - center) / scale
+    val picture = fitPicture(pictureWidth, pictureHeight, container.toSize())
+    // `RectF.contains` leaves out the right and bottom edges, which a finger can still touch.
+    val inside =
+        unzoomed.x in picture.left..picture.right && unzoomed.y in picture.top..picture.bottom
+    if (picture.isEmpty || !inside) return null
+    val x = ((unzoomed.x - picture.left) / picture.width() * pictureWidth).toInt()
+    val y = ((unzoomed.y - picture.top) / picture.height() * pictureHeight).toInt()
+    return IntOffset(x.coerceIn(0, pictureWidth - 1), y.coerceIn(0, pictureHeight - 1))
+}
+
 /** Draws the live picture. The frame is read while drawing, so updates skip recomposition. */
 @Composable
 private fun DesktopPicture(frame: State<DesktopFrame?>, modifier: Modifier = Modifier) {
@@ -81,12 +112,15 @@ private fun DesktopPicture(frame: State<DesktopFrame?>, modifier: Modifier = Mod
 /**
  * The live picture of the desktop with a progress mark while it is not up to date. Keeps the stream
  * open for as long as it is on screen.
+ *
+ * With [controlling], a tap on the zoomable picture clicks on the desktop instead of zooming.
  */
 @Composable
 internal fun DesktopLiveView(
     source: DesktopUiSource,
     modifier: Modifier = Modifier,
     zoomable: Boolean = false,
+    controlling: Boolean = false,
 ) {
     DisposableEffect(source) {
         val watching = source.watch()
@@ -95,12 +129,27 @@ internal fun DesktopLiveView(
     val frame = source.frame.collectAsStateWithLifecycle()
     val streamState by source.streamState.collectAsStateWithLifecycle()
     val zoom = remember { ZoomState() }
+    // The gesture detector keeps the first handler it was given, so the handler reads what it
+    // needs through state.
+    val currentSource by rememberUpdatedState(source)
+    val onTap: ((Offset) -> Unit)? =
+        if (controlling) {
+            { position ->
+                frame.value?.bitmap?.let { picture ->
+                    zoom.picturePixelAt(position, picture.width, picture.height)?.let { pixel ->
+                        currentSource.onTap(pixel.x, pixel.y)
+                    }
+                }
+            }
+        } else {
+            null
+        }
     Box(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         DesktopPicture(
             frame = frame,
             modifier =
                 Modifier.fillMaxSize()
-                    .then(if (zoomable) Modifier.zoomable(zoom) else Modifier)
+                    .then(if (zoomable) Modifier.zoomable(zoom, onTap) else Modifier)
                     .testTag("desktop_picture"),
         )
         if (streamState != DesktopStreamState.LIVE) {
@@ -125,6 +174,9 @@ private class ZoomState {
         offset = clampPan(offset + pan, scale, size)
     }
 
+    fun picturePixelAt(position: Offset, pictureWidth: Int, pictureHeight: Int): IntOffset? =
+        picturePixelAt(position, scale, offset, size, pictureWidth, pictureHeight)
+
     /** Zooms in on the tapped point, or back out when already zoomed. */
     fun toggle(tap: Offset) {
         if (scale > 1f) {
@@ -138,13 +190,23 @@ private class ZoomState {
     }
 }
 
-/** Pinch to zoom, drag to move the zoomed picture, double-tap to zoom in and back out. */
-private fun Modifier.zoomable(state: ZoomState): Modifier =
+/**
+ * Pinch to zoom and drag to move the zoomed picture. A double-tap zooms in and back out, unless
+ * taps have somewhere to go: with [onTap] every tap is passed on at once, the second of a quick
+ * pair included, the way a double-click needs it.
+ */
+private fun Modifier.zoomable(state: ZoomState, onTap: ((Offset) -> Unit)?): Modifier =
     this.onSizeChanged { state.size = it }
         .pointerInput(state) {
             detectTransformGestures { _, pan, zoom, _ -> state.transform(pan, zoom) }
         }
-        .pointerInput(state) { detectTapGestures(onDoubleTap = state::toggle) }
+        .pointerInput(state, onTap != null) {
+            if (onTap != null) {
+                detectTapGestures(onTap = onTap)
+            } else {
+                detectTapGestures(onDoubleTap = state::toggle)
+            }
+        }
         .graphicsLayer {
             scaleX = state.scale
             scaleY = state.scale

@@ -11,7 +11,8 @@
 #   vm-alpine-321      Alpine Linux 3.21 (musl libc, BusyBox ash, wget-only/no curl, zero git/python3)
 #
 # Ubuntu 24.04, Debian 12, Fedora 41 and Alpine also carry TigerVNC's `Xvnc` for the virtual
-# desktop tests. The other targets do without it, as a VM does until someone installs it.
+# desktop tests, and `xev` to see the input a viewer sends arrive on the display. The other
+# targets do without them, as a VM does until someone installs TigerVNC.
 
 # ---------------------------------------------------------------------------
 # 1. Ubuntu 24.04 LTS (zero git, zero python3, curl + dash + Vixie cron)
@@ -30,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     socat \
     tigervnc-standalone-server \
+    x11-utils \
     && rm -rf /var/lib/apt/lists/* \
     && ! command -v git \
     && ! command -v python3
@@ -135,6 +137,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     socat \
     tigervnc-standalone-server \
     wget \
+    x11-utils \
     && rm -rf /var/lib/apt/lists/* \
     && ! command -v git \
     && ! command -v python3 \
@@ -231,6 +234,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
     shadow-utils \
     socat \
     tigervnc-server-minimal \
+    xev \
     && dnf clean all \
     && ! command -v git \
     && ! command -v python3 \
@@ -327,6 +331,7 @@ RUN apk add --no-cache \
     procps-ng \
     socat \
     tigervnc \
+    xev \
     && ! command -v git \
     && ! command -v python3 \
     && ! command -v curl

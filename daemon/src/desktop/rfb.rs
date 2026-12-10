@@ -1,10 +1,11 @@
-//! The part of the RFB (VNC) protocol the daemon needs to read the screen of its own `Xvnc`.
+//! The part of the RFB (VNC) protocol the daemon needs to read the screen of its own `Xvnc`
+//! and to pass a viewer's taps and keys on to it.
 //!
 //! The client asks for one pixel format and for the `Raw` encoding only. The connection is a
 //! local Unix socket, so compressing in `Xvnc` would cost more than it saves, and `Raw` keeps
 //! the parser small. Protocol reference: <https://github.com/rfbproto/rfbproto>.
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 /// Bytes per pixel of the format the client asks for (red, green, blue, unused).
 pub(super) const BYTES_PER_PIXEL: usize = 4;
@@ -21,6 +22,8 @@ const MAX_NAME_BYTES: u32 = 4096;
 const CLIENT_SET_PIXEL_FORMAT: u8 = 0;
 const CLIENT_SET_ENCODINGS: u8 = 2;
 const CLIENT_UPDATE_REQUEST: u8 = 3;
+const CLIENT_KEY_EVENT: u8 = 4;
+const CLIENT_POINTER_EVENT: u8 = 5;
 const SERVER_FRAMEBUFFER_UPDATE: u8 = 0;
 const SERVER_SET_COLOUR_MAP: u8 = 1;
 const SERVER_BELL: u8 = 2;
@@ -146,6 +149,46 @@ pub(super) struct Update {
     pub resized: bool,
 }
 
+/// The `FramebufferUpdateRequest` for the whole screen. An incremental request is answered once
+/// something on the screen has changed; a full one is answered right away with the whole screen.
+pub(super) fn update_request(framebuffer: &Framebuffer, incremental: bool) -> [u8; 10] {
+    let mut message = [0u8; 10];
+    message[0] = CLIENT_UPDATE_REQUEST;
+    message[1] = u8::from(incremental);
+    message[6..8].copy_from_slice(&framebuffer.width.to_be_bytes());
+    message[8..10].copy_from_slice(&framebuffer.height.to_be_bytes());
+    message
+}
+
+/// Something a viewer does on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputEvent {
+    /// The pointer is at `x`, `y` with the buttons of `buttons` held down (bit 0 is the left
+    /// button). A click is one event with the bit set and one without.
+    Pointer { buttons: u8, x: u16, y: u16 },
+    /// The key with the X11 keysym `keysym` went down or up.
+    Key { down: bool, keysym: u32 },
+}
+
+impl InputEvent {
+    /// The RFB `PointerEvent` or `KeyEvent` message for the event.
+    pub(super) fn encode(self) -> Vec<u8> {
+        match self {
+            Self::Pointer { buttons, x, y } => {
+                let mut message = vec![CLIENT_POINTER_EVENT, buttons];
+                message.extend_from_slice(&x.to_be_bytes());
+                message.extend_from_slice(&y.to_be_bytes());
+                message
+            }
+            Self::Key { down, keysym } => {
+                let mut message = vec![CLIENT_KEY_EVENT, u8::from(down), 0, 0];
+                message.extend_from_slice(&keysym.to_be_bytes());
+                message
+            }
+        }
+    }
+}
+
 /// An RFB connection after the handshake.
 pub(super) struct RfbClient<S> {
     stream: S,
@@ -213,23 +256,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> RfbClient<S> {
         Ok((Self { stream }, framebuffer))
     }
 
-    /// Asks for the next update. An incremental request is answered once something on the
-    /// screen has changed; a full one is answered right away with the whole screen.
+    /// Asks for the next update. See [`update_request`].
+    #[cfg(test)]
     pub(super) async fn request_update(
         &mut self,
         framebuffer: &Framebuffer,
         incremental: bool,
     ) -> Result<(), RfbError> {
-        let mut message = [0u8; 10];
-        message[0] = CLIENT_UPDATE_REQUEST;
-        message[1] = u8::from(incremental);
-        message[6..8].copy_from_slice(&framebuffer.width.to_be_bytes());
-        message[8..10].copy_from_slice(&framebuffer.height.to_be_bytes());
-        self.stream.write_all(&message).await?;
+        self.stream
+            .write_all(&update_request(framebuffer, incremental))
+            .await?;
         self.stream.flush().await?;
         Ok(())
     }
 
+    /// Separates reading from writing. Reading an update cannot be interrupted, and a viewer's
+    /// input must not wait for the screen to change, so the two sides run independently.
+    pub(super) fn into_split(self) -> (RfbClient<ReadHalf<S>>, WriteHalf<S>) {
+        let (reader, writer) = tokio::io::split(self.stream);
+        (RfbClient { stream: reader }, writer)
+    }
+}
+
+impl<S: AsyncRead + Unpin> RfbClient<S> {
     /// Reads server messages until one framebuffer update has been applied to `framebuffer`.
     ///
     /// Not cancel-safe: dropping the future in the middle of a message leaves the stream out
@@ -504,6 +553,56 @@ pub(super) mod tests {
         let (mut client, mut framebuffer) = connect_scripted(script).await.unwrap();
         let err = client.read_update(&mut framebuffer).await.err().unwrap();
         assert!(matches!(err, RfbError::Io(_)), "{err}");
+    }
+
+    #[tokio::test]
+    async fn split_client_reads_updates_while_the_other_half_writes_input() {
+        let (client_end, mut server_end) = duplex(1 << 20);
+        let server = tokio::spawn(async move {
+            server_end.write_all(&server_hello(4, 3)).await.unwrap();
+            let mut handshake = vec![0u8; 12 + 1 + 1 + 20 + 12];
+            server_end.read_exact(&mut handshake).await.unwrap();
+            // The update is sent only once the input has arrived, so the client must be able
+            // to write while a read is pending.
+            let mut input = [0u8; 6 + 8 + 8];
+            server_end.read_exact(&mut input).await.unwrap();
+            let update = update_message(&[(rect(0, 0, 4, 3), [5, 6, 7])]);
+            server_end.write_all(&update).await.unwrap();
+            input
+        });
+
+        let (client, mut framebuffer) = RfbClient::connect(client_end).await.unwrap();
+        let (mut reader, mut writer) = client.into_split();
+        let read = tokio::spawn(async move {
+            reader.read_update(&mut framebuffer).await.unwrap();
+            framebuffer
+        });
+        for event in [
+            InputEvent::Pointer {
+                buttons: 1,
+                x: 300,
+                y: 2,
+            },
+            InputEvent::Key {
+                down: true,
+                keysym: 0xFF0D,
+            },
+            InputEvent::Key {
+                down: false,
+                keysym: 0x0100_20AC,
+            },
+        ] {
+            writer.write_all(&event.encode()).await.unwrap();
+        }
+
+        let input = server.await.unwrap();
+        assert_eq!(&input[..6], &[CLIENT_POINTER_EVENT, 1, 1, 44, 0, 2]);
+        assert_eq!(
+            &input[6..14],
+            &[CLIENT_KEY_EVENT, 1, 0, 0, 0, 0, 0xFF, 0x0D]
+        );
+        assert_eq!(&input[14..], &[CLIENT_KEY_EVENT, 0, 0, 0, 1, 0, 0x20, 0xAC]);
+        assert_eq!(pixel(&read.await.unwrap(), 3, 2), [5, 6, 7]);
     }
 
     #[test]

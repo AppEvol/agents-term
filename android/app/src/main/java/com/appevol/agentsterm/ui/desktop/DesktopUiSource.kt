@@ -2,6 +2,7 @@ package com.appevol.agentsterm.ui.desktop
 
 import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.desktop.DesktopFrame
+import com.appevol.agentsterm.desktop.DesktopKey
 import com.appevol.agentsterm.desktop.DesktopStreamState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,4 +24,8 @@ internal data class DesktopUiSource(
     val onStart: () -> Unit = {},
     val onStop: () -> Unit = {},
     val onRefresh: () -> Unit = {},
+    /** Clicks on a pixel of the desktop's screen. */
+    val onTap: (x: Int, y: Int) -> Unit = { _, _ -> },
+    val onTypeText: (String) -> Unit = {},
+    val onPressKey: (DesktopKey) -> Unit = {},
 )

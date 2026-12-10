@@ -26,6 +26,63 @@ private const val TILE_FLAG_LAST = 1
 /** Sent after the last tile of an update has been shown. The daemon then sends the next one. */
 val DESKTOP_STREAM_ACK: ByteString = ByteString.of(1)
 
+private const val POINTER_MESSAGE: Byte = 2
+private const val KEY_MESSAGE: Byte = 3
+
+/** The left mouse button in the button mask of [desktopPointerMessage]. */
+const val DESKTOP_BUTTON_LEFT = 1
+
+/**
+ * Tells the daemon where the pointer is on the screen and which buttons are held ([buttons] is a
+ * mask, [DESKTOP_BUTTON_LEFT] for the left one). A click is one message with the button and one
+ * without.
+ */
+fun desktopPointerMessage(buttons: Int, x: Int, y: Int): ByteString =
+    ByteString.of(
+        POINTER_MESSAGE,
+        buttons.toByte(),
+        (x shr 8).toByte(),
+        x.toByte(),
+        (y shr 8).toByte(),
+        y.toByte(),
+    )
+
+/** Tells the daemon that the key with the X11 keysym [keysym] went down or up. */
+fun desktopKeyMessage(down: Boolean, keysym: Int): ByteString =
+    ByteString.of(
+        KEY_MESSAGE,
+        if (down) 1 else 0,
+        (keysym ushr 24).toByte(),
+        (keysym ushr 16).toByte(),
+        (keysym ushr 8).toByte(),
+        keysym.toByte(),
+    )
+
+/** Keys the desktop view offers next to text. [keysym] is the key's X11 keysym. */
+enum class DesktopKey(val keysym: Int) {
+    BACKSPACE(0xFF08),
+    ENTER(0xFF0D),
+}
+
+private const val KEYSYM_TAB = 0xFF09
+private const val KEYSYM_UNICODE = 0x01000000
+private const val LATIN1_END = 0xFF
+
+/**
+ * The X11 keysym that types the character [codePoint], or null for a character that no key types.
+ *
+ * Latin-1 characters are their own keysyms. Every other character is its code point with
+ * [KEYSYM_UNICODE] set, which the display server maps to a key on the fly.
+ */
+fun keysymForCodePoint(codePoint: Int): Int? =
+    when {
+        codePoint == '\n'.code -> DesktopKey.ENTER.keysym
+        codePoint == '\t'.code -> KEYSYM_TAB
+        codePoint < ' '.code || codePoint in 0x7F until 0xA0 -> null
+        codePoint <= LATIN1_END -> codePoint
+        else -> KEYSYM_UNICODE or codePoint
+    }
+
 /**
  * Reads the header of a stream message. Returns null for anything that is not a tile that fits its
  * screen, so a bad message can never draw outside the picture.

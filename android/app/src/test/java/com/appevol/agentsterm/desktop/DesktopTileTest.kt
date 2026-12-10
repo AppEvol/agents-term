@@ -58,6 +58,22 @@ class DesktopTileTest {
     }
 
     @Test
+    fun charactersMapToTheKeysymsTheDisplayServerExpects() {
+        // Latin-1 is its own keysym, and everything above it carries the Unicode marker.
+        assertEquals(0x41, keysymForCodePoint('A'.code))
+        assertEquals(0x20, keysymForCodePoint(' '.code))
+        assertEquals(0xE9, keysymForCodePoint('é'.code))
+        assertEquals(0x010020AC, keysymForCodePoint('€'.code))
+        assertEquals(0x0101F600, keysymForCodePoint("😀".codePointAt(0)))
+        assertEquals(DesktopKey.ENTER.keysym, keysymForCodePoint('\n'.code))
+        assertEquals(0xFF09, keysymForCodePoint('\t'.code))
+        // Control characters have no key. Sent as they are, 0x08 would not be Backspace.
+        for (control in listOf(0x00, 0x08, 0x1B, 0x7F, 0x9F)) {
+            assertNull("U+%04X".format(control), keysymForCodePoint(control))
+        }
+    }
+
+    @Test
     fun arbitraryBytesNeverThrowAndAcceptedTilesFitTheirScreen() {
         forAll(
             name = "desktop tile parser",

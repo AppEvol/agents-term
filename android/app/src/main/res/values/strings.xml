@@ -339,6 +339,12 @@
     <string name="desktop_action_start">Start desktop</string>
     <string name="desktop_action_stop">Stop</string>
     <string name="desktop_action_check_again">Check again</string>
+    <string name="desktop_action_control">Control</string>
+    <string name="desktop_control_banner">Taps and typing go to the desktop</string>
+    <string name="desktop_text_placeholder">Text to type</string>
+    <string name="desktop_action_type_text">Type it on the desktop</string>
+    <string name="desktop_key_backspace">Backspace</string>
+    <string name="desktop_key_enter">Enter</string>
     <string name="desktop_starting_body">Starting the desktop…</string>
     <string name="desktop_stopped_title">The desktop is not running</string>
     <string name="desktop_stopped_body">Start it to watch agents use a browser or other apps on your VM.</string>
