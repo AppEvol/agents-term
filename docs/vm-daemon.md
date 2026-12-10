@@ -56,6 +56,7 @@ Other subcommands:
 - `ensure-running [--host HOST] [--port PORT]` — start the daemon if not already running (used by `@reboot` crontab).
 - `update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]` — download a validated release tag (or `latest`) over HTTPS, verify its Ed25519 `.sha256.sig` signature, `.sha256` checksum, and embedded build hash marker as raw bytes before marking executable, back up the current healthy binary to `~/.agents-term/bin/agentsterm-daemon.prev`, atomically install, and run `install` with automatic rollback on failure. Set `AGENTSTERM_DISABLE_SELF_UPDATE=1` to disable self-update.
 - `rollback [--host HOST] [--port PORT]` — restore `~/.agents-term/bin/agentsterm-daemon.prev` to `~/.agents-term/bin/agentsterm-daemon` and restart the service. Works both as `agentsterm-daemon rollback` and directly via `~/.agents-term/bin/agentsterm-daemon.prev rollback` (breakglass recovery if the newly installed binary cannot start).
+- `desktop start|stop|status [--size WxH]` — control the virtual desktop that the app shows live, and print its `DISPLAY`, `XAUTHORITY` and browser DevTools endpoint (see [Virtual Desktop](virtual-desktop.md)).
 - `app ...` — inspect or drive the connected Android app (also installed as the `~/.agents-term/bin/agents_term_app_cli` symlink; see [Live Debugging](live-debugging.md)).
 
 To run tests for the daemon and shell installer from source, see the [Testing Guide](testing.md).

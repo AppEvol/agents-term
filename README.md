@@ -84,6 +84,7 @@ AgentsTerm connects over SSH, installs and verifies the VM daemon automatically,
 - **Switch or manage tabs:** Open the **tabs drawer** (top-left) to jump between up to 10 persistent tabs, close finished tasks, or reopen **Recently closed** tabs.
 - **Send, queue, or interrupt:** Type in the composer to chat or run commands. Sending while an agent is busy queues the message; **hold the stop button** to interrupt a running turn. Tap the attach icon to send photos or screenshots to coding agents.
 - **Message actions:** Long-press any message to **Reply** (quotes into the composer and sends reply context to the agent), **Forward** (prefills another open tab's draft or shares via Android), **Copy**, **Select text** (partial selection), **Select** (multi-message copy/forward), inspect **Info**, or **Pin / Unpin** messages to the pinned banner with quick jump-to-message navigation.
+- **Watch the VM's desktop:** When an agent starts the VM's [virtual desktop](docs/virtual-desktop.md) for browser or GUI work, a live **Desktop** pane appears above the chat. Tap it for a full-screen view with pinch-to-zoom, or open **More options (`⋮`) → Desktop** to start or stop it yourself (needs TigerVNC on the VM).
 - **Change models & settings:** Tap the **model chip** to switch models or check usage limits. Open **More options (`⋮`) → Settings & Debug** to pick a theme, edit your VM connection, or copy a setup autofill link for future reinstalls.
 
 ## Troubleshooting
@@ -101,6 +102,7 @@ For token rotation, manual daemon setup, and other VM issues, see [VM Daemon Set
 - [Architecture](docs/architecture.md) — System topology, `$HOME/.agents-term/` layout, and tab storage
 - [Testing Guide](docs/testing.md) — Testing philosophy, full test landscape (unit/UI, PBT, TLA+, fuzzing, crash-consistency, soak, E2E, benchmarks), static checks, and CI gating
 - [Development & Releases](docs/development.md) — Local toolchains, emulator setup, live Perfetto tracing, building the Android APK, and verified releases
+- [Virtual Desktop](docs/virtual-desktop.md) — Watching agents use a browser or GUI apps on the VM live, VM setup, stream format, and security notes
 - [Live Debugging](docs/live-debugging.md) — Inspecting and driving the app from VM agents (`agents_term_app_cli`)
 - [Test Dashboard (Allure 3)](https://appevol.github.io/agents-term/) — Live test results, per-suite metrics, and multi-run trend history from `main`
 - [CI Runtime Dashboard](https://appevol.github.io/agents-term/ci-runtime.html) — Rolling 5-run average code CI wall-clock duration, trend chart, and recent GitHub Actions run timings

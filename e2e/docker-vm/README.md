@@ -12,6 +12,8 @@ Provides a multi-distro matrix of realistic Linux Docker VM targets (`e2e/docker
 | `vm-amazonlinux-2023` | `amazonlinux:2023` | AWS EC2 default Linux, `bash`, `curl`, **no `cron`** |
 | `vm-alpine-321` | `alpine:3.21` | Pure **musl libc**, BusyBox `ash`, **`wget`-only (no `curl`)**, zero `git`/`python3` |
 
+`vm-ubuntu-2404`, `vm-debian-12`, `vm-fedora-41` and `vm-alpine-321` also carry TigerVNC's `Xvnc`, so `test_desktop_e2e.py` runs the [virtual desktop](../../docs/virtual-desktop.md) against each distro's own display server. The other targets check the answer a VM without it gives.
+
 ## Run Headless Multi-Distro Rust Daemon E2E Locally
 
 Run the default target (`vm-ubuntu-2404`):
