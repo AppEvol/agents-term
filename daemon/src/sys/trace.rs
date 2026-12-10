@@ -297,7 +297,9 @@ pub fn start(dir: &Path) -> Result<PathBuf, StartError> {
     };
     fs::create_dir_all(dir).map_err(|e| io_error("create", dir, e))?;
     let pid = std::process::id();
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
+    let stamp = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%S%3fZ")
+        .to_string();
     // Two recordings can start within the same millisecond; the second gets a numbered name.
     let mut attempt = 1;
     let (path, file) = loop {

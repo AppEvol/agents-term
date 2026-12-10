@@ -1,8 +1,10 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use std::io::{self, Write};
 
 pub fn utc_iso_now() -> String {
-    Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
 pub fn log_info(msg: &str) {

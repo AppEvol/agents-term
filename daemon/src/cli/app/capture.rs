@@ -1,5 +1,5 @@
 use base64::Engine;
-use chrono::Local;
+use jiff::ZonedDateTime;
 use serde_json::{json, Map, Value};
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -163,7 +163,7 @@ pub(super) fn capture_output_path(
             })?;
             dir.join(format!(
                 "agentsterm-{kind}-{}-{}.{ext}",
-                Local::now().format("%Y%m%d-%H%M%S"),
+                ZonedDateTime::now().strftime("%Y%m%d-%H%M%S"),
                 std::process::id()
             ))
         }

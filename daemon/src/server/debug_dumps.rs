@@ -1,5 +1,5 @@
 use base64::Engine;
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
@@ -35,18 +35,16 @@ pub(crate) fn sanitize_dump_segment(raw: Option<&str>) -> String {
 }
 
 fn utc_stamp(epoch_ms: i64) -> String {
-    Utc.timestamp_millis_opt(epoch_ms)
-        .single()
-        .unwrap_or_else(Utc::now)
-        .format("%Y%m%d-%H%M%SZ")
+    Timestamp::from_millisecond(epoch_ms)
+        .unwrap_or_else(|_| Timestamp::now())
+        .strftime("%Y%m%d-%H%M%SZ")
         .to_string()
 }
 
 fn iso_ms(epoch_ms: i64) -> String {
-    Utc.timestamp_millis_opt(epoch_ms)
-        .single()
-        .unwrap_or_else(Utc::now)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+    Timestamp::from_millisecond(epoch_ms)
+        .unwrap_or_else(|_| Timestamp::now())
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }
 
@@ -399,4 +397,16 @@ pub(super) async fn list_debug_dumps_async() -> DebugDumpsListResponse {
             root: String::new(),
             dumps: Vec::new(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_utc_dump_timestamps() {
+        assert_eq!(utc_stamp(1_700_000_000_456), "20231114-221320Z");
+        assert_eq!(iso_ms(1_700_000_000_456), "2023-11-14T22:13:20.456Z");
+        assert_eq!(iso_ms(1_700_000_000_000), "2023-11-14T22:13:20.000Z");
+    }
 }
