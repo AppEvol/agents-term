@@ -16,7 +16,6 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::pty::{open_pidfd, pidfd_send_signal};
 use crate::sys::config::{
     agents_term_home, bin_dir, daemon_commit, daemon_log_path, daemon_pid_path,
     detect_tailscale_ip, ensure_config_dir, ensure_debugging_docs, ensure_dir_0700, home_dir,
@@ -25,6 +24,7 @@ use crate::sys::config::{
 };
 use crate::sys::failpoint;
 use crate::sys::http_client::http_request;
+use crate::sys::util::{open_pidfd, pidfd_send_signal};
 
 pub(crate) const UNIT_NAME: &str = "agentsterm-daemon.service";
 const CRON_MARKER: &str = "# agentsterm-daemon-reboot";

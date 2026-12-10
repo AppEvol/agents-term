@@ -32,11 +32,12 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::server::TRACE_ROUTE;
 use crate::sys::config::{is_wildcard_host, load_config_if_exists};
 use crate::sys::http_client::http_request;
 use crate::sys::log::log_warn;
 use crate::sys::util::lock_or_recover;
+
+pub const TRACE_ROUTE: &str = "/api/debug/trace";
 
 /// Events held in memory between two writes. Further events are counted as dropped.
 const MAX_PENDING_EVENTS: usize = 250_000;

@@ -1,7 +1,36 @@
 use regex::Regex;
 use serde_json::Value;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(crate) fn open_pidfd(pid: u32) -> Option<OwnedFd> {
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+        return None;
+    };
+    if pid_t <= 1 {
+        return None;
+    }
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0 as libc::c_uint) };
+    if fd >= 0 {
+        Some(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) })
+    } else {
+        None
+    }
+}
+
+pub(crate) fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            sig,
+            std::ptr::null::<libc::siginfo_t>(),
+            0 as libc::c_uint,
+        )
+    };
+    rc == 0
+}
 
 /// Acquires a `std::sync::Mutex`, recovering the inner guard if a previous holder panicked
 /// instead of cascading a poison panic across the daemon.
@@ -327,23 +356,8 @@ pub fn summarize_task_prompt(raw: &str, max_len: usize) -> Option<String> {
     Some(format!("{cut}…"))
 }
 
-pub fn derive_task_summary_from_messages(
-    messages: &[crate::protocol::ChatMessage],
-    max_len: usize,
-) -> Option<String> {
-    for msg in messages {
-        if msg.role != crate::protocol::MessageRole::User {
-            continue;
-        }
-        let trimmed = msg.text.trim();
-        if trimmed.is_empty() || model_slash_re().is_match(trimmed) {
-            continue;
-        }
-        if let Some(summary) = summarize_task_prompt(trimmed, max_len) {
-            return Some(summary);
-        }
-    }
-    None
+pub fn is_model_slash_command(text: &str) -> bool {
+    model_slash_re().is_match(text)
 }
 
 pub fn summarize_command(command: &str) -> String {

@@ -1,0 +1,46 @@
+name: Rust Security Advisories (cargo-deny)
+
+on:
+  schedule:
+    # Daily at 08:17 UTC
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-advisories:
+    name: RustSec Advisories (daemon)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up Rust toolchain
+        uses: ./.github/actions/setup-rust
+        with:
+          key-prefix: cargo-advisories
+
+      - name: Cache pinned static-check tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/agentsterm-static-checks
+          key: static-checks-${{ runner.os }}-${{ hashFiles('scripts/static-checks.sh') }}
+
+      - name: Ensure pinned cargo-deny binary
+        run: scripts/static-checks.sh --ensure-tools
+
+      - name: Check daemon crates against RustSec advisory database
+        run: |
+          set -euo pipefail
+          cargo_deny_version="$(awk -F= '/^CARGO_DENY_VERSION=/{print $2; exit}' scripts/static-checks.sh)"
+          cargo_deny="${HOME}/.cache/agentsterm-static-checks/bin/cargo-deny-${cargo_deny_version}"
+          "$cargo_deny" --manifest-path daemon/Cargo.toml --config daemon/deny.toml check advisories

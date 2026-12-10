@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -153,11 +154,45 @@ def _parse_cargo_feature_flags(cmd: Sequence[str]) -> Optional[List[str]]:
     return flags
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    from infra.cli import build_parser
+def add_unittest_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--start-dir", required=True, help="Directory to discover tests from")
+    parser.add_argument("--pattern", default="test*.py", help="Filename pattern (default: test*.py)")
+    parser.add_argument("--top-level-dir", default=None, help="Top-level project directory for imports")
+    parser.add_argument("--output", required=True, help="Allure results output directory")
+    parser.add_argument("--parent-suite", required=True, help="Top-level Allure parentSuite label")
+    parser.add_argument("--suite", default=None, help="Override suite label (e.g., matrix label)")
+    parser.add_argument("--variant", default=None, help="Unique matrix variant prefix for fullName/historyId")
+    parser.add_argument("--param", action="append", default=[], help="Test parameter KEY=VALUE (repeatable)")
+    parser.add_argument("--tag", action="append", default=[], help="Extra Allure tag label (repeatable)")
+    parser.add_argument("--verbosity", type=int, default=2, help="unittest verbosity (default: 2)")
+    parser.add_argument("--test-id", help="Run a single fully qualified unittest method")
+    parser.add_argument("--completion-file", help="Create this marker only after a complete unittest run")
 
+
+def add_cargo_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--output", required=True, help="Allure results output directory")
+    parser.add_argument("--parent-suite", default="Rust VM Daemon", help="Top-level Allure parentSuite label")
+    parser.add_argument("--cwd", default=None, help="Working directory for cargo command")
+    parser.add_argument("--log-file", default=None, help="Parse an existing cargo test log instead of running")
+    parser.add_argument("--exit-code", type=int, default=0, help="Exit code to assume with --log-file")
+    parser.add_argument("--tag", action="append", default=[], help="Extra Allure tag label (repeatable)")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="Cargo command after `--`")
+
+
+def _build_native_retries_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m infra native-retries",
+        description="Run Python unittest or Cargo suite with per-case isolated retries",
+    )
+    subparsers = parser.add_subparsers(dest="subcommand", required=True)
+    add_unittest_arguments(subparsers.add_parser("unittest", help="Run Python unittest discovery with retries"))
+    add_cargo_arguments(subparsers.add_parser("cargo", help="Run Cargo test suite with retries"))
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(raw_argv)
+    args = _build_native_retries_parser().parse_args(raw_argv)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     if list(output.glob("*-result.json")):

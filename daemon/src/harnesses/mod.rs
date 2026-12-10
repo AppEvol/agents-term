@@ -97,5 +97,13 @@ mod tests {
         }
         assert!(get("shell").is_none());
         assert!(get("unknown").is_none());
+        for harness in all() {
+            assert_eq!(
+                crate::store::default_agent_label(harness.kind()),
+                harness.label(),
+                "store::default_agent_label drifted from harness label for {}",
+                harness.kind()
+            );
+        }
     }
 }

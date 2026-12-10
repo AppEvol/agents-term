@@ -11,13 +11,12 @@ use crate::harnesses::turn::{
 };
 use crate::harnesses::{Harness, OutputStream};
 use crate::protocol::{PermissionMode, TabRecord};
-use crate::pty::open_pidfd;
 use crate::pty::shell::signal_process_group;
 use crate::store::validate_working_dir;
 use crate::sys::config::{enriched_path, resolve_binary};
 use crate::sys::log::log_warn;
 use crate::sys::trace;
-use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
+use crate::sys::util::{lock_or_recover, now_ms, open_pidfd, MutexExt};
 
 use super::lifecycle::TurnOutcome;
 use super::stream::{

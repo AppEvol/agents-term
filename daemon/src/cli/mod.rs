@@ -86,9 +86,18 @@ pub fn run_main() -> ExitCode {
             unsafe {
                 libc::signal(libc::SIGPIPE, libc::SIG_DFL);
             }
+            let artifact_args = &argv[1..];
+            if artifact_args.first().map(String::as_str) == Some("preview") {
+                // Previews are rendered by the phone app, so they go through the app command channel.
+                let mut forwarded = vec!["artifact-preview".to_string()];
+                forwarded.extend_from_slice(&artifact_args[1..]);
+                return ExitCode::from(
+                    app::run_app_cli("agentsterm-daemon artifact", &forwarded) as u8
+                );
+            }
             return ExitCode::from(crate::content::artifacts::run_artifact_cli(
                 "agentsterm-daemon artifact",
-                &argv[1..],
+                artifact_args,
             ) as u8);
         }
         if first == "update" {

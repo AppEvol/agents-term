@@ -4,6 +4,7 @@ name = "agentsterm-daemon"
 # Keep this Cargo manifest placeholder fixed so bumping VERSION is a single-line change.
 version = "0.0.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "Single-binary VM daemon and live app-debugging CLI for AgentsTerm"
 
 [[bin]]

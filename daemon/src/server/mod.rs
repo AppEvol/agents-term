@@ -1,6 +1,7 @@
 pub(crate) mod auth;
 pub(crate) mod debug_dumps;
 mod fs;
+mod info;
 mod pty_ws;
 mod routes;
 mod ws;
@@ -27,12 +28,9 @@ use crate::protocol::{HtmlArtifact, WsServerEvent};
 use crate::pty::PtyManager;
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::store::StateStore;
-use crate::sys::config::{
-    build_server_info, build_server_info_with_probes, daemon_commit, ensure_debugging_docs,
-    ServerInfoProbeCache, SERVER_VERSION,
-};
+use crate::sys::config::{daemon_commit, ensure_debugging_docs, SERVER_VERSION};
 use crate::sys::log::{log_info, log_warn};
-use crate::sys::trace;
+use crate::sys::trace::{self, TRACE_ROUTE};
 use crate::sys::util::lock_or_recover;
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 
@@ -49,6 +47,7 @@ pub(crate) use debug_dumps::sanitize_dump_segment;
 #[cfg(test)]
 pub(crate) use debug_dumps::save_debug_dump_in;
 
+use info::{build_server_info, build_server_info_with_probes, ServerInfoProbeCache};
 use pty_ws::pty_ws_handler;
 use routes::{
     delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
@@ -63,7 +62,6 @@ use routes::{
 use ws::ws_handler;
 
 pub(super) const PING_INTERVAL: Duration = Duration::from_secs(25);
-pub const TRACE_ROUTE: &str = "/api/debug/trace";
 /// How often the counters are sampled while a trace is being recorded.
 const TRACE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
