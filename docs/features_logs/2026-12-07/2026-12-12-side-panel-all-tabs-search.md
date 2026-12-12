@@ -1,0 +1,4 @@
+- **Search all open and closed tabs from the side panel** ([PR #459](https://github.com/AppEvol/agents-term/pull/459)):
+  - Added an always-visible search field (`Search all tabs…`) with a clear button in the side panel (`TabSidebarBody`) for both phone drawers and expanded tablet sidebars.
+  - Typing a query filters open tabs (preserving pinned/unpinned grouping) and surfaces matching recently closed tabs inline with direct **Revive** support, matching title, agent label, folder name, model, task summary, and last message preview.
+  - Made the search input always visible with a clear button in `RecentlyClosedTabsSheet` as well, resetting list scroll position on filter changes and clearing the drawer query on close.
