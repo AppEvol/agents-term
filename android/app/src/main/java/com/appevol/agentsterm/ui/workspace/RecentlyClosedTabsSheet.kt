@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +53,7 @@ import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.data.matchesSearchQuery
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -103,17 +107,10 @@ internal fun RecentlyClosedTabsContent(
 
     val filteredTabs =
         remember(closedTabs, filterQuery, availableAgents) {
-            val q = filterQuery.trim()
-            if (q.isEmpty()) {
+            if (filterQuery.isBlank()) {
                 closedTabs
             } else {
-                closedTabs.filter { tab ->
-                    tab.title.contains(q, ignoreCase = true) ||
-                        tab.agentLabel(availableAgents).contains(q, ignoreCase = true) ||
-                        tab.folderName.contains(q, ignoreCase = true) ||
-                        tab.taskSummary?.contains(q, ignoreCase = true) == true ||
-                        tab.lastMessagePreview?.contains(q, ignoreCase = true) == true
-                }
+                closedTabs.filter { tab -> tab.matchesSearchQuery(filterQuery, availableAgents) }
             }
         }
 
@@ -178,23 +175,38 @@ internal fun RecentlyClosedTabsContent(
             }
         }
 
-        if (closedTabs.size > 5) {
-            ThemedTextField(
-                value = filterQuery,
-                onValueChange = { filterQuery = it },
-                placeholder = { Text(stringResource(R.string.recently_closed_search_placeholder)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+        ThemedTextField(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            placeholder = { Text(stringResource(R.string.recently_closed_search_placeholder)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon =
+                if (filterQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { filterQuery = "" },
+                            modifier = Modifier.testTag("recently_closed_search_clear"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_clear_search),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
                 },
-                singleLine = true,
-                shape = themedCorner(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("recently_closed_search_input"),
-            )
-        }
+            singleLine = true,
+            shape = themedCorner(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("recently_closed_search_input"),
+        )
 
         when {
             closedTabs.isEmpty() -> {
@@ -236,7 +248,10 @@ internal fun RecentlyClosedTabsContent(
             }
 
             else -> {
+                val listState = rememberLazyListState()
+                LaunchedEffect(filterQuery.trim()) { listState.scrollToItem(0) }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -263,13 +278,15 @@ internal fun RecentlyClosedTabsContent(
 }
 
 @Composable
-private fun ClosedTabCard(
+internal fun ClosedTabCard(
     tab: TabRecord,
     agentLabel: String,
     closedAgoLabel: String,
     isReviving: Boolean,
     enabled: Boolean,
     onRevive: () -> Unit,
+    cardTestTag: String = "closed_tab_${tab.id}",
+    reviveButtonTestTag: String = "revive_tab_${tab.id}",
 ) {
     Surface(
         shape = themedCorner(14.dp),
@@ -279,7 +296,7 @@ private fun ClosedTabCard(
             Modifier.fillMaxWidth()
                 .clip(themedCorner(14.dp))
                 .clickable(enabled = enabled, onClick = onRevive)
-                .testTag("closed_tab_${tab.id}"),
+                .testTag(cardTestTag),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -335,7 +352,7 @@ private fun ClosedTabCard(
                 isDefault = false,
                 shape = themedCorner(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("revive_tab_${tab.id}"),
+                modifier = Modifier.testTag(reviveButtonTestTag),
             ) {
                 if (isReviving) {
                     CircularProgressIndicator(

@@ -89,6 +89,24 @@ fun TabRecord.agentLabel(availableAgents: List<AvailableAgentInfo>): String {
 fun TabRecord.agentLabel(serverInfo: ServerInfo?): String = agentLabel(serverInfo?.agents.orEmpty())
 
 /**
+ * True when [query] is blank or matches any user-visible metadata field of this tab (title, agent
+ * label, folder name, model, task summary, or last message preview).
+ */
+fun TabRecord.matchesSearchQuery(
+    query: String,
+    availableAgents: List<AvailableAgentInfo> = emptyList(),
+): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    return title.contains(q, ignoreCase = true) ||
+        agentLabel(availableAgents).contains(q, ignoreCase = true) ||
+        folderName.contains(q, ignoreCase = true) ||
+        (!agent.isShell && model?.contains(q, ignoreCase = true) == true) ||
+        taskSummary?.contains(q, ignoreCase = true) == true ||
+        lastMessagePreview?.contains(q, ignoreCase = true) == true
+}
+
+/**
  * True when every chrome-relevant field matches [other], ignoring ephemeral `statusDetail` progress
  * text and `updatedAt` timestamps that do not affect the drawer, header, or tab strip.
  */

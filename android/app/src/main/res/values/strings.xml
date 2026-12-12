@@ -85,6 +85,10 @@
     <string name="dialog_rename_label">Tab title</string>
     <string name="dialog_permission_title">Tool Permission Mode</string>
     <string name="drawer_persistent_tabs">PERSISTENT TABS (%1$d)</string>
+    <string name="drawer_search_tabs_placeholder">Search all tabs…</string>
+    <string name="drawer_search_closed_tabs">RECENTLY CLOSED (%1$d)</string>
+    <string name="drawer_search_no_matches">No tabs match \"%1$s\"</string>
+    <string name="action_clear_search">Clear search</string>
     <string name="drawer_empty_tabs">No tabs yet.\nTap New Tab to start one on your VM.</string>
     <string name="drawer_not_connected">Not connected</string>
     <string name="new_tab_sheet_title">New Persistent Agent Tab</string>

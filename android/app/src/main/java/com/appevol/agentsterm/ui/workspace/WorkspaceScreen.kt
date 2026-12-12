@@ -118,6 +118,8 @@ internal fun WorkspaceScreen(
     val transientUi = rememberWorkspaceTransientUiState()
     val interruptedTabsUiState by
         viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
+    val revivingClosedTabId by
+        viewModel.closedTabsController.revivingTabId.collectAsStateWithLifecycle()
 
     val activeTabDefaultSystemPrompt =
         remember(
@@ -198,6 +200,7 @@ internal fun WorkspaceScreen(
             drawerState = drawerState,
             state = state,
             debugSharingEnabled = debugSettings.enabled,
+            revivingClosedTabId = revivingClosedTabId,
             actions = workspaceActions,
         ) {
             WorkspaceScaffold(
@@ -413,6 +416,18 @@ private fun buildWorkspaceActions(
             handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosedSheet)
         },
         onOpenRecentlyClosed = ::openRecentlyClosedSheet,
+        onReviveClosedTab = { tabId ->
+            viewModel.closedTabsController.revive(tabId) { revived ->
+                env.dismissKeyboard()
+                env.scope.launch {
+                    if (env.drawerState.isOpen) env.drawerState.close()
+                    env.snackbarHostState.currentSnackbarData?.dismiss()
+                    env.snackbarHostState.showSnackbar(
+                        env.resources.getString(R.string.snackbar_tab_revived, revived.title),
+                    )
+                }
+            }
+        },
         onOpenDesktop = { transientUi.activeModal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },

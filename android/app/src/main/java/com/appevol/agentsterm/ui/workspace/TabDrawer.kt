@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.workspace
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +37,11 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,17 +50,21 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.data.matchesSearchQuery
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -66,6 +78,7 @@ import com.appevol.agentsterm.ui.theme.ThemedCompactActionChip
 import com.appevol.agentsterm.ui.theme.ThemedDrawerActionCard
 import com.appevol.agentsterm.ui.theme.ThemedDrawerTabCard
 import com.appevol.agentsterm.ui.theme.ThemedPanelHeaderCard
+import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.activityChip
 import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.sidebarBackdrop
@@ -76,12 +89,16 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 fun TabDrawerContent(
     state: WorkspaceChromeState,
     debugSharingEnabled: Boolean = false,
+    revivingClosedTabId: String? = null,
+    resetSearchKey: Int = 0,
+    nowMs: Long = System.currentTimeMillis(),
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onDeleteTab: (String) -> Unit,
     onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
+    onReviveClosedTab: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAppSettings: () -> Unit = {},
     onReconnect: () -> Unit,
@@ -93,12 +110,16 @@ fun TabDrawerContent(
         TabSidebarBody(
             state = state,
             debugSharingEnabled = debugSharingEnabled,
+            revivingClosedTabId = revivingClosedTabId,
+            resetSearchKey = resetSearchKey,
+            nowMs = nowMs,
             onSelectTab = onSelectTab,
             onNewTab = onNewTab,
             onDeleteTab = onDeleteTab,
             onTogglePinTab = onTogglePinTab,
             onCloseFinishedTabs = onCloseFinishedTabs,
             onOpenRecentlyClosed = onOpenRecentlyClosed,
+            onReviveClosedTab = onReviveClosedTab,
             onOpenSettings = onOpenSettings,
             onOpenAppSettings = onOpenAppSettings,
             onReconnect = onReconnect,
@@ -119,11 +140,38 @@ fun TabSidebarBody(
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
     debugSharingEnabled: Boolean = false,
+    revivingClosedTabId: String? = null,
+    resetSearchKey: Int = 0,
+    nowMs: Long = System.currentTimeMillis(),
     onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
+    onReviveClosedTab: (String) -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(resetSearchKey) {
+        if (resetSearchKey > 0) searchQuery = ""
+    }
+    val trimmedQuery = searchQuery.trim()
+    val isSearching = trimmedQuery.isNotEmpty()
+    val availableAgents = state.serverInfo?.agents.orEmpty()
+    val matchingOpenTabs =
+        remember(state.orderedTabs, trimmedQuery, availableAgents) {
+            if (!isSearching) {
+                state.orderedTabs
+            } else {
+                state.orderedTabs.filter { it.matchesSearchQuery(trimmedQuery, availableAgents) }
+            }
+        }
+    val matchingClosedTabs =
+        remember(state.closedTabs, trimmedQuery, availableAgents) {
+            if (!isSearching) {
+                emptyList()
+            } else {
+                state.closedTabs.filter { it.matchesSearchQuery(trimmedQuery, availableAgents) }
+            }
+        }
     Column(
         modifier =
             modifier
@@ -227,135 +275,194 @@ fun TabSidebarBody(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
 
-        val finishedTabIds = state.finishedTabIds
-        val closableFinishedTabIds = state.closableFinishedTabIds
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.drawer_persistent_tabs, state.tabs.size),
-                style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                // The title gives way first: wide (monospace) themes leave too little room, and
-                // the count badge and the button must stay on one line.
-                modifier = Modifier.weight(1f),
-            )
-            if (finishedTabIds.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val finishedBadge = drawer.finishedCountBadge
-                    Surface(
-                        shape = themedCorner(8.dp),
-                        color = finishedBadge.containerColor,
-                        border = finishedBadge.border,
-                        modifier =
-                            Modifier.semantics(mergeDescendants = true) {}
-                                .testTag("drawer_finished_count_badge"),
+        DrawerTabSearchField(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        val showOpenTabsHeader = !isSearching || matchingOpenTabs.isNotEmpty()
+        if (showOpenTabsHeader) {
+            val finishedTabIds = state.finishedTabIds
+            val closableFinishedTabIds = state.closableFinishedTabIds
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.drawer_persistent_tabs, matchingOpenTabs.size),
+                    style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // The title gives way first: wide (monospace) themes leave too little room, and
+                    // the count badge and the button must stay on one line.
+                    modifier = Modifier.weight(1f),
+                )
+                if (!isSearching && finishedTabIds.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        val finishedBadge = drawer.finishedCountBadge
+                        Surface(
+                            shape = themedCorner(8.dp),
+                            color = finishedBadge.containerColor,
+                            border = finishedBadge.border,
+                            modifier =
+                                Modifier.semantics(mergeDescendants = true) {}
+                                    .testTag("drawer_finished_count_badge"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = finishedBadge.contentColor,
-                                modifier = Modifier.size(11.dp),
-                            )
-                            Text(
-                                text =
-                                    pluralStringResource(
-                                        R.plurals.drawer_finished_count,
-                                        finishedTabIds.size,
-                                        finishedTabIds.size,
-                                    ),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = finishedBadge.contentColor,
-                                maxLines = 1,
-                                softWrap = false,
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = finishedBadge.contentColor,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text =
+                                        pluralStringResource(
+                                            R.plurals.drawer_finished_count,
+                                            finishedTabIds.size,
+                                            finishedTabIds.size,
+                                        ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = finishedBadge.contentColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        if (closableFinishedTabIds.isNotEmpty()) {
+                            ThemedCompactActionChip(
+                                label = stringResource(R.string.drawer_close_finished),
+                                onClick = onCloseFinishedTabs,
+                                modifier = Modifier.testTag("drawer_close_finished_button"),
                             )
                         }
-                    }
-                    if (closableFinishedTabIds.isNotEmpty()) {
-                        ThemedCompactActionChip(
-                            label = stringResource(R.string.drawer_close_finished),
-                            onClick = onCloseFinishedTabs,
-                            modifier = Modifier.testTag("drawer_close_finished_button"),
-                        )
                     }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(8.dp))
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(Modifier.height(8.dp))
 
-        if (state.tabs.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.drawer_empty_tabs),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-        } else {
-            Box(modifier = Modifier.weight(1f)) {
-                DrawerBackdropMascot(
-                    modifier =
-                        Modifier.align(Alignment.BottomEnd)
-                            .padding(end = 10.dp)
-                            .height(DrawerRobotHeight),
-                )
-                val orderedTabs = state.orderedTabs
-                val pinnedTabs = orderedTabs.filter { it.pinned }
-                val unpinnedTabs = orderedTabs.filterNot { it.pinned }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+        when {
+            !isSearching && state.tabs.isEmpty() -> {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    items(pinnedTabs, key = { it.id }) { tab ->
-                        DrawerTabRow(
-                            tab = tab,
-                            agentLabel = tab.agentLabel(state.serverInfo),
-                            selected = tab.id == state.activeTab?.id,
-                            activity = state.activityOf(tab),
-                            onClick = { onSelectTab(tab.id) },
-                            onTogglePin = { onTogglePinTab(tab, false) },
-                            onDelete = { onDeleteTab(tab.id) },
-                        )
-                    }
-                    if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
-                        item(key = "drawer_pinned_divider") {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                modifier =
-                                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("drawer_pinned_divider"),
+                    Text(
+                        text = stringResource(R.string.drawer_empty_tabs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+
+            isSearching && matchingOpenTabs.isEmpty() && matchingClosedTabs.isEmpty() -> {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.drawer_search_no_matches, trimmedQuery),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(16.dp).testTag("drawer_search_no_matches"),
+                    )
+                }
+            }
+
+            else -> {
+                Box(modifier = Modifier.weight(1f)) {
+                    DrawerBackdropMascot(
+                        modifier =
+                            Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 10.dp)
+                                .height(DrawerRobotHeight),
+                    )
+                    val pinnedTabs = matchingOpenTabs.filter { it.pinned }
+                    val unpinnedTabs = matchingOpenTabs.filterNot { it.pinned }
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(trimmedQuery) { listState.scrollToItem(0) }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(pinnedTabs, key = { it.id }) { tab ->
+                            DrawerTabRow(
+                                tab = tab,
+                                agentLabel = tab.agentLabel(state.serverInfo),
+                                selected = tab.id == state.activeTab?.id,
+                                activity = state.activityOf(tab),
+                                onClick = { onSelectTab(tab.id) },
+                                onTogglePin = { onTogglePinTab(tab, false) },
+                                onDelete = { onDeleteTab(tab.id) },
                             )
                         }
-                    }
-                    items(unpinnedTabs, key = { it.id }) { tab ->
-                        DrawerTabRow(
-                            tab = tab,
-                            agentLabel = tab.agentLabel(state.serverInfo),
-                            selected = tab.id == state.activeTab?.id,
-                            activity = state.activityOf(tab),
-                            onClick = { onSelectTab(tab.id) },
-                            onTogglePin = { onTogglePinTab(tab, true) },
-                            onDelete = { onDeleteTab(tab.id) },
-                        )
+                        if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
+                            item(key = "drawer_pinned_divider") {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier =
+                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("drawer_pinned_divider"),
+                                )
+                            }
+                        }
+                        items(unpinnedTabs, key = { it.id }) { tab ->
+                            DrawerTabRow(
+                                tab = tab,
+                                agentLabel = tab.agentLabel(state.serverInfo),
+                                selected = tab.id == state.activeTab?.id,
+                                activity = state.activityOf(tab),
+                                onClick = { onSelectTab(tab.id) },
+                                onTogglePin = { onTogglePinTab(tab, true) },
+                                onDelete = { onDeleteTab(tab.id) },
+                            )
+                        }
+                        if (matchingClosedTabs.isNotEmpty()) {
+                            item(key = "drawer_search_closed_header") {
+                                DrawerSearchClosedSectionHeader(
+                                    closedMatchCount = matchingClosedTabs.size,
+                                    showTopDivider = matchingOpenTabs.isNotEmpty(),
+                                    canReviveTab = state.canCreateTab,
+                                )
+                            }
+                            items(matchingClosedTabs, key = { "closed_${it.id}" }) { tab ->
+                                val isReviving = revivingClosedTabId == tab.id
+                                val actionEnabled =
+                                    state.canCreateTab && revivingClosedTabId == null
+                                ClosedTabCard(
+                                    tab = tab,
+                                    agentLabel = tab.agentLabel(availableAgents),
+                                    closedAgoLabel =
+                                        stringResource(
+                                            R.string.recently_closed_time_ago,
+                                            formatRelativeClosedTime(tab.closedAt, nowMs),
+                                        ),
+                                    isReviving = isReviving,
+                                    enabled = actionEnabled,
+                                    onRevive = { onReviveClosedTab(tab.id) },
+                                    cardTestTag = "drawer_closed_tab_${tab.id}",
+                                    reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -633,6 +740,94 @@ private fun DrawerTabRow(
                         ),
                     modifier = Modifier.size(18.dp),
                     tint = if (isFinished) row.semantic.success else row.mutedColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerTabSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
+    ThemedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = {
+            Text(
+                text = stringResource(R.string.drawer_search_tabs_placeholder),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        },
+        trailingIcon =
+            if (query.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.testTag("drawer_tab_search_clear"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_clear_search),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        singleLine = true,
+        shape = themedCorner(12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("drawer_tab_search_input"),
+    )
+}
+
+@Composable
+private fun DrawerSearchClosedSectionHeader(
+    closedMatchCount: Int,
+    showTopDivider: Boolean,
+    canReviveTab: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (showTopDivider) {
+            Spacer(Modifier.height(4.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        Text(
+            text = stringResource(R.string.drawer_search_closed_tabs, closedMatchCount),
+            style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier =
+                Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("drawer_search_closed_header"),
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (!canReviveTab) {
+            Surface(
+                shape = themedCorner(12.dp),
+                color = AppTheme.colors.warning.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("drawer_search_closed_limit_banner"),
+            ) {
+                Text(
+                    text = stringResource(R.string.recently_closed_limit_reached, MAX_OPEN_TABS),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
         }

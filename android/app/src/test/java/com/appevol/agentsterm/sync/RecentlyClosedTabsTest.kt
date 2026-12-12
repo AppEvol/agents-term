@@ -343,6 +343,9 @@ class RecentlyClosedTabsTest {
         composeRule.onNodeWithTag("closed_tab_closed_1").assertIsDisplayed()
         composeRule.onNodeWithTag("recently_closed_search_input").performTextInput("Special")
         composeRule.onNodeWithTag("closed_tab_closed_4").assertIsDisplayed()
+        composeRule.onNodeWithTag("recently_closed_search_clear").performClick()
+        composeRule.onNodeWithTag("closed_tab_closed_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("recently_closed_search_input").performTextInput("Special")
         composeRule.onNodeWithTag("revive_tab_closed_4").assertIsEnabled().performClick()
         assertEquals("closed_4", revivedId)
     }
@@ -364,6 +367,7 @@ class RecentlyClosedTabsTest {
             }
         }
 
+        composeRule.onNodeWithTag("recently_closed_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("recently_closed_limit_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("revive_tab_tab_closed_a").assertIsNotEnabled()
         composeRule.onNodeWithTag("revive_tab_tab_closed_a").performClick()
