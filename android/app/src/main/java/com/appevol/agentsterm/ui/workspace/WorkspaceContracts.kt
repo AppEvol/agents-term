@@ -159,6 +159,7 @@ internal data class WorkspaceActions(
     val onDeleteTab: (String) -> Unit = {},
     val onCloseFinishedTabs: () -> Unit = {},
     val onOpenRecentlyClosed: () -> Unit = {},
+    val onReviveClosedTab: (String) -> Unit = {},
     val onOpenDesktop: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onUpdateDaemon: (() -> Unit)? = null,

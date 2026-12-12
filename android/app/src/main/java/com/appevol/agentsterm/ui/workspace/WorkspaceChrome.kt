@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +92,7 @@ internal fun WorkspaceNavigationShell(
     drawerState: DrawerState,
     state: WorkspaceChromeState,
     debugSharingEnabled: Boolean,
+    revivingClosedTabId: String? = null,
     actions: WorkspaceActions = WorkspaceActions(),
     content: @Composable () -> Unit,
 ) {
@@ -103,12 +105,14 @@ internal fun WorkspaceNavigationShell(
                 TabSidebarBody(
                     state = state,
                     debugSharingEnabled = debugSharingEnabled,
+                    revivingClosedTabId = revivingClosedTabId,
                     onSelectTab = actions.onSelectTab,
                     onNewTab = actions.onNewTab,
                     onDeleteTab = actions.onDeleteTab,
                     onTogglePinTab = actions.onTogglePinTab,
                     onCloseFinishedTabs = actions.onCloseFinishedTabs,
                     onOpenRecentlyClosed = actions.onOpenRecentlyClosed,
+                    onReviveClosedTab = actions.onReviveClosedTab,
                     onOpenSettings = actions.onOpenSettings,
                     onOpenAppSettings = actions.onOpenAppSettings,
                     onReconnect = actions.onReconnect,
@@ -123,8 +127,16 @@ internal fun WorkspaceNavigationShell(
         val keyboardController = LocalSoftwareKeyboardController.current
         val view = LocalView.current
         val drawerVisible = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+        var wasDrawerVisible by remember { mutableStateOf(false) }
+        var drawerSearchResetKey by remember { mutableIntStateOf(0) }
         LaunchedEffect(drawerVisible) {
-            if (drawerVisible) dismissSoftKeyboard(focusManager, keyboardController, view)
+            if (drawerVisible) {
+                dismissSoftKeyboard(focusManager, keyboardController, view)
+            } else if (wasDrawerVisible) {
+                dismissSoftKeyboard(focusManager, keyboardController, view)
+                drawerSearchResetKey += 1
+            }
+            wasDrawerVisible = drawerVisible
         }
         BackHandler(enabled = drawerVisible) { scope.launch { drawerState.close() } }
         ModalNavigationDrawer(
@@ -133,6 +145,8 @@ internal fun WorkspaceNavigationShell(
                 TabDrawerContent(
                     state = state,
                     debugSharingEnabled = debugSharingEnabled,
+                    revivingClosedTabId = revivingClosedTabId,
+                    resetSearchKey = drawerSearchResetKey,
                     onSelectTab = { id ->
                         actions.onSelectTab(id)
                         scope.launch { drawerState.close() }
@@ -148,6 +162,7 @@ internal fun WorkspaceNavigationShell(
                         scope.launch { drawerState.close() }
                         actions.onOpenRecentlyClosed()
                     },
+                    onReviveClosedTab = actions.onReviveClosedTab,
                     onOpenSettings = {
                         scope.launch { drawerState.close() }
                         actions.onOpenSettings()
