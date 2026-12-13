@@ -14,7 +14,8 @@
 #            detekt (code smells, unused private code)
 #   Rust     rustfmt (formatting), clippy (lints, -D warnings),
 #            cargo-deny (licenses, bans, sources)
-#   Arch     check_dependencies.py (Rust, Android, Python layering rules)
+#   Arch     check_dependencies.py (Rust, Android, Python layering rules),
+#            check_file_sizes.py (production file-size ratchets)
 #   Shell    shellcheck
 #   CI       actionlint (workflow syntax + embedded shell)
 #
@@ -299,6 +300,7 @@ else
   failed+=("cargo-deny (Rust licenses, bans, sources)")
 fi
 run "dependency rules (Rust, Android, Python)" python3 scripts/check_dependencies.py
+run "file-size ratchets (Kotlin, Rust)" python3 scripts/check_file_sizes.py
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"
 

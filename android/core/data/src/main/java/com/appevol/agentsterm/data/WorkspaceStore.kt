@@ -87,6 +87,8 @@ data class EnvelopeResult(
  * (acquiring [stateLock] inside `socketLock`). [WorkspaceStore] never acquires `socketLock`, calls
  * [PendingDeltaBuffer], or sends WebSocket frames.
  */
+// Authoritative workspace state store owning all per-tab mutation operations (#450).
+@Suppress("TooManyFunctions")
 class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState()) {
     internal val stateLock = Any()
     internal val tabStores = LinkedHashMap<String, TabStore>()

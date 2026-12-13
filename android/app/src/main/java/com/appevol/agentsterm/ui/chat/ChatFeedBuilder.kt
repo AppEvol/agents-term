@@ -179,6 +179,25 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
         )
         return
     }
+    appendStaticAssistantFeedItems(
+        tabContext = tabContext,
+        message = message,
+        addMessageGap = addMessageGap,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+        pipeline = pipeline,
+    )
+}
+
+private fun MutableList<ChatFeedItem>.appendStaticAssistantFeedItems(
+    tabContext: ChatFeedTabContext,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+    pipeline: ChatTabFeedPipeline,
+) {
+    val feedCache = pipeline.feedItemCache
     val hasActionableBanner =
         message.deniedActions.isNotEmpty() || !message.signInCommand.isNullOrBlank()
     val canAct = hasActionableBanner && isLatestMessage && tabContext.status != TabStatus.WORKING

@@ -63,14 +63,14 @@ style:
 
 complexity:
   LargeClass:
-    # 100-char ktfmt wrapping adds ~15-25% physical lines; test suites are naturally large.
-    threshold: 700
-    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**']
+    # 100-char ktfmt wrapping adds ~15-25% physical lines; tests and benchmark workloads are large.
+    threshold: 600
+    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**', '**/benchmark/**']
   LongMethod:
-    # 100-char ktfmt wrapping adds ~15-25% physical lines; Composables and tests are naturally long.
-    threshold: 75
+    # 100-char ktfmt wrapping adds ~15-25% physical lines; Composables, tests, and benchmarks are long.
+    threshold: 65
     ignoreAnnotated: ['Composable']
-    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**']
+    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**', '**/benchmark/**']
   LongParameterList:
     # Enforce on @Composable functions as well so screens group state/callbacks into holders.
     functionThreshold: 10
@@ -81,6 +81,6 @@ complexity:
     ignoreSimpleWhenEntries: true
   TooManyFunctions:
     thresholdInFiles: 20
-    thresholdInClasses: 40
+    thresholdInClasses: 30
     thresholdInObjects: 20
     ignorePrivate: true

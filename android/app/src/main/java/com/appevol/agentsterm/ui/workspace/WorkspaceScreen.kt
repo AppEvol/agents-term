@@ -387,18 +387,7 @@ private fun buildWorkspaceActions(
             viewModel.newTabController.clearError()
             transientUi.activeModal.value = WorkspaceModal.NewTab
         },
-        onQuickDebugDump = {
-            env.scope.launch {
-                val screenshotBase64 =
-                    if (viewModel.debugController.debugSettings.value.includeScreenshot) {
-                        captureWindowScreenshotBase64(env.context.findActivityOrNull())
-                    } else {
-                        null
-                    }
-                transientUi.activeModal.value =
-                    WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
-            }
-        },
+        onQuickDebugDump = { handleQuickDebugDump(viewModel, env, transientUi) },
         onSelectTab = { tabId -> handleSelectTab(viewModel, env, transientUi, tabId) },
         onToggleTaskSummary = { handleToggleTaskSummary(viewModel, env, transientUi) },
         onDismissTaskSummary = {
@@ -416,18 +405,7 @@ private fun buildWorkspaceActions(
             handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosedSheet)
         },
         onOpenRecentlyClosed = ::openRecentlyClosedSheet,
-        onReviveClosedTab = { tabId ->
-            viewModel.closedTabsController.revive(tabId) { revived ->
-                env.dismissKeyboard()
-                env.scope.launch {
-                    if (env.drawerState.isOpen) env.drawerState.close()
-                    env.snackbarHostState.currentSnackbarData?.dismiss()
-                    env.snackbarHostState.showSnackbar(
-                        env.resources.getString(R.string.snackbar_tab_revived, revived.title),
-                    )
-                }
-            }
-        },
+        onReviveClosedTab = { tabId -> handleReviveClosedTab(viewModel, env, tabId) },
         onOpenDesktop = { transientUi.activeModal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
@@ -442,6 +420,40 @@ private fun buildWorkspaceActions(
         onReconnect = { viewModel.reconnectNow() },
         onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },
     )
+}
+
+private fun handleQuickDebugDump(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+) {
+    env.scope.launch {
+        val screenshotBase64 =
+            if (viewModel.debugController.debugSettings.value.includeScreenshot) {
+                captureWindowScreenshotBase64(env.context.findActivityOrNull())
+            } else {
+                null
+            }
+        transientUi.activeModal.value =
+            WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
+    }
+}
+
+private fun handleReviveClosedTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    tabId: String,
+) {
+    viewModel.closedTabsController.revive(tabId) { revived ->
+        env.dismissKeyboard()
+        env.scope.launch {
+            if (env.drawerState.isOpen) env.drawerState.close()
+            env.snackbarHostState.currentSnackbarData?.dismiss()
+            env.snackbarHostState.showSnackbar(
+                env.resources.getString(R.string.snackbar_tab_revived, revived.title),
+            )
+        }
+    }
 }
 
 private fun handleSelectTab(

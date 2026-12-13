@@ -233,15 +233,7 @@ class ScreenRecordingService : Service() {
             val fps = intent.getIntExtra(EXTRA_FPS, ScreenRecordingCommands.DEFAULT_FPS)
             val (width, height, densityDpi) = captureSize()
 
-            val mediaRecorder = newMediaRecorder().also { recorder = it }
-            mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            mediaRecorder.setVideoSize(width, height)
-            mediaRecorder.setVideoFrameRate(fps)
-            mediaRecorder.setVideoEncodingBitRate(BIT_RATE)
-            mediaRecorder.setOutputFile(file.absolutePath)
-            mediaRecorder.prepare()
+            val mediaRecorder = prepareMediaRecorder(file, width, height, fps)
 
             val manager = getSystemService(MediaProjectionManager::class.java)
             val mediaProjection =
@@ -284,6 +276,24 @@ class ScreenRecordingService : Service() {
             )
         }
     }
+
+    private fun prepareMediaRecorder(
+        file: File,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): MediaRecorder =
+        newMediaRecorder().also { mediaRecorder ->
+            recorder = mediaRecorder
+            mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            mediaRecorder.setVideoSize(width, height)
+            mediaRecorder.setVideoFrameRate(fps)
+            mediaRecorder.setVideoEncodingBitRate(BIT_RATE)
+            mediaRecorder.setOutputFile(file.absolutePath)
+            mediaRecorder.prepare()
+        }
 
     /**
      * Ends the recording and either publishes the finished file (for agent `record_stop` /

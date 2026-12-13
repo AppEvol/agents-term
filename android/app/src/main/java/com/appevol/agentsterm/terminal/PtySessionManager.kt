@@ -158,6 +158,8 @@ class OkHttpPtySocketClient(
  * Raw user input and PTY output bytes are intentionally never written to `DebugRecorder`, Android
  * logcat, or chat history.
  */
+// Existing stateful PTY session manager tracked for :app modularization (#450).
+@Suppress("LargeClass")
 class PtyTabSession(
     val tabId: String,
     initialConfig: ConnectionConfig,

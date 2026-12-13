@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "name": "android_kotlin",
+      "description": "Production Kotlin source files under android/**/src/main/",
+      "roots": [
+        "android"
+      ],
+      "include_globs": [
+        "**/src/main/**/*.kt"
+      ],
+      "exclude_globs": [
+        "android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels.kt"
+      ],
+      "max_lines": 2000,
+      "tighten_slack": 50,
+      "ratchets": {}
+    },
+    {
+      "name": "rust_daemon",
+      "description": "Production Rust source files under daemon/src/",
+      "roots": [
+        "daemon/src"
+      ],
+      "include_globs": [
+        "**/*.rs"
+      ],
+      "exclude_globs": [
+        "**/*tests*.rs",
+        "daemon/src/fuzz_targets.rs"
+      ],
+      "max_lines": 2000,
+      "tighten_slack": 50,
+      "ratchets": {
+        "daemon/src/store/mod.rs": 2219
+      }
+    }
+  ]
+}
