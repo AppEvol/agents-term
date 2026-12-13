@@ -47,6 +47,9 @@ sealed interface MdBlock {
 
     data class CodeBlock(val language: String, val code: String) : MdBlock
 
+    /** Multi-line spatial Unicode math layout rendered in monospace with horizontal scrolling. */
+    data class MathBlock(val text: String) : MdBlock
+
     data class Quote(val blocks: List<MdBlock>) : MdBlock
 
     /** [tight] lists have no blank lines between items and render without paragraph gaps. */

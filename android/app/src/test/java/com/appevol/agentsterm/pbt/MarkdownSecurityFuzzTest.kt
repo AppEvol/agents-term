@@ -220,6 +220,7 @@ class MarkdownSecurityFuzzTest {
                 block.rows.forEach { row -> row.cells.forEach(visit) }
             }
             is MdBlock.CodeBlock,
+            is MdBlock.MathBlock,
             MdBlock.Rule -> Unit
         }
     }
@@ -308,6 +309,12 @@ class MarkdownSecurityFuzzTest {
             // Control chars, NULs, surrogates, BiDi, CRLF
             "Hello\u0000World\u009B31m\u202Eevil\r\n• [run](javascript:alert(1))\r\n",
             "[x](file:///bin/sh%20-c%20id) [y](file:///tmp/a%C2%9Bb) [z](<https://a.b\u0000c>)",
+            // Adversarial TeX math inputs (deep nesting, oversized displays, PUA sentinels)
+            "$$\n" + "{".repeat(60) + "x" + "}".repeat(60) + "\n$$",
+            "\\[\n" + "\\boxed{".repeat(40) + "x" + "}".repeat(40) + "\n\\]",
+            "\uE000\uE001 \$\\alpha^2 + \\beta_1\$ \$\$\\frac{a}{b}\$\$",
+            "\\[\n\\begin{aligned}" + "x&=1\\\\".repeat(25) + "\\end{aligned}\n\\]",
+            "prose \\[\n".repeat(200) + "After \$\\alpha\$.",
         )
 
     private fun generateAdversarialMarkdown(rng: PbtRng, seeds: List<String>): String {

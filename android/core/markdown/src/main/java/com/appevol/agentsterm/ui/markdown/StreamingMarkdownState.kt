@@ -172,7 +172,7 @@ class StreamingMarkdownState {
         }
 
         val parsedTailBaseOffset = frozenOffset
-        val freezeCount = findSafeFreezeCount(tail, parsedBlocks)
+        val freezeCount = findSafeFreezeCount(tail, parsedBlocks, parsed.pendingMathStartOffset)
         if (freezeCount > 0) {
             for (i in 0 until freezeCount) {
                 frozenBlocks.add(parsedBlocks[i].block)
@@ -363,18 +363,21 @@ class StreamingMarkdownState {
          * backtick-invalidated fence info string, or a non-interrupting thematic break that
          * retroactively merges back into the preceding block.
          */
-        private fun findSafeFreezeCount(tail: String, blocks: List<TopLevelBlock>): Int {
+        private fun findSafeFreezeCount(
+            tail: String,
+            blocks: List<TopLevelBlock>,
+            pendingMathStartOffset: Int,
+        ): Int {
             if (blocks.size < 2) return 0
-            val lastIdx = blocks.lastIndex
-            val lastStart = blocks[lastIdx].startOffset
-            if (lastStart > 0 && tail.indexOf('\n', lastStart) != -1) {
-                return lastIdx
-            }
-            if (blocks.size >= 3) {
-                val prevStart = blocks[lastIdx - 1].startOffset
-                if (prevStart > 0 && tail.indexOf('\n', prevStart) != -1) {
-                    return lastIdx - 1
+            val maxFreezeOffset =
+                if (pendingMathStartOffset >= 0) pendingMathStartOffset else Int.MAX_VALUE
+            var candidate = blocks.lastIndex
+            while (candidate > 0) {
+                val start = blocks[candidate].startOffset
+                if (start > 0 && start <= maxFreezeOffset && tail.indexOf('\n', start) != -1) {
+                    return candidate
                 }
+                candidate--
             }
             return 0
         }

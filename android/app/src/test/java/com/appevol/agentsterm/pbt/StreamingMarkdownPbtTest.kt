@@ -411,6 +411,7 @@ class StreamingMarkdownPbtTest {
                 2 to { generateBlockQuote(rng, eol) },
                 2 to { generateTable(rng, eol) },
                 2 to { generateDotBulletList(rng, eol) },
+                2 to { generateMathBlock(rng, eol) },
                 2 to { generateTrickyLineBlock(rng, eol) },
             ),
         )
@@ -425,6 +426,9 @@ class StreamingMarkdownPbtTest {
                     1 to { "**${rng.nextAsciiWord(2, 6)}**" },
                     1 to { "*${rng.nextAsciiWord(2, 6)}*" },
                     1 to { "~~${rng.nextAsciiWord(2, 6)}~~" },
+                    1 to { "\$\\alpha^2 + \\beta_1\$" },
+                    1 to { "\\(x^2 + y^2\\)" },
+                    1 to { "\$50 and \$100" },
                     1 to { "[${rng.nextAsciiWord(2, 5)}][r1]" },
                     1 to
                         {
@@ -469,6 +473,14 @@ class StreamingMarkdownPbtTest {
             }
         }
     }
+
+    private fun generateMathBlock(rng: PbtRng, eol: String): String =
+        when (rng.nextInt(4)) {
+            0 -> "$$$eol\\frac{${rng.nextAsciiWord(1, 4)}}{${rng.nextAsciiWord(1, 4)}}$eol$$"
+            1 -> "\\[$eol\\alpha^2 + \\beta_1 = \\gamma$eol\\]"
+            2 -> "echo \$\$$eol${generateInlineText(rng)}"
+            else -> "$$$eol\\text{Target} = \\$15,995 + \\$3,000$eol$$"
+        }
 
     private fun generateDotBulletList(rng: PbtRng, eol: String): String {
         val indent = " ".repeat(rng.nextInt(0, 3))
