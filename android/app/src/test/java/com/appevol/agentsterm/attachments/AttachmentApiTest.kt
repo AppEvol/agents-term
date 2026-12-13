@@ -70,6 +70,35 @@ class AttachmentApiTest {
     }
 
     @Test
+    fun uploadWithFileNameEncodesFilenameQueryParam() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"attachment":{"id":"att_pdf1","name":"Q4_Report.pdf","mimeType":"application/pdf","bytes":5,"path":"/vm/att_pdf1_Q4_Report.pdf"}}""",
+                ),
+        )
+        val bytes = "%PDF-".toByteArray()
+
+        val attachment =
+            api.uploadAttachment(
+                config,
+                "tab_9",
+                bytes,
+                "application/pdf",
+                fileName = "Q4 Report.pdf",
+            )
+
+        assertEquals("att_pdf1", attachment.id)
+        assertEquals("Q4_Report.pdf", attachment.name)
+        assertEquals("application/pdf", attachment.mimeType)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/tabs/tab_9/attachments?filename=Q4%20Report.pdf", request.path)
+        assertEquals("application/pdf", request.getHeader("Content-Type"))
+        assertArrayEquals(bytes, request.body.readByteArray())
+    }
+
+    @Test
     fun uploadSurfacesTheDaemonsReasonWhenAnImageIsRefused() {
         server.enqueue(
             MockResponse()
@@ -195,14 +224,15 @@ class AttachmentApiTest {
         val shellTab = agentTab.copy(id = "t2", agent = AgentKind.Shell)
         val newDaemon =
             decodeAgentsTermJson<ServerInfo>(
-                """{"version":"0.3.0","attachments":{"maxBytes":8388608,"maxPerMessage":8,"mimeTypes":["image/png"]}}""",
+                """{"version":"0.3.0","attachments":{"maxBytes":26214400,"maxPerMessage":8,"mimeTypes":["image/png"],"allowAnyFile":true}}""",
             )
 
         assertEquals(
             AttachmentLimits(
-                maxBytes = 8_388_608,
+                maxBytes = 26_214_400,
                 maxPerMessage = 8,
                 mimeTypes = listOf("image/png"),
+                allowAnyFile = true,
             ),
             attachmentLimitsForTab(newDaemon, agentTab),
         )

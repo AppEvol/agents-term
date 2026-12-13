@@ -276,6 +276,7 @@ pub fn build_server_info_with_probes(
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
+            allow_any_file: true,
         },
         artifacts: ArtifactCapabilities {
             max_bytes: MAX_ARTIFACT_BYTES as u64,

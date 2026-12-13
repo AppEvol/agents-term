@@ -140,7 +140,8 @@ class WireContractTest {
         assertEquals(5, info.skills.maxPerMessage)
         assertEquals(16_384, info.skills.maxInstructionBytes)
         assertTrue(info.supportsGistPublish)
-        assertEquals(8 * 1024 * 1024L, info.attachments.maxBytes)
+        assertEquals(25 * 1024 * 1024L, info.attachments.maxBytes)
+        assertTrue(info.attachments.allowAnyFile)
 
         val update =
             decodeAgentsTermJson<DaemonUpdateStatus>(readFixture("daemon_update_status.json"))

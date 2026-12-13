@@ -28,7 +28,7 @@ enum RouteKind {
     WebSocket,
     JsonWithBody,
     JsonNoBody,
-    BinaryImageUpload,
+    BinaryAttachmentUpload,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -188,7 +188,7 @@ const ALL_ROUTES: &[RouteSpec] = &[
     RouteSpec {
         method: "POST",
         pattern: "/api/tabs/{id}/attachments",
-        kind: RouteKind::BinaryImageUpload,
+        kind: RouteKind::BinaryAttachmentUpload,
     },
     RouteSpec {
         method: "GET",
@@ -577,21 +577,49 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
                     );
                 }
             }
-            RouteKind::BinaryImageUpload => {
-                // Non-image text payload on attachment upload must also return 415.
+            RouteKind::BinaryAttachmentUpload => {
+                // Empty payload must return 400.
                 let (code, body) = daemon.raw_request(
                     spec.method,
                     &path,
                     &[
                         ("Authorization", bearer.as_str()),
-                        ("Content-Type", "text/plain"),
+                        ("Content-Type", "application/octet-stream"),
                     ],
-                    b"not-an-image",
+                    b"",
                 );
                 assert_eq!(
-                    code, 415,
-                    "non-image payload on {} {} must return 415, got {} body={:?}",
+                    code, 400,
+                    "empty payload on {} {} must return 400, got {} body={:?}",
                     spec.method, path, code, body
+                );
+
+                // Path-traversal filename with non-image bytes claiming .png must be sanitized
+                // inside the tab folder and must never be trusted as image/png.
+                let (code, body) = daemon.raw_request(
+                    spec.method,
+                    &format!("{path}?filename=..%2F..%2Fspoof.png"),
+                    &[
+                        ("Authorization", bearer.as_str()),
+                        ("Content-Type", "image/png"),
+                    ],
+                    b"not-really-a-png",
+                );
+                assert_eq!(
+                    code, 200,
+                    "file upload on {} {} must succeed, got {} body={:?}",
+                    spec.method, path, code, body
+                );
+                let parsed: serde_json::Value = serde_json::from_str(&body).expect("json body");
+                assert_eq!(parsed["attachment"]["name"].as_str(), Some("spoof.png"));
+                assert_eq!(
+                    parsed["attachment"]["mimeType"].as_str(),
+                    Some("application/octet-stream")
+                );
+                let stored_path = parsed["attachment"]["path"].as_str().unwrap_or("");
+                assert!(
+                    stored_path.contains("/attachments/att_") && !stored_path.contains(".."),
+                    "stored path must stay inside tab attachments folder: {stored_path}"
                 );
             }
             RouteKind::ReadOrDelete | RouteKind::WebSocket => {}

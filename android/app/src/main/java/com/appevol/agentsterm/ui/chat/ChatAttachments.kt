@@ -1,8 +1,12 @@
 package com.appevol.agentsterm.ui.chat
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -16,14 +20,17 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -39,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -50,10 +59,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -64,21 +76,29 @@ import com.appevol.agentsterm.attachments.PendingAttachment
 import com.appevol.agentsterm.attachments.PendingAttachmentState
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.displayName
+import com.appevol.agentsterm.data.fileExtensionBadge
+import com.appevol.agentsterm.data.formatAttachmentBytes
+import com.appevol.agentsterm.data.isPreviewableImage
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Loads the images of sent messages; absent in previews and tests that do not show images. */
+/** Loads sent attachments; absent in previews and tests that do not show attachment content. */
 val LocalAttachmentImages = staticCompositionLocalOf<AttachmentImageStore?> { null }
 
-/** What the composer needs to attach images. Absent when the tab cannot take images. */
+/** What the composer needs to attach images and files. Absent when the tab cannot take them. */
 @Immutable
 class ComposerAttachments(
     val limits: AttachmentLimits,
     val pending: List<PendingAttachment>,
     val onAttach: (List<Uri>) -> Unit,
     val onRemove: (String) -> Unit,
+    val onAttachFiles: (List<Uri>) -> Unit = onAttach,
 ) {
     val isUploading: Boolean
         get() = pending.any { it.state == PendingAttachmentState.Uploading }
@@ -88,9 +108,12 @@ class ComposerAttachments(
 }
 
 private const val CAMERA_CAPTURE_FOLDER = "camera_captures"
-private const val CAMERA_CAPTURE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+private const val SHARED_ATTACHMENTS_FOLDER = "shared_attachments"
+private const val TEMP_CACHE_MAX_AGE_MS = 24L * 60 * 60 * 1000
 private const val FILE_PROVIDER_SUFFIX = ".debugfileprovider"
 private const val MAX_ZOOM = 5f
+private const val FALLBACK_FILE_MIME = "application/octet-stream"
+private val UNSAFE_EXPORT_CHARS = Regex("[^A-Za-z0-9._-]")
 
 /** A new file for the camera app to write a photo into, shared through the app's file provider. */
 internal fun createCameraCaptureUri(
@@ -100,10 +123,66 @@ internal fun createCameraCaptureUri(
     val dir = File(context.cacheDir, CAMERA_CAPTURE_FOLDER).apply { mkdirs() }
     // Photos are uploaded right after they are taken, so older ones are leftovers.
     dir.listFiles()?.forEach { old ->
-        if (nowMs - old.lastModified() > CAMERA_CAPTURE_MAX_AGE_MS) old.delete()
+        if (nowMs - old.lastModified() > TEMP_CACHE_MAX_AGE_MS) old.delete()
     }
     val file = File(dir, "capture_$nowMs.jpg")
     return FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_SUFFIX, file)
+}
+
+/** Exports downloaded attachment bytes to a FileProvider-accessible cache file. */
+internal fun exportAttachmentCacheFile(
+    context: Context,
+    attachment: MessageAttachment,
+    bytes: ByteArray,
+    nowMs: Long = System.currentTimeMillis(),
+): File {
+    val dir = File(context.cacheDir, SHARED_ATTACHMENTS_FOLDER).apply { mkdirs() }
+    dir.listFiles()?.forEach { old ->
+        if (nowMs - old.lastModified() > TEMP_CACHE_MAX_AGE_MS) old.delete()
+    }
+    val safeName =
+        attachment.displayName.replace(UNSAFE_EXPORT_CHARS, "_").trimStart('.').ifEmpty {
+            attachment.id
+        }
+    val targetName =
+        if (safeName.startsWith(attachment.id)) safeName else "${attachment.id}_$safeName"
+    val file = File(dir, targetName)
+    file.writeBytes(bytes)
+    return file
+}
+
+/** Opens an exported file in a system viewer, falling back to Android's Share Sheet. */
+internal fun openOrShareAttachmentFile(
+    context: Context,
+    file: File,
+    mimeType: String,
+    chooserTitle: String,
+): Boolean {
+    val uri = FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_SUFFIX, file)
+    val effectiveMime = mimeType.trim().ifEmpty { FALLBACK_FILE_MIME }
+    val viewIntent =
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, effectiveMime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return try {
+        context.startActivity(viewIntent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        val shareIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = effectiveMime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        val chooser =
+            Intent.createChooser(shareIntent, chooserTitle).apply {
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        runCatching { context.startActivity(chooser) }.isSuccess
+    }
 }
 
 /**
@@ -124,7 +203,7 @@ internal fun Modifier.receiveImages(onImages: (List<Uri>) -> Unit): Modifier =
         remaining
     }
 
-/** Thumbnails of the images attached to the message being written, each removable. */
+/** Previews of images and files attached to the message being written, each removable. */
 @Composable
 internal fun PendingAttachmentsRow(
     pending: List<PendingAttachment>,
@@ -140,7 +219,11 @@ internal fun PendingAttachmentsRow(
                 .testTag("pending_attachments_row"),
     ) {
         pending.forEach { item ->
-            PendingAttachmentThumbnail(item = item, onRemove = { onRemove(item.localId) })
+            if (item.isImage || item.thumbnail != null) {
+                PendingAttachmentThumbnail(item = item, onRemove = { onRemove(item.localId) })
+            } else {
+                PendingFileAttachmentChip(item = item, onRemove = { onRemove(item.localId) })
+            }
         }
     }
 }
@@ -200,23 +283,157 @@ private fun PendingAttachmentThumbnail(item: PendingAttachment, onRemove: () -> 
                 }
             }
         }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-                Modifier.align(Alignment.TopEnd)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.inverseSurface)
-                    .clickable(onClick = onRemove)
-                    .testTag("remove_attachment_${item.localId}"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.action_remove_attachment),
-                tint = MaterialTheme.colorScheme.inverseOnSurface,
-                modifier = Modifier.size(14.dp),
-            )
+        RemoveAttachmentBadge(
+            localId = item.localId,
+            onRemove = onRemove,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
+    }
+}
+
+@Composable
+private fun PendingFileAttachmentChip(item: PendingAttachment, onRemove: () -> Unit) {
+    val failed = item.state == PendingAttachmentState.Failed
+    val displayName =
+        item.uploaded?.displayName
+            ?: item.fileName?.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.composer_menu_files)
+    val description =
+        item.error
+            ?: when (item.state) {
+                PendingAttachmentState.Uploading ->
+                    stringResource(R.string.attachment_file_uploading)
+                PendingAttachmentState.Ready ->
+                    stringResource(R.string.attachment_file_ready, displayName)
+                PendingAttachmentState.Failed -> stringResource(R.string.attachment_file_failed)
+            }
+    val subtitle =
+        when (item.state) {
+            PendingAttachmentState.Uploading -> stringResource(R.string.attachment_file_uploading)
+            PendingAttachmentState.Failed -> stringResource(R.string.attachment_file_failed)
+            PendingAttachmentState.Ready -> {
+                val byteCount = item.uploaded?.bytes?.takeIf { it > 0L } ?: item.bytes
+                byteCount?.let(::formatAttachmentBytes) ?: ""
+            }
         }
+
+    Box(
+        modifier =
+            Modifier.height(72.dp)
+                .widthIn(min = 152.dp, max = 212.dp)
+                .testTag("pending_attachment_${item.localId}")
+                .semantics { contentDescription = description },
+    ) {
+        Surface(
+            shape = themedCorner(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            border =
+                BorderStroke(
+                    1.dp,
+                    if (failed) AppTheme.colors.danger
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            modifier = Modifier.padding(top = 6.dp, end = 6.dp).fillMaxSize(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color =
+                        if (failed) {
+                            AppTheme.colors.danger.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        when (item.state) {
+                            PendingAttachmentState.Uploading ->
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier =
+                                        Modifier.size(18.dp).testTag("pending_attachment_progress"),
+                                )
+
+                            PendingAttachmentState.Failed ->
+                                Icon(
+                                    imageVector = AppIcons.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = AppTheme.colors.danger,
+                                    modifier = Modifier.size(18.dp),
+                                )
+
+                            PendingAttachmentState.Ready ->
+                                Icon(
+                                    imageVector = AppIcons.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                        }
+                    }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (failed) AppTheme.colors.danger
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        RemoveAttachmentBadge(
+            localId = item.localId,
+            onRemove = onRemove,
+            modifier = Modifier.align(Alignment.TopEnd),
+        )
+    }
+}
+
+@Composable
+private fun RemoveAttachmentBadge(
+    localId: String,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.inverseSurface)
+                .clickable(onClick = onRemove)
+                .testTag("remove_attachment_$localId"),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = stringResource(R.string.action_remove_attachment),
+            tint = MaterialTheme.colorScheme.inverseOnSurface,
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 
@@ -231,7 +448,8 @@ private fun ThumbnailImage(bitmap: Bitmap) {
 }
 
 /**
- * The images of a sent message. Every thumbnail has a fixed size, so loading never moves the chat.
+ * The attachments of a sent message. Images show fixed-size thumbnails; other files show compact
+ * file cards that open or share on tap.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -247,13 +465,31 @@ internal fun MessageAttachmentsRow(
         modifier = modifier.testTag("message_attachments"),
     ) {
         attachments.forEachIndexed { index, attachment ->
-            MessageAttachmentThumbnail(
-                tabId = tabId,
-                attachment = attachment,
-                description =
-                    stringResource(R.string.attachment_sent_image, index + 1, attachments.size),
-                onOpen = { viewing = attachment },
-            )
+            if (attachment.isPreviewableImage) {
+                MessageAttachmentThumbnail(
+                    tabId = tabId,
+                    attachment = attachment,
+                    description =
+                        stringResource(
+                            R.string.attachment_sent_image,
+                            index + 1,
+                            attachments.size,
+                        ),
+                    onOpen = { viewing = attachment },
+                )
+            } else {
+                MessageFileAttachmentCard(
+                    tabId = tabId,
+                    attachment = attachment,
+                    description =
+                        stringResource(
+                            R.string.attachment_sent_file,
+                            attachment.displayName,
+                            index + 1,
+                            attachments.size,
+                        ),
+                )
+            }
         }
     }
     viewing?.let { attachment ->
@@ -297,6 +533,119 @@ private fun MessageAttachmentThumbnail(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageFileAttachmentCard(
+    tabId: String,
+    attachment: MessageAttachment,
+    description: String,
+) {
+    val context = LocalContext.current
+    val images = LocalAttachmentImages.current
+    val scope = rememberCoroutineScope()
+    var isOpening by remember { mutableStateOf(false) }
+    val chooserTitle = stringResource(R.string.attachment_share_file_chooser)
+    val unavailableText = stringResource(R.string.attachment_file_unavailable)
+    val metaLine =
+        if (attachment.bytes > 0L) {
+            "${attachment.fileExtensionBadge} · ${formatAttachmentBytes(attachment.bytes)}"
+        } else {
+            attachment.fileExtensionBadge
+        }
+
+    Surface(
+        shape = themedCorner(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier =
+            Modifier.widthIn(min = 160.dp, max = 264.dp)
+                .clip(themedCorner(12.dp))
+                .clickable(enabled = !isOpening) {
+                    val store = images ?: return@clickable
+                    scope.launch {
+                        isOpening = true
+                        try {
+                            val bytes = store.bytesFor(tabId, attachment.id)
+                            if (bytes == null) {
+                                Toast.makeText(context, unavailableText, Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                            val exported =
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        exportAttachmentCacheFile(context, attachment, bytes)
+                                    }
+                                        .getOrNull()
+                                }
+                            if (
+                                exported == null ||
+                                    !openOrShareAttachmentFile(
+                                        context,
+                                        exported,
+                                        attachment.mimeType,
+                                        chooserTitle,
+                                    )
+                            ) {
+                                Toast.makeText(context, unavailableText, Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isOpening = false
+                        }
+                    }
+                }
+                .testTag("message_attachment_${attachment.id}")
+                .semantics { contentDescription = description },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isOpening) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = AppIcons.Description,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Text(
+                    text = attachment.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

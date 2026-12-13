@@ -286,6 +286,9 @@ private fun rememberComposerAttachments(
                 onAttach = { uris ->
                     tab?.let { viewModel.attachments.attach(it.id, uris, limits) }
                 },
+                onAttachFiles = { uris ->
+                    tab?.let { viewModel.attachments.attachFiles(it.id, uris, limits) }
+                },
                 onRemove = { localId -> tab?.let { viewModel.attachments.remove(it.id, localId) } },
             )
         }

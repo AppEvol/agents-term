@@ -128,7 +128,7 @@ fn sample_server_info() -> ServerInfo {
             },
         ],
         attachments: AttachmentLimits {
-            max_bytes: 8 * 1024 * 1024,
+            max_bytes: 25 * 1024 * 1024,
             max_per_message: 8,
             mime_types: vec![
                 "image/png".to_string(),
@@ -137,6 +137,7 @@ fn sample_server_info() -> ServerInfo {
                 "image/webp".to_string(),
                 "image/bmp".to_string(),
             ],
+            allow_any_file: true,
         },
         artifacts: ArtifactCapabilities {
             max_bytes: 2 * 1024 * 1024,

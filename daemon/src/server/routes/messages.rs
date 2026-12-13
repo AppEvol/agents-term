@@ -172,43 +172,55 @@ pub(in crate::server) async fn post_tab_messages(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::server) struct UploadAttachmentQuery {
+    #[serde(default)]
+    pub(in crate::server) filename: Option<String>,
+}
+
 pub(in crate::server) async fn post_tab_attachment(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
+    Query(query): Query<UploadAttachmentQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
     if tab.is_shell() {
-        return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot receive images");
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Shell tabs cannot receive attachments",
+        );
     }
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let referenced = referenced_attachment_ids(&tab, &st.store.get_messages(&tab_id));
-    match stage_attachment_async(tab_id, body, referenced).await {
+    match stage_attachment_async(tab_id, body, query.filename, content_type, referenced).await {
         Ok(attachment) => json_status(StatusCode::OK, UploadAttachmentResponse { attachment }),
-        Err(StageError::Empty) => error_status(StatusCode::BAD_REQUEST, "The image is empty"),
+        Err(StageError::Empty) => error_status(StatusCode::BAD_REQUEST, "The file is empty"),
         Err(StageError::TooLarge) => error_status(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
-                "Images can be at most {} MB",
+                "Files can be at most {} MB",
                 MAX_ATTACHMENT_BYTES / (1024 * 1024)
             ),
-        ),
-        Err(StageError::UnsupportedType) => error_status(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "Unsupported image format. Use PNG, JPEG, GIF, WebP or BMP.",
         ),
         Err(StageError::TooManyStaged) => error_status(
             StatusCode::CONFLICT,
             format!(
-                "This tab already has {MAX_UNSTAGED_ATTACHMENTS_PER_TAB} unsent images. Send or clear them before attaching more."
+                "This tab already has {MAX_UNSTAGED_ATTACHMENTS_PER_TAB} unsent attachments. Send or clear them before attaching more."
             ),
         ),
         Err(StageError::Io(reason)) => {
-            log_warn(&format!("Failed to store an image attachment: {reason}"));
+            log_warn(&format!("Failed to store an attachment: {reason}"));
             error_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "The VM could not store the image",
+                "The VM could not store the attachment",
             )
         }
     }
@@ -218,19 +230,39 @@ pub(in crate::server) async fn get_tab_attachment(
     AxumPath((tab_id, attachment_id)): AxumPath<(String, String)>,
 ) -> Response {
     match read_attachment_async(tab_id, attachment_id).await {
-        Some((mime, bytes)) => (
-            StatusCode::OK,
-            [
-                (axum::http::header::CONTENT_TYPE, mime),
-                // An attachment never changes once stored, so the app may keep it.
-                (
-                    axum::http::header::CACHE_CONTROL,
-                    "private, max-age=31536000, immutable".to_string(),
-                ),
-            ],
-            bytes,
-        )
-            .into_response(),
+        Some(att) => {
+            let mut resp_headers = HeaderMap::new();
+            if let Ok(ct) = axum::http::HeaderValue::from_str(&att.mime_type) {
+                resp_headers.insert(axum::http::header::CONTENT_TYPE, ct);
+            }
+            // An attachment never changes once stored, so the app may keep it.
+            resp_headers.insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("private, max-age=31536000, immutable"),
+            );
+            resp_headers.insert(
+                axum::http::header::X_CONTENT_TYPE_OPTIONS,
+                axum::http::HeaderValue::from_static("nosniff"),
+            );
+            if !att.is_image {
+                let safe_name: String = att
+                    .name
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                    .collect();
+                let header_name = if safe_name.is_empty() {
+                    "attachment".to_string()
+                } else {
+                    safe_name
+                };
+                if let Ok(cd) = axum::http::HeaderValue::from_str(&format!(
+                    "attachment; filename=\"{header_name}\""
+                )) {
+                    resp_headers.insert(axum::http::header::CONTENT_DISPOSITION, cd);
+                }
+            }
+            (StatusCode::OK, resp_headers, att.bytes).into_response()
+        }
         None => error_status(StatusCode::NOT_FOUND, "Attachment not found"),
     }
 }

@@ -20,6 +20,20 @@ class MessageActionsModelTest {
             )
         assertEquals("[2 images]", attachmentMsg.previewText())
 
+        val fileAttachmentMsg =
+            ChatMessage(
+                id = "m2b",
+                attachments =
+                    listOf(
+                        MessageAttachment(
+                            id = "f1",
+                            name = "report.pdf",
+                            mimeType = "application/pdf",
+                        ),
+                    ),
+            )
+        assertEquals("[1 file]", fileAttachmentMsg.previewText())
+
         val artifactMsg =
             ChatMessage(
                 id = "m3",

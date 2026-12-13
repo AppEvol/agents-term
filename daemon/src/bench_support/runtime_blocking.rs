@@ -168,7 +168,7 @@ pub fn stage_sample_attachments(tab_id: &str, count: usize) -> Vec<String> {
     let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01";
     (0..count)
         .map(|_| {
-            stage_attachment(tab_id, png)
+            stage_attachment(tab_id, png, None, Some("image/png"))
                 .expect("stage sample attachment")
                 .id
         })

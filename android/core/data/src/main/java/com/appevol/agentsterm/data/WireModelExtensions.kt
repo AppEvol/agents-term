@@ -145,3 +145,35 @@ fun TabRecord.toClosedTabSummary(): ClosedTabSummary =
 
 val ToolCallItem.hasExpandableDetails: Boolean
     get() = hasDetails || !inputJson.isNullOrBlank() || !output.isNullOrBlank()
+
+/** Verified image MIME types that the Android app decodes into thumbnails and zoomable previews. */
+val PREVIEWABLE_IMAGE_MIME_TYPES: Set<String> =
+    setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp")
+
+private val PREVIEWABLE_IMAGE_EXTENSIONS: Set<String> =
+    setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+
+/**
+ * True when this attachment should render as an image thumbnail and open in the image viewer.
+ * Legacy fixtures or records with blank `mimeType` and blank/image `name` still render as images.
+ */
+val MessageAttachment.isPreviewableImage: Boolean
+    get() {
+        val mime = mimeType.trim().lowercase()
+        if (mime.isNotEmpty()) return mime in PREVIEWABLE_IMAGE_MIME_TYPES
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return true
+        val ext = trimmedName.substringAfterLast('.', "").lowercase()
+        return ext in PREVIEWABLE_IMAGE_EXTENSIONS
+    }
+
+val MessageAttachment.displayName: String
+    get() = name.trim().ifEmpty { id }
+
+val MessageAttachment.fileExtensionBadge: String
+    get() =
+        displayName
+            .substringAfterLast('.', "")
+            .trim()
+            .takeIf { it.isNotEmpty() && it.length <= 6 && it.all(Char::isLetterOrDigit) }
+            ?.uppercase() ?: "FILE"

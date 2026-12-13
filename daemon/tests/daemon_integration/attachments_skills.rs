@@ -16,9 +16,10 @@ fn image_attachments_are_validated_and_stored_privately_in_the_tab_folder() {
     assert_eq!(st, 200);
     assert_eq!(
         info["attachments"]["maxBytes"].as_u64(),
-        Some(8 * 1024 * 1024)
+        Some(25 * 1024 * 1024)
     );
     assert_eq!(info["attachments"]["maxPerMessage"].as_u64(), Some(8));
+    assert_eq!(info["attachments"]["allowAnyFile"].as_bool(), Some(true));
     assert!(info["attachments"]["mimeTypes"]
         .as_array()
         .unwrap()
@@ -78,20 +79,51 @@ fn image_attachments_are_validated_and_stored_privately_in_the_tab_folder() {
         .unwrap()
         .ends_with(".jpg"));
 
+    // Non-image files are stored privately (mode 0600, non-executable) with sanitized filenames.
+    let pdf_body = b"%PDF-1.7\nreport content\n";
+    let (st, _, raw_pdf_resp) = daemon.api_raw(
+        "POST",
+        &format!("/api/tabs/{tab_id}/attachments?filename=..%2FQ4%20Report.pdf"),
+        Some(&daemon.token),
+        Some(pdf_body),
+    );
+    assert_eq!(st, 200);
+    let uploaded_pdf: Value = serde_json::from_slice(&raw_pdf_resp).unwrap();
+    let pdf_id = uploaded_pdf["attachment"]["id"].as_str().unwrap();
+    assert_eq!(
+        uploaded_pdf["attachment"]["name"].as_str(),
+        Some("Q4_Report.pdf")
+    );
+    assert_eq!(
+        uploaded_pdf["attachment"]["mimeType"].as_str(),
+        Some("application/pdf")
+    );
+    let pdf_path = Path::new(uploaded_pdf["attachment"]["path"].as_str().unwrap());
+    assert_eq!(fs::read(pdf_path).unwrap(), pdf_body);
+    assert_eq!(fs::metadata(pdf_path).unwrap().mode() & 0o777, 0o600);
+    let (st, head, body) = daemon.api_raw(
+        "GET",
+        &format!("/api/tabs/{tab_id}/attachments/{pdf_id}"),
+        Some(&daemon.token),
+        None,
+    );
+    assert_eq!(st, 200);
+    assert!(head.contains("content-type: application/pdf"), "{head}");
+    assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+    assert!(
+        head.contains("content-disposition: attachment; filename=\"q4_report.pdf\""),
+        "{head}"
+    );
+    assert_eq!(body, pdf_body);
+
     // Rejections.
-    let (st, err) = daemon.upload_image(&tab_id, b"#!/bin/sh\necho not an image\n");
-    assert_eq!(st, 415, "{err}");
-    assert!(err["error"]
-        .as_str()
-        .unwrap()
-        .contains("Unsupported image format"));
     let (st, _) = daemon.upload_image(&tab_id, b"");
     assert_eq!(st, 400);
-    let (st, err) = daemon.upload_image(&tab_id, &fake_png(1, 8 * 1024 * 1024 + 1));
+    let (st, err) = daemon.upload_image(&tab_id, &fake_png(1, 25 * 1024 * 1024 + 1));
     assert_eq!(st, 413, "{err}");
-    assert!(err["error"].as_str().unwrap().contains("8 MB"));
-    let (st, _) = daemon.upload_image(&tab_id, &fake_png(1, 8 * 1024 * 1024));
-    assert_eq!(st, 200, "an image of exactly the limit is accepted");
+    assert!(err["error"].as_str().unwrap().contains("25 MB"));
+    let (st, _) = daemon.upload_image(&tab_id, &fake_png(1, 25 * 1024 * 1024));
+    assert_eq!(st, 200, "an attachment of exactly the limit is accepted");
     let (st, _) = daemon.upload_image("tab_missing", &png);
     assert_eq!(st, 404);
     let (st, _, _) = daemon.api_raw(

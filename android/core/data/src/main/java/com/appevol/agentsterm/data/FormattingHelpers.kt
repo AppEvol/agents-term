@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.data
 
+import java.util.Locale
+
 fun formatUsagePercent(percent: Double): String {
     val clamped = percent.coerceIn(0.0, 100.0)
     if (clamped > 0.0 && clamped < 1.0) return "<1%"
@@ -47,13 +49,38 @@ fun findUsageForModel(
     }
 }
 
-/** Images can be attached when a daemon is connected and the tab runs an agent, not a shell. */
+/** Attachments can be sent when a daemon is connected and the tab runs an agent, not a shell. */
 fun attachmentLimitsForTab(serverInfo: ServerInfo?, tab: TabRecord?): AttachmentLimits? {
     if (tab == null || tab.agent.isShell) return null
     return serverInfo?.attachments
 }
 
-fun formatAttachmentCount(count: Int): String = if (count == 1) "1 image" else "$count images"
+fun formatAttachmentCount(count: Int): String =
+    if (count == 1) "1 attachment" else "$count attachments"
+
+fun formatAttachmentCount(attachments: List<MessageAttachment>): String {
+    val count = attachments.size
+    if (count == 0) return "0 attachments"
+    val imageCount = attachments.count { it.isPreviewableImage }
+    return when {
+        imageCount == count -> if (count == 1) "1 image" else "$count images"
+        imageCount == 0 -> if (count == 1) "1 file" else "$count files"
+        else -> formatAttachmentCount(count)
+    }
+}
+
+private const val BYTES_PER_KB = 1024L
+private const val BYTES_PER_MB = 1024L * 1024L
+
+fun formatAttachmentBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe < BYTES_PER_KB -> "$safe B"
+        safe < BYTES_PER_MB ->
+            "${"%.1f".format(Locale.US, safe / BYTES_PER_KB.toDouble()).removeSuffix(".0")} KB"
+        else -> "${"%.1f".format(Locale.US, safe / BYTES_PER_MB.toDouble()).removeSuffix(".0")} MB"
+    }
+}
 
 fun formatRelativeClosedTime(
     closedAtMs: Long?,

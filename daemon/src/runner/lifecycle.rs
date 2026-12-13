@@ -200,7 +200,7 @@ impl AgentRunner {
         }
 
         let preview = if prompt_text.trim().is_empty() && !attachments.is_empty() {
-            attachments_label(attachments.len())
+            attachments_label(attachments)
         } else {
             truncate(prompt_text, 120)
         };

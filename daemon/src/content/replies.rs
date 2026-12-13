@@ -66,7 +66,7 @@ pub fn message_preview_text(msg: &ChatMessage, max_chars: usize) -> String {
     let raw = if !msg.text.trim().is_empty() {
         msg.text.as_str()
     } else if !msg.attachments.is_empty() {
-        return truncate_chars_with_ellipsis(&attachments_label(msg.attachments.len()), max_chars);
+        return truncate_chars_with_ellipsis(&attachments_label(&msg.attachments), max_chars);
     } else if let Some(art) = msg.artifacts.first() {
         let title = art.title.trim();
         let label = if title.is_empty() {

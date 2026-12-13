@@ -11,4 +11,8 @@
     <cache-path
         name="shared_artifacts"
         path="shared_artifacts/" />
+    <!-- Downloaded file attachments opened or shared via Android FileProvider. -->
+    <cache-path
+        name="shared_attachments"
+        path="shared_attachments/" />
 </paths>
