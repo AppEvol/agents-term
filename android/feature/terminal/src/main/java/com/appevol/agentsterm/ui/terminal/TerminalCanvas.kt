@@ -10,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -102,6 +104,7 @@ internal data class TerminalCanvasCallbacks(
     val onPaste: () -> Unit = {},
     val onResolveLinkAt: (col: Int, row: Int) -> String? = { _, _ -> null },
     val onOpenLink: (String) -> Unit = {},
+    val onPinchZoom: (Float) -> Unit = {},
 )
 
 private data class TerminalFontMetrics(
@@ -161,8 +164,8 @@ private class FallbackLinkCache {
 }
 
 private data class TerminalGestureEnv(
-    val geom: HandleGeometry,
-    val canvasHeightPx: Float,
+    val geomProvider: () -> HandleGeometry,
+    val canvasHeightPxProvider: () -> Float,
     val coroutineScope: CoroutineScope,
     val frameProvider: () -> TerminalFrame?,
     val hasContextMenuProvider: () -> Boolean,
@@ -170,7 +173,13 @@ private data class TerminalGestureEnv(
     val callbacksProvider: () -> TerminalCanvasCallbacks,
     val performLongPressHaptic: () -> Unit,
     val performHandleHaptic: () -> Unit,
-)
+) {
+    val geom: HandleGeometry
+        get() = geomProvider()
+
+    val canvasHeightPx: Float
+        get() = canvasHeightPxProvider()
+}
 
 private data class SelectionDragSpec(
     val pointerId: androidx.compose.ui.input.pointer.PointerId,
@@ -341,15 +350,17 @@ internal fun TerminalGridCanvas(
             )
         }
 
+    val latestHandleGeom by rememberUpdatedState(handleGeom)
+
     BoxWithConstraints(
         modifier =
             modifier
                 .background(fallbackBgColor)
-                .pointerInput(handleGeom, frameState) {
+                .pointerInput(frameState) {
                     val gestureEnv =
                         TerminalGestureEnv(
-                            geom = handleGeom,
-                            canvasHeightPx = size.height.toFloat(),
+                            geomProvider = { latestHandleGeom },
+                            canvasHeightPxProvider = { size.height.toFloat() },
                             coroutineScope = coroutineScope,
                             frameProvider = { frameState.value },
                             hasContextMenuProvider = { latestHasContextMenu },
@@ -513,14 +524,20 @@ private suspend fun AwaitPointerEventScope.handleTerminalGesture(env: TerminalGe
         return
     }
 
-    // Case 2: Disambiguate tap vs vertical scroll drag vs long-press selection.
+    // Case 2: Disambiguate tap vs vertical scroll drag vs pinch zoom vs long-press selection.
     var releasedBeforeTimeout = false
     var firstDragChange: PointerInputChange? = null
+    var multiTouchStarted = false
 
     val waited =
         withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val event = awaitPointerEvent()
+                if (event.changes.count { it.pressed } >= 2) {
+                    multiTouchStarted = true
+                    event.changes.forEach { it.consume() }
+                    return@withTimeoutOrNull Unit
+                }
                 val change = event.changes.firstOrNull { it.id == down.id }
                 if (change == null || !change.pressed) {
                     releasedBeforeTimeout = true
@@ -534,11 +551,42 @@ private suspend fun AwaitPointerEventScope.handleTerminalGesture(env: TerminalGe
         }
 
     when {
+        multiTouchStarted -> trackPinchZoom(env)
+
         releasedBeforeTimeout -> handleTerminalTap(down.position, env)
 
         firstDragChange != null -> trackScrollDrag(down.id, firstDragChange, env)
 
         waited == null -> handleTerminalLongPress(down, env)
+    }
+}
+
+private suspend fun AwaitPointerEventScope.trackPinchZoom(env: TerminalGestureEnv) {
+    val touchSlop = viewConfiguration.touchSlop
+    var zoomAccum = 1f
+    var pastTouchSlop = false
+
+    while (true) {
+        val event = awaitPointerEvent()
+        val pressedCount = event.changes.count { it.pressed }
+        event.changes.forEach { it.consume() }
+        if (pressedCount == 0) break
+        if (pressedCount < 2) continue
+
+        val zoomChange = event.calculateZoom()
+        if (!zoomChange.isFinite() || zoomChange <= 0f || zoomChange == 1f) continue
+
+        if (pastTouchSlop) {
+            env.callbacksProvider().onPinchZoom(zoomChange)
+        } else {
+            zoomAccum *= zoomChange
+            val centroidSize = event.calculateCentroidSize(useCurrent = false)
+            if (abs(1f - zoomAccum) * centroidSize > touchSlop) {
+                pastTouchSlop = true
+                env.callbacksProvider().onPinchZoom(zoomAccum)
+                zoomAccum = 1f
+            }
+        }
     }
 }
 
@@ -635,6 +683,11 @@ private suspend fun AwaitPointerEventScope.trackScrollDrag(
 
     while (true) {
         val event = awaitPointerEvent()
+        if (event.changes.count { it.pressed } >= 2) {
+            event.changes.forEach { it.consume() }
+            trackPinchZoom(env)
+            return
+        }
         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
         if (!change.pressed) {
             change.consume()

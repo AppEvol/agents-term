@@ -22,6 +22,9 @@
     <string name="pty_link_open_failed">Could not open link</string>
     <string name="pty_action_zoom_in">Increase terminal font size</string>
     <string name="pty_action_zoom_out">Decrease terminal font size</string>
+    <string name="pty_font_size_label">%1$dsp</string>
+    <string name="pty_action_reset_font_size">Font size %1$dsp. Tap to reset to %2$dsp</string>
+    <string name="pty_font_size_badge_with_grid">%1$dsp · %2$d×%3$d</string>
     <string name="pty_action_keyboard">Toggle keyboard</string>
     <string name="pty_password_input_hint">Password prompt</string>
     <string name="pty_unsafe_paste_title">Paste multiline text?</string>
