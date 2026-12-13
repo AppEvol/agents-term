@@ -55,6 +55,7 @@ dependencyAnalysis {
         bundle("robolectric") {
             primary("org.robolectric:robolectric")
             includeDependency("org.robolectric:annotations")
+            includeDependency("org.robolectric:pluginapi")
             includeDependency("org.robolectric:shadows-framework")
         }
         bundle("roborazzi") {
