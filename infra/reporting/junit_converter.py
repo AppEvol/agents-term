@@ -38,7 +38,7 @@ def _find_roborazzi_attachments(
             ("_actual.png", f"Actual rendering ({stem})"),
         ):
             for candidate in sorted(roborazzi_dir.rglob(f"{stem}{suffix}")):
-                if candidate.is_file() and candidate not in seen:
+                if not candidate.is_symlink() and candidate.is_file() and candidate not in seen:
                     seen.add(candidate)
                     attachments.append(copy_file_attachment(output_dir, candidate, label, "image/png"))
     return attachments

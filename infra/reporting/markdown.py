@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from infra.reporting.metrics import collect_metrics, format_duration_ms
 
+_BACKTICK_RUN_RE = re.compile(r"`+")
+
+
+def _collapse_single_line(value: str) -> str:
+    return value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
+
 
 def _escape_md_cell(value: str) -> str:
-    return value.replace("|", "\\|").replace("\r\n", " ").replace("\n", " ").strip()
+    return (
+        _collapse_single_line(value).replace("|", "\\|").replace("`", "\\`").replace("<", "&lt;").replace(">", "&gt;")
+    )
+
+
+def _format_md_code(value: str) -> str:
+    """Format `value` as a single-line GFM inline code span that cannot break out or emit raw HTML."""
+    cleaned = _collapse_single_line(value).replace("<", "&lt;").replace(">", "&gt;")
+    max_run = max((len(match.group(0)) for match in _BACKTICK_RUN_RE.finditer(cleaned)), default=0)
+    fence = "`" * (max_run + 1)
+    if cleaned.startswith("`") or cleaned.endswith("`"):
+        return f"{fence} {cleaned} {fence}"
+    return f"{fence}{cleaned}{fence}"
 
 
 def build_markdown_summary(
@@ -61,15 +80,16 @@ def build_markdown_summary(
     )
     if metrics["recovered_tests"]:
         lines.extend(["", "### Recovered on Retry", ""])
-        lines.extend(f"- `{_escape_md_cell(name)}`" for name in metrics["recovered_tests"])
+        lines.extend(f"- {_format_md_code(name)}" for name in metrics["recovered_tests"])
     lines.append("")
 
+    artifact_code = _format_md_code(artifact_name)
     if report_url:
         lines.append(
-            f"- Full interactive Allure 3 Awesome report artifact: **`{artifact_name}`** ([workflow run]({report_url}))"
+            f"- Full interactive Allure 3 Awesome report artifact: **{artifact_code}** ([workflow run]({report_url}))"
         )
     else:
-        lines.append(f"- Full interactive Allure 3 Awesome report artifact: **`{artifact_name}`**")
+        lines.append(f"- Full interactive Allure 3 Awesome report artifact: **{artifact_code}**")
 
     if dashboard_url:
         lines.append(f"- Hosted `main` Allure 3 Dashboard (GitHub Pages): {dashboard_url}")
@@ -79,12 +99,13 @@ def build_markdown_summary(
     if failures:
         lines.extend(["", "### Failures & Broken Tests", ""])
         for status, suite_label, name, msg in failures[:30]:
-            suffix = f" — `{_escape_md_cell(msg)}`" if msg else ""
+            suffix = f" — {_format_md_code(msg)}" if msg else ""
             lines.append(
-                f"- **[{status.upper()}]** `{_escape_md_cell(suite_label)}` :: `{_escape_md_cell(name)}`{suffix}"
+                f"- **[{_escape_md_cell(status.upper())}]** "
+                f"{_format_md_code(suite_label)} :: {_format_md_code(name)}{suffix}"
             )
         if len(failures) > 30:
-            lines.append(f"- ... and {len(failures) - 30} more (see the `{artifact_name}` HTML report)")
+            lines.append(f"- ... and {len(failures) - 30} more (see the {artifact_code} HTML report)")
 
     lines.append("")
     return "\n".join(lines), total_count

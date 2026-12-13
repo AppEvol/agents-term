@@ -15,10 +15,24 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        if [ "${GITHUB_ACTIONS:-}" != "true" ] && [ "${AGENTSTERM_ALLOW_KVM_SETUP:-}" != "1" ]; then
+          echo "ERROR: Refusing to modify /dev/kvm permissions outside GitHub Actions (set AGENTSTERM_ALLOW_KVM_SETUP=1 to opt in)." >&2
+          exit 1
+        fi
+        kvm_user="$(id -un)"
+        if [[ ! "$kvm_user" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+          echo "ERROR: Unexpected user name for KVM ownership: $kvm_user" >&2
+          exit 1
+        fi
+        printf 'KERNEL=="kvm", OWNER="%s", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"\n' "$kvm_user" \
+          | sudo tee /etc/udev/rules.d/99-kvm-group.rules >/dev/null
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
+        sudo udevadm settle
+        if [ -c /dev/kvm ]; then
+          sudo chown "${kvm_user}:kvm" /dev/kvm
+          sudo chmod 0660 /dev/kvm
+        fi
 
     - name: Resolve Android SDK directory
       id: sdk
@@ -26,7 +40,11 @@ runs:
       run: |
         set -euo pipefail
         sdk_dir="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-        echo "dir=${sdk_dir}" >> "$GITHUB_OUTPUT"
+        if [[ "$sdk_dir" == *$'\n'* || "$sdk_dir" == *$'\r'* ]]; then
+          echo "ERROR: Android SDK path must be single-line" >&2
+          exit 1
+        fi
+        printf 'dir=%s\n' "$sdk_dir" >> "$GITHUB_OUTPUT"
 
     - name: Cache Android API 35 emulator system image
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

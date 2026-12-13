@@ -390,7 +390,20 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertIn("dist/agentsterm-daemon-linux-x86_64.sha256.sig", create_call)
         self.assertIn("dist/agentsterm-daemon-linux-aarch64.sha256.sig", create_call)
         self.assertTrue((self.work / "dist" / "AgentsTerm-debug.apk").is_file())
+        self.assertTrue((self.work / "dist" / "AgentsTerm-debug.apk.sha256").is_file())
         self.assertTrue((self.work / "dist" / "AgentsTerm-v0.3.287-1234567-debug.apk").is_file())
+        self.assertTrue((self.work / "dist" / "AgentsTerm-v0.3.287-1234567-debug.apk.sha256").is_file())
+        expected_debug_sha = hashlib.sha256(b"fake-apk").hexdigest()
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-debug.apk.sha256").read_text(encoding="utf-8"),
+            f"{expected_debug_sha}  AgentsTerm-debug.apk\n",
+        )
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-v0.3.287-1234567-debug.apk.sha256").read_text(encoding="utf-8"),
+            f"{expected_debug_sha}  AgentsTerm-v0.3.287-1234567-debug.apk\n",
+        )
+        self.assertIn("dist/AgentsTerm-debug.apk.sha256", create_call)
+        self.assertIn("dist/AgentsTerm-v0.3.287-1234567-debug.apk.sha256", create_call)
         self.assertTrue((self.work / "dist" / "agentsterm-daemon-linux-x86_64.sha256.sig").is_file())
         self.assertTrue((self.work / "dist" / "agentsterm-daemon-linux-aarch64.sha256.sig").is_file())
 
@@ -399,6 +412,7 @@ class PublishReleasesTest(unittest.TestCase):
 
         upload_latest = next(c for c in calls if c[:3] == ["release", "upload", "latest"])
         self.assertIn("--clobber", upload_latest)
+        self.assertIn("dist/AgentsTerm-debug.apk.sha256", upload_latest)
         self.assertIn("dist/agentsterm-daemon-linux-x86_64.sha256.sig", upload_latest)
         self.assertIn("dist/agentsterm-daemon-linux-aarch64.sha256.sig", upload_latest)
         edit_latest = next(c for c in calls if c[:3] == ["release", "edit", "latest"])
@@ -416,17 +430,32 @@ class PublishReleasesTest(unittest.TestCase):
         calls = self._read_invocations()
         create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])
         self.assertIn("dist/AgentsTerm-debug.apk", create_call)
+        self.assertIn("dist/AgentsTerm-debug.apk.sha256", create_call)
         self.assertIn("dist/AgentsTerm-release.apk", create_call)
+        self.assertIn("dist/AgentsTerm-release.apk.sha256", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk", create_call)
+        self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk.sha256", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-mapping.txt", create_call)
         self.assertIn(
             "releases/download/official/AgentsTerm-release.apk", create_call[create_call.index("--notes") + 1]
         )
         self.assertEqual((self.work / "dist" / "AgentsTerm-release.apk").read_bytes(), b"fake-release-apk")
+        expected_rel_sha = hashlib.sha256(b"fake-release-apk").hexdigest()
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-release.apk.sha256").read_text(encoding="utf-8"),
+            f"{expected_rel_sha}  AgentsTerm-release.apk\n",
+        )
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-v0.4.702-1234567-release.apk.sha256").read_text(encoding="utf-8"),
+            f"{expected_rel_sha}  AgentsTerm-v0.4.702-1234567-release.apk\n",
+        )
         self.assertTrue((self.work / "dist" / "AgentsTerm-v0.4.702-1234567-mapping.txt").is_file())
 
         official_call = next(c for c in calls if c[:3] == ["release", "create", "official"])
-        self.assertEqual(official_call[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
+        self.assertEqual(
+            official_call[3:6],
+            ["dist/AgentsTerm-release.apk", "dist/AgentsTerm-release.apk.sha256", "dist/official-release-tag.txt"],
+        )
         self.assertIn("--latest=false", official_call)
         self.assertEqual(official_call[official_call.index("--target") + 1], "1234567890abcdef1234567890abcdef12345678")
         official_notes = official_call[official_call.index("--notes") + 1]
@@ -468,6 +497,7 @@ class PublishReleasesTest(unittest.TestCase):
         )
         self.assertLess(ref_check_idx, patch_idx)
         upload = next(c for c in calls if c[:3] == ["release", "upload", "official"])
+        self.assertIn("dist/AgentsTerm-release.apk.sha256", upload)
         self.assertIn("dist/official-release-tag.txt", upload)
         self.assertIn("--clobber", upload)
         edit = next(c for c in calls if c[:3] == ["release", "edit", "official"])
@@ -533,7 +563,10 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertIn("--latest=false", create_versioned)
         self.assertFalse(any(c[:3] == ["release", "upload", "latest"] for c in calls))
         create_official = next(c for c in calls if c[:3] == ["release", "create", "official"])
-        self.assertEqual(create_official[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
+        self.assertEqual(
+            create_official[3:6],
+            ["dist/AgentsTerm-release.apk", "dist/AgentsTerm-release.apk.sha256", "dist/official-release-tag.txt"],
+        )
         self.assertIn("--latest=false", create_official)
 
         self.log_file.unlink()
@@ -1371,6 +1404,41 @@ class DockerVmRunnerTest(unittest.TestCase):
         self.assertEqual(rc_no_out, 1)
         self.assertIn("GITHUB_OUTPUT is required", err_n)
 
+    def test_start_docker_vm_rejects_malformed_or_injected_github_output(self) -> None:
+        fake_binary = self.work / "dist-daemon" / "agentsterm-daemon-linux-x86_64"
+        fake_binary.parent.mkdir(parents=True)
+        fake_binary.write_bytes(b"fake")
+        start_vm = self.work / "e2e" / "docker-vm" / "start_vm.sh"
+        start_vm.parent.mkdir(parents=True)
+
+        bad_payloads = [
+            "",
+            "not-a-key-value-line\n",
+            "EVIL_KEY<<EOF\nfoo\nEOF\n",
+            "UNKNOWN_KEY=123\n",
+            "SNAPSHOT_DIR=/tmp/a\r\nSSH_PORT=2222\n",
+            "SNAPSHOT_DIR=/tmp/a\nSNAPSHOT_DIR=/tmp/b\n",
+        ]
+        for idx, payload in enumerate(bad_payloads):
+            with self.subTest(idx=idx, payload=payload):
+                payload_file = self.tmp / f"payload_{idx}.bin"
+                payload_file.write_bytes(payload.encode("utf-8"))
+                start_vm.write_text(
+                    f"#!/usr/bin/env bash\ncat '{payload_file}'\n",
+                    encoding="utf-8",
+                )
+                github_output = self.tmp / f"bad_output_{idx}.txt"
+                github_output.write_text("", encoding="utf-8")
+                rc, _out, err = _run_in_process(
+                    docker_vm.main,
+                    ["start"],
+                    cwd=self.work,
+                    env=self._base_env(GITHUB_OUTPUT=str(github_output)),
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn("invalid Docker VM metadata", err)
+                self.assertEqual(github_output.read_text(encoding="utf-8"), "")
+
     def test_stop_docker_vm_dumps_tail_logs_collects_traces_and_cleans_snapshot(self) -> None:
         _write_executable(
             self.fake_bin / "docker",
@@ -1386,7 +1454,7 @@ class DockerVmRunnerTest(unittest.TestCase):
                 """
             ),
         )
-        snap = self.tmp / "snapshot-dir"
+        snap = self.tmp / "agentsterm-vm-release.test123"
         snap.mkdir()
         (snap / "marker").write_text("x", encoding="utf-8")
 
@@ -1406,6 +1474,33 @@ class DockerVmRunnerTest(unittest.TestCase):
         self.assertIn("logs agentsterm-ci-vm", docker_log)
         self.assertIn("rm -f agentsterm-ci-vm", docker_log)
         self.assertNotIn("cp ", docker_log)
+
+        # Unsafe SNAPSHOT_DIR values must be refused without deleting anything.
+        precious = self.tmp / "keep-me"
+        precious.mkdir()
+        (precious / "sentinel").write_text("alive", encoding="utf-8")
+        symlink_snap = self.tmp / "agentsterm-vm-release.symlink"
+        symlink_snap.symlink_to(precious)
+
+        unsafe_dirs = [
+            "/",
+            tempfile.gettempdir(),
+            str(precious),
+            str(symlink_snap),
+            "relative/agentsterm-vm-release.abc",
+            f"{self.tmp}/../agentsterm-vm-release.abc",
+        ]
+        for bad_snap in unsafe_dirs:
+            with self.subTest(bad_snap=bad_snap):
+                rc_bad, _out_b, err_b = _run_in_process(
+                    docker_vm.main,
+                    ["stop"],
+                    cwd=self.work,
+                    env=self._base_env(SNAPSHOT_DIR=bad_snap),
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn("Refusing to remove unsafe SNAPSHOT_DIR", err_b)
+                self.assertTrue((precious / "sentinel").is_file())
 
         # With E2E_TRACE_DIR set, the daemon's traces are copied out of the stopped container
         # before it is removed.

@@ -6,6 +6,7 @@ Python port of ``scripts/ci/publish_versioned_releases.sh``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,21 @@ VERSIONED_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
 OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
 
 CommandRunner = Callable[[Sequence[str], Optional[Mapping[str, str]]], subprocess.CompletedProcess]
+
+
+def _write_sha256_file(asset_path: str) -> str:
+    """Write `<hex>  <filename>\\n` to `<asset_path>.sha256` and return its path string."""
+    path = Path(asset_path)
+    hasher = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    checksum_path = f"{asset_path}.sha256"
+    Path(checksum_path).write_text(f"{hasher.hexdigest()}  {path.name}\n", encoding="utf-8")
+    return checksum_path
 
 
 def _default_run_cmd(
@@ -124,8 +140,8 @@ def _build_versioned_notes(
             "Verified Android official release & debug APKs and static Linux Rust VM daemon binaries "
             f"automatically built and tested on green `main` commit `{short_sha}`.\n\n"
             f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
-            "- **Official release build:** `AgentsTerm-release.apk` "
-            "(non-debug, profileable, signed with the release key)\n"
+            "- **Official release build:** `AgentsTerm-release.apk` (+ `.sha256`, "
+            "non-debug, profileable, signed with the release key)\n"
             "- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & "
             "`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`)\n"
             "- **Build & unit tests:** passed\n"
@@ -168,7 +184,7 @@ def _build_official_alias_notes(
         "Verified signed non-debug Android release APK automatically built and tested on green "
         f"`main` commit `{short_sha}`.\n\n"
         f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
-        "- **Assets:** `AgentsTerm-release.apk` (non-debug, profileable, signed with the release key) & "
+        "- **Assets:** `AgentsTerm-release.apk` (+ `.sha256`, non-debug, profileable, signed with the release key) & "
         "`official-release-tag.txt` (in-app update pointer)\n"
         "- **Pinned VM daemon:** bootstraps and verifies signed `agentsterm-daemon-linux-x86_64` / "
         f"`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`) from [`{tag}`](https://github.com/{repo}/releases/tag/{tag})\n"
@@ -237,8 +253,11 @@ def publish_releases(
     versioned_apk = f"dist/AgentsTerm-{tag}-debug.apk"
     shutil.copy2("dist/app-debug.apk", stable_apk)
     shutil.copy2("dist/app-debug.apk", versioned_apk)
+    stable_apk_sha = _write_sha256_file(stable_apk)
+    versioned_apk_sha = _write_sha256_file(versioned_apk)
 
     official_apk = "dist/AgentsTerm-release.apk"
+    official_apk_sha = f"{official_apk}.sha256"
     official_versioned_apk = f"dist/AgentsTerm-{tag}-release.apk"
     official_mapping = f"dist/AgentsTerm-{tag}-mapping.txt"
     official_tag_file = "dist/official-release-tag.txt"
@@ -261,11 +280,21 @@ def publish_releases(
         shutil.copy2("dist/app-release.apk", official_apk)
         shutil.copy2("dist/app-release.apk", official_versioned_apk)
         shutil.copy2(mapping_src, official_mapping)
-        official_assets = [official_apk, official_versioned_apk, official_mapping]
+        official_apk_sha = _write_sha256_file(official_apk)
+        official_versioned_apk_sha = _write_sha256_file(official_versioned_apk)
+        official_assets = [
+            official_apk,
+            official_apk_sha,
+            official_versioned_apk,
+            official_versioned_apk_sha,
+            official_mapping,
+        ]
 
     assets: List[str] = [
         stable_apk,
+        stable_apk_sha,
         versioned_apk,
+        versioned_apk_sha,
         *official_assets,
         "dist/agentsterm-daemon-linux-x86_64",
         "dist/agentsterm-daemon-linux-x86_64.sha256",
@@ -378,6 +407,7 @@ def publish_releases(
                         "upload",
                         "latest",
                         stable_apk,
+                        stable_apk_sha,
                         "dist/agentsterm-daemon-linux-x86_64",
                         "dist/agentsterm-daemon-linux-x86_64.sha256",
                         "dist/agentsterm-daemon-linux-x86_64.sha256.sig",
@@ -462,6 +492,7 @@ def publish_releases(
                         "upload",
                         "official",
                         official_apk,
+                        official_apk_sha,
                         official_tag_file,
                         "--clobber",
                         "--repo",
@@ -511,6 +542,7 @@ def publish_releases(
                         "create",
                         "official",
                         official_apk,
+                        official_apk_sha,
                         official_tag_file,
                         "--target",
                         github_sha,

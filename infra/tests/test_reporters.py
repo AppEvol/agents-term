@@ -25,6 +25,7 @@ from infra.reporting.allure_cli import (
     parse_node_version,
 )
 from infra.reporting.badges import generate_badges
+from infra.reporting.ci_report import _restore_remote_history
 from infra.reporting.junit_converter import convert_junit_xml
 from infra.reporting.markdown import build_markdown_summary
 from infra.reporting.merger import merge_results
@@ -242,6 +243,36 @@ class JunitConverterTest(unittest.TestCase):
         self.assertEqual(labels["suite"], ["MarkdownGoldenTest"])
         self.assertEqual(labels["package"], ["com.appevol.agentsterm.ui.markdown"])
         self.assertEqual(labels["tag"], ["android-unit"])
+
+    def test_junit_converter_skips_symlinked_roborazzi_diffs(self) -> None:
+        xml_dir = self.tmp / "xml-sym"
+        xml_dir.mkdir()
+        (xml_dir / "TEST-MarkdownGoldenTest.xml").write_text(
+            """<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.appevol.agentsterm.ui.markdown.MarkdownGoldenTest" tests="1" failures="1">
+  <testcase name="matchesGolden[inline_styles on COMPACT_320]" classname="com.appevol.agentsterm.ui.markdown.MarkdownGoldenTest" time="0.1">
+    <failure message="Golden mismatch">diff</failure>
+  </testcase>
+</testsuite>
+""",
+            encoding="utf-8",
+        )
+        secret_png = self.tmp / "secret.png"
+        secret_png.write_bytes(b"\x89PNG\r\n\x1a\nsecret")
+        roborazzi_dir = self.tmp / "roborazzi-sym"
+        roborazzi_dir.mkdir()
+        (roborazzi_dir / "inline_styles__compact_320_compare.png").symlink_to(secret_png)
+
+        out_dir = self.tmp / "allure-out-sym"
+        count = convert_junit_xml(
+            input_path=xml_dir,
+            output_dir=out_dir,
+            parent_suite="Android Unit Tests",
+            roborazzi_dir=roborazzi_dir,
+        )
+        self.assertEqual(count, 1)
+        results = _read_results(out_dir)
+        self.assertEqual(results[0].get("attachments", []), [])
 
 
 class MergeSummaryAndCiReportTest(unittest.TestCase):
@@ -559,6 +590,129 @@ class MergeSummaryAndCiReportTest(unittest.TestCase):
         self.assertEqual(len(restored), 2)
         self.assertEqual(json.loads(restored[0])["uuid"], "h-2")
         self.assertEqual(json.loads(restored[1])["uuid"], "h-3")
+
+    def test_merge_results_skips_symlinked_files_and_directories(self) -> None:
+        secret_dir = self.tmp / "outside-secrets"
+        secret_dir.mkdir()
+        secret_file = secret_dir / "secret.txt"
+        secret_file.write_text("TOP_SECRET_TOKEN", encoding="utf-8")
+        secret_result = secret_dir / "leaked-result.json"
+        secret_result.write_text(json.dumps({"name": "leaked", "status": "passed"}), encoding="utf-8")
+
+        raw = self.tmp / "raw-symlinks"
+        raw.mkdir()
+        (raw / "ok-result.json").write_text(
+            json.dumps({"name": "ok_test", "status": "passed", "labels": []}),
+            encoding="utf-8",
+        )
+        (raw / "ok-attachment.txt").write_text("normal log", encoding="utf-8")
+        (raw / "evil-attachment.txt").symlink_to(secret_file)
+        (raw / "evil-result.json").symlink_to(secret_result)
+        (raw / "linked-dir").symlink_to(secret_dir)
+
+        merged = self.tmp / "merged-symlinks"
+        count = merge_results(input_dirs=[raw], output_dir=merged)
+        self.assertEqual(count, 1)
+        self.assertTrue((merged / "ok-result.json").is_file())
+        self.assertTrue((merged / "ok-attachment.txt").is_file())
+        self.assertFalse((merged / "evil-attachment.txt").exists())
+        self.assertFalse((merged / "evil-result.json").exists())
+        self.assertFalse((merged / "leaked-result.json").exists())
+        for copied in merged.iterdir():
+            self.assertFalse(copied.is_symlink())
+            self.assertNotIn("TOP_SECRET_TOKEN", copied.read_text(encoding="utf-8"))
+
+    def test_markdown_summary_escapes_backticks_and_html_brackets(self) -> None:
+        merged = self.tmp / "md-escape"
+        merged.mkdir()
+        payloads = [
+            {
+                "name": "panics_with_`ticks`_and_<script>alert(1)</script>",
+                "fullName": "suite::panics_with_`ticks`_<img src=x>",
+                "status": "failed",
+                "start": 10,
+                "stop": 20,
+                "labels": [{"name": "parentSuite", "value": "Suite `A` | <tag>"}],
+                "statusDetails": {
+                    "message": "assertion `left == right` failed with ``double`` and <script>evil()</script>"
+                },
+            },
+            {
+                "name": "`flaky_edge`_<tag>",
+                "fullName": "`flaky_edge`_<tag>",
+                "status": "passed",
+                "start": 10,
+                "stop": 15,
+                "labels": [
+                    {"name": "parentSuite", "value": "Suite `A` | <tag>"},
+                    {"name": "initialStatus", "value": "failed"},
+                ],
+                "statusDetails": {"flaky": True},
+            },
+        ]
+        for idx, item in enumerate(payloads):
+            (merged / f"case-{idx}-result.json").write_text(json.dumps(item), encoding="utf-8")
+
+        md, total = build_markdown_summary(merged, artifact_name="report`<img>`")
+        self.assertEqual(total, 2)
+        self.assertNotIn("<script>", md)
+        self.assertNotIn("<img", md)
+        self.assertNotIn("<tag>", md)
+        # Table cell escapes pipes, backticks, and HTML brackets.
+        self.assertIn(r"| Suite \`A\` \| &lt;tag&gt; |", md)
+        # Inline code spans containing ``double`` use a 3-backtick fence so inner backticks cannot break out.
+        self.assertIn(
+            "```assertion `left == right` failed with ``double`` and &lt;script&gt;evil()&lt;/script&gt;```", md
+        )
+        # Inline code starting/ending with backticks is space-padded per CommonMark.
+        self.assertIn("`` `flaky_edge`_&lt;tag&gt; ``", md)
+        self.assertIn("**`` report`&lt;img&gt;` ``**", md)
+
+    def test_restore_remote_history_enforces_size_cap_and_scheme(self) -> None:
+        body = (json.dumps({"uuid": "h-big", "pad": "x" * 200}) + "\n").encode("utf-8")
+
+        class _CappedHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/with-cl/history.jsonl":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/chunked/history.jsonl":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format: str, *args: Any) -> None:
+                del format, args
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CappedHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base_url = f"http://127.0.0.1:{server.server_port}"
+            out_cl = self.tmp / "cap-cl.jsonl"
+            self.assertFalse(_restore_remote_history(f"{base_url}/with-cl/", out_cl, max_entries=10, max_bytes=64))
+            self.assertFalse(out_cl.exists())
+
+            out_stream = self.tmp / "cap-stream.jsonl"
+            self.assertFalse(_restore_remote_history(f"{base_url}/chunked/", out_stream, max_entries=10, max_bytes=64))
+            self.assertFalse(out_stream.exists())
+
+            out_ok = self.tmp / "cap-ok.jsonl"
+            self.assertTrue(_restore_remote_history(f"{base_url}/chunked/", out_ok, max_entries=10, max_bytes=1024))
+            self.assertEqual(len(out_ok.read_text(encoding="utf-8").splitlines()), 1)
+
+            out_file_scheme = self.tmp / "cap-file.jsonl"
+            self.assertFalse(_restore_remote_history("file:///etc/", out_file_scheme, max_entries=10))
+            self.assertFalse(out_file_scheme.exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
 
 if __name__ == "__main__":

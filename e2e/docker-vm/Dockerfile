@@ -17,7 +17,7 @@
 # ---------------------------------------------------------------------------
 # 1. Ubuntu 24.04 LTS (zero git, zero python3, curl + dash + Vixie cron)
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS vm-ubuntu-2404
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS vm-ubuntu-2404
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -71,7 +71,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 2. Ubuntu 22.04 LTS (zero git, zero python3, curl + dash + Vixie cron)
 # ---------------------------------------------------------------------------
-FROM ubuntu:22.04 AS vm-ubuntu-2204
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb AS vm-ubuntu-2204
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -123,7 +123,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 3. Debian 12 Bookworm (zero git, zero python3, wget-only / NO curl + cron)
 # ---------------------------------------------------------------------------
-FROM debian:12-slim AS vm-debian-12
+FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS vm-debian-12
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -178,7 +178,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 4. AlmaLinux 9 / RHEL 9 compatible (bash, curl, cronie, zero git)
 # ---------------------------------------------------------------------------
-FROM almalinux:9 AS vm-almalinux-9
+FROM almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047 AS vm-almalinux-9
 
 RUN dnf install -y --setopt=install_weak_deps=False \
     cronie \
@@ -224,7 +224,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 5. Fedora 41 (bash, curl, NO cron -> detached-only fallback, zero git/python3)
 # ---------------------------------------------------------------------------
-FROM fedora:41 AS vm-fedora-41
+FROM fedora:41@sha256:f1a3fab47bcb3c3ddf3135d5ee7ba8b7b25f2e809a47440936212a3a50957f3d AS vm-fedora-41
 
 RUN dnf install -y --setopt=install_weak_deps=False \
     busybox \
@@ -275,7 +275,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 6. Amazon Linux 2023 / AWS EC2 default (bash, curl, NO cron, zero git)
 # ---------------------------------------------------------------------------
-FROM amazonlinux:2023 AS vm-amazonlinux-2023
+FROM amazonlinux:2023@sha256:0b8460a39462f1efd41152593a6aa68e48b6a203fe45784196656c0792bba11f AS vm-amazonlinux-2023
 
 RUN dnf install -y --setopt=install_weak_deps=False \
     openssh-server \
@@ -321,7 +321,7 @@ ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
 # ---------------------------------------------------------------------------
 # 7. Alpine Linux 3.21 (pure musl, BusyBox ash, wget-only/NO curl, zero git/python3)
 # ---------------------------------------------------------------------------
-FROM alpine:3.21 AS vm-alpine-321
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab AS vm-alpine-321
 
 RUN apk add --no-cache \
     bash \

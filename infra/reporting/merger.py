@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import shutil
+import stat
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -18,6 +21,8 @@ def fold_retries(directory: Path) -> int:
     retries: Dict[Tuple[str, str], Dict[int, Path]] = {}
     count = 0
     for path in directory.glob("*-result.json"):
+        if path.is_symlink() or not path.is_file():
+            continue
         data = json.loads(path.read_text(encoding="utf-8"))
         key = (label_value(data, "parentSuite"), data.get("historyId", ""))
         number = label_value(data, "retryAttempt")
@@ -67,6 +72,48 @@ def fold_retries(directory: Path) -> int:
     return count
 
 
+def _iter_regular_files_nofollow(root: Path) -> List[Path]:
+    """Return sorted regular files under `root`, skipping symlinks and symlinked directories."""
+    if root.is_symlink() or not root.exists():
+        return []
+    if root.is_file():
+        return [root]
+    if not root.is_dir():
+        return []
+    files: List[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        dirnames[:] = [name for name in sorted(dirnames) if not (base / name).is_symlink()]
+        for filename in sorted(filenames):
+            candidate = base / filename
+            if not candidate.is_symlink() and candidate.is_file():
+                files.append(candidate)
+    return files
+
+
+def _copy_regular_file_nofollow(src: Path, dest: Path) -> bool:
+    """Copy a regular file without dereferencing symlinks; return False if skipped."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(src, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return False
+        raise
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        with os.fdopen(fd, "rb") as src_fh:
+            fd = -1
+            with dest.open("wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh)
+    finally:
+        if fd != -1:
+            os.close(fd)
+    return True
+
+
 def merge_results(
     *,
     input_dirs: Sequence[Path],
@@ -80,9 +127,7 @@ def merge_results(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     for input_dir in input_dirs:
-        if not input_dir.exists():
-            continue
-        files = [input_dir] if input_dir.is_file() else sorted(p for p in input_dir.rglob("*") if p.is_file())
+        files = _iter_regular_files_nofollow(input_dir)
         for src in files:
             name = src.name
             is_result = name.endswith("-result.json")
@@ -97,7 +142,7 @@ def merge_results(
             dest = output_dir / name
             if dest.exists():
                 dest = output_dir / f"{uuid.uuid4().hex[:8]}-{name}"
-            shutil.copy2(src, dest)
+            _copy_regular_file_nofollow(src, dest)
 
     if env_pairs:
         lines = [f"{k}={v}" for k, v in env_pairs if v]

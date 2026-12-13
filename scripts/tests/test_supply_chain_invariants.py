@@ -216,6 +216,33 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         for name in required_check_names:
             self.assertIn(f"    name: {name}\n", ci_text)
 
+    def test_docker_vm_base_images_are_pinned_by_sha256_digest(self) -> None:
+        dockerfile = (REPO_ROOT / "e2e" / "docker-vm" / "Dockerfile").read_text(encoding="utf-8")
+        from_lines = [line.strip() for line in dockerfile.splitlines() if line.strip().startswith("FROM ")]
+        self.assertGreaterEqual(len(from_lines), 7)
+        for line in from_lines:
+            self.assertRegex(
+                line,
+                r"^FROM\s+\S+@sha256:[0-9a-f]{64}\s+AS\s+\S+$",
+                f"Docker E2E base image must pin a sha256 digest: {line!r}",
+            )
+
+    def test_emulator_kvm_setup_is_ci_guarded_and_never_world_writable(self) -> None:
+        action_text = (ACTIONS_DIR / "run-android-emulator" / "action.yml").read_text(encoding="utf-8")
+        self.assertNotIn("0666", action_text)
+        self.assertIn('MODE="0660"', action_text)
+        self.assertIn("GITHUB_ACTIONS", action_text)
+
+    def test_app_build_gradle_escapes_string_build_config_fields_and_avoids_secrets_plugin(self) -> None:
+        app_gradle = (REPO_ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        self.assertNotIn("secrets-gradle-plugin", app_gradle)
+        self.assertIn("fun quoteJavaStringLiteral(", app_gradle)
+        self.assertNotRegex(
+            app_gradle,
+            r'buildConfigField\(\s*"String"[^)]*"\\"\$',
+            "String buildConfigField values must use quoteJavaStringLiteral(...) instead of raw string interpolation",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
