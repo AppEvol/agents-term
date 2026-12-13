@@ -621,7 +621,13 @@ class FakeAgentsTermDaemon(
 
     private fun handleFsListRoute(request: RecordedRequest): MockResponse {
         val requestedPath = request.requestUrl?.queryParameter("path") ?: serverInfo.defaultCwd
-        val listing =
+        val query = request.requestUrl?.queryParameter("q")?.trim()?.takeIf { it.isNotEmpty() }
+        val limit =
+            (request.requestUrl?.queryParameter("limit")?.trim()?.toIntOrNull() ?: 50).coerceIn(
+                1,
+                200,
+            )
+        val baseListing =
             synchronized(lock) { fsListings[requestedPath] }
                 ?: FsListResponse(
                     path = requestedPath,
@@ -629,6 +635,19 @@ class FakeAgentsTermDaemon(
                     directories = emptyList(),
                     exists = false,
                 )
+        val filtered =
+            if (query != null) {
+                baseListing.directories.filter { it.name.contains(query, ignoreCase = true) }
+            } else {
+                baseListing.directories
+            }
+        val truncated = filtered.size > limit
+        val listing =
+            baseListing.copy(
+                directories = if (truncated) filtered.take(limit) else filtered,
+                truncated = truncated,
+                totalCount = filtered.size,
+            )
         return jsonResponse(200, encodeAgentsTermJson(listing))
     }
 

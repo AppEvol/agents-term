@@ -4,9 +4,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::harnesses::turn::{
-    cumulative_delta, session_ref_value, toml_basic_string, truncate_chars, union_interval_ms,
-    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
-    SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    cumulative_delta, is_user_stopped_tool_output, session_ref_value, toml_basic_string,
+    truncate_chars, union_interval_ms, validate_model_name, validate_session_id, value_as_u64,
+    GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest,
+    TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats};
 use crate::sys::util::{
@@ -205,7 +206,11 @@ impl TurnParser for CodexTurn {
                     };
                     let status = if completed {
                         if exit_code.map(|c| c != 0).unwrap_or(false) {
-                            ToolCallStatus::Error
+                            if is_user_stopped_tool_output(agg.as_deref()) {
+                                ToolCallStatus::Stopped
+                            } else {
+                                ToolCallStatus::Error
+                            }
                         } else {
                             ToolCallStatus::Done
                         }

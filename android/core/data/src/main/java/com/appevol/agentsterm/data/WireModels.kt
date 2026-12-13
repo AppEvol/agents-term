@@ -558,6 +558,8 @@ data class FsListResponse(
     val parent: String? = null,
     val directories: List<FsDirectoryEntry> = emptyList(),
     val exists: Boolean,
+    val truncated: Boolean = false,
+    val totalCount: Int = 0,
 )
 
 @JsonClass(generateAdapter = true)
@@ -1234,7 +1236,8 @@ enum class ToolCallStatus(val wireValue: String) {
     @Json(name = "running") RUNNING("running"),
     @Json(name = "done") DONE("done"),
     @Json(name = "error") ERROR("error"),
-    @Json(name = "denied") DENIED("denied");
+    @Json(name = "denied") DENIED("denied"),
+    @Json(name = "stopped") STOPPED("stopped");
 
     companion object {
         fun fromWireValue(raw: String): ToolCallStatus? = entries.firstOrNull {

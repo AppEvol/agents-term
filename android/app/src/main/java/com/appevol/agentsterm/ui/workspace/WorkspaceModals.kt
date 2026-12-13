@@ -1,14 +1,21 @@
 package com.appevol.agentsterm.ui.workspace
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -29,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
@@ -149,6 +157,9 @@ internal fun WorkspaceModalHost(
                     viewModel.newTabController.loadInitialDirectories(path)
                 },
                 onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
+                onFilterDirectories = { path, query ->
+                    viewModel.newTabController.loadDirectories(path, query = query)
+                },
                 onDismiss = {
                     viewModel.newTabController.clearError()
                     onDismiss()
@@ -480,12 +491,19 @@ internal fun WorkspaceModalHost(
 }
 
 @Composable
-private fun RenameTabDialog(
+internal fun RenameTabDialog(
     tab: TabRecord,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var titleInput by remember(tab.id) { mutableStateOf(tab.title) }
+    val trimmedTitle = titleInput.trim()
+    val canSave = trimmedTitle.isNotEmpty()
+    val submitIfValid = {
+        if (canSave) {
+            onSave(trimmedTitle)
+        }
+    }
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("rename_tab_dialog"),
@@ -495,20 +513,16 @@ private fun RenameTabDialog(
                 value = titleInput,
                 onValueChange = { titleInput = it },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submitIfValid() }),
                 label = { Text(stringResource(R.string.dialog_rename_label)) },
                 modifier = Modifier.testTag("rename_tab_input"),
             )
         },
         confirmButton = {
             ThemedTextButton(
-                onClick = {
-                    val trimmed = titleInput.trim()
-                    if (trimmed.isNotEmpty()) {
-                        onSave(trimmed)
-                    } else {
-                        onDismiss()
-                    }
-                },
+                enabled = canSave,
+                onClick = submitIfValid,
                 modifier = Modifier.testTag("rename_tab_save_button"),
             ) {
                 Text(stringResource(R.string.action_save))
@@ -526,18 +540,11 @@ private fun RenameTabDialog(
 }
 
 @Composable
-private fun PermissionModeDialog(
+internal fun PermissionModeDialog(
     currentMode: PermissionMode,
     onSelectMode: (PermissionMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val modes =
-        listOf(
-            PermissionMode.FULL_ACCESS to "Full Access (auto-approve tools)",
-            PermissionMode.ACCEPT_EDITS to "Accept Edits",
-            PermissionMode.PLAN to "Plan Only (read-only)",
-            PermissionMode.DEFAULT to "Default / Ask",
-        )
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("permission_mode_dialog"),
@@ -547,8 +554,8 @@ private fun PermissionModeDialog(
                 modifier = Modifier.selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for ((value, label) in modes) {
-                    val selected = currentMode == value
+                for (mode in ORDERED_PERMISSION_MODES) {
+                    val selected = currentMode == mode
                     Surface(
                         shape = themedCorner(10.dp),
                         color =
@@ -557,22 +564,71 @@ private fun PermissionModeDialog(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
+                        border =
+                            if (selected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
                         modifier =
                             Modifier.fillMaxWidth()
                                 .clip(themedCorner(10.dp))
                                 .selectable(
                                     selected = selected,
                                     role = Role.RadioButton,
-                                    onClick = { onSelectMode(value) },
+                                    onClick = { onSelectMode(mode) },
                                 )
-                                .testTag("permission_option_${value.wireValue}"),
+                                .testTag("permission_option_${mode.wireValue}"),
                     ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        )
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = mode.displayLabel(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight =
+                                        if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                )
+                                Text(
+                                    text = mode.displayDescription(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(
+                                                alpha = 0.8f,
+                                            )
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier =
+                                        Modifier.size(20.dp)
+                                            .testTag(
+                                                "permission_option_selected_${mode.wireValue}",
+                                            ),
+                                )
+                            }
+                        }
                     }
                 }
             }

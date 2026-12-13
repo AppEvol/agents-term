@@ -20,12 +20,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +45,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +87,7 @@ import com.appevol.agentsterm.ui.theme.ThemedSwitch
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -121,6 +129,8 @@ fun NewTabSheet(
             shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
+    onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
+        null,
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
@@ -156,6 +166,7 @@ fun NewTabSheet(
             onLoadDirectories = onLoadDirectories,
             onCreate = onCreate,
             onLoadInitialDirectories = onLoadInitialDirectories,
+            onFilterDirectories = onFilterDirectories,
             createError = createError,
             isCreating = isCreating,
             availableNotes = availableNotes,
@@ -185,6 +196,8 @@ internal fun NewTabSheetContent(
             shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
+    onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
+        null,
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
@@ -230,6 +243,12 @@ internal fun NewTabSheetContent(
     var showNotePicker by remember { mutableStateOf(false) }
     var fsListing by remember { mutableStateOf<FsListResponse?>(null) }
     var fsError by remember { mutableStateOf<String?>(null) }
+    var dirFilterQuery by remember { mutableStateOf("") }
+    var showDirFilter by remember { mutableStateOf(false) }
+    var isFilteringDirs by remember { mutableStateOf(false) }
+    var lastServerFilterKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var browseGeneration by remember { mutableIntStateOf(0) }
+    val dirRowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(agents) {
@@ -248,30 +267,71 @@ internal fun NewTabSheetContent(
     }
 
     LaunchedEffect(initialCwd) {
+        val generation = browseGeneration
         fsError = null
         val loader = onLoadInitialDirectories ?: onLoadDirectories
         loader(initialCwd)
             .onSuccess {
+                if (browseGeneration != generation) return@onSuccess
                 fsListing = it
+                lastServerFilterKey = it.path to ""
                 setCwdWithEndSelection(it.path)
                 fsError = null
             }
             .onFailure { err ->
+                if (browseGeneration != generation) return@onFailure
                 fsError = err.message ?: err::class.java.simpleName
             }
     }
 
+    LaunchedEffect(fsListing?.path, dirFilterQuery, onFilterDirectories, browseGeneration) {
+        val filterLoader = onFilterDirectories ?: return@LaunchedEffect
+        val activePath = fsListing?.path ?: return@LaunchedEffect
+        val trimmed = dirFilterQuery.trim()
+        val key = activePath to trimmed
+        if (key == lastServerFilterKey) return@LaunchedEffect
+        val generation = browseGeneration
+        if (trimmed.isNotEmpty()) {
+            delay(DIR_FILTER_DEBOUNCE_MS)
+        }
+        isFilteringDirs = true
+        try {
+            filterLoader(activePath, trimmed.ifEmpty { null })
+                .onSuccess {
+                    if (browseGeneration != generation) return@onSuccess
+                    fsListing = it
+                    lastServerFilterKey = it.path to trimmed
+                    fsError = null
+                }
+                .onFailure { err ->
+                    if (browseGeneration != generation) return@onFailure
+                    fsError = err.message ?: err::class.java.simpleName
+                }
+        } finally {
+            isFilteringDirs = false
+        }
+    }
+
     fun browseTo(targetPath: String) {
+        val generation = browseGeneration + 1
+        browseGeneration = generation
+        lastServerFilterKey = fsListing?.path?.let { it to "" }
+        dirFilterQuery = ""
+        showDirFilter = false
         setCwdWithEndSelection(targetPath)
         fsError = null
         scope.launch {
             onLoadDirectories(targetPath)
                 .onSuccess {
+                    if (browseGeneration != generation) return@onSuccess
                     fsListing = it
+                    lastServerFilterKey = it.path to ""
                     setCwdWithEndSelection(it.path)
                     fsError = null
+                    dirRowState.scrollToItem(0)
                 }
                 .onFailure { err ->
+                    if (browseGeneration != generation) return@onFailure
                     fsError = err.message ?: err::class.java.simpleName
                 }
         }
@@ -585,9 +645,17 @@ internal fun NewTabSheetContent(
                             }
                         }
                     }
+                    val listing = fsListing
+                    val isTruncated = listing?.truncated == true
+                    val effectiveTotal =
+                        listing?.let { maxOf(it.totalCount, it.directories.size) } ?: 0
+                    val canToggleDirFilter =
+                        !isTruncated &&
+                            dirFilterQuery.isEmpty() &&
+                            (effectiveTotal > DIR_META_THRESHOLD || showDirFilter)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         ThemedTextField(
                             value = cwdField,
@@ -603,6 +671,27 @@ internal fun NewTabSheetContent(
                                     fontFamily = MonoFontFamily,
                                 ),
                         )
+                        if (canToggleDirFilter) {
+                            IconButton(
+                                onClick = { showDirFilter = !showDirFilter },
+                                modifier = Modifier.testTag("new_tab_dir_filter_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (showDirFilter) {
+                                            Icons.Rounded.Close
+                                        } else {
+                                            Icons.Rounded.Search
+                                        },
+                                    contentDescription =
+                                        if (showDirFilter) {
+                                            "Hide folder filter"
+                                        } else {
+                                            "Filter folders"
+                                        },
+                                )
+                            }
+                        }
                         if (fsListing?.parent != null) {
                             IconButton(
                                 onClick = { browseTo(fsListing!!.parent!!) },
@@ -623,38 +712,16 @@ internal fun NewTabSheetContent(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    val dirs = fsListing?.directories.orEmpty().take(18)
-                    if (dirs.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val normalizedCwd = cwdField.text.trim().trimEnd('/')
-                            for (dir in dirs) {
-                                val isCurrentDir = normalizedCwd == dir.path.trimEnd('/')
-                                AssistChip(
-                                    onClick = { browseTo(dir.path) },
-                                    label = {
-                                        Text(
-                                            text = dir.name,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = AppIcons.Folder,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    modifier =
-                                        Modifier.semantics { selected = isCurrentDir }
-                                            .testTag("new_tab_dir_chip_${dir.name}"),
-                                )
-                            }
-                        }
-                    }
+                    DirectorySubfoldersSection(
+                        listing = listing,
+                        currentCwd = cwdField.text,
+                        dirFilterQuery = dirFilterQuery,
+                        showDirFilter = showDirFilter,
+                        isFilteringDirs = isFilteringDirs,
+                        dirRowState = dirRowState,
+                        onFilterQueryChange = { dirFilterQuery = it },
+                        onSelectDirectory = ::browseTo,
+                    )
                 }
             }
 
@@ -727,18 +794,11 @@ internal fun NewTabSheetContent(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val modes =
-                            listOf(
-                                PermissionMode.FULL_ACCESS to "Full Access",
-                                PermissionMode.ACCEPT_EDITS to "Accept Edits",
-                                PermissionMode.PLAN to "Plan Only",
-                                PermissionMode.DEFAULT to "Ask / Safe",
-                            )
                         FlowRow(
                             modifier = Modifier.selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            for ((value, label) in modes) {
+                            for (value in ORDERED_PERMISSION_MODES) {
                                 ThemedFilterChip(
                                     selected = permissionMode == value,
                                     onClick = {
@@ -751,7 +811,7 @@ internal fun NewTabSheetContent(
                                             }
                                         }
                                     },
-                                    label = { Text(label) },
+                                    label = { Text(value.displayLabel()) },
                                     modifier =
                                         Modifier.testTag("new_tab_permission_${value.wireValue}"),
                                 )
@@ -1006,6 +1066,134 @@ internal fun NewTabSheetContent(
                 showNotePicker = false
             },
             onDismiss = { showNotePicker = false },
+        )
+    }
+}
+
+private const val DIR_FILTER_DEBOUNCE_MS = 150L
+private const val DIR_META_THRESHOLD = 4
+
+@Composable
+private fun DirectorySubfoldersSection(
+    listing: FsListResponse?,
+    currentCwd: String,
+    dirFilterQuery: String,
+    showDirFilter: Boolean,
+    isFilteringDirs: Boolean,
+    dirRowState: LazyListState,
+    onFilterQueryChange: (String) -> Unit,
+    onSelectDirectory: (String) -> Unit,
+) {
+    val rawDirs = listing?.directories.orEmpty()
+    val isTruncated = listing?.truncated == true
+    val effectiveTotal = listing?.let { maxOf(it.totalCount, it.directories.size) } ?: 0
+    val trimmedQuery = dirFilterQuery.trim()
+    val visibleDirs =
+        if (trimmedQuery.isEmpty()) {
+            rawDirs
+        } else {
+            rawDirs.filter { it.name.contains(trimmedQuery, ignoreCase = true) }
+        }
+    val hasContent = rawDirs.isNotEmpty() || isTruncated || dirFilterQuery.isNotEmpty()
+    if (!hasContent) return
+
+    if (isTruncated) {
+        val summaryText =
+            if (effectiveTotal > rawDirs.size) {
+                "Showing ${rawDirs.size} of $effectiveTotal folders"
+            } else {
+                "Showing first ${rawDirs.size} folders"
+            }
+        Text(
+            text = summaryText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("new_tab_dir_truncated_notice"),
+        )
+    }
+
+    val shouldShowFilterInput = showDirFilter || isTruncated || dirFilterQuery.isNotEmpty()
+    if (shouldShowFilterInput) {
+        ThemedTextField(
+            value = dirFilterQuery,
+            onValueChange = onFilterQueryChange,
+            placeholder = {
+                Text(
+                    text = "Filter folders…",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            trailingIcon =
+                if (dirFilterQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onFilterQueryChange("") },
+                            modifier = Modifier.testTag("new_tab_dir_filter_clear"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_clear_search),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            singleLine = true,
+            shape = themedCorner(12.dp),
+            textStyle = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().testTag("new_tab_dir_filter_input"),
+        )
+    }
+
+    if (visibleDirs.isNotEmpty()) {
+        val normalizedCwd = currentCwd.trim().trimEnd('/')
+        LazyRow(
+            state = dirRowState,
+            modifier = Modifier.fillMaxWidth().testTag("new_tab_dir_chips"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(visibleDirs, key = { it.path }) { dir ->
+                val isCurrentDir = normalizedCwd == dir.path.trimEnd('/')
+                AssistChip(
+                    onClick = { onSelectDirectory(dir.path) },
+                    label = {
+                        Text(
+                            text = dir.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = AppIcons.Folder,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier =
+                        Modifier.semantics { selected = isCurrentDir }
+                            .testTag("new_tab_dir_chip_${dir.name}"),
+                )
+            }
+        }
+    } else if (trimmedQuery.isNotEmpty() && !isFilteringDirs) {
+        Text(
+            text = "No folders match \"$trimmedQuery\"",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("new_tab_dir_no_matches"),
         )
     }
 }

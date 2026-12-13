@@ -7,15 +7,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.AgentModelOption
+import com.appevol.agentsterm.data.AvailableAgentInfo
+import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -76,12 +81,37 @@ class TabDrawerHeaderUiTest {
         for (candidate in AppThemeId.entries) {
             theme = candidate
             composeRule.waitForIdle()
-            for (tag in listOf("drawer_finished_count_badge", "drawer_close_finished_button")) {
-                val node = composeRule.onNodeWithTag(tag).assertIsDisplayed()
-                val height = node.getBoundsInRoot().height
-                // One line of label text is about 25dp tall with its padding; two would be 46dp.
-                assertTrue("$tag is $height tall in $candidate: its text wrapped", height < 34.dp)
-            }
+            val drawerBounds = composeRule.onNodeWithTag("workspace_drawer").getBoundsInRoot()
+            val headerNode =
+                composeRule.onNodeWithTag("drawer_open_tabs_header").assertIsDisplayed()
+            headerNode.assertTextEquals("PERSISTENT TABS (12)")
+            assertTrue(
+                "drawer_open_tabs_header wrapped in $candidate: ${headerNode.getBoundsInRoot().height}",
+                headerNode.getBoundsInRoot().height < 34.dp,
+            )
+            val badgeNode =
+                composeRule.onNodeWithTag("drawer_finished_count_badge").assertIsDisplayed()
+            val closeNode =
+                composeRule.onNodeWithTag("drawer_close_finished_button").assertIsDisplayed()
+            val badgeBounds = badgeNode.getBoundsInRoot()
+            val closeBounds = closeNode.getBoundsInRoot()
+            // One line of label text is about 25dp tall with its padding; two would be 46dp.
+            assertTrue(
+                "drawer_finished_count_badge is ${badgeBounds.height} tall in $candidate: its text wrapped",
+                badgeBounds.height < 34.dp,
+            )
+            assertTrue(
+                "drawer_close_finished_button is ${closeBounds.height} tall in $candidate: its text wrapped",
+                closeBounds.height < 34.dp,
+            )
+            assertTrue(
+                "Finished badge (${badgeBounds.right}) overlaps Close finished (${closeBounds.left}) in $candidate",
+                badgeBounds.right <= closeBounds.left,
+            )
+            assertTrue(
+                "Close finished (${closeBounds.right}) clips outside drawer (${drawerBounds.right}) in $candidate",
+                closeBounds.right <= drawerBounds.right,
+            )
         }
     }
 
@@ -156,5 +186,125 @@ class TabDrawerHeaderUiTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_close_finished_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun drawerFormatsKnownCatalogModelsAndFallsBackForCustomSlugs() {
+        val serverInfo =
+            ServerInfo(
+                version = "1.0.0",
+                hostname = "dev-vm",
+                agents =
+                    listOf(
+                        AvailableAgentInfo(
+                            type = AgentKind.Claude,
+                            name = "Claude Code",
+                            label = "Claude Code",
+                            defaultModel = "claude-sonnet-5-5",
+                            models =
+                                listOf(
+                                    AgentModelOption(id = "claude-opus-5-5", name = "Opus 5.5"),
+                                    AgentModelOption(id = "claude-sonnet-5-5", name = "Sonnet 5.5"),
+                                ),
+                        ),
+                        AvailableAgentInfo(
+                            type = AgentKind.Codex,
+                            name = "Codex CLI",
+                            label = "Codex CLI",
+                            models =
+                                listOf(
+                                    AgentModelOption(id = "gpt-5.4-codex", name = "GPT-5.4 Codex"),
+                                ),
+                        ),
+                    ),
+            )
+        val knownClaude =
+            TabRecord(
+                id = "tab_known_claude",
+                title = "Claude Known",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/app",
+                model = "claude-opus-5-5",
+            )
+        val knownCodex =
+            TabRecord(
+                id = "tab_known_codex",
+                title = "Codex Known",
+                agent = AgentKind.Codex,
+                cwd = "/home/dev/daemon",
+                model = "gpt-5.4-codex",
+            )
+        val customModel =
+            TabRecord(
+                id = "tab_custom",
+                title = "Claude Custom",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/exp",
+                model = "claude-custom-exp",
+            )
+        val defaultModelTab =
+            TabRecord(
+                id = "tab_default",
+                title = "Claude Default",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/default",
+                model = null,
+            )
+        val shellTab =
+            TabRecord(
+                id = "tab_shell",
+                title = "Shell",
+                agent = AgentKind.Shell,
+                cwd = "/home/dev/shell",
+                model = "stale-shell-model",
+            )
+        val state =
+            WorkspaceChromeState(
+                serverInfo = serverInfo,
+                tabs = listOf(knownClaude, knownCodex, customModel, defaultModelTab, shellTab),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                TabDrawerContent(
+                    state = state,
+                    onSelectTab = {},
+                    onNewTab = {},
+                    onDeleteTab = {},
+                    onOpenSettings = {},
+                    onReconnect = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("drawer_tab_model_tab_known_claude", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Opus 5.5")
+        composeRule.onNodeWithText("claude-opus-5-5").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("drawer_tab_model_tab_known_codex", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("GPT-5.4 Codex")
+        composeRule.onNodeWithText("gpt-5.4-codex").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("drawer_tab_model_tab_custom", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("claude-custom-exp")
+
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_tab_model_tab_default", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_tab_model_tab_shell", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
     }
 }

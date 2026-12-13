@@ -968,6 +968,31 @@ class AgentsTermApiClientTest {
         }
     }
 
+    @Test
+    fun listDirectoriesSendsQueryAndLimitAndDecodesTruncationMetadata() = runBlocking {
+        val api = AgentsTermApiClient()
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"path":"/tmp","parent":"/","directories":[{"name":"proj-a","path":"/tmp/proj-a"}],"exists":true,"truncated":true,"totalCount":2072}""",
+                ),
+        )
+        val res = api.listDirectories(config, path = "/tmp", query = "  proj ", limit = 25)
+        assertEquals("/tmp", res.path)
+        assertEquals("/", res.parent)
+        assertTrue(res.exists)
+        assertTrue(res.truncated)
+        assertEquals(2072, res.totalCount)
+        assertEquals(listOf("proj-a"), res.directories.map { it.name })
+
+        val req = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("GET", req.method)
+        assertEquals("/api/fs", req.requestUrl?.encodedPath)
+        assertEquals("/tmp", req.requestUrl?.queryParameter("path"))
+        assertEquals("proj", req.requestUrl?.queryParameter("q"))
+        assertEquals("25", req.requestUrl?.queryParameter("limit"))
+    }
+
     private suspend fun <T> assertOffCallerResponseDecode(
         response: MockResponse,
         call: suspend (AgentsTermApiClient) -> T,

@@ -117,7 +117,12 @@ pub(in crate::server) async fn get_usage(AxumPath(agent): AxumPath<String>) -> R
 }
 
 pub(in crate::server) async fn get_fs(Query(params): Query<HashMap<String, String>>) -> Response {
-    let res = list_directories_async(params.get("path").cloned()).await;
+    let path = params.get("path").cloned();
+    let query = params.get("q").cloned();
+    let limit = params
+        .get("limit")
+        .and_then(|v| v.trim().parse::<usize>().ok());
+    let res = list_directories_async(path, query, limit).await;
     json_status(StatusCode::OK, res)
 }
 
@@ -244,4 +249,56 @@ pub(in crate::server) async fn delete_debug_trace() -> Response {
 
 pub(in crate::server) async fn not_found() -> Response {
     error_status(StatusCode::NOT_FOUND, "Unknown endpoint")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::FsListResponse;
+    use crate::sys::util::TempDirGuard;
+
+    #[tokio::test]
+    async fn get_fs_route_parses_query_and_limit_params() {
+        let tmp = TempDirGuard::new("agentsterm-route-fs");
+        for name in ["alpha-app", "beta-app", "gamma-app", "other"] {
+            std::fs::create_dir(tmp.as_path().join(name)).expect("create dir");
+        }
+
+        let mut params = HashMap::new();
+        params.insert(
+            "path".to_string(),
+            tmp.as_path().to_string_lossy().to_string(),
+        );
+        params.insert("q".to_string(), "app".to_string());
+        params.insert("limit".to_string(), "2".to_string());
+
+        let resp = get_fs(Query(params)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let parsed: FsListResponse = serde_json::from_slice(&bytes).expect("json");
+        assert!(parsed.exists);
+        assert!(parsed.truncated);
+        assert_eq!(parsed.total_count, 3);
+        let names: Vec<&str> = parsed.directories.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha-app", "beta-app"]);
+
+        // Invalid limit falls back cleanly to default cap without failing the request.
+        let mut invalid_params = HashMap::new();
+        invalid_params.insert(
+            "path".to_string(),
+            tmp.as_path().to_string_lossy().to_string(),
+        );
+        invalid_params.insert("limit".to_string(), "not-a-number".to_string());
+        let resp2 = get_fs(Query(invalid_params)).await;
+        assert_eq!(resp2.status(), StatusCode::OK);
+        let bytes2 = axum::body::to_bytes(resp2.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let parsed2: FsListResponse = serde_json::from_slice(&bytes2).expect("json");
+        assert!(!parsed2.truncated);
+        assert_eq!(parsed2.total_count, 4);
+        assert_eq!(parsed2.directories.len(), 4);
+    }
 }

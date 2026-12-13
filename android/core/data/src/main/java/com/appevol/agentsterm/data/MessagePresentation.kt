@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.data
 
 import com.squareup.moshi.JsonReader
+import java.util.Locale
 import okio.Buffer
 
 private val WHITESPACE_RE = Regex("\\s+")
@@ -155,17 +156,76 @@ fun formatToolCallSummary(toolCall: ToolCallItem): String {
     return summarizeCommandForDisplay(toolCall.inputSummary)
 }
 
+private val USER_STOPPED_EXACT_OUTPUTS =
+    setOf("interrupted", "cancelled", "canceled", "stopped", "aborted")
+
+private val USER_STOPPED_OUTPUT_PATTERNS =
+    listOf(
+        "request interrupted by user",
+        "user doesn't want to proceed",
+        "doesn't want to proceed with this tool use",
+        "interrupted by user",
+        "cancelled by user",
+        "canceled by user",
+        "stopped by user",
+        "aborted by user",
+        "tool use cancelled",
+        "tool use canceled",
+        "tool execution cancelled",
+        "tool execution canceled",
+        "tool execution was cancelled",
+        "tool execution was canceled",
+        "tool call cancelled",
+        "tool call canceled",
+        "tool call stopped",
+        "tool call interrupted",
+    )
+
+/**
+ * Returns true when a tool call's error output explicitly indicates the user stopped or cancelled
+ * the call, rather than a real tool failure.
+ */
+fun isUserStoppedToolOutput(output: String?): Boolean {
+    val trimmed = output?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    val lower = trimmed.lowercase(Locale.US)
+    if (lower in USER_STOPPED_EXACT_OUTPUTS) return true
+    return USER_STOPPED_OUTPUT_PATTERNS.any { pattern -> pattern in lower }
+}
+
+/**
+ * Resolves the display status of a tool call, treating tool errors whose output explicitly
+ * indicates user cancellation/interruption as [ToolCallStatus.STOPPED].
+ */
+fun effectiveToolCallStatus(toolCall: ToolCallItem): ToolCallStatus =
+    if (toolCall.status == ToolCallStatus.ERROR && isUserStoppedToolOutput(toolCall.output)) {
+        ToolCallStatus.STOPPED
+    } else {
+        toolCall.status
+    }
+
 fun formatToolRunSummary(toolCalls: List<ToolCallItem>): String {
     val countLabel = if (toolCalls.size == 1) "1 tool call" else "${toolCalls.size} tool calls"
     val parts = mutableListOf(countLabel)
-    val done = toolCalls.count { it.status == ToolCallStatus.DONE }
-    val running = toolCalls.count { it.status == ToolCallStatus.RUNNING }
-    val failed = toolCalls.count { it.status == ToolCallStatus.ERROR }
-    val blocked = toolCalls.count { it.status == ToolCallStatus.DENIED }
+    var done = 0
+    var running = 0
+    var failed = 0
+    var blocked = 0
+    var stopped = 0
+    for (tc in toolCalls) {
+        when (effectiveToolCallStatus(tc)) {
+            ToolCallStatus.DONE -> done++
+            ToolCallStatus.RUNNING -> running++
+            ToolCallStatus.ERROR -> failed++
+            ToolCallStatus.DENIED -> blocked++
+            ToolCallStatus.STOPPED -> stopped++
+        }
+    }
     if (done > 0) parts.add("$done done")
     if (running > 0) parts.add("$running running")
     if (failed > 0) parts.add("$failed failed")
     if (blocked > 0) parts.add("$blocked blocked")
+    if (stopped > 0) parts.add("$stopped stopped")
     return parts.joinToString(" · ")
 }
 

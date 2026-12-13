@@ -180,6 +180,8 @@ class AgentsTermRepositoryReconnectTest {
         override suspend fun listDirectories(
             config: ConnectionConfig,
             path: String?,
+            query: String?,
+            limit: Int?,
         ): FsListResponse {
             listDirCalls.add(path)
             val resolved = path ?: "/home/test"
@@ -975,6 +977,8 @@ class AgentsTermRepositoryReconnectTest {
                 override suspend fun listDirectories(
                     config: ConnectionConfig,
                     path: String?,
+                    query: String?,
+                    limit: Int?,
                 ): FsListResponse = throw CancellationException("caller cancelled")
             }
         val repo =

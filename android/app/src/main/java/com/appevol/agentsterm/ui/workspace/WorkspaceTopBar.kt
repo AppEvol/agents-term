@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -22,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -35,7 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -137,6 +137,52 @@ internal fun WorkspaceTopBar(
     }
 }
 
+private fun defaultAgentTitlePrefixes(
+    tab: TabRecord,
+    serverInfo: ServerInfo?,
+): Set<String> = buildSet {
+    add(tab.agentLabel(serverInfo))
+    add(tab.agent.wireValue)
+    if (tab.agent == AgentKind.Agy) add("Antigravity")
+    if (tab.agent == AgentKind.Claude) add("Claude")
+    if (tab.agent == AgentKind.Codex) add("Codex")
+    if (tab.agent.isShell) {
+        add("Shell")
+        add("Terminal")
+    }
+}
+
+internal fun isTopBarTitleDuplicateOfSubtitle(
+    tab: TabRecord,
+    serverInfo: ServerInfo?,
+): Boolean {
+    val normalizedTitle = tab.title.trim()
+    val folder = tab.folderName.trim()
+    if (normalizedTitle.isEmpty() || folder.isEmpty()) return false
+    return defaultAgentTitlePrefixes(tab, serverInfo).any { prefix ->
+        normalizedTitle.equals("$prefix · $folder", ignoreCase = true)
+    }
+}
+
+internal fun resolveTopBarSubtitle(
+    tab: TabRecord,
+    serverInfo: ServerInfo?,
+    activeTabFinished: Boolean,
+): String? {
+    if (isTopBarTitleDuplicateOfSubtitle(tab, serverInfo)) {
+        return if (!activeTabFinished && tab.status != TabStatus.IDLE) {
+            statusLabel(tab.status)
+        } else {
+            null
+        }
+    }
+    val context =
+        listOf(tab.agentLabel(serverInfo), tab.folderName)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+    return context.takeIf { it.isNotEmpty() }
+}
+
 @Composable
 private fun WorkspaceTopBarTitle(
     state: WorkspaceChromeState,
@@ -146,27 +192,49 @@ private fun WorkspaceTopBarTitle(
     onToggleTaskSummary: () -> Unit,
 ) {
     val titleBar = AppTheme.titleBar
+    val tabSubtitle =
+        if (!isNotesSelected && activeTab != null) {
+            resolveTopBarSubtitle(
+                tab = activeTab,
+                serverInfo = state.serverInfo,
+                activeTabFinished = activeTabFinished,
+            )
+        } else {
+            null
+        }
     Column {
-        Text(
-            text =
-                when {
-                    isNotesSelected -> stringResource(RemindersR.string.notes_tab_label)
-                    activeTab != null -> activeTab.title
-                    else -> stringResource(R.string.app_name)
-                },
-            style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier =
-                Modifier.fillMaxWidth()
-                    .clip(themedCorner(6.dp))
-                    .clickable(
-                        enabled = activeTab != null && !isNotesSelected,
-                        onClickLabel = stringResource(R.string.action_toggle_task_summary),
-                        onClick = onToggleTaskSummary,
-                    )
-                    .testTag("top_bar_tab_title"),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (!isNotesSelected && activeTab != null && tabSubtitle == null) {
+                TopBarTabIndicators(
+                    activeTab = activeTab,
+                    activeTabFinished = activeTabFinished,
+                )
+            }
+            Text(
+                text =
+                    when {
+                        isNotesSelected -> stringResource(RemindersR.string.notes_tab_label)
+                        activeTab != null -> activeTab.title
+                        else -> stringResource(R.string.app_name)
+                    },
+                style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier.weight(1f)
+                        .clip(themedCorner(6.dp))
+                        .clickable(
+                            enabled = activeTab != null && !isNotesSelected,
+                            onClickLabel = stringResource(R.string.action_toggle_task_summary),
+                            onClick = onToggleTaskSummary,
+                        )
+                        .testTag("top_bar_tab_title"),
+            )
+        }
         if (isNotesSelected) {
             val subtitle =
                 if (state.connectionState == ConnectionState.CONNECTED) {
@@ -184,61 +252,60 @@ private fun WorkspaceTopBarTitle(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else if (activeTab != null) {
+        } else if (activeTab != null && tabSubtitle != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (activeTab.pinned) {
-                    Icon(
-                        imageVector = AppIcons.PushPin,
-                        contentDescription = stringResource(R.string.tab_pinned_indicator),
-                        tint = titleBar.content.copy(alpha = 0.85f),
-                        modifier = Modifier.size(12.dp).testTag("topbar_pinned_icon"),
-                    )
-                }
-                if (activeTabFinished) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = titleBar.semantic.success,
-                        modifier = Modifier.size(13.dp).testTag("topbar_done_icon"),
-                    )
-                } else {
-                    TabStatusDot(
-                        status = activeTab.status,
-                        dotSize = 7.dp,
-                        colors = titleBar.semantic,
-                        modifier = Modifier.testTag("top_bar_status_dot"),
-                    )
-                }
+                TopBarTabIndicators(
+                    activeTab = activeTab,
+                    activeTabFinished = activeTabFinished,
+                )
                 Text(
-                    text = "${activeTab.agentLabel(state.serverInfo)} · ${activeTab.folderName}",
+                    text = tabSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = titleBar.mutedContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =
-                        Modifier.weight(1f, fill = false).clickable(onClick = onToggleTaskSummary),
+                        Modifier.weight(1f, fill = false)
+                            .clickable(onClick = onToggleTaskSummary)
+                            .testTag("top_bar_tab_subtitle"),
                 )
-                if (activeTabFinished) {
-                    Surface(
-                        shape = themedCorner(6.dp),
-                        color = titleBar.semantic.success.copy(alpha = 0.18f),
-                        modifier = Modifier.testTag("topbar_done_badge"),
-                    ) {
-                        Text(
-                            text = statusLabel(TabStatus.DONE),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = titleBar.semantic.success,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun TopBarTabIndicators(
+    activeTab: TabRecord,
+    activeTabFinished: Boolean,
+) {
+    val titleBar = AppTheme.titleBar
+    if (activeTab.pinned) {
+        Icon(
+            imageVector = AppIcons.PushPin,
+            contentDescription = stringResource(R.string.tab_pinned_indicator),
+            tint = titleBar.content.copy(alpha = 0.85f),
+            modifier = Modifier.size(12.dp).testTag("topbar_pinned_icon"),
+        )
+    }
+    if (activeTabFinished) {
+        Icon(
+            imageVector = Icons.Rounded.CheckCircle,
+            contentDescription = statusLabel(TabStatus.DONE),
+            tint = titleBar.semantic.success,
+            modifier = Modifier.size(13.dp).testTag("topbar_done_icon"),
+        )
+    } else {
+        TabStatusDot(
+            status = activeTab.status,
+            dotSize = 7.dp,
+            colors = titleBar.semantic,
+            modifier = Modifier.testTag("top_bar_status_dot"),
+        )
     }
 }
 
@@ -414,7 +481,7 @@ private fun ActiveTabOverflowMenuItems(
             modifier = Modifier.testTag("menu_change_model"),
         )
         DropdownMenuItem(
-            text = { Text("Permission mode (${activeTab.permissionMode.wireValue})") },
+            text = { Text(formatPermissionModeMenuLabel(activeTab.permissionMode)) },
             onClick = {
                 actions.onToggleOverflow(false)
                 actions.onChangePermission()

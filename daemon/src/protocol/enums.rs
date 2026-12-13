@@ -198,6 +198,7 @@ pub enum ToolCallStatus {
     Done,
     Error,
     Denied,
+    Stopped,
 }
 
 impl ToolCallStatus {
@@ -207,6 +208,7 @@ impl ToolCallStatus {
             Self::Done => "done",
             Self::Error => "error",
             Self::Denied => "denied",
+            Self::Stopped => "stopped",
         }
     }
 }
@@ -232,10 +234,11 @@ impl FromStr for ToolCallStatus {
             "done" => Ok(Self::Done),
             "error" => Ok(Self::Error),
             "denied" => Ok(Self::Denied),
+            "stopped" => Ok(Self::Stopped),
             other => Err(ParseWireEnumError::new(
                 "ToolCallStatus",
                 other,
-                "'running', 'done', 'error', or 'denied'",
+                "'running', 'done', 'error', 'denied', or 'stopped'",
             )),
         }
     }

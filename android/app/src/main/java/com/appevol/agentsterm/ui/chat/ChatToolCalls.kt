@@ -1,21 +1,27 @@
 package com.appevol.agentsterm.ui.chat
 
+import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,14 +37,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,20 +67,24 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.effectiveToolCallStatus
 import com.appevol.agentsterm.data.formatToolCallSummary
 import com.appevol.agentsterm.data.formatToolRunSummary
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.SandclockIndicator
 import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 internal val LocalToolCallDetailsFlow =
     staticCompositionLocalOf<StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>?> { null }
@@ -158,11 +179,13 @@ internal fun ToolCallRunCard(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isGroup = toolCalls.size > 1
-    val hasRunning = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.RUNNING } }
+    val effectiveStatuses = remember(toolCalls) { toolCalls.map { effectiveToolCallStatus(it) } }
+    val hasRunning = remember(effectiveStatuses) { ToolCallStatus.RUNNING in effectiveStatuses }
     // Keep the header icon steady across brief inter-call gaps while this live run is still open.
     val isActive = hasRunning || isLive
-    val hasError = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.ERROR } }
-    val hasDenied = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.DENIED } }
+    val hasError = remember(effectiveStatuses) { ToolCallStatus.ERROR in effectiveStatuses }
+    val hasDenied = remember(effectiveStatuses) { ToolCallStatus.DENIED in effectiveStatuses }
+    val hasStopped = remember(effectiveStatuses) { ToolCallStatus.STOPPED in effectiveStatuses }
     val summaryText = remember(toolCalls) { formatToolRunSummary(toolCalls) }
     val totalDurationMs =
         remember(toolCalls) {
@@ -199,6 +222,7 @@ internal fun ToolCallRunCard(
                     isActive = isActive,
                     hasError = hasError,
                     hasDenied = hasDenied,
+                    hasStopped = hasStopped,
                     expanded = expanded,
                     onToggle = { expanded = !expanded },
                 )
@@ -213,14 +237,16 @@ internal fun ToolCallRunCard(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                         )
                     }
+                    val tcStatus = effectiveToolCallStatus(tc)
                     ToolCallRow(
                         tabId = tabId,
                         messageId = messageId,
                         toolCall = tc,
+                        effectiveStatus = tcStatus,
                         emphasized =
-                            tc.status == ToolCallStatus.RUNNING ||
-                                tc.status == ToolCallStatus.ERROR ||
-                                tc.status == ToolCallStatus.DENIED,
+                            tcStatus == ToolCallStatus.RUNNING ||
+                                tcStatus == ToolCallStatus.ERROR ||
+                                tcStatus == ToolCallStatus.DENIED,
                         onLoadToolDetails = onLoadToolDetails,
                     )
                 }
@@ -236,6 +262,7 @@ private fun ToolCallRunHeader(
     isActive: Boolean,
     hasError: Boolean,
     hasDenied: Boolean,
+    hasStopped: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
@@ -265,6 +292,7 @@ private fun ToolCallRunHeader(
                                 ?: rememberVectorPainter(AppIcons.ErrorOutline),
                         contentDescription = null,
                         tint = AppTheme.colors.danger,
+                        modifier = Modifier.testTag("tool_run_status_error"),
                     )
 
                 hasDenied ->
@@ -274,6 +302,15 @@ private fun ToolCallRunHeader(
                                 ?: rememberVectorPainter(AppIcons.Shield),
                         contentDescription = null,
                         tint = AppTheme.colors.warning,
+                    )
+
+                hasStopped ->
+                    Icon(
+                        painter =
+                            iconPainters?.toolStatus?.stop ?: rememberVectorPainter(AppIcons.Stop),
+                        contentDescription = stringResource(R.string.tool_status_stopped),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("tool_run_status_stopped"),
                     )
 
                 else ->
@@ -326,10 +363,68 @@ private fun ToolCallRunHeader(
 }
 
 @Composable
+private fun ToolCallStatusIcon(
+    toolCallId: String,
+    status: ToolCallStatus,
+    emphasized: Boolean,
+) {
+    val iconPainters = LocalChatIconPainters.current
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
+        when (status) {
+            ToolCallStatus.RUNNING ->
+                Icon(
+                    painter =
+                        iconPainters?.toolStatus?.build
+                            ?: rememberVectorPainter(Icons.Rounded.Build),
+                    contentDescription = null,
+                    tint = AppTheme.colors.info,
+                )
+
+            ToolCallStatus.DONE ->
+                Icon(
+                    painter =
+                        iconPainters?.toolStatus?.checkCircle
+                            ?: rememberVectorPainter(Icons.Rounded.CheckCircle),
+                    contentDescription = null,
+                    tint = AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
+                )
+
+            ToolCallStatus.DENIED ->
+                Icon(
+                    painter =
+                        iconPainters?.toolStatus?.shield ?: rememberVectorPainter(AppIcons.Shield),
+                    contentDescription = null,
+                    tint = AppTheme.colors.warning,
+                )
+
+            ToolCallStatus.ERROR ->
+                Icon(
+                    painter =
+                        iconPainters?.toolStatus?.errorOutline
+                            ?: rememberVectorPainter(AppIcons.ErrorOutline),
+                    contentDescription = null,
+                    tint = AppTheme.colors.danger,
+                    modifier = Modifier.testTag("tool_status_error_$toolCallId"),
+                )
+
+            ToolCallStatus.STOPPED ->
+                Icon(
+                    painter =
+                        iconPainters?.toolStatus?.stop ?: rememberVectorPainter(AppIcons.Stop),
+                    contentDescription = stringResource(R.string.tool_status_stopped),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("tool_status_stopped_$toolCallId"),
+                )
+        }
+    }
+}
+
+@Composable
 private fun ToolCallRow(
     tabId: String,
     messageId: String,
     toolCall: ToolCallItem,
+    effectiveStatus: ToolCallStatus,
     emphasized: Boolean,
     onLoadToolDetails:
         ((
@@ -395,46 +490,11 @@ private fun ToolCallRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val iconPainters = LocalChatIconPainters.current
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
-                when (toolCall.status) {
-                    ToolCallStatus.RUNNING ->
-                        Icon(
-                            painter =
-                                iconPainters?.toolStatus?.build
-                                    ?: rememberVectorPainter(Icons.Rounded.Build),
-                            contentDescription = null,
-                            tint = AppTheme.colors.info,
-                        )
-
-                    ToolCallStatus.DONE ->
-                        Icon(
-                            painter =
-                                iconPainters?.toolStatus?.checkCircle
-                                    ?: rememberVectorPainter(Icons.Rounded.CheckCircle),
-                            contentDescription = null,
-                            tint =
-                                AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
-                        )
-
-                    ToolCallStatus.DENIED ->
-                        Icon(
-                            painter =
-                                iconPainters?.toolStatus?.shield
-                                    ?: rememberVectorPainter(AppIcons.Shield),
-                            contentDescription = null,
-                            tint = AppTheme.colors.warning,
-                        )
-
-                    ToolCallStatus.ERROR ->
-                        Icon(
-                            painter =
-                                iconPainters?.toolStatus?.errorOutline
-                                    ?: rememberVectorPainter(AppIcons.ErrorOutline),
-                            contentDescription = null,
-                            tint = AppTheme.colors.danger,
-                        )
-                }
-            }
+            ToolCallStatusIcon(
+                toolCallId = toolCall.id,
+                status = effectiveStatus,
+                emphasized = emphasized,
+            )
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -467,6 +527,14 @@ private fun ToolCallRow(
                 }
             }
 
+            if (effectiveStatus == ToolCallStatus.STOPPED) {
+                Text(
+                    text = stringResource(R.string.tool_status_stopped),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
+            }
+
             val durationMs = toolCall.durationMs
             if (durationMs != null && durationMs > 0) {
                 Text(
@@ -493,8 +561,8 @@ private fun ToolCallRow(
         AnimatedVisibility(visible = expanded) {
             Column(
                 modifier =
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val resolvedInputJson =
                     toolCall.inputJson ?: (detailState as? ToolCallDetailState.Loaded)?.inputJson
@@ -548,39 +616,248 @@ private fun ToolCallRow(
                     }
                 } else {
                     if (!resolvedInputJson.isNullOrBlank()) {
-                        Text(
-                            text = stringResource(R.string.tool_input_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = resolvedInputJson,
-                            style =
-                                MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 11.5.sp,
-                                ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ToolCallDetailBlock(
+                            toolCallId = toolCall.id,
+                            kind = "input",
+                            label = stringResource(R.string.tool_input_label),
+                            copyContentDescription = stringResource(R.string.tool_copy_input),
+                            content = resolvedInputJson,
+                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (!resolvedOutput.isNullOrBlank()) {
-                        Text(
-                            text = stringResource(R.string.tool_output_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = resolvedOutput,
-                            style =
-                                MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 11.5.sp,
-                                ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ToolCallDetailBlock(
+                            toolCallId = toolCall.id,
+                            kind = "output",
+                            label = stringResource(R.string.tool_output_label),
+                            copyContentDescription = stringResource(R.string.tool_copy_output),
+                            content = resolvedOutput,
+                            textColor = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+private const val COPY_FEEDBACK_DURATION_MS = 1800L
+
+@Composable
+private fun ToolCallDetailBlock(
+    toolCallId: String,
+    kind: String,
+    label: String,
+    copyContentDescription: String,
+    content: String,
+    textColor: Color,
+) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(toolCallId, kind) { mutableStateOf(false) }
+    var wrapLines by rememberSaveable(toolCallId, kind) { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLowest
+
+    if (copied) {
+        LaunchedEffect(toolCallId, kind, content) {
+            delay(COPY_FEEDBACK_DURATION_MS)
+            copied = false
+        }
+    }
+
+    Surface(
+        shape = themedCorner(10.dp),
+        color = surfaceColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().testTag("tool_detail_${kind}_$toolCallId"),
+    ) {
+        Column {
+            ToolCallDetailHeader(
+                toolCallId = toolCallId,
+                kind = kind,
+                label = label,
+                copyContentDescription = copyContentDescription,
+                wrapLines = wrapLines,
+                copied = copied,
+                onToggleWrap = { wrapLines = !wrapLines },
+                onCopy = {
+                    scope.launch {
+                        clipboard.setClipEntry(
+                            ClipEntry(ClipData.newPlainText(label, content)),
+                        )
+                    }
+                    copied = true
+                },
+            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                SelectionContainer {
+                    val textModifier =
+                        if (wrapLines) {
+                            Modifier.fillMaxWidth()
+                        } else {
+                            Modifier.fillMaxWidth().horizontalScroll(scrollState)
+                        }
+                    Text(
+                        text = content,
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp,
+                            ),
+                        color = textColor,
+                        softWrap = wrapLines,
+                        modifier =
+                            textModifier
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .testTag("tool_detail_text_${kind}_$toolCallId"),
+                    )
+                }
+                if (!wrapLines && (scrollState.canScrollBackward || scrollState.canScrollForward)) {
+                    Box(modifier = Modifier.matchParentSize()) {
+                        if (scrollState.canScrollBackward) {
+                            Box(
+                                modifier =
+                                    Modifier.align(Alignment.CenterStart)
+                                        .fillMaxHeight()
+                                        .width(20.dp)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(surfaceColor, Color.Transparent),
+                                            ),
+                                        ),
+                            )
+                        }
+                        if (scrollState.canScrollForward) {
+                            Box(
+                                modifier =
+                                    Modifier.align(Alignment.CenterEnd)
+                                        .fillMaxHeight()
+                                        .width(24.dp)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(Color.Transparent, surfaceColor),
+                                            ),
+                                        )
+                                        .testTag("tool_detail_overflow_${kind}_$toolCallId"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolCallDetailHeader(
+    toolCallId: String,
+    kind: String,
+    label: String,
+    copyContentDescription: String,
+    wrapLines: Boolean,
+    copied: Boolean,
+    onToggleWrap: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val wrapActionDescription =
+        stringResource(
+            if (wrapLines) {
+                R.string.tool_unwrap_lines_description
+            } else {
+                R.string.tool_wrap_lines_description
+            },
+        )
+    val copiedLabel = stringResource(R.string.tool_copied)
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .background(AppTheme.surfaces.floatingContainer.copy(alpha = 0.65f))
+                .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val pillShape = themedCorner(6.dp)
+            Surface(
+                shape = pillShape,
+                color =
+                    if (wrapLines) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        Color.Transparent
+                    },
+                modifier =
+                    Modifier.clip(pillShape)
+                        .semantics {
+                            role = Role.Switch
+                            selected = wrapLines
+                            contentDescription = wrapActionDescription
+                        }
+                        .clickable(onClick = onToggleWrap)
+                        .testTag("tool_detail_wrap_${kind}_$toolCallId"),
+            ) {
+                Text(
+                    text = stringResource(R.string.tool_wrap_lines),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (wrapLines) FontWeight.SemiBold else FontWeight.Normal,
+                    color =
+                        if (wrapLines) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            val iconPainters = LocalMarkdownIconPainters.current
+            val copyPainter =
+                if (copied) {
+                    iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
+                } else {
+                    iconPainters?.contentCopy ?: rememberVectorPainter(AppIcons.ContentCopy)
+                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier =
+                    Modifier.clip(pillShape)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = if (copied) copiedLabel else copyContentDescription
+                        }
+                        .clickable(onClick = onCopy)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                        .testTag("tool_detail_copy_${kind}_$toolCallId"),
+            ) {
+                Icon(
+                    painter = copyPainter,
+                    contentDescription = null,
+                    tint =
+                        if (copied) {
+                            AppTheme.colors.success
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(14.dp),
+                )
+                if (copied) {
+                    Text(
+                        text = copiedLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = AppTheme.colors.success,
+                    )
                 }
             }
         }

@@ -543,6 +543,23 @@ class DataModelsAndStateTest {
         val t3 = ToolCallItem("t3", "Bash", "pytest", status = ToolCallStatus.RUNNING)
         val t4 = ToolCallItem("t4", "Bash", "lint", status = ToolCallStatus.ERROR)
         val t5 = ToolCallItem("t5", "Write", "/etc/hosts", status = ToolCallStatus.DENIED)
+        val t6 = ToolCallItem("t6", "Bash", "sleep 60", status = ToolCallStatus.STOPPED)
+        val t7 =
+            ToolCallItem(
+                "t7",
+                "Bash",
+                "sleep 30",
+                output = "Request interrupted by user for tool use",
+                status = ToolCallStatus.ERROR,
+            )
+        val t8 =
+            ToolCallItem(
+                "t8",
+                "Bash",
+                "curl https://example.com",
+                output = "curl: connection aborted",
+                status = ToolCallStatus.ERROR,
+            )
 
         assertEquals("3 tool calls · 2 done · 1 running", formatToolRunSummary(listOf(t1, t2, t3)))
         assertEquals("2 tool calls · 2 done", formatToolRunSummary(listOf(t1, t2)))
@@ -550,6 +567,13 @@ class DataModelsAndStateTest {
             "4 tool calls · 1 done · 1 running · 1 failed · 1 blocked",
             formatToolRunSummary(listOf(t1, t3, t4, t5)),
         )
+        assertEquals(
+            "4 tool calls · 1 done · 1 failed · 2 stopped",
+            formatToolRunSummary(listOf(t1, t6, t7, t8)),
+        )
+        assertEquals(ToolCallStatus.STOPPED, effectiveToolCallStatus(t6))
+        assertEquals(ToolCallStatus.STOPPED, effectiveToolCallStatus(t7))
+        assertEquals(ToolCallStatus.ERROR, effectiveToolCallStatus(t8))
 
         val interleaved =
             ChatMessage(

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ServerInfo
@@ -49,6 +50,10 @@ class TabDrawerSearchUiTest {
                         type = AgentKind.Claude,
                         name = "Claude Code",
                         label = "Claude Code",
+                        models =
+                            listOf(
+                                AgentModelOption(id = "claude-opus-4-6", name = "Opus 4.6"),
+                            ),
                     ),
                     AvailableAgentInfo(
                         type = AgentKind.Codex,
@@ -255,5 +260,31 @@ class TabDrawerSearchUiTest {
 
         val shellWithStaleModel = openShellTab.copy(model = "hidden-model")
         assertFalse(shellWithStaleModel.matchesSearchQuery("hidden-model", agents))
+    }
+
+    @Test
+    fun searchMatchesFormattedCatalogModelDisplayName() {
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                TabSidebarBody(
+                    state =
+                        WorkspaceChromeState(
+                            serverInfo = serverInfo,
+                            tabs = listOf(openAuthTab, openShellTab),
+                        ),
+                    onSelectTab = {},
+                    onNewTab = {},
+                    onDeleteTab = {},
+                    onOpenSettings = {},
+                    onReconnect = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("drawer_tab_search_input").performTextInput("Opus 4.6")
+        composeRule.onNodeWithTag("drawer_tab_open_auth").assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithTag("drawer_tab_open_shell").fetchSemanticsNodes().isEmpty(),
+        )
     }
 }

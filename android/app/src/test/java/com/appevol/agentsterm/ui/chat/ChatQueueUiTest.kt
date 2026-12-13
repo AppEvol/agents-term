@@ -8,10 +8,12 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -193,14 +195,16 @@ class ChatQueueUiTest {
 
     @Test
     fun workingAnimationsAppearOnlyWhileActiveAndStreaming() {
-        val streamingMsg =
-            ChatMessage(
-                id = "msg_stream",
-                model = "model-a",
-                tabId = "tab_1",
-                role = MessageRole.ASSISTANT,
-                text = "",
-                status = MessageStatus.STREAMING,
+        var streamingMsg by
+            mutableStateOf(
+                ChatMessage(
+                    id = "msg_stream",
+                    model = "model-a",
+                    tabId = "tab_1",
+                    role = MessageRole.ASSISTANT,
+                    text = "",
+                    status = MessageStatus.STREAMING,
+                ),
             )
 
         composeRule.setContent {
@@ -215,17 +219,27 @@ class ChatQueueUiTest {
             }
         }
 
+        // Empty streaming reply shows the live status inline once (not duplicated above composer).
         composeRule.onNodeWithTag("working_progress_bar").assertDoesNotExist()
-        composeRule
-            .onNodeWithTag("composer_status_detail")
-            .assertIsDisplayed()
-            .assertTextEquals("Antigravity is thinking…")
+        composeRule.onNodeWithTag("composer_status_detail").assertDoesNotExist()
+        composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Antigravity is thinking…").assertCountEquals(1)
         composeRule
             .onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
             .assertCountEquals(0)
         composeRule.onNodeWithTag("streaming_working_badge").assertIsDisplayed()
         composeRule.onNodeWithText("50 tokens/s").assertIsDisplayed()
-        composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+
+        // Once streaming text arrives, the inline activity row disappears and the composer shows
+        // the live status line once.
+        streamingMsg = streamingMsg.copy(text = "Inspecting files…")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("streaming_activity_indicator").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("composer_status_detail")
+            .assertIsDisplayed()
+            .assertTextEquals("Antigravity is thinking…")
+        composeRule.onAllNodesWithText("Antigravity is thinking…").assertCountEquals(1)
     }
 
     @Test
@@ -375,5 +389,138 @@ class ChatQueueUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("queued_messages_tray").assertDoesNotExist()
+    }
+
+    @Test
+    fun queuedMessagesTrayCollapsesOverflowWithoutMidLineClippingAndTogglesExpand() {
+        val queued =
+            (1..5).map { idx ->
+                QueuedMessage(id = "q_$idx", text = "Queued follow-up task #$idx")
+            }
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab.copy(queuedMessages = queued),
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("queued_messages_tray").assertIsDisplayed()
+        composeRule.onNodeWithText("Queued (5)").assertIsDisplayed()
+
+        // First 3 items render completely inside the list bounds; items 4-5 are collapsed behind
+        // the expand toggle instead of getting sliced mid-line.
+        val listBounds = composeRule.onNodeWithTag("queued_messages_list").getBoundsInRoot()
+        for (idx in 1..3) {
+            val itemNode =
+                composeRule.onNodeWithTag("queued_message_item_q_$idx").assertIsDisplayed()
+            val itemBounds = itemNode.getBoundsInRoot()
+            assertTrue(
+                "Item $idx bottom (${itemBounds.bottom}) clipped past list (${listBounds.bottom})",
+                itemBounds.bottom <= listBounds.bottom,
+            )
+        }
+        composeRule.onNodeWithTag("queued_message_item_q_4").assertDoesNotExist()
+        composeRule.onNodeWithTag("queued_message_item_q_5").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("queued_tray_expand_toggle")
+            .assertIsDisplayed()
+            .assertTextEquals("+2 more queued")
+            .performClick()
+
+        composeRule.onNodeWithTag("queued_message_item_q_4").assertIsDisplayed()
+        composeRule.onNodeWithTag("queued_message_item_q_5").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("queued_tray_expand_toggle")
+            .assertIsDisplayed()
+            .assertTextEquals("Show less")
+            .performClick()
+
+        composeRule.onNodeWithTag("queued_message_item_q_4").assertDoesNotExist()
+        composeRule.onNodeWithTag("queued_tray_expand_toggle").assertTextEquals("+2 more queued")
+    }
+
+    @Test
+    fun queuedMessagesTrayShowsScrollOverflowIndicatorWhenExpandedListOverflows() {
+        val queued =
+            (1..12).map { idx ->
+                QueuedMessage(
+                    id = "q_$idx",
+                    text = "Long queued prompt #$idx with enough detail to occupy a full row",
+                )
+            }
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab.copy(queuedMessages = queued),
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("queued_tray_expand_toggle")
+            .assertIsDisplayed()
+            .assertTextEquals("+9 more queued")
+            .performClick()
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("queued_tray_scroll_fade_bottom").assertIsDisplayed()
+        composeRule.onNodeWithTag("queued_tray_scroll_fade_top").assertDoesNotExist()
+    }
+
+    @Test
+    fun queuedMessagesTrayKeepsFailedPendingItemVisibleWhenCollapsed() {
+        val queued =
+            (1..3).map { idx ->
+                QueuedMessage(id = "q_$idx", text = "Queued task #$idx")
+            }
+        val failedPending =
+            PendingOutgoingMessage(
+                clientMutationId = "mut-q-fail-4",
+                tabId = "tab_1",
+                text = "Failed fourth task",
+                target = OutgoingTarget.QUEUE,
+                deliveryState = OutgoingDeliveryState.FAILED,
+                errorMessage = "Network error",
+                isRetryable = true,
+            )
+        val sendingPending =
+            PendingOutgoingMessage(
+                clientMutationId = "mut-q-send-5",
+                tabId = "tab_1",
+                text = "Sending fifth task",
+                target = OutgoingTarget.QUEUE,
+                deliveryState = OutgoingDeliveryState.SENDING,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab.copy(queuedMessages = queued),
+                    messages = emptyList(),
+                    pendingOutgoing = listOf(failedPending, sendingPending),
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Queued (5)").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_queued_item_mut-q-fail-4").assertIsDisplayed()
+        composeRule.onNodeWithTag("retry_pending_queued_mut-q-fail-4").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_queued_item_mut-q-send-5").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("queued_tray_expand_toggle")
+            .assertIsDisplayed()
+            .assertTextEquals("+1 more queued")
     }
 }

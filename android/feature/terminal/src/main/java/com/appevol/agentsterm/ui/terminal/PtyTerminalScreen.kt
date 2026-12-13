@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -93,10 +96,23 @@ import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlin.math.abs
+import kotlin.math.round
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
-private const val DEFAULT_TERMINAL_FONT_SP = 13f
-private const val MIN_TERMINAL_FONT_SP = 9f
-private const val MAX_TERMINAL_FONT_SP = 22f
+internal const val DEFAULT_TERMINAL_FONT_SP = 13f
+internal const val MIN_TERMINAL_FONT_SP = 8f
+internal const val MAX_TERMINAL_FONT_SP = 22f
+internal const val TERMINAL_FONT_STEP_SP = 1f
+private const val FONT_SIZE_EPSILON = 0.05f
+private const val FONT_SIZE_BADGE_TIMEOUT_MS = 1_500L
+
+internal fun clampTerminalFontSizeSp(sizeSp: Float): Float =
+    sizeSp.coerceIn(MIN_TERMINAL_FONT_SP, MAX_TERMINAL_FONT_SP)
+
+internal fun stepTerminalFontSizeSp(currentSp: Float, deltaSp: Float): Float =
+    clampTerminalFontSizeSp(round(currentSp + deltaSp))
 
 @Immutable
 data class PtyTerminalDisplayState(
@@ -142,6 +158,8 @@ data class PtyTerminalActions(
     val onOpenLink: (String) -> Unit = {},
     val onZoomIn: () -> Unit = {},
     val onZoomOut: () -> Unit = {},
+    val onResetZoom: () -> Unit = {},
+    val onPinchZoom: (Float) -> Unit = {},
     val onToggleKeyboard: () -> Unit = {},
     val onRequestKeyboard: () -> Unit = {},
     val onInputViewBound: (TerminalImeInputView?) -> Unit = {},
@@ -367,9 +385,17 @@ fun PtyTerminalWorkspace(
                             .onFailure { onShowMessage(linkOpenFailedMsg) }
                     }
                 },
-                onZoomIn = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(MAX_TERMINAL_FONT_SP) },
+                onZoomIn = {
+                    fontSizeSp = stepTerminalFontSizeSp(fontSizeSp, TERMINAL_FONT_STEP_SP)
+                },
                 onZoomOut = {
-                    fontSizeSp = (fontSizeSp - 1.5f).coerceAtLeast(MIN_TERMINAL_FONT_SP)
+                    fontSizeSp = stepTerminalFontSizeSp(fontSizeSp, -TERMINAL_FONT_STEP_SP)
+                },
+                onResetZoom = { fontSizeSp = DEFAULT_TERMINAL_FONT_SP },
+                onPinchZoom = { zoomFactor ->
+                    if (zoomFactor.isFinite() && zoomFactor > 0f) {
+                        fontSizeSp = clampTerminalFontSizeSp(fontSizeSp * zoomFactor)
+                    }
                 },
                 onToggleKeyboard = { inputViewRef?.toggleKeyboard() },
                 onRequestKeyboard = { inputViewRef?.focusAndShowKeyboard() },
@@ -500,8 +526,20 @@ fun PtyTerminalContent(
                 onPaste = actions.onPaste,
                 onResolveLinkAt = actions.onResolveLinkAt,
                 onOpenLink = actions.onOpenLink,
+                onPinchZoom = actions.onPinchZoom,
             )
         }
+    var lastSeenFontSizeSp by
+        remember(display.sessionKey) { mutableFloatStateOf(display.fontSizeSp) }
+    var showFontSizeBadge by remember(display.sessionKey) { mutableStateOf(false) }
+    LaunchedEffect(display.sessionKey, display.fontSizeSp) {
+        if (abs(display.fontSizeSp - lastSeenFontSizeSp) >= FONT_SIZE_EPSILON) {
+            lastSeenFontSizeSp = display.fontSizeSp
+            showFontSizeBadge = true
+            delay(FONT_SIZE_BADGE_TIMEOUT_MS)
+            showFontSizeBadge = false
+        }
+    }
 
     Column(
         modifier =
@@ -571,6 +609,14 @@ fun PtyTerminalContent(
                         Modifier.align(Alignment.TopCenter)
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                 )
+            } else if (showFontSizeBadge) {
+                PtyFontSizeBadge(
+                    fontSizeSp = display.fontSizeSp,
+                    frameState = frameState,
+                    modifier =
+                        Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
             }
 
             if (chrome.showScrollToBottom) {
@@ -625,6 +671,7 @@ fun PtyTerminalContent(
             ctrlLatched = display.ctrlLatched,
             altLatched = display.altLatched,
             hasSelection = chrome.hasSelection,
+            fontSizeSp = display.fontSizeSp,
             actions = actions,
         )
     }
@@ -940,133 +987,271 @@ private fun PtyStatusBanner(
 }
 
 @Composable
+private fun PtyFontSizeBadge(
+    fontSizeSp: Float,
+    frameState: State<TerminalFrame?>,
+    modifier: Modifier = Modifier,
+) {
+    val gridSize by
+        remember(frameState) {
+            derivedStateOf {
+                frameState.value?.takeIf { it.cols > 0 && it.rows > 0 }?.let { it.cols to it.rows }
+            }
+        }
+    val roundedSp = fontSizeSp.roundToInt()
+    val label =
+        gridSize?.let { (cols, rows) ->
+            stringResource(R.string.pty_font_size_badge_with_grid, roundedSp, cols, rows)
+        } ?: stringResource(R.string.pty_font_size_label, roundedSp)
+
+    Surface(
+        shape = themedCorner(12.dp),
+        color = AppTheme.surfaces.floatingContainer.copy(alpha = 0.94f),
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("pty_font_size_badge"),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
 private fun PtyControlToolbar(
     ctrlLatched: Boolean,
     altLatched: Boolean,
     hasSelection: Boolean,
+    fontSizeSp: Float,
     actions: PtyTerminalActions,
 ) {
+    val toolbarBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val scrollState = rememberScrollState()
+    val canScrollBackward by remember { derivedStateOf { scrollState.canScrollBackward } }
+    val canScrollForward by remember { derivedStateOf { scrollState.canScrollForward } }
+    val canZoomOut = fontSizeSp > MIN_TERMINAL_FONT_SP + FONT_SIZE_EPSILON
+    val canZoomIn = fontSizeSp < MAX_TERMINAL_FONT_SP - FONT_SIZE_EPSILON
+    val isCustomFontSize = abs(fontSizeSp - DEFAULT_TERMINAL_FONT_SP) >= FONT_SIZE_EPSILON
+
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = toolbarBg,
         modifier = Modifier.fillMaxWidth().testTag("pty_control_toolbar"),
     ) {
         Row(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .testTag("pty_toolbar"),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PtyKeyCap(
-                label = "Tab",
-                tag = "pty_key_tab",
-                onClick = { actions.onToolbarKey(GhosttyKey.TAB, GhosttyMods.NONE, 0) },
-            )
-            PtyKeyCap(
-                label = "Ctrl",
-                tag = "pty_key_ctrl",
-                active = ctrlLatched,
-                toggleable = true,
-                onClick = actions.onToggleCtrl,
-            )
-            PtyKeyCap(
-                label = "^C",
-                tag = "pty_key_ctrl_c",
-                onClick = { actions.onToolbarKey(GhosttyKey.C, GhosttyMods.CTRL, 'c'.code) },
-            )
-            PtyKeyCap(
-                label = "Esc",
-                tag = "pty_key_esc",
-                onClick = { actions.onToolbarKey(GhosttyKey.ESCAPE, GhosttyMods.NONE, 0) },
-            )
+            // Pin high-frequency Paste action at the leading edge so it never scrolls off-screen.
             PtyIconKeyCap(
                 icon = AppIcons.ContentPaste,
                 description = stringResource(R.string.pty_action_paste),
                 tag = "pty_key_paste",
                 onClick = actions.onPaste,
             )
-            PtyIconKeyCap(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                description = "Left arrow",
-                tag = "pty_key_left",
-                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_LEFT, GhosttyMods.NONE, 0) },
+            VerticalDivider(
+                modifier = Modifier.height(22.dp).padding(horizontal = 5.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
             )
-            PtyIconKeyCap(
-                icon = Icons.Rounded.KeyboardArrowDown,
-                description = "Down arrow",
-                tag = "pty_key_down",
-                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_DOWN, GhosttyMods.NONE, 0) },
-            )
-            PtyIconKeyCap(
-                icon = Icons.Rounded.KeyboardArrowUp,
-                description = "Up arrow",
-                tag = "pty_key_up",
-                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_UP, GhosttyMods.NONE, 0) },
-            )
-            PtyIconKeyCap(
-                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                description = "Right arrow",
-                tag = "pty_key_right",
-                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_RIGHT, GhosttyMods.NONE, 0) },
-            )
-            PtyKeyCap(
-                label = "Alt",
-                tag = "pty_key_alt",
-                active = altLatched,
-                toggleable = true,
-                onClick = actions.onToggleAlt,
-            )
-            PtyIconKeyCap(
-                icon = AppIcons.ContentCopy,
-                description =
-                    stringResource(
-                        if (hasSelection) R.string.pty_action_copy_selection
-                        else R.string.pty_action_copy_screen,
-                    ),
-                tag = "pty_key_copy",
-                onClick = actions.onCopyScreen,
-            )
-            PtyKeyCap(
-                label = "Home",
-                tag = "pty_key_home",
-                onClick = { actions.onToolbarKey(GhosttyKey.HOME, GhosttyMods.NONE, 0) },
-            )
-            PtyKeyCap(
-                label = "End",
-                tag = "pty_key_end",
-                onClick = { actions.onToolbarKey(GhosttyKey.END, GhosttyMods.NONE, 0) },
-            )
-            PtyKeyCap(
-                label = "PgUp",
-                tag = "pty_key_pgup",
-                onClick = { actions.onToolbarKey(GhosttyKey.PAGE_UP, GhosttyMods.NONE, 0) },
-            )
-            PtyKeyCap(
-                label = "PgDn",
-                tag = "pty_key_pgdn",
-                onClick = { actions.onToolbarKey(GhosttyKey.PAGE_DOWN, GhosttyMods.NONE, 0) },
-            )
-            PtyIconKeyCap(
-                icon = AppIcons.ZoomOut,
-                description = stringResource(R.string.pty_action_zoom_out),
-                tag = "pty_key_zoom_out",
-                onClick = actions.onZoomOut,
-            )
-            PtyIconKeyCap(
-                icon = AppIcons.ZoomIn,
-                description = stringResource(R.string.pty_action_zoom_in),
-                tag = "pty_key_zoom_in",
-                onClick = actions.onZoomIn,
-            )
-            PtyIconKeyCap(
-                icon = AppIcons.Keyboard,
-                description = stringResource(R.string.pty_action_keyboard),
-                tag = "pty_key_keyboard",
-                onClick = actions.onToggleKeyboard,
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                            .testTag("pty_toolbar"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PtyKeyCap(
+                        label = "Tab",
+                        tag = "pty_key_tab",
+                        onClick = { actions.onToolbarKey(GhosttyKey.TAB, GhosttyMods.NONE, 0) },
+                    )
+                    PtyKeyCap(
+                        label = "Ctrl",
+                        tag = "pty_key_ctrl",
+                        active = ctrlLatched,
+                        toggleable = true,
+                        onClick = actions.onToggleCtrl,
+                    )
+                    PtyKeyCap(
+                        label = "^C",
+                        tag = "pty_key_ctrl_c",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.C, GhosttyMods.CTRL, 'c'.code)
+                        },
+                    )
+                    PtyKeyCap(
+                        label = "Esc",
+                        tag = "pty_key_esc",
+                        onClick = { actions.onToolbarKey(GhosttyKey.ESCAPE, GhosttyMods.NONE, 0) },
+                    )
+                    PtyIconKeyCap(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        description = "Left arrow",
+                        tag = "pty_key_left",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.ARROW_LEFT, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyIconKeyCap(
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        description = "Down arrow",
+                        tag = "pty_key_down",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.ARROW_DOWN, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyIconKeyCap(
+                        icon = Icons.Rounded.KeyboardArrowUp,
+                        description = "Up arrow",
+                        tag = "pty_key_up",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.ARROW_UP, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyIconKeyCap(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        description = "Right arrow",
+                        tag = "pty_key_right",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.ARROW_RIGHT, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyKeyCap(
+                        label = "Alt",
+                        tag = "pty_key_alt",
+                        active = altLatched,
+                        toggleable = true,
+                        onClick = actions.onToggleAlt,
+                    )
+                    PtyIconKeyCap(
+                        icon = AppIcons.ContentCopy,
+                        description =
+                            stringResource(
+                                if (hasSelection) R.string.pty_action_copy_selection
+                                else R.string.pty_action_copy_screen,
+                            ),
+                        tag = "pty_key_copy",
+                        onClick = actions.onCopyScreen,
+                    )
+                    PtyIconKeyCap(
+                        icon = AppIcons.ZoomOut,
+                        description = stringResource(R.string.pty_action_zoom_out),
+                        tag = "pty_key_zoom_out",
+                        enabled = canZoomOut,
+                        onClick = actions.onZoomOut,
+                    )
+                    PtyKeyCap(
+                        label =
+                            stringResource(R.string.pty_font_size_label, fontSizeSp.roundToInt()),
+                        tag = "pty_key_font_size",
+                        active = isCustomFontSize,
+                        contentDescription =
+                            stringResource(
+                                R.string.pty_action_reset_font_size,
+                                fontSizeSp.roundToInt(),
+                                DEFAULT_TERMINAL_FONT_SP.roundToInt(),
+                            ),
+                        onClick = actions.onResetZoom,
+                    )
+                    PtyIconKeyCap(
+                        icon = AppIcons.ZoomIn,
+                        description = stringResource(R.string.pty_action_zoom_in),
+                        tag = "pty_key_zoom_in",
+                        enabled = canZoomIn,
+                        onClick = actions.onZoomIn,
+                    )
+                    PtyKeyCap(
+                        label = "Home",
+                        tag = "pty_key_home",
+                        onClick = { actions.onToolbarKey(GhosttyKey.HOME, GhosttyMods.NONE, 0) },
+                    )
+                    PtyKeyCap(
+                        label = "End",
+                        tag = "pty_key_end",
+                        onClick = { actions.onToolbarKey(GhosttyKey.END, GhosttyMods.NONE, 0) },
+                    )
+                    PtyKeyCap(
+                        label = "PgUp",
+                        tag = "pty_key_pgup",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.PAGE_UP, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyKeyCap(
+                        label = "PgDn",
+                        tag = "pty_key_pgdn",
+                        onClick = {
+                            actions.onToolbarKey(GhosttyKey.PAGE_DOWN, GhosttyMods.NONE, 0)
+                        },
+                    )
+                    PtyIconKeyCap(
+                        icon = AppIcons.Keyboard,
+                        description = stringResource(R.string.pty_action_keyboard),
+                        tag = "pty_key_keyboard",
+                        onClick = actions.onToggleKeyboard,
+                    )
+                }
+
+                if (canScrollBackward) {
+                    PtyToolbarOverflowIndicator(
+                        isEnd = false,
+                        backgroundColor = toolbarBg,
+                        modifier =
+                            Modifier.align(Alignment.CenterStart)
+                                .testTag("pty_toolbar_overflow_start"),
+                    )
+                }
+                if (canScrollForward) {
+                    PtyToolbarOverflowIndicator(
+                        isEnd = true,
+                        backgroundColor = toolbarBg,
+                        modifier =
+                            Modifier.align(Alignment.CenterEnd).testTag("pty_toolbar_overflow_end"),
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun PtyToolbarOverflowIndicator(
+    isEnd: Boolean,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val gradientColors =
+        if (isEnd) {
+            listOf(Color.Transparent, backgroundColor.copy(alpha = 0.88f), backgroundColor)
+        } else {
+            listOf(backgroundColor, backgroundColor.copy(alpha = 0.88f), Color.Transparent)
+        }
+    Box(
+        contentAlignment = if (isEnd) Alignment.CenterEnd else Alignment.CenterStart,
+        modifier =
+            modifier
+                .width(28.dp)
+                .height(36.dp)
+                .background(Brush.horizontalGradient(colors = gradientColors))
+                .padding(horizontal = 2.dp),
+    ) {
+        Icon(
+            imageVector =
+                if (isEnd) {
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                } else {
+                    Icons.AutoMirrored.Rounded.KeyboardArrowLeft
+                },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -1076,6 +1261,8 @@ private fun PtyKeyCap(
     tag: String,
     active: Boolean = false,
     toggleable: Boolean = false,
+    enabled: Boolean = true,
+    contentDescription: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -1097,23 +1284,24 @@ private fun PtyKeyCap(
                     },
             ),
         modifier =
-            Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
+            Modifier.defaultMinSize(minWidth = 34.dp, minHeight = 36.dp)
                 .clip(themedCorner(8.dp))
                 .semantics {
-                    if (toggleable || active) {
-                        selected = active
+                    if (contentDescription != null) {
+                        this.contentDescription = contentDescription
                     }
                     if (toggleable) {
+                        selected = active
                         toggleableState = ToggleableState(active)
                     }
                     role = if (toggleable) Role.Switch else Role.Button
                 }
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .testTag(tag),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
         ) {
             Text(
                 text = label,
@@ -1121,10 +1309,10 @@ private fun PtyKeyCap(
                 fontFamily = MonoFontFamily,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 color =
-                    if (active) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                    when {
+                        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        active -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
             )
         }
@@ -1136,6 +1324,7 @@ private fun PtyIconKeyCap(
     icon: ImageVector,
     description: String,
     tag: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -1143,19 +1332,24 @@ private fun PtyIconKeyCap(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier =
-            Modifier.defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+            Modifier.defaultMinSize(minWidth = 34.dp, minHeight = 36.dp)
                 .clip(themedCorner(8.dp))
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .testTag(tag),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint =
+                    if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
                 modifier = Modifier.size(18.dp),
             )
         }

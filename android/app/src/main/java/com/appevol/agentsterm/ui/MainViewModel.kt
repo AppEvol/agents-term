@@ -710,7 +710,11 @@ class NewTabController(
     suspend fun loadInitialDirectories(preferredPath: String?): Result<FsListResponse> =
         repo.loadInitialDirectories(preferredPath)
 
-    suspend fun loadDirectories(path: String?): Result<FsListResponse> = repo.listDirectories(path)
+    suspend fun loadDirectories(
+        path: String?,
+        query: String? = null,
+        limit: Int? = null,
+    ): Result<FsListResponse> = repo.listDirectories(path, query = query, limit = limit)
 
     fun createTab(
         agent: AgentKind,

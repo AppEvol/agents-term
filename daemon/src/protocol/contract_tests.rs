@@ -821,6 +821,8 @@ fn server_http_contract_fixtures_match_rust_serialization() {
                 path: "/home/dev/repo".to_string(),
             }],
             exists: true,
+            truncated: false,
+            total_count: 1,
         },
     );
     verify_or_update_fixture(
@@ -1570,6 +1572,7 @@ fn closed_wire_enums_round_trip_and_reject_unknown_values() {
         (ToolCallStatus::Done, "done"),
         (ToolCallStatus::Error, "error"),
         (ToolCallStatus::Denied, "denied"),
+        (ToolCallStatus::Stopped, "stopped"),
     ]);
     check(&[
         (PermissionMode::FullAccess, "full-access"),

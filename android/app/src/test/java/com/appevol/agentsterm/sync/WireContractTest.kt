@@ -330,6 +330,8 @@ class WireContractTest {
         assertEquals("/home/dev", fsList.path)
         assertEquals(true, fsList.exists)
         assertEquals("repo", fsList.directories.single().name)
+        assertEquals(false, fsList.truncated)
+        assertEquals(1, fsList.totalCount)
 
         val dump =
             decodeAgentsTermJson<DebugDumpUploadResponse>(

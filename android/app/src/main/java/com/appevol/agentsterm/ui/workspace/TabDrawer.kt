@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabActivity
@@ -65,9 +66,11 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.matchesSearchQuery
+import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.feature.reminders.R as RemindersR
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
@@ -78,6 +81,7 @@ import com.appevol.agentsterm.ui.theme.DrawerBackdropMascot
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
 import com.appevol.agentsterm.ui.theme.SectionCaptionRole
+import com.appevol.agentsterm.ui.theme.StatusBadgeChrome
 import com.appevol.agentsterm.ui.theme.ThemedCompactActionChip
 import com.appevol.agentsterm.ui.theme.ThemedDrawerActionCard
 import com.appevol.agentsterm.ui.theme.ThemedDrawerTabCard
@@ -174,7 +178,11 @@ fun TabSidebarBody(
             if (!isSearching) {
                 state.orderedTabs
             } else {
-                state.orderedTabs.filter { it.matchesSearchQuery(trimmedQuery, availableAgents) }
+                state.orderedTabs.filter { tab ->
+                    tab.matchesSearchQuery(trimmedQuery, availableAgents) ||
+                        formatDrawerTabModelLabel(tab, availableAgents)
+                            ?.contains(trimmedQuery, ignoreCase = true) == true
+                }
             }
         }
     val matchingClosedTabs =
@@ -311,61 +319,29 @@ fun TabSidebarBody(
         if (showOpenTabsHeader) {
             val finishedTabIds = state.finishedTabIds
             val closableFinishedTabIds = state.closableFinishedTabIds
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = stringResource(R.string.drawer_persistent_tabs, matchingOpenTabs.size),
                     style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    // The title gives way first: wide (monospace) themes leave too little room, and
-                    // the count badge and the button must stay on one line.
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth().testTag("drawer_open_tabs_header"),
                 )
                 if (!isSearching && finishedTabIds.isNotEmpty()) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        val finishedBadge = drawer.finishedCountBadge
-                        Surface(
-                            shape = themedCorner(8.dp),
-                            color = finishedBadge.containerColor,
-                            border = finishedBadge.border,
-                            modifier =
-                                Modifier.semantics(mergeDescendants = true) {}
-                                    .testTag("drawer_finished_count_badge"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = finishedBadge.contentColor,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                                Text(
-                                    text =
-                                        pluralStringResource(
-                                            R.plurals.drawer_finished_count,
-                                            finishedTabIds.size,
-                                            finishedTabIds.size,
-                                        ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = finishedBadge.contentColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
+                        DrawerFinishedCountBadge(
+                            count = finishedTabIds.size,
+                            badge = drawer.finishedCountBadge,
+                        )
                         if (closableFinishedTabIds.isNotEmpty()) {
+                            Spacer(Modifier.weight(1f))
                             ThemedCompactActionChip(
                                 label = stringResource(R.string.drawer_close_finished),
                                 onClick = onCloseFinishedTabs,
@@ -430,6 +406,7 @@ fun TabSidebarBody(
                             DrawerTabRow(
                                 tab = tab,
                                 agentLabel = tab.agentLabel(state.serverInfo),
+                                modelLabel = formatDrawerTabModelLabel(tab, availableAgents),
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
@@ -451,6 +428,7 @@ fun TabSidebarBody(
                             DrawerTabRow(
                                 tab = tab,
                                 agentLabel = tab.agentLabel(state.serverInfo),
+                                modelLabel = formatDrawerTabModelLabel(tab, availableAgents),
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
@@ -642,10 +620,61 @@ private fun DrawerNotesTabRow(
     }
 }
 
+/**
+ * Formats a tab's configured model using the agent's catalog display name, matching the chat model
+ * picker chip and New Tab sheet. Returns null for shell tabs or tabs using the default model.
+ */
+internal fun formatDrawerTabModelLabel(
+    tab: TabRecord,
+    availableAgents: List<AvailableAgentInfo>,
+): String? {
+    if (tab.agent.isShell) return null
+    val tabModel = tab.model?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val (models, defaultModel) = resolveAgentModelCatalog(tab.agent, availableAgents)
+    return formatModelChipLabel(tabModel, models, defaultModel)
+}
+
+@Composable
+private fun DrawerFinishedCountBadge(
+    count: Int,
+    badge: StatusBadgeChrome,
+) {
+    Surface(
+        shape = themedCorner(8.dp),
+        color = badge.containerColor,
+        border = badge.border,
+        modifier =
+            Modifier.semantics(mergeDescendants = true) {}.testTag("drawer_finished_count_badge"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = badge.contentColor,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = pluralStringResource(R.plurals.drawer_finished_count, count, count),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = badge.contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun DrawerTabRow(
     tab: TabRecord,
     agentLabel: String,
+    modelLabel: String?,
     selected: Boolean,
     activity: TabActivity,
     onClick: () -> Unit,
@@ -770,15 +799,15 @@ private fun DrawerTabRow(
                         modifier = Modifier.testTag("drawer_tab_done_hint_${tab.id}"),
                     )
                 }
-                val tabModel = tab.model
-                if (!tab.agent.isShell && !tabModel.isNullOrBlank()) {
+                if (modelLabel != null) {
                     Text(
-                        text = tabModel,
+                        text = modelLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFontFamily,
                         color = row.accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("drawer_tab_model_${tab.id}"),
                     )
                 }
                 val summaryText =

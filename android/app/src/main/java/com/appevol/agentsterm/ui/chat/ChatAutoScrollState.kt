@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.chat
 
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,20 +17,52 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.platform.LocalDensity
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ToolCallStatus
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+internal const val SCROLL_TO_BOTTOM_THRESHOLD_DP = 180f
+internal const val BOTTOM_SENTINEL_ESTIMATE_DP = 17f
+internal const val OFFSCREEN_ITEM_FALLBACK_DP = 64f
 
 private const val SCROLL_INDEX_MASK = 0x3FFF_FFFFL
 private const val SCROLL_OFFSET_MASK = 0x3FFF_FFFFL
 private const val SCROLL_OFFSET_SHIFT = 30
 private const val SCROLL_CAN_FORWARD_BIT = 1L shl 60
 private const val SCROLL_IN_PROGRESS_BIT = 1L shl 61
+
+/**
+ * Estimates how many pixels of content remain below the visible bottom edge of a `LazyColumn`,
+ * combining the visible tail overflow with previously measured offscreen item heights (or fallback
+ * estimates for unseen items).
+ */
+internal fun estimateDistanceFromBottomPx(
+    visibleItems: List<LazyListItemInfo>,
+    totalItemsCount: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int,
+    measuredItemSizesPx: Map<Int, Int>,
+    sentinelEstimatePx: Int,
+    fallbackItemPx: Int,
+): Int {
+    if (totalItemsCount <= 0 || visibleItems.isEmpty()) return 0
+    val lastVisible = visibleItems.last()
+    val viewportBottom = viewportEndOffset - afterContentPadding
+    var distancePx = ((lastVisible.offset + lastVisible.size) - viewportBottom).coerceAtLeast(0)
+    val lastIndex = totalItemsCount - 1
+    for (idx in (lastVisible.index + 1)..lastIndex) {
+        distancePx +=
+            measuredItemSizesPx[idx] ?: if (idx == lastIndex) sentinelEstimatePx else fallbackItemPx
+    }
+    return distancePx
+}
 
 /** Packs LazyList scroll metrics into a single unboxed [Long] to avoid per-frame allocations. */
 internal fun packScrollSnapshot(
@@ -63,7 +97,14 @@ internal class ChatAutoScrollState(
     initialFeedItemCount: Int,
     initialHasMessages: Boolean,
     initialIsStreaming: Boolean,
+    density: Float = 1f,
 ) {
+    private val scrollToBottomThresholdPx = (SCROLL_TO_BOTTOM_THRESHOLD_DP * density).roundToInt()
+    private val sentinelEstimatePx = (BOTTOM_SENTINEL_ESTIMATE_DP * density).roundToInt()
+    private val fallbackItemPx = (OFFSCREEN_ITEM_FALLBACK_DP * density).roundToInt()
+    private val measuredItemSizesPx = HashMap<Int, Int>()
+    private var trackedFirstMessageId: String? = null
+
     var autoScrollPinned by mutableStateOf(true)
     var isProgrammaticScroll: Boolean = false
     var isAnimatingScrollToBottom by mutableStateOf(false)
@@ -106,10 +147,34 @@ internal class ChatAutoScrollState(
         }
 
     val showScrollToBottom: Boolean by derivedStateOf {
-        hasMessages &&
-            !isAnimatingScrollToBottom &&
-            (!autoScrollPinned || !isStreaming) &&
-            listState.canScrollForward
+        val eligible =
+            hasMessages && !isAnimatingScrollToBottom && (!autoScrollPinned || !isStreaming)
+        if (!eligible || !listState.canScrollForward) {
+            false
+        } else {
+            val layoutInfo = listState.layoutInfo
+            estimateDistanceFromBottomPx(
+                visibleItems = layoutInfo.visibleItemsInfo,
+                totalItemsCount = layoutInfo.totalItemsCount,
+                viewportEndOffset = layoutInfo.viewportEndOffset,
+                afterContentPadding = layoutInfo.afterContentPadding,
+                measuredItemSizesPx = measuredItemSizesPx,
+                sentinelEstimatePx = sentinelEstimatePx,
+                fallbackItemPx = fallbackItemPx,
+            ) >= scrollToBottomThresholdPx
+        }
+    }
+
+    internal fun recordVisibleItemSizes(layoutInfo: LazyListLayoutInfo) {
+        val visible = layoutInfo.visibleItemsInfo
+        for (i in visible.indices) {
+            val info = visible[i]
+            measuredItemSizesPx[info.index] = info.size
+        }
+        val total = layoutInfo.totalItemsCount
+        if (measuredItemSizesPx.size > total) {
+            measuredItemSizesPx.keys.removeAll { it >= total }
+        }
     }
 
     fun onContentUpdated(
@@ -118,6 +183,11 @@ internal class ChatAutoScrollState(
         feedItemCount: Int,
         markdownCommitVersion: Long,
     ) {
+        val firstMessageId = messages.firstOrNull()?.id
+        if (trackedFirstMessageId != firstMessageId) {
+            trackedFirstMessageId = firstMessageId
+            measuredItemSizesPx.clear()
+        }
         val lastMessage = messages.lastOrNull()
         latestFeedItemCount = feedItemCount
 
@@ -287,15 +357,17 @@ internal fun rememberChatAutoScrollState(
     markdownCommitVersion: Long,
 ): ChatAutoScrollState {
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
 
     val scrollState =
-        remember(tabId, listState, scope) {
+        remember(tabId, listState, scope, density) {
             ChatAutoScrollState(
                 listState = listState,
                 scope = scope,
                 initialFeedItemCount = feedItemCount,
                 initialHasMessages = messages.isNotEmpty(),
                 initialIsStreaming = messages.lastOrNull()?.status == MessageStatus.STREAMING,
+                density = density,
             )
         }
 
@@ -304,6 +376,7 @@ internal fun rememberChatAutoScrollState(
         var prevIndex = listState.firstVisibleItemIndex
         var prevOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
+            scrollState.recordVisibleItemSizes(listState.layoutInfo)
             packScrollSnapshot(
                 firstVisibleItemIndex = listState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,

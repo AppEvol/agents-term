@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -15,12 +16,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.terminal.GhosttyCellWide
 import com.appevol.agentsterm.terminal.GhosttyCursorStyle
@@ -47,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w360dp-h800dp")
@@ -783,5 +790,235 @@ class PtyTerminalScreenTest {
             "Expected debounced semantics text to include settled output, got: '$semanticsText'",
             semanticsText.contains("burst line #29"),
         )
+    }
+
+    @Test
+    fun toolbarPinsPasteAndTogglesHorizontalScrollOverflowIndicators() {
+        var pasteCount = 0
+        var keyboardToggles = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                PtyTerminalContent(
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.CONNECTED,
+                            frame = sampleFrame(),
+                        ),
+                    display = PtyTerminalDisplayState(palette = TerminalThemePalette.Dark),
+                    actions =
+                        PtyTerminalActions(
+                            onPaste = { pasteCount++ },
+                            onToggleKeyboard = { keyboardToggles++ },
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // At scroll start on a narrow 360dp phone screen: Paste is pinned and end overflow is
+        // shown.
+        composeRule.onNodeWithTag("pty_key_paste").assertIsDisplayed()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_end").assertIsDisplayed()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_start").assertDoesNotExist()
+
+        // Scroll to the rightmost key in the toolbar: Paste stays pinned, start overflow appears,
+        // and end overflow clears at the end of the strip.
+        composeRule.onNodeWithTag("pty_key_keyboard").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pty_key_paste").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("pty_key_keyboard").performClick()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_start").assertIsDisplayed()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_end").assertDoesNotExist()
+
+        // Scroll back to the leading scrollable key: indicators flip back.
+        composeRule.onNodeWithTag("pty_key_tab").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_end").assertIsDisplayed()
+        composeRule.onNodeWithTag("pty_toolbar_overflow_start").assertDoesNotExist()
+
+        assertEquals(1, pasteCount)
+        assertEquals(1, keyboardToggles)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun fontSizeControlsClampResizePtyGridAndResetToDefault() {
+        assertEquals(MIN_TERMINAL_FONT_SP, clampTerminalFontSizeSp(1f), 0.001f)
+        assertEquals(MAX_TERMINAL_FONT_SP, clampTerminalFontSizeSp(99f), 0.001f)
+        assertEquals(12f, stepTerminalFontSizeSp(13f, -TERMINAL_FONT_STEP_SP), 0.001f)
+        assertEquals(14f, stepTerminalFontSizeSp(13f, TERMINAL_FONT_STEP_SP), 0.001f)
+
+        var fontSizeSp by mutableFloatStateOf(DEFAULT_TERMINAL_FONT_SP)
+        val resizes = mutableListOf<Pair<Int, Int>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                PtyTerminalContent(
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.CONNECTED,
+                            frame = sampleFrame(),
+                        ),
+                    display =
+                        PtyTerminalDisplayState(
+                            palette = TerminalThemePalette.Dark,
+                            fontSizeSp = fontSizeSp,
+                        ),
+                    actions =
+                        PtyTerminalActions(
+                            onResize = { cols, rows, _, _ -> resizes.add(cols to rows) },
+                            onZoomIn = {
+                                fontSizeSp =
+                                    stepTerminalFontSizeSp(fontSizeSp, TERMINAL_FONT_STEP_SP)
+                            },
+                            onZoomOut = {
+                                fontSizeSp =
+                                    stepTerminalFontSizeSp(fontSizeSp, -TERMINAL_FONT_STEP_SP)
+                            },
+                            onResetZoom = { fontSizeSp = DEFAULT_TERMINAL_FONT_SP },
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected initial PTY resize callback", resizes.isNotEmpty())
+        val (initialCols, initialRows) = resizes.last()
+
+        // Scroll to zoom controls and zoom out to the lower bound.
+        composeRule.onNodeWithTag("pty_key_zoom_in").performScrollTo()
+        composeRule.onNodeWithTag("pty_key_font_size").assertTextEquals("13sp")
+        composeRule.onNodeWithTag("pty_key_zoom_out").assertIsEnabled()
+        composeRule.onNodeWithTag("pty_key_zoom_in").assertIsEnabled()
+
+        repeat(10) {
+            if (fontSizeSp > MIN_TERMINAL_FONT_SP) {
+                composeRule.onNodeWithTag("pty_key_zoom_out").performClick()
+                composeRule.waitForIdle()
+            }
+        }
+        assertEquals(MIN_TERMINAL_FONT_SP, fontSizeSp, 0.001f)
+        composeRule.onNodeWithTag("pty_key_font_size").assertTextEquals("8sp")
+        composeRule.onNodeWithTag("pty_key_zoom_out").assertIsNotEnabled()
+        composeRule.onNodeWithTag("pty_key_zoom_in").assertIsEnabled()
+        composeRule.onNodeWithTag("pty_font_size_badge").assertIsDisplayed()
+
+        // Wait past resize debounce and verify smaller font fits more PTY columns and rows.
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        val (zoomedOutCols, zoomedOutRows) = resizes.last()
+        assertTrue(
+            "Expected more columns when zoomed out ($zoomedOutCols > $initialCols)",
+            zoomedOutCols > initialCols,
+        )
+        assertTrue(
+            "Expected more rows when zoomed out ($zoomedOutRows > $initialRows)",
+            zoomedOutRows > initialRows,
+        )
+
+        // Tap font-size chip to reset back to default.
+        composeRule.onNodeWithTag("pty_key_font_size").performClick()
+        composeRule.waitForIdle()
+        assertEquals(DEFAULT_TERMINAL_FONT_SP, fontSizeSp, 0.001f)
+        composeRule.onNodeWithTag("pty_key_font_size").assertTextEquals("13sp")
+        composeRule.onNodeWithTag("pty_key_zoom_out").assertIsEnabled()
+
+        // Zoom in to the upper bound and verify clamping + fewer columns.
+        repeat(15) {
+            if (fontSizeSp < MAX_TERMINAL_FONT_SP) {
+                composeRule.onNodeWithTag("pty_key_zoom_in").performClick()
+                composeRule.waitForIdle()
+            }
+        }
+        assertEquals(MAX_TERMINAL_FONT_SP, fontSizeSp, 0.001f)
+        composeRule.onNodeWithTag("pty_key_font_size").assertTextEquals("22sp")
+        composeRule.onNodeWithTag("pty_key_zoom_in").assertIsNotEnabled()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        val (zoomedInCols, _) = resizes.last()
+        assertTrue(
+            "Expected fewer columns when zoomed in ($zoomedInCols < $initialCols)",
+            zoomedInCols < initialCols,
+        )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pinchGestureOnCanvasScalesFontSizeAndResizesGridWithoutOpeningKeyboard() {
+        var fontSizeSp by mutableFloatStateOf(DEFAULT_TERMINAL_FONT_SP)
+        var keyboardRequests = 0
+        val resizes = mutableListOf<Pair<Int, Int>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                PtyTerminalContent(
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.CONNECTED,
+                            frame = sampleFrame(),
+                        ),
+                    display =
+                        PtyTerminalDisplayState(
+                            palette = TerminalThemePalette.Dark,
+                            fontSizeSp = fontSizeSp,
+                        ),
+                    actions =
+                        PtyTerminalActions(
+                            onResize = { cols, rows, _, _ -> resizes.add(cols to rows) },
+                            onRequestKeyboard = { keyboardRequests++ },
+                            onPinchZoom = { factor ->
+                                if (factor.isFinite() && factor > 0f) {
+                                    fontSizeSp = clampTerminalFontSizeSp(fontSizeSp * factor)
+                                }
+                            },
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val initialCols = resizes.last().first
+
+        // Pinch in (two fingers moving closer together) shrinks font size and increases columns.
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            pinch(
+                start0 = Offset(width * 0.15f, height * 0.5f),
+                end0 = Offset(width * 0.35f, height * 0.5f),
+                start1 = Offset(width * 0.85f, height * 0.5f),
+                end1 = Offset(width * 0.65f, height * 0.5f),
+                durationMillis = 200L,
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+
+        val shrunkFontSp = fontSizeSp
+        assertTrue(
+            "Expected pinch-in to reduce font size below $DEFAULT_TERMINAL_FONT_SP, got $shrunkFontSp",
+            shrunkFontSp < DEFAULT_TERMINAL_FONT_SP,
+        )
+        assertTrue(
+            "Expected pinch-in to increase terminal columns (${resizes.last().first} > $initialCols)",
+            resizes.last().first > initialCols,
+        )
+        assertEquals(0, keyboardRequests)
+
+        // Pinch out (two fingers moving farther apart) increases font size back up.
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            pinch(
+                start0 = Offset(width * 0.4f, height * 0.5f),
+                end0 = Offset(width * 0.1f, height * 0.5f),
+                start1 = Offset(width * 0.6f, height * 0.5f),
+                end1 = Offset(width * 0.9f, height * 0.5f),
+                durationMillis = 200L,
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Expected pinch-out to increase font size above $shrunkFontSp, got $fontSizeSp",
+            fontSizeSp > shrunkFontSp,
+        )
+        assertEquals(0, keyboardRequests)
     }
 }

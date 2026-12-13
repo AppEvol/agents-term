@@ -100,6 +100,7 @@ internal class ToolStatusIconPainters(
     val errorOutline: Painter,
     val shield: Painter,
     val build: Painter,
+    val stop: Painter,
 )
 
 /**
@@ -173,16 +174,18 @@ internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
     val statusErrorOutline = rememberVectorPainter(AppIcons.ErrorOutline)
     val statusShield = rememberVectorPainter(AppIcons.Shield)
     val statusBuild = rememberVectorPainter(Icons.Rounded.Build)
+    val statusStop = rememberVectorPainter(AppIcons.Stop)
     val errorBannerOutline = rememberVectorPainter(AppIcons.ErrorOutline)
     val permissionShield = rememberVectorPainter(AppIcons.Shield)
     val selectAll = rememberVectorPainter(AppIcons.SelectAll)
     val toolStatus =
-        remember(checkCircle, statusErrorOutline, statusShield, statusBuild) {
+        remember(checkCircle, statusErrorOutline, statusShield, statusBuild, statusStop) {
             ToolStatusIconPainters(
                 checkCircle = checkCircle,
                 errorOutline = statusErrorOutline,
                 shield = statusShield,
                 build = statusBuild,
+                stop = statusStop,
             )
         }
     val paintersByAgent =
@@ -831,7 +834,7 @@ internal fun ChatWorkspaceContent(
 
             ScrollToBottomFab(
                 autoScroll = autoScroll,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
             )
         }
 
@@ -959,9 +962,13 @@ internal fun ChatWorkspaceContent(
                 },
             )
         } else {
+            val hasInlineStreamingActivity =
+                remember(feedItems) { feedItems.any { it is ChatFeedItem.StreamingActivity } }
             ActiveChatComposer(
                 baseState = baseComposerState,
                 activeStatusDetailFlow = activeStatusDetailFlow,
+                hasInlineStreamingActivity = hasInlineStreamingActivity,
+                autoScroll = autoScroll,
                 draft = draft,
                 keyboard = keyboard,
                 actions = composerActions,
@@ -976,17 +983,23 @@ internal fun ChatWorkspaceContent(
 private fun ActiveChatComposer(
     baseState: ChatComposerState,
     activeStatusDetailFlow: StateFlow<String?>?,
+    hasInlineStreamingActivity: Boolean,
+    autoScroll: ChatAutoScrollState,
     draft: TextFieldState,
     keyboard: ComposerKeyboard,
     actions: ChatComposerActions,
     attachments: ComposerAttachments?,
     skills: ComposerSkills?,
 ) {
+    // Avoid duplicating the live working status line when an empty streaming assistant reply is
+    // already displaying it inline at the bottom of the feed.
+    val suppressStatusDetail = hasInlineStreamingActivity && !autoScroll.showScrollToBottom
     val liveStatusDetail =
-        if (baseState.isWorking && activeStatusDetailFlow != null) {
-            activeStatusDetailFlow.collectAsStateWithLifecycle().value
-        } else {
-            baseState.statusDetail
+        when {
+            suppressStatusDetail -> null
+            baseState.isWorking && activeStatusDetailFlow != null ->
+                activeStatusDetailFlow.collectAsStateWithLifecycle().value
+            else -> baseState.statusDetail
         }
     val composerState =
         if (liveStatusDetail == baseState.statusDetail) {

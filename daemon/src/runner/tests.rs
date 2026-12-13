@@ -2045,3 +2045,103 @@ async fn active_turn_preserves_pins_and_artifacts_across_streaming_and_finalizat
     assert_eq!(saved_err.artifacts.len(), 1);
     assert_eq!(saved_err.artifacts[0].id, "art_2");
 }
+
+#[tokio::test]
+async fn interrupted_turn_marks_post_interrupt_errors_and_running_tools_as_stopped() {
+    use crate::protocol::{ToolCallItem, ToolCallStatus};
+
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        10,
+    );
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
+    let turn_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        msg_id.clone(),
+        "claude".to_string(),
+    )));
+    env.runner
+        .turns
+        .insert(tab_id.clone(), Arc::clone(&turn_arc));
+
+    // A real error before interrupt stays Error.
+    env.runner.upsert_tool_call(
+        &tab_id,
+        &msg_id,
+        ToolCallItem {
+            id: "t_real_err".to_string(),
+            name: "Bash".to_string(),
+            input_summary: "false".to_string(),
+            input_json: None,
+            output: Some("exit code 1".to_string()),
+            status: ToolCallStatus::Error,
+            duration_ms: Some(20),
+            has_details: false,
+        },
+    );
+    // Two tools running when the user stops the turn.
+    for id in ["t_killed_err", "t_still_running"] {
+        env.runner.upsert_tool_call(
+            &tab_id,
+            &msg_id,
+            ToolCallItem {
+                id: id.to_string(),
+                name: "Bash".to_string(),
+                input_summary: "sleep 60".to_string(),
+                input_json: None,
+                output: None,
+                status: ToolCallStatus::Running,
+                duration_ms: None,
+                has_details: false,
+            },
+        );
+    }
+
+    // User interrupts the turn.
+    turn_arc.lock_recovered().interrupted = true;
+
+    // CLI reports the killed tool as Error (e.g. exit code 130/143) after interrupt -> Stopped.
+    env.runner.upsert_tool_call(
+        &tab_id,
+        &msg_id,
+        ToolCallItem {
+            id: "t_killed_err".to_string(),
+            name: "Bash".to_string(),
+            input_summary: "sleep 60".to_string(),
+            input_json: None,
+            output: Some("exit code 130".to_string()),
+            status: ToolCallStatus::Error,
+            duration_ms: Some(50),
+            has_details: false,
+        },
+    );
+
+    // Finalizing the interrupted turn converts any remaining Running tool to Stopped.
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg_id,
+            TurnOutcome {
+                interrupted: true,
+                duration_ms: 80,
+                ..Default::default()
+            },
+        )
+        .await;
+
+    let saved = env.store.get_message(&tab_id, &msg_id).unwrap();
+    assert_eq!(saved.status, MessageStatus::Interrupted);
+    let by_id = |id: &str| saved.tool_calls.iter().find(|t| t.id == id).unwrap().status;
+    assert_eq!(by_id("t_real_err"), ToolCallStatus::Error);
+    assert_eq!(by_id("t_killed_err"), ToolCallStatus::Stopped);
+    assert_eq!(by_id("t_still_running"), ToolCallStatus::Stopped);
+}

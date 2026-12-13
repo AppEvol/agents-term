@@ -249,15 +249,17 @@ private suspend fun fetchDirectoryListing(
     api: AgentsTermApiClient,
     cfg: ConnectionConfig,
     path: String?,
+    query: String?,
+    limit: Int?,
     debugRecorder: DebugRecorder?,
 ): Result<FsListResponse> = runCatchingCancellable {
-    api.listDirectories(cfg, path)
+    api.listDirectories(cfg, path, query = query, limit = limit)
 }
     .onSuccess { res ->
         debugRecorder?.record(
             "state",
             "list_directories_ok",
-            "listDirectories(${path ?: "default"}) -> path=${res.path} parent=${res.parent} dirs=${res.directories.size}",
+            "listDirectories(${path ?: "default"}, q=${query ?: ""}) -> path=${res.path} parent=${res.parent} dirs=${res.directories.size}/${res.totalCount} truncated=${res.truncated}",
         )
     }
     .onFailure { err ->
@@ -1252,12 +1254,23 @@ class AgentsTermRepository(
             preferredPath = preferredPath,
             settings = settings,
             debugRecorder = debugRecorder,
-            listDirectories = ::listDirectories,
+            listDirectories = { path -> listDirectories(path) },
             updateLastCwd = { path -> store.updateChrome { it.copy(lastCwd = path) } },
         )
 
-    suspend fun listDirectories(path: String?): Result<FsListResponse> =
-        fetchDirectoryListing(api, store.chromeState.value.config, path, debugRecorder)
+    suspend fun listDirectories(
+        path: String?,
+        query: String? = null,
+        limit: Int? = null,
+    ): Result<FsListResponse> =
+        fetchDirectoryListing(
+            api,
+            store.chromeState.value.config,
+            path,
+            query,
+            limit,
+            debugRecorder,
+        )
 
     suspend fun uploadDebugDump(request: DebugDumpUploadRequest): Result<DebugDumpUploadResponse> {
         val cfg = store.chromeState.value.config

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
@@ -24,6 +26,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlin.math.abs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertTrue
@@ -381,6 +384,46 @@ class ChatScrollUiTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty(),
         )
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
+    }
+
+    @Test
+    fun smallScrollUpNearBottomKeepsFabHiddenAndLargerScrollShowsCenteredFab() {
+        val messages = multiTurnConversation()
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("FINAL_BOTTOM_MARKER", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
+
+        // Scroll up only ~60dp (1-2 lines above bottom): FAB must stay hidden so it doesn't cover
+        // readable words at the bottom of the latest response.
+        composeRule.onNodeWithTag("chat_message_list").performTouchInput {
+            val deltaPx = 60.dp.toPx()
+            val startY = centerY
+            swipeDown(startY = startY, endY = startY + deltaPx, durationMillis = 300)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
+
+        // Scroll up meaningfully (> 180dp): FAB appears and is horizontally centered in the feed.
+        scrollUp(times = 2)
+        val feedBounds = composeRule.onNodeWithTag("chat_feed").getUnclippedBoundsInRoot()
+        val fabBounds =
+            composeRule
+                .onNodeWithTag("scroll_to_bottom_fab")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+        val feedCenterX = (feedBounds.left + feedBounds.right) / 2f
+        val fabCenterX = (fabBounds.left + fabBounds.right) / 2f
+        assertTrue(
+            "Expected scroll-to-bottom pill centered horizontally (feedCenter=$feedCenterX, fabCenter=$fabCenterX)",
+            abs(feedCenterX.value - fabCenterX.value) <= 4f,
+        )
+
+        // Tapping FAB returns to bottom and hides it.
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 }
