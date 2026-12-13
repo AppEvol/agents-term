@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ReminderAlarmSchedulerTest {
     private lateinit var app: Application
     private lateinit var alarmManager: AlarmManager

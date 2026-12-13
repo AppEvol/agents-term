@@ -35,7 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w412dp-h915dp-xhdpi")
+@Config(sdk = [36], qualifiers = "w412dp-h915dp-xhdpi")
 class NotesTabScreenTest {
     @get:Rule val composeRule = createComposeRule()
 
