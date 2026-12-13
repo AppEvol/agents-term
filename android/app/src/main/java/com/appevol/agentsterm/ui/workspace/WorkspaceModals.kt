@@ -157,6 +157,9 @@ internal fun WorkspaceModalHost(
                     viewModel.newTabController.loadInitialDirectories(path)
                 },
                 onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
+                onFilterDirectories = { path, query ->
+                    viewModel.newTabController.loadDirectories(path, query = query)
+                },
                 onDismiss = {
                     viewModel.newTabController.clearError()
                     onDismiss()

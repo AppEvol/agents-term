@@ -794,18 +794,11 @@ internal fun NewTabSheetContent(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val modes =
-                            listOf(
-                                PermissionMode.FULL_ACCESS to "Full Access",
-                                PermissionMode.ACCEPT_EDITS to "Accept Edits",
-                                PermissionMode.PLAN to "Plan Only",
-                                PermissionMode.DEFAULT to "Ask / Safe",
-                            )
                         FlowRow(
                             modifier = Modifier.selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            for ((value, label) in modes) {
+                            for (value in ORDERED_PERMISSION_MODES) {
                                 ThemedFilterChip(
                                     selected = permissionMode == value,
                                     onClick = {
@@ -818,7 +811,7 @@ internal fun NewTabSheetContent(
                                             }
                                         }
                                     },
-                                    label = { Text(label) },
+                                    label = { Text(value.displayLabel()) },
                                     modifier =
                                         Modifier.testTag("new_tab_permission_${value.wireValue}"),
                                 )
