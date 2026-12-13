@@ -26,6 +26,9 @@ enum class AppThemeId(val storageKey: String) {
     /** Frosted, see-through panels over a night sky lit by violet and blue lights. */
     NIGHT_GLASS("night_glass"),
 
+    /** Evergreen winter night with holly crimson, candlelight gold, fairy lights and snow. */
+    CHRISTMAS("christmas"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

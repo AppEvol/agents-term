@@ -58,6 +58,22 @@ internal data class BarStyle(
      * See Comic.kt.
      */
     val sky: SkyTrim? = null,
+    /**
+     * When set, the bar is trimmed with draped fairy lights and an accent edge. See Christmas.kt.
+     */
+    val garland: GarlandTrim? = null,
+)
+
+/**
+ * Draped holiday fairy lights along the top edge of a bar, with a thin [accentEdge] line at the
+ * bottom. See Christmas.kt.
+ */
+@Immutable
+internal data class GarlandTrim(
+    val wire: Color,
+    val bulbs: List<Color>,
+    val accentEdge: Color,
+    val subtle: Boolean = false,
 )
 
 /**
@@ -143,6 +159,17 @@ internal data class GlowOrb(
 @Immutable internal data class GlowTexture(val orbs: List<GlowOrb>)
 
 /**
+ * A winter night backdrop: quiet snow crystals over subtle [warmGlow] and [coolGlow] lights. See
+ * Christmas.kt.
+ */
+@Immutable
+internal data class SnowfallTexture(
+    val snow: Color,
+    val warmGlow: Color,
+    val coolGlow: Color,
+)
+
+/**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
  * [warm] at the bottom, over faint [stain]s.
  */
@@ -172,6 +199,9 @@ internal sealed interface Backdrop {
      * Glass.kt.
      */
     data class Glow(val texture: GlowTexture) : Backdrop
+
+    /** Quiet winter snowfall on screens and a festive night scene on the connect hero. */
+    data class Snowfall(val texture: SnowfallTexture) : Backdrop
 }
 
 /**
@@ -275,7 +305,8 @@ internal data class ChromeStyle(
                 is Backdrop.CodeRain,
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> false
-                is Backdrop.Glow -> true
+                is Backdrop.Glow,
+                is Backdrop.Snowfall -> true
             }
 }
 

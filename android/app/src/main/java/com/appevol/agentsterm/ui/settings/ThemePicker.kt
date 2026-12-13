@@ -41,6 +41,7 @@ private fun AppThemeId.nameRes(): Int =
         AppThemeId.COMIC -> R.string.theme_comic_name
         AppThemeId.STEAMPUNK -> R.string.theme_steampunk_name
         AppThemeId.NIGHT_GLASS -> R.string.theme_night_glass_name
+        AppThemeId.CHRISTMAS -> R.string.theme_christmas_name
         AppThemeId.SYSTEM -> R.string.theme_system_name
     }
 
@@ -54,6 +55,7 @@ private fun AppThemeId.descriptionRes(): Int =
         AppThemeId.COMIC -> R.string.theme_comic_description
         AppThemeId.STEAMPUNK -> R.string.theme_steampunk_description
         AppThemeId.NIGHT_GLASS -> R.string.theme_night_glass_description
+        AppThemeId.CHRISTMAS -> R.string.theme_christmas_description
         AppThemeId.SYSTEM -> R.string.theme_system_description
     }
 

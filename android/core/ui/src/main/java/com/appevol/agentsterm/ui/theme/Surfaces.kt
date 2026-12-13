@@ -349,12 +349,18 @@ fun ThemedHeroCard(
                 }
                 PanelStyle.Retro -> RetroHillBackdrop(modifier = Modifier.fillMaxSize())
                 PanelStyle.Material -> {
-                    when (val backdrop = AppTheme.chrome.backdrop) {
+                    val backdrop = AppTheme.chrome.backdrop
+                    when (backdrop) {
                         is Backdrop.CodeRain ->
                             CodeRain(
                                 color = backdrop.color,
                                 headColor = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_rain"),
+                            )
+                        is Backdrop.Snowfall ->
+                            ChristmasHeroScene(
+                                texture = backdrop.texture,
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_snow"),
                             )
                         Backdrop.Plain,
                         is Backdrop.Paper,
@@ -367,6 +373,10 @@ fun ThemedHeroCard(
                                 modifier = Modifier.fillMaxSize(),
                             )
                     }
+                    val isSnowfall = backdrop is Backdrop.Snowfall
+                    val scrimBase = if (isSnowfall) ChristmasNight else DarkBackground
+                    val scrimStartAlpha = if (isSnowfall) 0.88f else 0.92f
+                    val scrimMidAlpha = if (isSnowfall) 0.50f else 0.65f
                     Box(
                         modifier =
                             Modifier.fillMaxSize()
@@ -374,8 +384,8 @@ fun ThemedHeroCard(
                                     Brush.horizontalGradient(
                                         colors =
                                             listOf(
-                                                DarkBackground.copy(alpha = 0.92f),
-                                                DarkBackground.copy(alpha = 0.65f),
+                                                scrimBase.copy(alpha = scrimStartAlpha),
+                                                scrimBase.copy(alpha = scrimMidAlpha),
                                                 Color.Transparent,
                                             ),
                                     ),
@@ -390,11 +400,15 @@ fun ThemedHeroCard(
                 when (panels) {
                     is PanelStyle.Inked -> HeroBanner(text = bannerText, inks = panels.inks)
                     PanelStyle.Material,
-                    PanelStyle.Retro ->
+                    PanelStyle.Retro -> {
+                        val isSnowfall = AppTheme.chrome.backdrop is Backdrop.Snowfall
+                        val badgeTint = if (isSnowfall) ChristmasGold else AgentsTermBlue
+                        val iconTint = if (isSnowfall) ChristmasGold else AgentsTermEmerald
+                        val badgeText = if (isSnowfall) ChristmasSnow else DarkOnSurface
                         Surface(
                             shape = themedCorner(10.dp),
-                            color = AgentsTermBlue.copy(alpha = 0.22f),
-                            border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
+                            color = badgeTint.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, badgeTint.copy(alpha = 0.45f)),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -404,17 +418,18 @@ fun ThemedHeroCard(
                                 Icon(
                                     imageVector = badgeIcon,
                                     contentDescription = null,
-                                    tint = AgentsTermEmerald,
+                                    tint = iconTint,
                                     modifier = Modifier.size(15.dp),
                                 )
                                 Text(
                                     text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = MonoFontFamily,
-                                    color = DarkOnSurface,
+                                    color = badgeText,
                                 )
                             }
                         }
+                    }
                 }
                 val heroText =
                     when (panels) {
@@ -427,7 +442,12 @@ fun ThemedHeroCard(
                     modifier =
                         when (panels) {
                             is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
-                            PanelStyle.Material,
+                            PanelStyle.Material ->
+                                if (AppTheme.chrome.backdrop is Backdrop.Snowfall) {
+                                    Modifier.fillMaxWidth(0.68f)
+                                } else {
+                                    Modifier
+                                }
                             PanelStyle.Retro -> Modifier
                         },
                 ) {

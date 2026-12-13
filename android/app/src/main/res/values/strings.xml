@@ -190,6 +190,8 @@
     <string name="theme_steampunk_description">A brass workshop: riveted parchment panels, gears and an airship overhead.</string>
     <string name="theme_night_glass_name">Night Glass</string>
     <string name="theme_night_glass_description">Frosted glass panels over a violet night glow.</string>
+    <string name="theme_christmas_name">Christmas</string>
+    <string name="theme_christmas_description">Evergreen winter night with holly crimson, candlelight gold and snow.</string>
     <string name="comic_banner">AGENTS TERM</string>
     <string name="theme_system_name">Match system</string>
     <string name="theme_system_description">Daylight or Midnight, following your phone\'s dark mode.</string>

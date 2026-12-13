@@ -541,5 +541,32 @@ data class TerminalThemePalette(
                         0xF1EEFF,
                     ),
             )
+
+        /** Deep evergreen winter night with warm snow text and candlelight gold cursor. */
+        val Christmas =
+            TerminalThemePalette(
+                foregroundRgb = 0xF6F1E3,
+                backgroundRgb = 0x07130D,
+                cursorRgb = 0xF5C85B,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x284737,
+                        0xFF6B73,
+                        0x5CE08B,
+                        0xF5C85B,
+                        0x7CC8FF,
+                        0xD7A6FF,
+                        0x67E3D2,
+                        0xE4DFCE,
+                        0x5A7E6B,
+                        0xFF9AA0,
+                        0x8AF0AE,
+                        0xFFE08A,
+                        0xA8DBFF,
+                        0xE8C7FF,
+                        0x9AF2E6,
+                        0xFFFBF0,
+                    ),
+            )
     }
 }

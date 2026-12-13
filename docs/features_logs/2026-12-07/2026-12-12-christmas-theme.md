@@ -1,0 +1,4 @@
+- **Christmas app theme**:
+  - Added `AppThemeId.CHRISTMAS` (**Christmas** in Settings > Appearance): a dark evergreen winter-night palette with warm snow text, candlelight gold accents, holly crimson primary actions, and a matching `TerminalThemePalette.Christmas` ANSI palette.
+  - Added sealed `Backdrop.Snowfall` (quiet snow crystals and subtle evergreen/gold ambient glow across screens, plus an animated snowy night scene with pine trees, North Star, and a decorated Christmas tree on the Connect hero card) and `GarlandTrim` fairy-light bar trim for top bars and drawer headers.
+  - Added contrast/palette unit tests in `AppThemeTest`, encapsulation guard coverage in `ThemeEncapsulationTest` and `detekt.yml`, and all 14 `ChromeGoldenTest` visual goldens for `christmas`.
