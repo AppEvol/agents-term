@@ -542,7 +542,7 @@ class AndroidUiDriver(
             val preHeader = readHeader()
             val isOverlay = top !== decorView
 
-            val dispatched = dispatchBack(screen, top, isOverlay)
+            val dispatchKind = dispatchBack(screen, top, isOverlay)
             val outcome =
                 awaitBackOutcome(
                     activity = screen.activity,
@@ -554,38 +554,48 @@ class AndroidUiDriver(
             if (outcome != BackOutcome.NO_EFFECT) {
                 return@withContext outcome
             }
-            // In synchronous single-threaded Robolectric harnesses where frames do not advance
-            // during delay, an enabled overlay or activity dispatcher callback still ran.
-            if (dispatched && !isOverlay) BackOutcome.NAVIGATED else outcome
+            when (dispatchKind) {
+                BackDispatchKind.OVERLAY_DISPATCHER,
+                BackDispatchKind.OVERLAY_KEY -> BackOutcome.DISMISSED
+                BackDispatchKind.ACTIVITY_DISPATCHER -> BackOutcome.NAVIGATED
+                BackDispatchKind.NONE -> BackOutcome.NO_EFFECT
+            }
         }
 
-    private fun dispatchBack(screen: Screen, top: View, isOverlay: Boolean): Boolean {
+    private enum class BackDispatchKind {
+        OVERLAY_DISPATCHER,
+        OVERLAY_KEY,
+        ACTIVITY_DISPATCHER,
+        NONE,
+    }
+
+    private fun dispatchBack(screen: Screen, top: View, isOverlay: Boolean): BackDispatchKind {
         if (isOverlay) {
             val overlayDispatcher =
                 top.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
-            if (overlayDispatcher != null && overlayDispatcher.hasEnabledCallbacks()) {
-                overlayDispatcher.onBackPressed()
-                return true
+            if (overlayDispatcher != null) {
+                if (overlayDispatcher.hasEnabledCallbacks()) {
+                    overlayDispatcher.onBackPressed()
+                    return BackDispatchKind.OVERLAY_DISPATCHER
+                }
+                sendKey(top, KeyEvent.KEYCODE_BACK)
+                return BackDispatchKind.NONE
             }
             val keyHandled = sendKey(top, KeyEvent.KEYCODE_BACK)
-            if (!keyHandled && overlayDispatcher != null) {
-                overlayDispatcher.onBackPressed()
-                return true
-            }
-            return keyHandled
+            return if (keyHandled) BackDispatchKind.OVERLAY_KEY else BackDispatchKind.NONE
         }
         val activityDispatcher = (screen.activity as? ComponentActivity)?.onBackPressedDispatcher
         if (activityDispatcher != null && activityDispatcher.hasEnabledCallbacks()) {
             activityDispatcher.onBackPressed()
-            return true
+            return BackDispatchKind.ACTIVITY_DISPATCHER
         }
-        if (sendKey(top, KeyEvent.KEYCODE_BACK)) return true
+        if (sendKey(top, KeyEvent.KEYCODE_BACK)) return BackDispatchKind.NONE
         if (activityDispatcher != null) {
             activityDispatcher.onBackPressed()
-            return true
+        } else {
+            @Suppress("DEPRECATION") screen.activity.onBackPressed()
         }
-        @Suppress("DEPRECATION") screen.activity.onBackPressed()
-        return true
+        return BackDispatchKind.NONE
     }
 
     private suspend fun awaitBackOutcome(
@@ -595,6 +605,7 @@ class AndroidUiDriver(
         preHeader: UiHeaderMetadata,
         isOverlay: Boolean,
     ): BackOutcome {
+        val maxWaitMs = if (isOverlay) OVERLAY_BACK_SETTLE_MAX_MS else ACTIVITY_BACK_SETTLE_MAX_MS
         var waitedMs = 0L
         while (true) {
             val postRoots = runCatching { appWindowRoots(activity) }.getOrDefault(emptyList())
@@ -611,7 +622,7 @@ class AndroidUiDriver(
             when {
                 windowClosed || modalClosed -> return BackOutcome.DISMISSED
                 navigated -> return BackOutcome.NAVIGATED
-                waitedMs >= BACK_SETTLE_MAX_MS -> return BackOutcome.NO_EFFECT
+                waitedMs >= maxWaitMs -> return BackOutcome.NO_EFFECT
             }
             delay(BACK_SETTLE_STEP_MS)
             waitedMs += BACK_SETTLE_STEP_MS
@@ -649,7 +660,8 @@ class AndroidUiDriver(
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         const val FRAME_MS = 16L
         const val BACK_SETTLE_STEP_MS = 25L
-        const val BACK_SETTLE_MAX_MS = 350L
+        const val ACTIVITY_BACK_SETTLE_MAX_MS = 350L
+        const val OVERLAY_BACK_SETTLE_MAX_MS = 750L
     }
 }
 

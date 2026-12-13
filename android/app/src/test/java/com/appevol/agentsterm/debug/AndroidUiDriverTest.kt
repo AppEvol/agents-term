@@ -17,9 +17,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +35,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -257,7 +263,7 @@ class AndroidUiDriverTest {
         // Back closes it too.
         run("tap", mapOf("tag" to "menu_button"))
         assertTrue(menuOpen)
-        run("key", mapOf("key" to "back"))
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
         assertFalse(menuOpen)
         assertEquals(0, backPresses)
     }
@@ -276,12 +282,12 @@ class AndroidUiDriverTest {
         assertFalse(dialogOpen)
 
         run("tap", mapOf("tag" to "dialog_button"))
-        run("key", mapOf("key" to "back"))
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
         assertFalse("Back should close the dialog", dialogOpen)
         assertEquals(0, backPresses)
 
         // With nothing on top, Back reaches the screen's own handler.
-        run("key", mapOf("key" to "back"))
+        assertEquals("navigated", run("key", mapOf("key" to "back"))["outcome"])
         assertEquals(1, backPresses)
     }
 
@@ -393,6 +399,65 @@ class AndroidUiDriverTest {
 
         run("key", mapOf("key" to "tab"))
         assertTrue(capturedKeys.any { (code, _) -> code == KeyEvent.KEYCODE_TAB })
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun backReportsDismissedForDismissibleOverlaysAndNoEffectWhenNonDismissible() {
+        var openSheet by mutableStateOf(false)
+        var dismissibleSheet by mutableStateOf(true)
+        var openNonDismissiblePopup by mutableStateOf(false)
+        composeRule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                Button(onClick = { openSheet = true }, modifier = Modifier.testTag("sheet_btn")) {
+                    Text("Open Sheet")
+                }
+                Button(
+                    onClick = { openNonDismissiblePopup = true },
+                    modifier = Modifier.testTag("locked_popup_btn"),
+                ) {
+                    Text("Locked Popup")
+                }
+            }
+            if (openSheet) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ModalBottomSheet(
+                    onDismissRequest = { openSheet = false },
+                    sheetState = sheetState,
+                    properties =
+                        ModalBottomSheetProperties(shouldDismissOnBackPress = dismissibleSheet),
+                ) {
+                    Text("Sheet Body", modifier = Modifier.testTag("sheet_body"))
+                }
+            }
+            if (openNonDismissiblePopup) {
+                Popup(
+                    onDismissRequest = { openNonDismissiblePopup = false },
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = false),
+                ) {
+                    Text("Locked Popup Body", modifier = Modifier.testTag("locked_popup_body"))
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Dismissible ModalBottomSheet reports "dismissed" and closes.
+        run("tap", mapOf("tag" to "sheet_btn"))
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
+        assertFalse("Dismissible ModalBottomSheet should close on back", openSheet)
+
+        // 2. Non-dismissible ModalBottomSheet reports "no_effect" and stays open.
+        dismissibleSheet = false
+        run("tap", mapOf("tag" to "sheet_btn"))
+        assertEquals("no_effect", run("key", mapOf("key" to "back"))["outcome"])
+        assertTrue("Non-dismissible ModalBottomSheet must remain open", openSheet)
+        openSheet = false
+        composeRule.waitForIdle()
+
+        // 3. Non-dismissible Popup reports "no_effect" and stays open.
+        run("tap", mapOf("tag" to "locked_popup_btn"))
+        assertEquals("no_effect", run("key", mapOf("key" to "back"))["outcome"])
+        assertTrue("Non-dismissible Popup must remain open", openNonDismissiblePopup)
     }
 
     @Test
