@@ -558,6 +558,8 @@ data class FsListResponse(
     val parent: String? = null,
     val directories: List<FsDirectoryEntry> = emptyList(),
     val exists: Boolean,
+    val truncated: Boolean = false,
+    val totalCount: Int = 0,
 )
 
 @JsonClass(generateAdapter = true)

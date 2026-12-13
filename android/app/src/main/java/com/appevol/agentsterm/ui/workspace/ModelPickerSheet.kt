@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +17,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -156,6 +158,7 @@ internal fun ModelPickerSheetContent(
         modifier =
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
@@ -243,6 +246,24 @@ internal fun ModelPickerSheetContent(
                         modifier = Modifier.size(18.dp),
                     )
                 },
+                trailingIcon =
+                    if (filterQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { filterQuery = "" },
+                                modifier = Modifier.testTag("model_picker_search_clear_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription =
+                                        stringResource(R.string.action_clear_search),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 singleLine = true,
                 shape = themedCorner(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("model_picker_search_input"),
@@ -324,7 +345,13 @@ internal fun ModelPickerSheetContent(
             ThemedTextField(
                 value = customModelInput,
                 onValueChange = { customModelInput = it },
-                placeholder = { Text(stringResource(R.string.model_picker_custom_placeholder)) },
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.model_picker_custom_placeholder),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 singleLine = true,
                 shape = themedCorner(12.dp),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),

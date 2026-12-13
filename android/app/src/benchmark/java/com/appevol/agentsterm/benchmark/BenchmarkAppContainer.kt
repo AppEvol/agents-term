@@ -163,7 +163,12 @@ internal class OfflineBenchmarkApiClient(
 
     override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
-    override suspend fun listDirectories(config: ConnectionConfig, path: String?): FsListResponse =
+    override suspend fun listDirectories(
+        config: ConnectionConfig,
+        path: String?,
+        query: String?,
+        limit: Int?,
+    ): FsListResponse =
         FsListResponse(path = path ?: "/workspace", directories = emptyList(), exists = true)
 
     override suspend fun getTabMessages(

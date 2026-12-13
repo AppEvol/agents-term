@@ -943,14 +943,18 @@ open class AgentsTermApiClient(
         executeRawJson(req)
     }
 
-    open suspend fun listDirectories(config: ConnectionConfig, path: String?): FsListResponse {
-        val url =
-            buildApiUrl(
-                config,
-                "api",
-                "fs",
-                queryParams = if (!path.isNullOrBlank()) mapOf("path" to path) else emptyMap(),
-            )
+    open suspend fun listDirectories(
+        config: ConnectionConfig,
+        path: String?,
+        query: String? = null,
+        limit: Int? = null,
+    ): FsListResponse {
+        val params = buildMap {
+            if (!path.isNullOrBlank()) put("path", path)
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("q", it) }
+            if (limit != null && limit > 0) put("limit", limit.toString())
+        }
+        val url = buildApiUrl(config, "api", "fs", queryParams = params)
         val req = Request.Builder().url(url).withAuth(config).get().build()
         return executeJson(req)
     }

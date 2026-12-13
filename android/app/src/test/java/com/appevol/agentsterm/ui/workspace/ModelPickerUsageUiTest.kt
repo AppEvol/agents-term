@@ -1,15 +1,22 @@
 package com.appevol.agentsterm.ui.workspace
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageItem
@@ -152,5 +159,90 @@ class ModelPickerUsageUiTest {
         composeRule.onNodeWithTag("model_picker_usage_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("model_picker_usage_error").assertIsDisplayed()
         composeRule.onNodeWithText("Claude OAuth token expired").assertIsDisplayed()
+    }
+
+    @Test
+    fun searchInputShowsClearButtonWhenNonEmptyAndResetsFilter() {
+        val largeCatalog =
+            (1..7).map { idx ->
+                AgentModelOption(id = "model-$idx", name = "Model $idx")
+            }
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ModelPickerSheetContent(
+                    agentLabel = "Antigravity",
+                    currentModel = null,
+                    defaultModel = "model-1",
+                    models = largeCatalog,
+                    isRefreshing = false,
+                    onRefresh = {},
+                    onSelectModel = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("model_picker_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("model_picker_search_clear_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("model_option_model-1").assertIsDisplayed()
+
+        // Filter to a non-matching query: clear button appears and catalog entries filter out.
+        composeRule.onNodeWithTag("model_picker_search_input").performTextReplacement("zzz-none")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("model_picker_search_clear_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("model_option_model-1").assertDoesNotExist()
+        composeRule.onNodeWithText("No models match \"zzz-none\"").assertIsDisplayed()
+
+        // Tapping clear restores the full catalog and hides the clear button.
+        composeRule.onNodeWithTag("model_picker_search_clear_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("model_picker_search_clear_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("model_option_model-1").assertIsDisplayed()
+    }
+
+    @Test
+    fun customModelPlaceholderStaysSingleLineAndAlignsWithApplyButton() {
+        var appliedModel: String? = null
+        composeRule.setContent {
+            AgentsTermTheme {
+                Box(modifier = Modifier.width(320.dp)) {
+                    ModelPickerSheetContent(
+                        agentLabel = "Claude",
+                        currentModel = null,
+                        defaultModel = "opus",
+                        models = sampleModels,
+                        isRefreshing = false,
+                        onRefresh = {},
+                        onSelectModel = { appliedModel = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val inputNode = composeRule.onNodeWithTag("custom_model_input").performScrollTo()
+        val applyNode = composeRule.onNodeWithTag("custom_model_apply_button").performScrollTo()
+        inputNode.assertIsDisplayed()
+        applyNode.assertIsDisplayed()
+
+        val inputBounds = inputNode.getBoundsInRoot()
+        val applyBounds = applyNode.getBoundsInRoot()
+        val emptyInputHeight = inputBounds.bottom - inputBounds.top
+        val applyHeight = applyBounds.bottom - applyBounds.top
+
+        inputNode.performTextReplacement("  my-custom-model  ")
+        composeRule.waitForIdle()
+        val filledInputBounds = inputNode.getBoundsInRoot()
+        val filledInputHeight = filledInputBounds.bottom - filledInputBounds.top
+        assertEquals(
+            "Expected placeholder not to stretch custom_model_input taller than single-line input (empty=$emptyInputHeight, filled=$filledInputHeight, apply=$applyHeight)",
+            filledInputHeight.value,
+            emptyInputHeight.value,
+            1f,
+        )
+        applyNode.performClick()
+        composeRule.waitForIdle()
+        assertEquals("my-custom-model", appliedModel)
     }
 }

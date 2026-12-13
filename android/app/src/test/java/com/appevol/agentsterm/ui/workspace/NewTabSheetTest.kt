@@ -30,6 +30,7 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -572,6 +573,261 @@ class NewTabSheetTest {
         composeRule.waitForIdle()
         assertEquals("Lazy Sheet Tab", createdTitle)
         assertEquals("", createdSystemPrompt)
+    }
+
+    @Test
+    fun manySubdirectoriesStayInCompactRowKeepingModelPermissionAndCreateVisible() {
+        val viewportHeight = 800.dp
+        val manyDirs =
+            (1..20).map { idx ->
+                FsDirectoryEntry(
+                    name = "repository-folder-${idx.toString().padStart(2, '0')}",
+                    path = "/home/ned/repository-folder-${idx.toString().padStart(2, '0')}",
+                )
+            }
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                Box(modifier = Modifier.width(360.dp).height(viewportHeight)) {
+                    NewTabSheetContent(
+                        agents = defaultAgents,
+                        defaultCwd = "/home/ned",
+                        canCreateTab = true,
+                        onLoadDirectories = {
+                            Result.success(
+                                FsListResponse(
+                                    exists = true,
+                                    path = "/home/ned",
+                                    parent = "/home",
+                                    directories = manyDirs,
+                                    truncated = false,
+                                    totalCount = manyDirs.size,
+                                ),
+                            )
+                        },
+                        onCreate = { _, _, _, _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val chipsBounds =
+            composeRule.onNodeWithTag("new_tab_dir_chips").assertIsDisplayed().getBoundsInRoot()
+        val chipsHeight = chipsBounds.bottom - chipsBounds.top
+        assertTrue(
+            "Expected bounded single-row directory strip height <= 56.dp, got $chipsHeight",
+            chipsHeight <= 56.dp,
+        )
+
+        // Model, Tool Permission Mode, and Create Tab all remain visible without scrolling.
+        val modelBounds =
+            composeRule.onNodeWithTag("new_tab_model_default").assertIsDisplayed().getBoundsInRoot()
+        val permBounds =
+            composeRule
+                .onNodeWithTag("new_tab_permission_full-access")
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+        val createBounds =
+            composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Expected model selector inside viewport", modelBounds.bottom <= viewportHeight)
+        assertTrue(
+            "Expected permission mode selector inside viewport",
+            permBounds.bottom <= viewportHeight,
+        )
+        assertTrue(
+            "Expected create_tab_button inside viewport",
+            createBounds.bottom <= viewportHeight,
+        )
+
+        // Canonical permission mode labels match #43.
+        composeRule.onNodeWithTag("new_tab_permission_full-access").assertTextEquals("Full Access")
+        composeRule
+            .onNodeWithTag("new_tab_permission_accept-edits")
+            .assertTextEquals("Accept Edits")
+        composeRule.onNodeWithTag("new_tab_permission_plan").assertTextEquals("Plan Only")
+        composeRule.onNodeWithTag("new_tab_permission_default").assertTextEquals("Ask / Safe")
+
+        // Filter field is collapsed by default for non-truncated directories and opens via toggle.
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_dir_filter_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertIsDisplayed()
+    }
+
+    @Test
+    fun truncatedDirectoryShowsNoticeAndQueriesServerFilter() {
+        val cappedDirs =
+            (1..50).map { idx ->
+                FsDirectoryEntry(
+                    name = "tmp-item-${idx.toString().padStart(3, '0')}",
+                    path = "/tmp/tmp-item-${idx.toString().padStart(3, '0')}",
+                )
+            }
+        val filterQueries = mutableListOf<Pair<String?, String?>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/tmp",
+                    canCreateTab = true,
+                    onLoadDirectories = {
+                        Result.success(
+                            FsListResponse(
+                                exists = true,
+                                path = "/tmp",
+                                parent = "/",
+                                directories = cappedDirs,
+                                truncated = true,
+                                totalCount = 2072,
+                            ),
+                        )
+                    },
+                    onFilterDirectories = { path, query ->
+                        filterQueries.add(path to query)
+                        if (query.isNullOrBlank()) {
+                            Result.success(
+                                FsListResponse(
+                                    exists = true,
+                                    path = "/tmp",
+                                    parent = "/",
+                                    directories = cappedDirs,
+                                    truncated = true,
+                                    totalCount = 2072,
+                                ),
+                            )
+                        } else {
+                            Result.success(
+                                FsListResponse(
+                                    exists = true,
+                                    path = "/tmp",
+                                    parent = "/",
+                                    directories =
+                                        listOf(
+                                            FsDirectoryEntry("zebra-target", "/tmp/zebra-target"),
+                                        ),
+                                    truncated = false,
+                                    totalCount = 1,
+                                ),
+                            )
+                        }
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("new_tab_dir_truncated_notice")
+            .assertIsDisplayed()
+            .assertTextContains("Showing 50 of 2072 folders", substring = true)
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertIsDisplayed()
+
+        // Typing a filter query triggers server-side filtering and displays the remote match.
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").performTextReplacement("zebra")
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Expected onFilterDirectories('/tmp', 'zebra'), got $filterQueries",
+            filterQueries.contains("/tmp" to "zebra"),
+        )
+        composeRule.onNodeWithTag("new_tab_dir_chip_zebra-target").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_dir_truncated_notice").assertDoesNotExist()
+
+        // Clearing the filter restores the capped listing.
+        composeRule.onNodeWithTag("new_tab_dir_filter_clear").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected onFilterDirectories('/tmp', null) on clear, got $filterQueries",
+            filterQueries.contains("/tmp" to null),
+        )
+        composeRule.onNodeWithTag("new_tab_dir_truncated_notice").assertIsDisplayed()
+    }
+
+    @Test
+    fun tappingFilteredDirectoryChipNavigatesWithoutSpuriousParentRefetch() {
+        val cappedDirs =
+            (1..50).map { idx ->
+                FsDirectoryEntry(
+                    name = "tmp-item-${idx.toString().padStart(3, '0')}",
+                    path = "/tmp/tmp-item-${idx.toString().padStart(3, '0')}",
+                )
+            }
+        val filterQueries = mutableListOf<Pair<String?, String?>>()
+        val childLoadGate = CompletableDeferred<Result<FsListResponse>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/tmp",
+                    canCreateTab = true,
+                    onLoadDirectories = { requested ->
+                        if (requested == "/tmp/zebra-target") {
+                            childLoadGate.await()
+                        } else {
+                            Result.success(
+                                FsListResponse(
+                                    exists = true,
+                                    path = "/tmp",
+                                    parent = "/",
+                                    directories = cappedDirs,
+                                    truncated = true,
+                                    totalCount = 2072,
+                                ),
+                            )
+                        }
+                    },
+                    onFilterDirectories = { path, query ->
+                        filterQueries.add(path to query)
+                        Result.success(
+                            FsListResponse(
+                                exists = true,
+                                path = "/tmp",
+                                parent = "/",
+                                directories =
+                                    listOf(FsDirectoryEntry("zebra-target", "/tmp/zebra-target")),
+                                truncated = false,
+                                totalCount = 1,
+                            ),
+                        )
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").performTextReplacement("zebra")
+        composeRule.mainClock.advanceTimeBy(250L)
+        composeRule.waitForIdle()
+        assertEquals(listOf("/tmp" to "zebra"), filterQueries)
+
+        // Tap the matched chip while the child directory load is still in flight: must NOT
+        // fire a spurious onFilterDirectories("/tmp", null) call on the parent directory.
+        composeRule.onNodeWithTag("new_tab_dir_chip_zebra-target").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("/tmp" to "zebra"), filterQueries)
+
+        childLoadGate.complete(
+            Result.success(
+                FsListResponse(
+                    exists = true,
+                    path = "/tmp/zebra-target",
+                    parent = "/tmp",
+                    directories = emptyList(),
+                    truncated = false,
+                    totalCount = 0,
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_cwd_basename").assertTextEquals("zebra-target")
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertDoesNotExist()
+        assertEquals(listOf("/tmp" to "zebra"), filterQueries)
     }
 
     @Test

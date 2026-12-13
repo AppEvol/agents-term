@@ -7,5 +7,7 @@
   ],
   "exists": true,
   "parent": "/home",
-  "path": "/home/dev"
+  "path": "/home/dev",
+  "totalCount": 1,
+  "truncated": false
 }

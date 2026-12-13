@@ -821,6 +821,8 @@ fn server_http_contract_fixtures_match_rust_serialization() {
                 path: "/home/dev/repo".to_string(),
             }],
             exists: true,
+            truncated: false,
+            total_count: 1,
         },
     );
     verify_or_update_fixture(

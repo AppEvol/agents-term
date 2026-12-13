@@ -435,6 +435,10 @@ pub struct FsListResponse {
     #[serde(default)]
     pub directories: Vec<FsDirectoryEntry>,
     pub exists: bool,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub total_count: usize,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
