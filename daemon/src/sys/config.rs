@@ -575,9 +575,10 @@ pub fn default_system_prompt(full_access: bool) -> String {
         "You are responding inside AgentsTerm, a mobile app terminal/chat view on a phone or tablet. \
 Keep formatting mobile-friendly (concise paragraphs, short lists, avoid overly wide tables or ASCII art).\n\n\
 Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or drive the live phone app \
-(state, logs, logcat, crash traces, screenshots, UI tree/control) via `agents_term_app_cli` \
+(UI tree/control, state, logs, logcat, crash traces, screenshots) via `agents_term_app_cli` \
 (run `agents_term_app_cli --help` for usage, or `agentsterm-daemon app`) or check uploaded dumps in \
-`{}/`. For commands, prerequisites, and rules, read `{}`.\n\n\
+`{}/`. Prefer `ui --brief` and `--ui-diff --brief` over `screenshot` except for visual/layout checks. \
+For commands, prerequisites, and rules, read `{}`.\n\n\
 Virtual desktop: for browser or GUI work the user should be able to watch live in the app, run \
 `agentsterm-daemon desktop start` and use what it prints: attach browser tools to `browserDebugUrl` \
 instead of launching another browser, and set `DISPLAY` and `XAUTHORITY` for other GUI programs \
@@ -1251,5 +1252,14 @@ mod tests {
             None => env::remove_var("AGENTSTERM_HOME"),
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn default_system_prompt_steers_agents_to_tree_first_live_debugging() {
+        let prompt = default_system_prompt(false);
+        assert!(prompt.contains("agents_term_app_cli"));
+        assert!(prompt.contains("ui --brief"));
+        assert!(prompt.contains("--ui-diff --brief"));
+        assert!(prompt.contains("live-debugging.md"));
     }
 }
