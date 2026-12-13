@@ -3,6 +3,13 @@
 //!
 //! Every target takes raw `&[u8]` so libFuzzer and stable corpus replay execute the exact same
 //! code path byte-for-byte with zero disk I/O, network access, or subprocesses.
+// Fuzz harnesses intentionally assert invariants via panic/unwrap/expect.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::unwrap_used
+)]
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use ed25519_dalek::VerifyingKey;

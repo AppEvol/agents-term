@@ -1,4 +1,5 @@
 //! Exhaustive router-wide HTTP and WebSocket security invariant tests (#210, #213, #346).
+#![allow(clippy::too_many_lines)]
 //!
 //! Spins up a real scratch `agentsterm-daemon` on an ephemeral localhost port with an isolated
 //! temporary `HOME`/`AGENTSTERM_HOME` and sweeps every registered REST and WebSocket route:

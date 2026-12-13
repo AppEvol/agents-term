@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

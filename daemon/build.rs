@@ -1,3 +1,7 @@
+// Build scripts intentionally panic when required build inputs (VERSION, build-hash-inputs.txt)
+// are missing or malformed.
+#![allow(clippy::panic)]
+
 use sha2::{Digest, Sha256};
 use std::env;
 use std::fs;

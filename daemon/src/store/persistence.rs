@@ -261,6 +261,7 @@ impl StoreFiles {
         tab_dir_under(&self.root, id).map(|dir| dir.join("messages.json"))
     }
 
+    #[allow(clippy::too_many_lines)] // Coordinated dirty-tab JSONL append/compaction and atomic index flush.
     pub(super) fn save(
         &self,
         index_lock: &Mutex<WorkspaceIndex>,

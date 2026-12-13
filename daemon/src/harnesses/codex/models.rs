@@ -14,11 +14,11 @@ use crate::harnesses::models::{nonblank, read_json_safe};
 use crate::harnesses::{BoxFuture, ModelList};
 use crate::protocol::AgentModelOption;
 use crate::sys::config::{enriched_path, home_dir, resolve_binary, SERVER_VERSION};
-use crate::sys::util::is_number;
+use crate::sys::util::{compile_static_regex, is_number};
 
 fn codex_model_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?m)^\s*model\s*=\s*"([^"]+)""#).unwrap())
+    RE.get_or_init(|| compile_static_regex(r#"(?m)^\s*model\s*=\s*"([^"]+)""#))
 }
 
 /// The `model` set in `~/.codex/config.toml`, which Codex runs when a turn names none.

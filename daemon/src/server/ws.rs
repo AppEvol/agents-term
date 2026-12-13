@@ -239,6 +239,7 @@ async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsCli
     }
 }
 
+#[allow(clippy::too_many_lines)] // Tab subscription delta replay, snapshot fallback, and cursor tracking.
 async fn handle_tab_subscribe(
     st: &Arc<AppState>,
     client_id: u64,

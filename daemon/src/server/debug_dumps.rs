@@ -12,14 +12,14 @@ use crate::protocol::{
     DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse, DebugDumpsListResponse,
 };
 use crate::sys::config::{debug_dumps_root, ensure_config_dir, ensure_dir_0700, next_atomic_seq};
-use crate::sys::util::{now_ms, rand_hex};
+use crate::sys::util::{compile_static_regex, now_ms, rand_hex};
 
 /// Maximum number of debug dump directories kept on disk; oldest directories are pruned on upload.
 const MAX_DEBUG_DUMPS: usize = 25;
 
 fn dump_segment_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"[^A-Za-z0-9._-]+").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"[^A-Za-z0-9._-]+"))
 }
 
 pub(crate) fn sanitize_dump_segment(raw: Option<&str>) -> String {
@@ -75,6 +75,7 @@ pub(super) async fn save_debug_dump_async(
     tokio::task::spawn_blocking(move || save_debug_dump(&payload)).await
 }
 
+#[allow(clippy::too_many_lines)] // Atomic multi-file debug dump persistence and rotation.
 pub(crate) fn save_debug_dump_in(
     root: &Path,
     payload: &DebugDumpUploadRequest,

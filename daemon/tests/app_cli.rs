@@ -1,5 +1,6 @@
 //! Comprehensive integration tests for the native Rust `agents_term_app_cli` / `agentsterm-daemon app`
 //! CLI, porting and expanding all regression cases previously covered by `app_state_cli/test_app_state_cli.py`.
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

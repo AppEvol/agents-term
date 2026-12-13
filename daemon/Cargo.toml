@@ -66,3 +66,10 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+large_futures = "warn"
+too_many_lines = "warn"

@@ -432,6 +432,7 @@ impl PtySession {
 
     /// Starts an interactive shell. With `startup_command`, the shell runs that command first
     /// and then replaces itself with a plain interactive shell when the command exits.
+    #[allow(clippy::too_many_lines)] // POSIX PTY allocation, child exec setup, and reader/reaper thread wiring.
     pub fn spawn(
         cwd: &str,
         cols: u16,

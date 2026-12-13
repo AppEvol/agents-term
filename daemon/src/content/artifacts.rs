@@ -75,7 +75,9 @@ pub fn is_valid_gist_id(id: &str) -> bool {
 
 fn title_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?is)<title(?:\s[^>]*)?>(.*?)</title>").unwrap())
+    RE.get_or_init(|| {
+        crate::sys::util::compile_static_regex(r"(?is)<title(?:\s[^>]*)?>(.*?)</title>")
+    })
 }
 
 fn decode_basic_entities(raw: &str) -> String {
@@ -582,6 +584,7 @@ async fn publish_artifact_to_gist_in(
     publish_artifact_to_gist_with_timeout(dir, artifact_id, force, gh_bin, GH_PUBLISH_TIMEOUT).await
 }
 
+#[allow(clippy::too_many_lines)] // Sequential gh-cli gist upload and error classification.
 async fn publish_artifact_to_gist_with_timeout(
     dir: &Path,
     artifact_id: &str,
@@ -954,6 +957,7 @@ fn read_cli_html(file_path: Option<&str>, read_stdin: bool) -> Result<String, St
     }
 }
 
+#[allow(clippy::too_many_lines)] // Artifact CLI subcommand dispatcher.
 pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
         print!("{}", artifact_cli_usage(prog));

@@ -145,6 +145,7 @@ pub(super) fn run_rollback_watch(
 }
 
 /// CLI entrypoint for `agentsterm-daemon update <version> [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]`.
+#[allow(clippy::too_many_lines)] // Self-update CLI argument parsing and daemon/local staging orchestration.
 pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
     if !is_self_update_supported() {
         eprintln!("ERROR: Self-update is disabled via AGENTSTERM_DISABLE_SELF_UPDATE=1");
@@ -384,6 +385,7 @@ pub fn run_rollback_cli(args: &[String], default_port: u16) -> i32 {
 }
 
 /// CLI entrypoint for `agentsterm-daemon rollback-watch ...`.
+#[allow(clippy::too_many_lines)] // Rollback watchdog CLI argument parsing and health polling loop.
 pub fn run_rollback_watch_cli(args: &[String], default_port: u16) -> i32 {
     let mut host: Option<String> = None;
     let mut port: u16 = default_port;

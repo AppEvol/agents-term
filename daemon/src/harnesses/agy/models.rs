@@ -12,7 +12,7 @@ use crate::harnesses::models::{cached, nonblank, read_json_safe, store, CachedMo
 use crate::harnesses::ModelList;
 use crate::protocol::AgentModelOption;
 use crate::sys::config::{enriched_path, home_dir, resolve_binary};
-use crate::sys::util::{now_ms, MutexExt};
+use crate::sys::util::{compile_static_regex, now_ms, MutexExt};
 
 const AGY_CACHE_TTL_MS: i64 = 5 * 60_000;
 
@@ -23,17 +23,17 @@ fn agy_in_flight() -> &'static Mutex<Option<broadcast::Sender<CachedModels>>> {
 
 fn ansi_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"\x1b\[[0-9;?]*[ -/]*[@-~]"))
 }
 
 fn agy_model_line_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^([A-Za-z0-9][A-Za-z0-9._:/-]*)(?:\t+|\s{2,})(.+)$").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"^([A-Za-z0-9][A-Za-z0-9._:/-]*)(?:\t+|\s{2,})(.+)$"))
 }
 
 fn fetching_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)fetching available models").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"(?i)fetching available models"))
 }
 
 pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {

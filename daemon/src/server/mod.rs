@@ -408,6 +408,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+#[allow(clippy::too_many_lines)] // Top-level daemon server bootstrap, router assembly, and graceful shutdown.
 pub async fn run_daemon(
     host: String,
     port: u16,
@@ -447,6 +448,7 @@ pub async fn run_daemon(
                 ts: now_ms(),
             });
         }));
+        #[allow(clippy::expect_used)] // Single-shot startup cell populated directly above.
         let tx = lock_or_recover(&restart_tx_cell)
             .take()
             .expect("restart_tx already taken");

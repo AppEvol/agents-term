@@ -388,6 +388,7 @@ impl PersistentShell {
         .await
     }
 
+    #[allow(clippy::too_many_lines)] // Interactive shell sentinel framing and stdout/stderr streaming loop.
     pub async fn run_command_with_hooks<FOut, FErr>(
         &mut self,
         command: &str,

@@ -347,6 +347,7 @@ impl AgentRunner {
         }));
     }
 
+    #[allow(clippy::too_many_lines)] // Escalating interrupt state machine across PTY, harness, and queued turns.
     pub fn interrupt_request(
         &self,
         req: InterruptRequest<'_>,

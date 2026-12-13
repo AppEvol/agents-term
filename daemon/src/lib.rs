@@ -1,3 +1,6 @@
+// Unit test scenarios may exceed the 100-line production function cap.
+#![cfg_attr(test, allow(clippy::too_many_lines))]
+
 mod app_state;
 #[cfg(feature = "bench-support")]
 #[doc(hidden)]

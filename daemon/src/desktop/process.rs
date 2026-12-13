@@ -135,7 +135,10 @@ pub(super) async fn start_display(launch: &DisplayLaunch) -> Result<StartedDispl
         });
     }
 
-    let stdout = child.stdout.take().expect("stdout was piped");
+    let Some(stdout) = child.stdout.take() else {
+        terminate(&mut child).await;
+        return Err(format!("{} stdout pipe unavailable", launch.binary));
+    };
     let mut line = String::new();
     let read = tokio::time::timeout(
         DISPLAY_START_TIMEOUT,

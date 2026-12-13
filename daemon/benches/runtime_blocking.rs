@@ -1,3 +1,11 @@
+// Benchmark harness; panic/unwrap and long scenario runners are expected.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::unwrap_used
+)]
+
 use std::fs;
 use std::hint::black_box;
 use std::path::PathBuf;

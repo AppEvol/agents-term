@@ -151,6 +151,7 @@ impl AgentRunner {
         self.shell_pool.reset(tab_id).await;
     }
 
+    #[allow(clippy::too_many_lines)] // Shell turn execution wiring across interactive PTY and one-shot modes.
     pub(super) fn run_shell_turn(
         &self,
         tab: TabRecord,

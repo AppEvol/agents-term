@@ -322,8 +322,8 @@ impl Encoder {
     }
 
     fn align_to(&mut self, align: usize) {
-        let target = align_up(self.buf.len(), align).expect("encoder buffer overflow");
-        self.buf.resize(target, 0);
+        let pad = (align - (self.buf.len() % align)) % align;
+        self.buf.resize(self.buf.len().saturating_add(pad), 0);
     }
 
     fn write_u8(&mut self, v: u8) {
@@ -513,7 +513,7 @@ impl<'a> Decoder<'a> {
         let bytes: [u8; 4] = self
             .take(4)?
             .try_into()
-            .expect("slice length matches array");
+            .map_err(|_| DbusError::Protocol("truncated D-Bus u32".to_string()))?;
         Ok(self.endian.decode_u32(bytes))
     }
 

@@ -849,6 +849,7 @@ fn print_tail_diagnostics() {
     }
 }
 
+#[allow(clippy::too_many_lines)] // End-to-end daemon install, systemd unit setup, and health check flow.
 pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> i32 {
     let exe = self_exe();
     let ts_ip = host_arg

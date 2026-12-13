@@ -96,6 +96,7 @@ async fn send_pty_control(socket: &mut HttpWebSocket, frame: &PtyServerControl) 
     ws_send_with_timeout(socket, Frame::text(text)).await
 }
 
+#[allow(clippy::too_many_lines)] // Bidirectional PTY WebSocket replay, resize, and binary I/O loop.
 async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: PtyConnectParams) {
     let PtyConnectParams {
         tab_id,

@@ -9,6 +9,7 @@ use crate::harnesses::usage::{
 };
 use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 
+#[allow(clippy::too_many_lines)] // Claude quota window extraction across standard and extra-usage buckets.
 pub fn parse_claude_usage(data: &Value) -> Vec<AgentUsageItem> {
     let mut items: Vec<AgentUsageItem> = Vec::new();
     let mut seen_kinds: HashSet<String> = HashSet::new();
