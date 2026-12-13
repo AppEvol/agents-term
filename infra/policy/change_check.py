@@ -75,6 +75,15 @@ NON_ANDROID_TOOLING_RE = re.compile(
 # run Android build/unit tests and live app<->daemon E2E while skipping offline Android benchmarks.
 DAEMON_ONLY_EXTRA_RE = re.compile(r"^(daemon/|rust-toolchain\.toml$|e2e/docker-vm/|docs/|[^/]+\.md$)")
 
+# Android modules that `:microbenchmark` does not depend on (it depends only on
+# `:core-data`, `:core-markdown`, `:core-terminal`, and `:core-trace`). PR/merge_group changes
+# restricted to these paths (plus daemon/docs/non-Android paths) can skip microbenchmarks while
+# still running unit tests, E2E, and macrobenchmarks.
+ANDROID_NON_MICROBENCHMARK_RE = re.compile(
+    r"^android/(app|core/(attachments|sync|ui)|ui/markdown|feature/(desktop|terminal)|"
+    r"benchmarks/macro|release-e2e)/"
+)
+
 
 def _bool_str(value: bool) -> str:
     return "true" if value else "false"
@@ -100,6 +109,10 @@ def _is_daemon_only_path(rel: str) -> bool:
     return _is_non_android_path(rel) or bool(DAEMON_ONLY_EXTRA_RE.search(rel))
 
 
+def _is_non_microbenchmark_path(rel: str) -> bool:
+    return _is_daemon_only_path(rel) or bool(ANDROID_NON_MICROBENCHMARK_RE.search(rel))
+
+
 @dataclass(frozen=True)
 class PathClassification:
     daemon_rs_tests_changed: bool = False
@@ -110,6 +123,7 @@ class PathClassification:
     docs_only: bool = False
     non_android_only: bool = False
     daemon_only: bool = False
+    non_microbenchmark_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,6 +140,7 @@ class ChangeCheckResult:
     run_android_build: bool
     run_android_e2e: bool
     run_android_benchmarks: bool
+    run_android_microbenchmarks: bool = True
 
     def to_github_outputs(self) -> Dict[str, str]:
         return {
@@ -139,6 +154,7 @@ class ChangeCheckResult:
             "run_android_build": _bool_str(self.run_android_build),
             "run_android_e2e": _bool_str(self.run_android_e2e),
             "run_android_benchmarks": _bool_str(self.run_android_benchmarks),
+            "run_android_microbenchmarks": _bool_str(self.run_android_microbenchmarks),
         }
 
     def to_markdown_summary(self) -> str:
@@ -157,6 +173,7 @@ class ChangeCheckResult:
                 f"- Run Android build & unit tests: `{_bool_str(self.run_android_build)}`",
                 f"- Run Android E2E (debug + release APK): `{_bool_str(self.run_android_e2e)}`",
                 f"- Run Android benchmarks (micro + macro): `{_bool_str(self.run_android_benchmarks)}`",
+                f"- Run Android microbenchmarks: `{_bool_str(self.run_android_microbenchmarks)}`",
                 "",
             ]
         )
@@ -221,6 +238,7 @@ def classify_changed_files(
     docs_only = diff_routable and all(_is_non_embedded_doc(rel) for rel in changed_files)
     non_android_only = diff_routable and all(_is_non_android_path(rel) for rel in changed_files)
     daemon_only = diff_routable and all(_is_daemon_only_path(rel) for rel in changed_files)
+    non_microbenchmark_only = diff_routable and all(_is_non_microbenchmark_path(rel) for rel in changed_files)
 
     return PathClassification(
         daemon_rs_tests_changed=daemon_rs_tests_changed,
@@ -231,6 +249,7 @@ def classify_changed_files(
         docs_only=docs_only,
         non_android_only=non_android_only,
         daemon_only=daemon_only,
+        non_microbenchmark_only=non_microbenchmark_only,
     )
 
 
@@ -469,6 +488,7 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_android_build = False
         run_android_e2e = False
         run_android_benchmarks = False
+        run_android_microbenchmarks = False
     else:
         run_rust_daemon_build = (
             binary_changed
@@ -485,9 +505,13 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         skip_android_benchmarks = skip_all_android or (
             classification.daemon_only and event_name in ("pull_request", "merge_group")
         )
+        skip_android_microbenchmarks = skip_android_benchmarks or (
+            classification.non_microbenchmark_only and event_name in ("pull_request", "merge_group")
+        )
         run_android_build = not skip_all_android
         run_android_e2e = not skip_all_android
         run_android_benchmarks = not skip_android_benchmarks
+        run_android_microbenchmarks = not skip_android_microbenchmarks
 
     result = ChangeCheckResult(
         expected_hash=expected_hash,
@@ -502,6 +526,7 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_android_build=run_android_build,
         run_android_e2e=run_android_e2e,
         run_android_benchmarks=run_android_benchmarks,
+        run_android_microbenchmarks=run_android_microbenchmarks,
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))

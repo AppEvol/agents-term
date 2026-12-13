@@ -25,6 +25,50 @@ dependencyResolutionManagement {
 
 rootProject.name = "AgentsTerm"
 
+buildCache {
+    local { isEnabled = true }
+    val remoteUrl =
+        providers
+            .gradleProperty("agentsterm.remoteCacheUrl")
+            .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_URL"))
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    if (remoteUrl != null) {
+        val remoteUser =
+            providers
+                .gradleProperty("agentsterm.remoteCacheUser")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_USER"))
+                .orNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val remotePassword =
+            providers
+                .gradleProperty("agentsterm.remoteCachePassword")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_PASSWORD"))
+                .orNull
+                ?.takeIf { it.isNotEmpty() }
+        val remotePush =
+            providers
+                .gradleProperty("agentsterm.remoteCachePush")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_PUSH"))
+                .map { it.equals("true", ignoreCase = true) }
+                .orElse(false)
+                .get()
+        remote<HttpBuildCache> {
+            url = uri(remoteUrl)
+            isPush = remotePush
+            isAllowInsecureProtocol = remoteUrl.startsWith("http://", ignoreCase = true)
+            if (remoteUser != null && remotePassword != null) {
+                credentials {
+                    username = remoteUser
+                    password = remotePassword
+                }
+            }
+        }
+    }
+}
+
 include(":app")
 
 project(":app").projectDir = file("android/app")

@@ -68,6 +68,7 @@ jobs:
       run_android_build: ${{ steps.detect.outputs.run_android_build }}
       run_android_e2e: ${{ steps.detect.outputs.run_android_e2e }}
       run_android_benchmarks: ${{ steps.detect.outputs.run_android_benchmarks }}
+      run_android_microbenchmarks: ${{ steps.detect.outputs.run_android_microbenchmarks }}
 
     steps:
       - name: Checkout repository
@@ -227,6 +228,7 @@ jobs:
     uses: ./.github/workflows/_android-benchmarks.yml
     with:
       capture_micro_traces: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+      run_microbenchmarks: ${{ needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
 
   allure-report:
     name: Allure 3 Test Report

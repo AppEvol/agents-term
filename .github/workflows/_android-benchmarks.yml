@@ -8,6 +8,11 @@ on:
         type: boolean
         required: false
         default: false
+      run_microbenchmarks:
+        description: Run the Android microbenchmark shards (skipped on PR/merge_group when core microbenchmark dependencies are unchanged)
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -15,6 +20,7 @@ permissions:
 jobs:
   android-microbenchmark:
     name: Microbenchmarks (${{ matrix.shard.label }})
+    if: inputs.run_microbenchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -52,6 +58,7 @@ jobs:
 
   microbenchmark-report:
     name: Microbenchmarks Report
+    if: inputs.run_microbenchmarks
     runs-on: ubuntu-latest
     needs: [android-microbenchmark]
     timeout-minutes: 5
