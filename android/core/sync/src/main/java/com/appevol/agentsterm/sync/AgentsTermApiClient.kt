@@ -1,18 +1,25 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ArtifactsResponse
+import com.appevol.agentsterm.data.AttachReminderHtmlArtifactRequest
+import com.appevol.agentsterm.data.AttachTabNotesRequest
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.CheckConflictsRequest
+import com.appevol.agentsterm.data.CheckConflictsResponse
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.CreateReminderRequest
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.ErrorResponse
@@ -22,10 +29,14 @@ import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
+import com.appevol.agentsterm.data.ReminderMediaResponse
+import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.data.RemindersResponse
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
@@ -33,15 +44,19 @@ import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleMessageResponse
+import com.appevol.agentsterm.data.SingleReminderResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabNotesMutationResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
+import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WhenBusy
@@ -86,6 +101,19 @@ private const val ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS = 2
 
 fun isAuthStatusCode(statusCode: Int?): Boolean =
     statusCode == HTTP_UNAUTHORIZED || statusCode == HTTP_FORBIDDEN
+
+internal fun encodeUpdateReminderBody(
+    body: UpdateReminderRequest,
+    clearSchedule: Boolean,
+): String {
+    val encoded = encodeAgentsTermJson(body).trim()
+    if (!clearSchedule || body.schedule != null) return encoded
+    return if (encoded == "{}") {
+        """{"schedule":null}"""
+    } else {
+        "${encoded.dropLast(1)},\"schedule\":null}"
+    }
+}
 
 class HttpStatusException(
     val statusCode: Int,
@@ -908,6 +936,256 @@ open class AgentsTermApiClient(
             body = body,
             logPayload = false,
         )
+
+    open suspend fun listReminders(
+        config: ConnectionConfig,
+        status: NoteStatus? = null,
+        tag: String? = null,
+        query: String? = null,
+        scheduledOnly: Boolean? = null,
+        notesOnly: Boolean? = null,
+    ): List<ReminderNote> {
+        val params = buildMap {
+            status?.let { put("status", it.wireValue) }
+            tag?.trim()?.takeIf { it.isNotEmpty() }?.let { put("tag", it) }
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("q", it) }
+            scheduledOnly?.let { put("scheduledOnly", it.toString()) }
+            notesOnly?.let { put("notesOnly", it.toString()) }
+        }
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "reminders", queryParams = params))
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson<RemindersResponse>(req).reminders
+    }
+
+    open suspend fun createReminder(
+        config: ConnectionConfig,
+        body: CreateReminderRequest,
+    ): SingleReminderResponse =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "reminders"),
+            config = config,
+            method = "POST",
+            body = body,
+        )
+
+    open suspend fun getReminder(config: ConnectionConfig, noteId: String): ReminderNote {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "reminders", noteId))
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson<SingleReminderResponse>(req).reminder
+    }
+
+    open suspend fun updateReminder(
+        config: ConnectionConfig,
+        noteId: String,
+        body: UpdateReminderRequest,
+        clearSchedule: Boolean = false,
+    ): SingleReminderResponse =
+        withContext(jsonDispatcher) {
+            val payload = encodeUpdateReminderBody(body, clearSchedule)
+            val req =
+                Request.Builder()
+                    .url(buildApiUrl(config, "api", "reminders", noteId))
+                    .withAuth(config)
+                    .method("PATCH", payload.toRequestBody(jsonMediaType))
+                    .build()
+            decodeAgentsTermJson(executeRawJson(req))
+        }
+
+    open suspend fun deleteReminder(
+        config: ConnectionConfig,
+        noteId: String,
+        actorTabId: String? = null,
+    ): DeleteReminderResponse {
+        val params =
+            actorTabId?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("actorTabId" to it) }
+                ?: emptyMap()
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "reminders", noteId, queryParams = params))
+                .withAuth(config)
+                .delete()
+                .build()
+        return executeJson(req)
+    }
+
+    open suspend fun ackReminder(
+        config: ConnectionConfig,
+        noteId: String,
+        body: AckReminderRequest,
+    ): ReminderNote =
+        executeJsonWithBody<AckReminderRequest, SingleReminderResponse>(
+                url = buildApiUrl(config, "api", "reminders", noteId, "ack"),
+                config = config,
+                method = "POST",
+                body = body,
+            )
+            .reminder
+
+    open suspend fun uploadReminderImage(
+        config: ConnectionConfig,
+        noteId: String,
+        bytes: ByteArray,
+        mimeType: String,
+        filename: String? = null,
+        actorTabId: String? = null,
+    ): ReminderMediaResponse {
+        val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        val params =
+            actorTabId?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("actorTabId" to it) }
+                ?: emptyMap()
+        val req =
+            Request.Builder()
+                .url(
+                    buildApiUrl(
+                        config,
+                        "api",
+                        "reminders",
+                        noteId,
+                        "media",
+                        "image",
+                        queryParams = params,
+                    ),
+                )
+                .withAuth(config)
+                .apply {
+                    filename?.trim()?.takeIf { it.isNotEmpty() }?.let { header("X-Filename", it) }
+                }
+                .post(bytes.toRequestBody(mediaType))
+                .build()
+        return executeJson(req, logPayload = false)
+    }
+
+    open suspend fun attachReminderArtifact(
+        config: ConnectionConfig,
+        noteId: String,
+        body: AttachReminderHtmlArtifactRequest,
+    ): ReminderMediaResponse =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "reminders", noteId, "media", "artifact"),
+            config = config,
+            method = "POST",
+            body = body,
+            logPayload = false,
+        )
+
+    open suspend fun downloadReminderMedia(
+        config: ConnectionConfig,
+        noteId: String,
+        mediaId: String,
+    ): ByteArray {
+        var lastError: IOException? = null
+        val url = buildApiUrl(config, "api", "reminders", noteId, "media", mediaId)
+        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .apply { if (attempt > 1) header("Connection", "close") }
+                    .get()
+                    .build()
+            try {
+                return executeAttachmentDownload(req)
+            } catch (err: HttpStatusException) {
+                throw err
+            } catch (err: IOException) {
+                lastError = err
+            }
+        }
+        throw lastError ?: IOException("Reminder media download failed")
+    }
+
+    open suspend fun deleteReminderMedia(
+        config: ConnectionConfig,
+        noteId: String,
+        mediaId: String,
+        actorTabId: String? = null,
+    ): ReminderNote {
+        val params =
+            actorTabId?.trim()?.takeIf { it.isNotEmpty() }?.let { mapOf("actorTabId" to it) }
+                ?: emptyMap()
+        val req =
+            Request.Builder()
+                .url(
+                    buildApiUrl(
+                        config,
+                        "api",
+                        "reminders",
+                        noteId,
+                        "media",
+                        mediaId,
+                        queryParams = params,
+                    ),
+                )
+                .withAuth(config)
+                .delete()
+                .build()
+        return executeJson<SingleReminderResponse>(req).reminder
+    }
+
+    open suspend fun getUpcomingReminders(
+        config: ConnectionConfig,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        days: Int? = null,
+    ): UpcomingRemindersResponse {
+        val params = buildMap {
+            fromMs?.let { put("from", it.toString()) }
+            toMs?.let { put("to", it.toString()) }
+            days?.let { put("days", it.toString()) }
+        }
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "reminders", "upcoming", queryParams = params))
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson(req)
+    }
+
+    open suspend fun checkReminderConflicts(
+        config: ConnectionConfig,
+        body: CheckConflictsRequest,
+    ): CheckConflictsResponse =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "reminders", "conflicts"),
+            config = config,
+            method = "POST",
+            body = body,
+        )
+
+    open suspend fun attachTabNotes(
+        config: ConnectionConfig,
+        tabId: String,
+        noteIds: List<String>,
+    ): TabNotesMutationResponse =
+        executeJsonWithBody(
+            url = buildApiUrl(config, "api", "tabs", tabId, "notes"),
+            config = config,
+            method = "POST",
+            body = AttachTabNotesRequest(noteIds = noteIds),
+        )
+
+    open suspend fun detachTabNote(
+        config: ConnectionConfig,
+        tabId: String,
+        noteId: String,
+    ): TabNotesMutationResponse {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "tabs", tabId, "notes", noteId))
+                .withAuth(config)
+                .delete()
+                .build()
+        return executeJson(req)
+    }
 
     open fun openWebSocket(
         config: ConnectionConfig,

@@ -18,6 +18,7 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallStatus
@@ -127,6 +128,9 @@ internal data class WorkspaceChromeUiState(
     val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
     val interruptedTabsUiState: InterruptedTabsUiState = InterruptedTabsUiState(),
     val ptyPalette: TerminalThemePalette? = null,
+    val isNotesSelected: Boolean = false,
+    val notesBadgeCount: Int = 0,
+    val notes: List<ReminderNote> = emptyList(),
 )
 
 internal fun dismissSoftKeyboard(
@@ -169,6 +173,10 @@ internal data class WorkspaceActions(
     val onOpenAppSettings: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onShowMessage: (String) -> Unit = {},
+    val onSelectNotes: () -> Unit = {},
+    val onOpenNote: (String) -> Unit = {},
+    val onDetachNoteFromActiveTab: (String) -> Unit = {},
+    val onOpenActiveTabNotesPicker: () -> Unit = {},
 )
 
 @Immutable

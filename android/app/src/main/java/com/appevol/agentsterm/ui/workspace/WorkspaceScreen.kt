@@ -2,7 +2,9 @@ package com.appevol.agentsterm.ui.workspace
 
 import android.content.Context
 import android.content.res.Resources
+import android.net.Uri
 import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerState
@@ -19,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
@@ -29,14 +32,24 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.AckReminderRequest
+import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.CreateReminderRequest
 import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
 import com.appevol.agentsterm.data.ModelSlashCommand
+import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ReminderAckAction
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.formatModelChipLabel
@@ -49,11 +62,20 @@ import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.captureWindowScreenshotBase64
 import com.appevol.agentsterm.desktop.DesktopController
+import com.appevol.agentsterm.reminders.alarm.ReminderPermissions
+import com.appevol.agentsterm.reminders.ui.NoteFullModeCallbacks
+import com.appevol.agentsterm.reminders.ui.NoteFullModeScreen
+import com.appevol.agentsterm.reminders.ui.NoteFullModeState
+import com.appevol.agentsterm.reminders.ui.NotesTabCallbacks
+import com.appevol.agentsterm.reminders.ui.NotesTabScreen
+import com.appevol.agentsterm.reminders.ui.NotesTabState
+import com.appevol.agentsterm.reminders.ui.countDueOrSnoozedNotes
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.SkillRegistry
 import com.appevol.agentsterm.skills.skillsEnabledForTab
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.NoteFullModeTarget
 import com.appevol.agentsterm.ui.WorkspaceModal
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.desktop.DesktopUiSource
@@ -62,8 +84,10 @@ import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateActions
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private class WorkspaceTransientUiState(
     val activeModal: MutableState<WorkspaceModal?>,
@@ -123,6 +147,11 @@ internal fun WorkspaceScreen(
         viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
     val revivingClosedTabId by
         viewModel.closedTabsController.revivingTabId.collectAsStateWithLifecycle()
+    val notes by viewModel.reminders.notes.collectAsStateWithLifecycle()
+    val isNotesSelected by viewModel.notesNav.isNotesSelected.collectAsStateWithLifecycle()
+    val noteFullModeTarget by viewModel.notesNav.fullModeTarget.collectAsStateWithLifecycle()
+    val notesBadgeCount =
+        remember(notes) { countDueOrSnoozedNotes(notes, System.currentTimeMillis()) }
 
     val activeTabDefaultSystemPrompt =
         remember(
@@ -208,6 +237,9 @@ internal fun WorkspaceScreen(
                 daemonUpdateUiState = daemonUpdateUiState,
                 interruptedTabsUiState = interruptedTabsUiState,
                 ptyPalette = ptyPalette,
+                isNotesSelected = isNotesSelected,
+                notesBadgeCount = notesBadgeCount,
+                notes = notes,
             )
 
         WorkspaceNavigationShell(
@@ -216,6 +248,8 @@ internal fun WorkspaceScreen(
             state = state,
             debugSharingEnabled = debugSettings.enabled,
             revivingClosedTabId = revivingClosedTabId,
+            isNotesSelected = isNotesSelected,
+            notesBadgeCount = notesBadgeCount,
             actions = workspaceActions,
         ) {
             WorkspaceScaffold(
@@ -230,6 +264,17 @@ internal fun WorkspaceScreen(
                 composerAttachments = composerAttachments,
                 composerSkills = composerSkills,
                 activeDraft = tabDrafts.activeDraft,
+                notesContent = { contentModifier ->
+                    WorkspaceNotesHost(
+                        viewModel = viewModel,
+                        state = state,
+                        notes = notes,
+                        fullModeTarget = noteFullModeTarget,
+                        snackbarHostState = snackbarHostState,
+                        activeModalState = transientUi.activeModal,
+                        modifier = contentModifier,
+                    )
+                },
             )
         }
     }
@@ -444,7 +489,44 @@ private fun buildWorkspaceActions(
         onOpenAppSettings = { handleOpenAppSettings(viewModel, env, transientUi) },
         onReconnect = { viewModel.reconnectNow() },
         onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },
+        onSelectNotes = {
+            env.dismissKeyboard()
+            viewModel.notesNav.selectNotesTab()
+        },
+        onOpenNote = { noteId ->
+            env.dismissKeyboard()
+            viewModel.notesNav.openNoteInFullMode(noteId)
+        },
+        onDetachNoteFromActiveTab = { noteId ->
+            handleDetachNoteFromActiveTab(viewModel, env, noteId)
+        },
+        onOpenActiveTabNotesPicker = {
+            handleOpenActiveTabNotesPicker(viewModel, transientUi)
+        },
     )
+}
+
+private fun handleDetachNoteFromActiveTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    noteId: String,
+) {
+    val tabId = viewModel.chromeState.value.activeTab?.id ?: return
+    env.scope.launch {
+        viewModel.reminders.detachNoteFromTab(tabId, noteId).onFailure { err ->
+            env.snackbarHostState.showSnackbar(err.message ?: "Failed to detach note")
+        }
+    }
+}
+
+private fun handleOpenActiveTabNotesPicker(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+) {
+    val active = viewModel.chromeState.value.activeTab
+    if (active != null && !active.agent.isShell) {
+        transientUi.activeModal.value = WorkspaceModal.TabNotesPicker(active.id)
+    }
 }
 
 private fun handleQuickDebugDump(
@@ -487,8 +569,9 @@ private fun handleSelectTab(
     transientUi: WorkspaceTransientUiState,
     tabId: String,
 ) {
+    val wasOnNotes = viewModel.notesNav.isNotesSelected.value
     val currentId = viewModel.chromeState.value.activeTab?.id
-    if (tabId == currentId) {
+    if (!wasOnNotes && tabId == currentId) {
         if (isTaskSummaryVisibleFor(viewModel, transientUi, tabId)) {
             transientUi.taskSummaryTabId.value = null
             transientUi.taskSummaryAllowEmpty.value = false
@@ -832,3 +915,280 @@ private fun handleChatSendMessage(
         null -> viewModel.sendMessage(rawText)
     }
 }
+
+@Composable
+private fun WorkspaceNotesHost(
+    viewModel: MainViewModel,
+    state: WorkspaceChromeState,
+    notes: List<ReminderNote>,
+    fullModeTarget: NoteFullModeTarget?,
+    snackbarHostState: SnackbarHostState,
+    activeModalState: MutableState<WorkspaceModal?>,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val isConnected = state.connectionState == ConnectionState.CONNECTED
+    val tabTitlesById = remember(state.tabs) { state.tabs.associate { it.id to it.title } }
+    var permissionStatus by remember { mutableStateOf(ReminderPermissions.check(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionStatus = ReminderPermissions.check(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    BackHandler(enabled = fullModeTarget != null) { viewModel.notesNav.closeFullMode() }
+
+    if (fullModeTarget != null) {
+        val existingNote =
+            when (fullModeTarget) {
+                NoteFullModeTarget.New -> null
+                is NoteFullModeTarget.Existing ->
+                    notes.firstOrNull { it.id == fullModeTarget.noteId }
+            }
+        var isSaving by remember(fullModeTarget) { mutableStateOf(false) }
+        var errorMessage by remember(fullModeTarget) { mutableStateOf<String?>(null) }
+
+        NoteFullModeScreen(
+            state =
+                NoteFullModeState(
+                    note = existingNote,
+                    isNewNote = fullModeTarget is NoteFullModeTarget.New,
+                    lockedByTabTitle = existingNote?.lockedByTabId?.let { tabTitlesById[it] ?: it },
+                    isConnected = isConnected,
+                    isSaving = isSaving,
+                    errorMessage = errorMessage,
+                ),
+            callbacks =
+                NoteFullModeCallbacks(
+                    onBack = { viewModel.notesNav.closeFullMode() },
+                    onSave = { draft ->
+                        scope.launch {
+                            isSaving = true
+                            errorMessage = null
+                            val res =
+                                if (existingNote == null) {
+                                    viewModel.reminders.createNote(
+                                        CreateReminderRequest(
+                                            title = draft.title,
+                                            body = draft.body,
+                                            schedule = draft.schedule,
+                                            alert = draft.alert,
+                                        ),
+                                    )
+                                } else {
+                                    viewModel.reminders.updateNote(
+                                        noteId = existingNote.id,
+                                        request =
+                                            UpdateReminderRequest(
+                                                title = draft.title,
+                                                body = draft.body,
+                                                schedule = draft.schedule,
+                                                alert = draft.alert,
+                                            ),
+                                        clearSchedule =
+                                            existingNote.schedule != null && draft.schedule == null,
+                                    )
+                                }
+                            isSaving = false
+                            res.onSuccess { resp ->
+                                    viewModel.notesNav.openNoteInFullMode(resp.reminder.id)
+                                    snackbarHostState.showSnackbar("Note saved")
+                                }
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to save note"
+                                }
+                        }
+                    },
+                    onDelete = {
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders
+                                .deleteNote(id)
+                                .onSuccess {
+                                    viewModel.notesNav.closeFullMode()
+                                    snackbarHostState.showSnackbar("Note deleted")
+                                }
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to delete note"
+                                }
+                        }
+                    },
+                    onComplete = {
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders
+                                .ackNote(id, AckReminderRequest(ReminderAckAction.COMPLETE))
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to complete note"
+                                }
+                        }
+                    },
+                    onArchive = {
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders
+                                .updateNote(id, UpdateReminderRequest(status = NoteStatus.ARCHIVED))
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to archive note"
+                                }
+                        }
+                    },
+                    onReopen = {
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders
+                                .updateNote(id, UpdateReminderRequest(status = NoteStatus.ACTIVE))
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to reopen note"
+                                }
+                        }
+                    },
+                    onForkAgent = {
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        viewModel.newTabController.clearError()
+                        activeModalState.value =
+                            WorkspaceModal.ForkTabWithNotes(preselectedNoteIds = listOf(id))
+                    },
+                    onJumpToLockedTab = { tabId -> viewModel.selectTab(tabId) },
+                    onDetachFromTab = { tabId ->
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders.detachNoteFromTab(tabId, id).onFailure { err ->
+                                errorMessage = err.message ?: "Failed to detach note"
+                            }
+                        }
+                    },
+                    onAttachPhoto = { uri ->
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            val payload = readImageUriPayload(context, uri)
+                            if (payload == null) {
+                                errorMessage = "Could not read selected image"
+                                return@launch
+                            }
+                            viewModel.reminders
+                                .uploadImage(id, payload.first, payload.second)
+                                .onFailure { err ->
+                                    errorMessage = err.message ?: "Failed to upload image"
+                                }
+                        }
+                    },
+                    onDeleteMedia = { mediaId ->
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        scope.launch {
+                            viewModel.reminders.deleteMedia(id, mediaId).onFailure { err ->
+                                errorMessage = err.message ?: "Failed to remove attachment"
+                            }
+                        }
+                    },
+                    onOpenHtmlMedia = { media ->
+                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        activeModalState.value = WorkspaceModal.NoteHtmlViewer(id, media)
+                    },
+                    onLoadMediaBytes = { noteId, mediaId ->
+                        viewModel.reminders.loadMediaBytes(noteId, mediaId).getOrNull()
+                    },
+                    onResolveMediaFile = viewModel.reminders::cachedMediaFile,
+                ),
+            modifier = modifier,
+        )
+    } else {
+        NotesTabScreen(
+            state =
+                NotesTabState(
+                    notes = notes,
+                    tabTitlesById = tabTitlesById,
+                    isConnected = isConnected,
+                    permissionStatus = permissionStatus,
+                ),
+            callbacks =
+                NotesTabCallbacks(
+                    onOpenFullMode = { noteId -> viewModel.notesNav.openNoteInFullMode(noteId) },
+                    onCreateNote = { viewModel.notesNav.openNewNoteEditor() },
+                    onForkAgent = { noteIds ->
+                        viewModel.newTabController.clearError()
+                        activeModalState.value =
+                            WorkspaceModal.ForkTabWithNotes(preselectedNoteIds = noteIds)
+                    },
+                    onJumpToTab = { tabId -> viewModel.selectTab(tabId) },
+                    onCompleteNote = { note ->
+                        scope.launch {
+                            viewModel.reminders
+                                .ackNote(note.id, AckReminderRequest(ReminderAckAction.COMPLETE))
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Failed to complete note",
+                                    )
+                                }
+                        }
+                    },
+                    onArchiveNote = { note ->
+                        scope.launch {
+                            viewModel.reminders
+                                .updateNote(
+                                    note.id,
+                                    UpdateReminderRequest(status = NoteStatus.ARCHIVED),
+                                )
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Failed to archive note",
+                                    )
+                                }
+                        }
+                    },
+                    onReopenNote = { note ->
+                        scope.launch {
+                            viewModel.reminders
+                                .updateNote(
+                                    note.id,
+                                    UpdateReminderRequest(status = NoteStatus.ACTIVE),
+                                )
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Failed to reopen note",
+                                    )
+                                }
+                        }
+                    },
+                    onOpenHtmlMedia = { note, media ->
+                        activeModalState.value = WorkspaceModal.NoteHtmlViewer(note.id, media)
+                    },
+                    onLoadMediaBytes = { noteId, mediaId ->
+                        viewModel.reminders.loadMediaBytes(noteId, mediaId).getOrNull()
+                    },
+                    onResolveMediaFile = viewModel.reminders::cachedMediaFile,
+                    onOpenPermissionSettings = {
+                        val intent =
+                            when {
+                                !permissionStatus.notificationsGranted ->
+                                    ReminderPermissions.notificationSettingsIntent(context)
+                                !permissionStatus.exactAlarmsGranted ->
+                                    ReminderPermissions.exactAlarmSettingsIntent(context)
+                                else -> ReminderPermissions.fullScreenIntentSettingsIntent(context)
+                            }
+                        runCatching { context.startActivity(intent) }
+                    },
+                ),
+            modifier = modifier,
+        )
+    }
+}
+
+private suspend fun readImageUriPayload(context: Context, uri: Uri): Pair<ByteArray, String>? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+            val bytes =
+                resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+            bytes to mime
+        }
+            .getOrNull()
+    }

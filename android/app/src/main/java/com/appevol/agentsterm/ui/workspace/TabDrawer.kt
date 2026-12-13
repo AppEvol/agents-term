@@ -68,6 +68,7 @@ import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.matchesSearchQuery
+import com.appevol.agentsterm.feature.reminders.R as RemindersR
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -105,6 +106,9 @@ fun TabDrawerContent(
     onOpenSettings: () -> Unit,
     onOpenAppSettings: () -> Unit = {},
     onReconnect: () -> Unit,
+    isNotesSelected: Boolean = false,
+    notesBadgeCount: Int = 0,
+    onSelectNotes: () -> Unit = {},
 ) {
     ModalDrawerSheet(
         drawerContainerColor = AppTheme.surfaces.sidebarContainer,
@@ -126,6 +130,9 @@ fun TabDrawerContent(
             onOpenSettings = onOpenSettings,
             onOpenAppSettings = onOpenAppSettings,
             onReconnect = onReconnect,
+            isNotesSelected = isNotesSelected,
+            notesBadgeCount = notesBadgeCount,
+            onSelectNotes = onSelectNotes,
         )
     }
 }
@@ -151,6 +158,9 @@ fun TabSidebarBody(
     onOpenRecentlyClosed: () -> Unit = {},
     onReviveClosedTab: (String) -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
+    isNotesSelected: Boolean = false,
+    notesBadgeCount: Int = 0,
+    onSelectNotes: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
     LaunchedEffect(resetSearchKey) {
@@ -286,7 +296,16 @@ fun TabSidebarBody(
             onQueryChange = { searchQuery = it },
         )
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+
+        if (!isSearching) {
+            DrawerNotesTabRow(
+                selected = isNotesSelected,
+                badgeCount = notesBadgeCount,
+                onClick = onSelectNotes,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
 
         val showOpenTabsHeader = !isSearching || matchingOpenTabs.isNotEmpty()
         if (showOpenTabsHeader) {
@@ -411,7 +430,7 @@ fun TabSidebarBody(
                             DrawerTabRow(
                                 tab = tab,
                                 agentLabel = tab.agentLabel(state.serverInfo),
-                                selected = tab.id == state.activeTab?.id,
+                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
                                 onTogglePin = { onTogglePinTab(tab, false) },
@@ -432,7 +451,7 @@ fun TabSidebarBody(
                             DrawerTabRow(
                                 tab = tab,
                                 agentLabel = tab.agentLabel(state.serverInfo),
-                                selected = tab.id == state.activeTab?.id,
+                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
                                 onTogglePin = { onTogglePinTab(tab, true) },
@@ -561,6 +580,62 @@ fun TabSidebarBody(
                             color = AppTheme.colors.success,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerNotesTabRow(
+    selected: Boolean,
+    badgeCount: Int,
+    onClick: () -> Unit,
+) {
+    ThemedDrawerTabCard(
+        selected = selected,
+        finished = false,
+        onClick = onClick,
+        modifier =
+            Modifier.semantics {
+                    this.selected = selected
+                    role = Role.Tab
+                }
+                .testTag("drawer_tab_notes"),
+    ) { row ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = AppIcons.Description,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else row.mutedColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(RemindersR.string.notes_tab_label),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else row.unselectedTitleWeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (badgeCount > 0) {
+                Surface(
+                    shape = themedCorner(8.dp),
+                    color = AppTheme.colors.warning,
+                    modifier = Modifier.testTag("drawer_tab_notes_badge"),
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
             }
         }

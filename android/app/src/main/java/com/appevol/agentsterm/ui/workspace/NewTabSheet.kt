@@ -65,9 +65,12 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ModelThroughput
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
+import com.appevol.agentsterm.reminders.ui.NewTabAttachedNotesSection
+import com.appevol.agentsterm.reminders.ui.NotePickerSheet
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -121,6 +124,21 @@ fun NewTabSheet(
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
+    availableNotes: List<ReminderNote> = emptyList(),
+    tabTitlesById: Map<String, String> = emptyMap(),
+    preselectedNoteIds: List<String> = emptyList(),
+    onCreateWithNotes:
+        ((
+            agent: AgentKind,
+            cwd: String,
+            permissionMode: PermissionMode,
+            title: String,
+            model: String?,
+            systemPrompt: String?,
+            shellMode: ShellMode?,
+            attachedNoteIds: List<String>,
+        ) -> Unit)? =
+        null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -140,6 +158,10 @@ fun NewTabSheet(
             onLoadInitialDirectories = onLoadInitialDirectories,
             createError = createError,
             isCreating = isCreating,
+            availableNotes = availableNotes,
+            tabTitlesById = tabTitlesById,
+            preselectedNoteIds = preselectedNoteIds,
+            onCreateWithNotes = onCreateWithNotes,
         )
     }
 }
@@ -166,6 +188,21 @@ internal fun NewTabSheetContent(
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
+    availableNotes: List<ReminderNote> = emptyList(),
+    tabTitlesById: Map<String, String> = emptyMap(),
+    preselectedNoteIds: List<String> = emptyList(),
+    onCreateWithNotes:
+        ((
+            agent: AgentKind,
+            cwd: String,
+            permissionMode: PermissionMode,
+            title: String,
+            model: String?,
+            systemPrompt: String?,
+            shellMode: ShellMode?,
+            attachedNoteIds: List<String>,
+        ) -> Unit)? =
+        null,
 ) {
     val initialCwd = remember { defaultCwd }
     var selectedAgent by remember {
@@ -188,6 +225,9 @@ internal fun NewTabSheetContent(
         mutableStateOf(defaultSystemPromptForMode(PermissionMode.FULL_ACCESS))
     }
     var showSystemPromptEditor by remember { mutableStateOf(false) }
+    var selectedNoteIds by
+        remember(preselectedNoteIds) { mutableStateOf(preselectedNoteIds.toSet()) }
+    var showNotePicker by remember { mutableStateOf(false) }
     var fsListing by remember { mutableStateOf<FsListResponse?>(null) }
     var fsError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -258,15 +298,29 @@ internal fun NewTabSheetContent(
             } else {
                 null
             }
-        onCreate(
-            agent,
-            cwdField.text.trim(),
-            permissionMode,
-            customTitle.trim(),
-            if (agent.isShell) null else selectedModel,
-            effectiveSystemPrompt,
-            effectiveShellMode,
-        )
+        val effectiveNoteIds = if (agent.isShell) emptyList() else selectedNoteIds.toList()
+        if (onCreateWithNotes != null) {
+            onCreateWithNotes(
+                agent,
+                cwdField.text.trim(),
+                permissionMode,
+                customTitle.trim(),
+                if (agent.isShell) null else selectedModel,
+                effectiveSystemPrompt,
+                effectiveShellMode,
+                effectiveNoteIds,
+            )
+        } else {
+            onCreate(
+                agent,
+                cwdField.text.trim(),
+                permissionMode,
+                customTitle.trim(),
+                if (agent.isShell) null else selectedModel,
+                effectiveSystemPrompt,
+                effectiveShellMode,
+            )
+        }
     }
 
     Column(
@@ -856,6 +910,21 @@ internal fun NewTabSheetContent(
                 }
             }
 
+            // Optional attached notes (coding agents only)
+            if (!isShellSelected && (availableNotes.isNotEmpty() || selectedNoteIds.isNotEmpty())) {
+                item(key = "attached_notes", contentType = "attached_notes") {
+                    val selectedNotes =
+                        remember(availableNotes, selectedNoteIds) {
+                            availableNotes.filter { it.id in selectedNoteIds }
+                        }
+                    NewTabAttachedNotesSection(
+                        selectedNotes = selectedNotes,
+                        onOpenPicker = { showNotePicker = true },
+                        onRemoveNote = { noteId -> selectedNoteIds = selectedNoteIds - noteId },
+                    )
+                }
+            }
+
             item(key = "tab_name", contentType = "tab_name") {
                 ThemedTextField(
                     value = customTitle,
@@ -924,5 +993,19 @@ internal fun NewTabSheetContent(
                 )
             }
         }
+    }
+
+    if (showNotePicker && !isShellSelected) {
+        NotePickerSheet(
+            notes = availableNotes,
+            initialSelectedIds = selectedNoteIds,
+            currentTabId = null,
+            tabTitlesById = tabTitlesById,
+            onConfirm = { picked ->
+                selectedNoteIds = picked.toSet()
+                showNotePicker = false
+            },
+            onDismiss = { showNotePicker = false },
+        )
     }
 }

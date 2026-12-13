@@ -385,6 +385,28 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         synchronized(stateLock) { applyOlderTabMessagesLoadedLocked(this, tabId, res) }
     }
 
+    fun applyRemindersReplaced(reminders: List<ReminderNote>) {
+        synchronized(stateLock) {
+            updateChromeIfChangedLocked(this) { it.copy(reminders = reminders) }
+        }
+    }
+
+    fun applyReminderUpserted(reminder: ReminderNote) {
+        synchronized(stateLock) {
+            updateChromeIfChangedLocked(this) {
+                it.copy(reminders = upsertReminder(it.reminders, reminder))
+            }
+        }
+    }
+
+    fun applyReminderDeleted(reminderId: String) {
+        synchronized(stateLock) {
+            updateChromeIfChangedLocked(this) {
+                it.copy(reminders = it.reminders.filterNot { note -> note.id == reminderId })
+            }
+        }
+    }
+
     fun applyConnectingState(
         config: ConnectionConfig,
         hostChanged: Boolean,
@@ -402,6 +424,7 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
                     tabs = if (hostChanged) emptyList() else cur.tabs,
                     closedTabs = if (hostChanged) emptyList() else cur.closedTabs,
                     selectedTabId = if (hostChanged) null else cur.selectedTabId,
+                    reminders = if (hostChanged) emptyList() else cur.reminders,
                 )
             if (hostChanged) syncAllActiveAliasesLocked()
         }
@@ -895,7 +918,9 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
         olderPageErrorByTab = olderPageErrorByTab,
         bannerMessage = chrome.bannerMessage,
         daemonUpdateStatus = chrome.daemonUpdateStatus,
+        desktopStatus = chrome.desktopStatus,
         throughput = chrome.throughput,
+        reminders = chrome.reminders,
     )
 }
 
@@ -966,10 +991,44 @@ private fun applyEventToStoreLocked(
         }
         is WsServerEvent.ReminderCreated,
         is WsServerEvent.ReminderUpdated,
-        is WsServerEvent.ReminderDeleted,
+        is WsServerEvent.ReminderDeleted -> applyReminderEventLocked(store, event)
         is WsServerEvent.TabSync,
         is WsServerEvent.AppStateRequest,
         is WsServerEvent.Unknown -> null
+    }
+
+private fun upsertReminder(
+    existing: List<ReminderNote>,
+    incoming: ReminderNote,
+): List<ReminderNote> {
+    val updated =
+        if (existing.any { it.id == incoming.id }) {
+            existing.map { if (it.id == incoming.id) incoming else it }
+        } else {
+            existing + incoming
+        }
+    return updated.sortedWith(
+        compareByDescending<ReminderNote> { it.pinned }
+            .thenByDescending { it.updatedAt }
+            .thenBy { it.id },
+    )
+}
+
+private fun applyReminderEventLocked(store: WorkspaceStore, event: WsServerEvent): String? =
+    when (event) {
+        is WsServerEvent.ReminderCreated ->
+            updateChromeIfChangedLocked(store) {
+                it.copy(reminders = upsertReminder(it.reminders, event.reminder))
+            }
+        is WsServerEvent.ReminderUpdated ->
+            updateChromeIfChangedLocked(store) {
+                it.copy(reminders = upsertReminder(it.reminders, event.reminder))
+            }
+        is WsServerEvent.ReminderDeleted ->
+            updateChromeIfChangedLocked(store) {
+                it.copy(reminders = it.reminders.filterNot { n -> n.id == event.reminderId })
+            }
+        else -> null
     }
 
 private fun applySnapshotEventLocked(
@@ -1027,6 +1086,7 @@ private fun applySnapshotEventLocked(
             selectedTabId = nextSelected,
             daemonUpdateStatus = nextUpdateStatus,
             desktopStatus = event.desktop,
+            reminders = event.reminders,
         )
     store.syncAllActiveAliasesLocked()
     return unreadVisibleId

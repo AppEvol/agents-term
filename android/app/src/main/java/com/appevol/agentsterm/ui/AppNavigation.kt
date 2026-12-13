@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui
 
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.NoteMediaItem
 
 /**
  * Top-level screen route driven by [MainViewModel].
@@ -63,6 +64,10 @@ sealed interface WorkspaceModal {
         override val debugName: String = "new_tab"
     }
 
+    data class ForkTabWithNotes(val preselectedNoteIds: List<String>) : WorkspaceModal {
+        override val debugName: String = "fork_tab_with_notes"
+    }
+
     data object RecentlyClosed : WorkspaceModal {
         override val debugName: String = "recently_closed"
     }
@@ -103,4 +108,21 @@ sealed interface WorkspaceModal {
     data object DesktopViewer : WorkspaceModal {
         override val debugName: String = "desktop_viewer"
     }
+
+    /** Shared note picker opened from an existing agent tab's composer `+ -> Notes` menu. */
+    data class TabNotesPicker(val tabId: String) : WorkspaceModal {
+        override val debugName: String = "tab_notes_picker"
+    }
+
+    /** Sandboxed HTML preview for an HTML artifact attached to a note. */
+    data class NoteHtmlViewer(val noteId: String, val media: NoteMediaItem) : WorkspaceModal {
+        override val debugName: String = "note_html_viewer"
+    }
+}
+
+/** Which note (if any) is open in Full Mode inside the persistent Notes tab. */
+sealed interface NoteFullModeTarget {
+    data object New : NoteFullModeTarget
+
+    data class Existing(val noteId: String) : NoteFullModeTarget
 }

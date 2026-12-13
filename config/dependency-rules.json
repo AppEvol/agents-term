@@ -126,6 +126,13 @@
         ":core-trace",
         ":core-ui"
       ],
+      ":feature-reminders": [
+        ":core-data",
+        ":core-sync",
+        ":core-trace",
+        ":core-ui",
+        ":ui-markdown"
+      ],
       ":feature-terminal": [
         ":core-data",
         ":core-sync",
@@ -142,6 +149,7 @@
         ":core-trace",
         ":core-ui",
         ":feature-desktop",
+        ":feature-reminders",
         ":feature-terminal",
         ":ui-markdown"
       ]

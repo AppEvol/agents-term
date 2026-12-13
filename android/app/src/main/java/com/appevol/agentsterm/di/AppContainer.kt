@@ -9,6 +9,7 @@ import com.appevol.agentsterm.attachments.attachmentControllerFor
 import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.debug.AndroidDebugPlatform
 import com.appevol.agentsterm.debug.DebugPlatform
 import com.appevol.agentsterm.debug.DebugRecorder
@@ -16,6 +17,11 @@ import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.desktop.DesktopController
 import com.appevol.agentsterm.desktop.DesktopStreamSession
 import com.appevol.agentsterm.desktop.OkHttpDesktopSocketClient
+import com.appevol.agentsterm.reminders.ReminderAlarmScheduling
+import com.appevol.agentsterm.reminders.ReminderController
+import com.appevol.agentsterm.reminders.ReminderMirrorStore
+import com.appevol.agentsterm.reminders.alarm.ReminderAlarmScheduler
+import com.appevol.agentsterm.reminders.alarm.ReminderChannels
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
@@ -26,6 +32,7 @@ import com.appevol.agentsterm.terminal.PtySocketClient
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.updates.AppReleaseFetcher
 import com.appevol.agentsterm.updates.GitHubAppReleaseFetcher
+import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +97,30 @@ interface AppContainer {
         readConfig: () -> ConnectionConfig,
         onArtifactUpdated: (String, HtmlArtifact) -> Unit,
     ): HtmlArtifactController
+
+    /**
+     * Local mirror + alarm scheduling controller; tests use a lightweight in-memory/temp default.
+     */
+    fun createReminderController(
+        repo: AgentsTermRepository,
+        scope: CoroutineScope,
+    ): ReminderController =
+        ReminderController(
+            repository = repo,
+            mirrorStore =
+                ReminderMirrorStore(
+                    File(System.getProperty("java.io.tmpdir", "/tmp"), "agentsterm-test-reminders"),
+                ),
+            alarmScheduler =
+                object : ReminderAlarmScheduling {
+                    override fun syncAlarms(notes: List<ReminderNote>, nowMs: Long) = Unit
+
+                    override fun cancelAlarm(noteId: String) = Unit
+                },
+            scope = scope,
+            ioDispatcher = ioDispatcher,
+            clockMs = clockMs,
+        )
 }
 
 /** Production [AppContainer] backed by [Application] and real Android/network implementations. */
@@ -203,4 +234,19 @@ class DefaultAppContainer(
             onArtifactUpdated = onArtifactUpdated,
             debugRecorder = debugRecorder,
         )
+
+    override fun createReminderController(
+        repo: AgentsTermRepository,
+        scope: CoroutineScope,
+    ): ReminderController {
+        ReminderChannels.ensureChannels(application)
+        return ReminderController(
+            repository = repo,
+            mirrorStore = ReminderMirrorStore(ReminderMirrorStore.defaultDir(application)),
+            alarmScheduler = ReminderAlarmScheduler(application),
+            scope = scope,
+            ioDispatcher = ioDispatcher,
+            clockMs = clockMs,
+        )
+    }
 }

@@ -37,6 +37,7 @@ import com.appevol.agentsterm.artifacts.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -49,6 +50,7 @@ import com.appevol.agentsterm.data.resolvePreferredNewTabCwd
 import com.appevol.agentsterm.data.supportsGistPublish
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.shareDebugBundleFile
+import com.appevol.agentsterm.reminders.ui.NotePickerSheet
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.WorkspaceModal
 import com.appevol.agentsterm.ui.desktop.DesktopViewerDialog
@@ -80,7 +82,9 @@ internal fun WorkspaceModalHost(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(activeModal) {
-        if (activeModal != WorkspaceModal.NewTab && viewModel.createTabError.value != null) {
+        val isNewTabModal =
+            activeModal == WorkspaceModal.NewTab || activeModal is WorkspaceModal.ForkTabWithNotes
+        if (!isNewTabModal && viewModel.createTabError.value != null) {
             viewModel.newTabController.clearError()
         }
     }
@@ -115,15 +119,23 @@ internal fun WorkspaceModalHost(
             )
         }
 
-        WorkspaceModal.NewTab -> {
+        WorkspaceModal.NewTab,
+        is WorkspaceModal.ForkTabWithNotes -> {
+            val preselectedNoteIds =
+                (modal as? WorkspaceModal.ForkTabWithNotes)?.preselectedNoteIds.orEmpty()
             val createTabError by viewModel.createTabError.collectAsStateWithLifecycle()
             val isCreatingTab by viewModel.isCreatingTab.collectAsStateWithLifecycle()
+            val notes by viewModel.reminders.notes.collectAsStateWithLifecycle()
+            val tabTitlesById = remember(state.tabs) { state.tabs.associate { it.id to it.title } }
             NewTabSheet(
                 throughput = state.throughput,
                 agents = state.serverInfo?.agents.orEmpty(),
                 canCreateTab = state.canCreateTab,
                 createError = createTabError,
                 isCreating = isCreatingTab,
+                availableNotes = notes,
+                tabTitlesById = tabTitlesById,
+                preselectedNoteIds = preselectedNoteIds,
                 defaultCwd =
                     resolvePreferredNewTabCwd(
                         lastCwd = state.lastCwd,
@@ -151,6 +163,32 @@ internal fun WorkspaceModalHost(
                         systemPrompt = systemPrompt,
                         shellMode = shellMode,
                         onCreated = {
+                            viewModel.notesNav.exitNotes()
+                            viewModel.newTabController.clearError()
+                            onDismiss()
+                        },
+                    )
+                },
+                onCreateWithNotes = {
+                    agent,
+                    cwd,
+                    permMode,
+                    title,
+                    model,
+                    systemPrompt,
+                    shellMode,
+                    attachedNoteIds ->
+                    viewModel.newTabController.createTab(
+                        agent = agent,
+                        cwd = cwd,
+                        permissionMode = permMode,
+                        title = title,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        shellMode = shellMode,
+                        attachedNoteIds = attachedNoteIds,
+                        onCreated = {
+                            viewModel.notesNav.exitNotes()
                             viewModel.newTabController.clearError()
                             onDismiss()
                         },
@@ -352,6 +390,91 @@ internal fun WorkspaceModalHost(
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 onDismiss = onDismiss,
             )
+        }
+
+        is WorkspaceModal.TabNotesPicker -> {
+            val targetTab = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (targetTab != null && !targetTab.agent.isShell) {
+                val notes by viewModel.reminders.notes.collectAsStateWithLifecycle()
+                val tabTitlesById =
+                    remember(state.tabs) { state.tabs.associate { it.id to it.title } }
+                val currentAttached =
+                    remember(targetTab.attachedNoteIds) { targetTab.attachedNoteIds.toSet() }
+                NotePickerSheet(
+                    notes = notes,
+                    initialSelectedIds = currentAttached,
+                    currentTabId = targetTab.id,
+                    tabTitlesById = tabTitlesById,
+                    onConfirm = { pickedIds ->
+                        onDismiss()
+                        val pickedSet = pickedIds.toSet()
+                        val toAttach = pickedIds.filterNot { it in currentAttached }
+                        val toDetach = currentAttached.filterNot { it in pickedSet }
+                        scope.launch {
+                            if (toAttach.isNotEmpty()) {
+                                viewModel.reminders
+                                    .attachNotesToTab(targetTab.id, toAttach)
+                                    .onFailure { err ->
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: "Failed to attach notes",
+                                        )
+                                    }
+                            }
+                            for (noteId in toDetach) {
+                                viewModel.reminders
+                                    .detachNoteFromTab(targetTab.id, noteId)
+                                    .onFailure { err ->
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: "Failed to detach note",
+                                        )
+                                    }
+                            }
+                        }
+                    },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+
+        is WorkspaceModal.NoteHtmlViewer -> {
+            val artifact =
+                remember(modal.media) {
+                    HtmlArtifact(
+                        id = modal.media.id,
+                        tabId = "",
+                        title = modal.media.title?.takeIf { it.isNotBlank() } ?: modal.media.name,
+                        mimeType = modal.media.mimeType.ifBlank { "text/html" },
+                        bytes = modal.media.bytes,
+                        sha256 = modal.media.sha256,
+                        createdAt = modal.media.createdAt,
+                    )
+                }
+            var showShareSheet by remember(modal.media.id) { mutableStateOf(false) }
+            val loadHtml: suspend () -> Result<String> = {
+                viewModel.reminders.loadMediaBytes(modal.noteId, modal.media.id).map {
+                    it.toString(Charsets.UTF_8)
+                }
+            }
+            HtmlArtifactViewerDialog(
+                artifact = artifact,
+                daemonHost = state.config.host,
+                loadHtml = loadHtml,
+                onShare = { showShareSheet = true },
+                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                onDismiss = onDismiss,
+            )
+            if (showShareSheet) {
+                HtmlArtifactShareSheet(
+                    artifact = artifact,
+                    gistPublishAvailable = false,
+                    loadHtml = loadHtml,
+                    onPublishGist = {
+                        Result.failure(UnsupportedOperationException("Not supported"))
+                    },
+                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                    onDismiss = { showShareSheet = false },
+                )
+            }
         }
     }
 }

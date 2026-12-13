@@ -29,6 +29,7 @@ import com.appevol.agentsterm.debug.ForegroundActivityTracker
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.debug.ScreenCaptureConsent
 import com.appevol.agentsterm.debug.ScreenCaptureConsentHost
+import com.appevol.agentsterm.reminders.alarm.ReminderAlarmScheduler
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.AppRoute
 import com.appevol.agentsterm.ui.MainViewModel
@@ -95,6 +96,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
         val view = LocalView.current
         val route by viewModel.route.collectAsStateWithLifecycle()
         val chromeState by viewModel.chromeState.collectAsStateWithLifecycle()
+        val isNotesSelected by viewModel.notesNav.isNotesSelected.collectAsStateWithLifecycle()
         val screenTag =
             when (route) {
                 is AppRoute.Connect -> "connect"
@@ -102,6 +104,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
                 AppRoute.Workspace -> {
                     val tab = chromeState.activeTab
                     when {
+                        isNotesSelected -> "workspace:notes"
                         tab == null -> "workspace:empty"
                         tab.isPtyShell -> "workspace:terminal"
                         else -> "workspace:chat"
@@ -168,6 +171,18 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
         }
             .getOrDefault(false)
         if (alreadyConsumed) return
+        val openNoteId = runCatching {
+            intent.getStringExtra(ReminderAlarmScheduler.EXTRA_OPEN_NOTE_ID)
+        }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (openNoteId != null) {
+            runCatching { intent.putExtra(EXTRA_DEEP_LINK_CONSUMED, true) }
+            viewModel.reminders.reloadFromMirror()
+            viewModel.notesNav.openNoteInFullMode(openNoteId)
+            return
+        }
         val data = intent.dataString ?: return
         if (data.startsWith("agentsterm://", ignoreCase = true)) {
             // Mark consumed via an extra rather than clearing intent.data so ActivityScenario's

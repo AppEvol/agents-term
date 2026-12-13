@@ -1,0 +1,1065 @@
+package com.appevol.agentsterm.reminders.ui
+
+import android.content.ActivityNotFoundException
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.core.ui.R as CoreUiR
+import com.appevol.agentsterm.data.AlertConfig
+import com.appevol.agentsterm.data.AlertType
+import com.appevol.agentsterm.data.NoteMediaItem
+import com.appevol.agentsterm.data.NoteMediaKind
+import com.appevol.agentsterm.data.NoteStatus
+import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.data.ReminderSchedule
+import com.appevol.agentsterm.data.ScheduleRule
+import com.appevol.agentsterm.data.Weekday
+import com.appevol.agentsterm.feature.reminders.R
+import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.markdown.MarkdownText
+import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
+import com.appevol.agentsterm.ui.theme.ThemedButton
+import com.appevol.agentsterm.ui.theme.ThemedFilterChip
+import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
+import com.appevol.agentsterm.ui.theme.ThemedTextButton
+import com.appevol.agentsterm.ui.theme.ThemedTextField
+import com.appevol.agentsterm.ui.theme.themedCorner
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+private val DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+private val TIME_REGEX = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
+
+enum class SimpleScheduleKind {
+    NONE,
+    ONCE,
+    DAILY,
+    WEEKLY,
+}
+
+@Immutable
+data class NoteDraftEdit(
+    val title: String,
+    val body: String,
+    val schedule: ReminderSchedule?,
+    val alert: AlertConfig,
+)
+
+@Immutable
+data class NoteFullModeState(
+    val note: ReminderNote?,
+    val isNewNote: Boolean = false,
+    val lockedByTabTitle: String? = null,
+    val isConnected: Boolean = true,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+    val nowMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class NoteFullModeCallbacks(
+    val onBack: () -> Unit = {},
+    val onSave: (NoteDraftEdit) -> Unit = {},
+    val onDelete: () -> Unit = {},
+    val onComplete: () -> Unit = {},
+    val onArchive: () -> Unit = {},
+    val onReopen: () -> Unit = {},
+    val onForkAgent: () -> Unit = {},
+    val onJumpToLockedTab: (String) -> Unit = {},
+    val onDetachFromTab: (String) -> Unit = {},
+    val onAttachPhoto: (Uri) -> Unit = {},
+    val onDeleteMedia: (String) -> Unit = {},
+    val onOpenHtmlMedia: (NoteMediaItem) -> Unit = {},
+    val onLoadMediaBytes: (suspend (noteId: String, mediaId: String) -> ByteArray?)? = null,
+    val onResolveMediaFile: (String) -> File? = { null },
+)
+
+internal data class SimpleScheduleEditorState(
+    val kind: SimpleScheduleKind,
+    val date: String,
+    val time: String,
+    val days: Set<Weekday>,
+    val alertType: AlertType,
+    val timezone: String,
+)
+
+internal fun isSimpleSchedule(schedule: ReminderSchedule?): Boolean {
+    if (schedule == null) return true
+    val hasDateBounds = schedule.startDate != null || schedule.endDate != null
+    val hasLimits = schedule.maxOccurrences != null || schedule.excludeDates.isNotEmpty()
+    if (hasDateBounds || hasLimits) return false
+    if (schedule.rules.size != 1) return false
+    return when (val rule = schedule.rules.first()) {
+        is ScheduleRule.Once -> true
+        is ScheduleRule.Daily -> rule.interval == 1 && rule.times.size == 1
+        is ScheduleRule.Weekly ->
+            rule.interval == 1 && rule.times.size == 1 && rule.days.isNotEmpty()
+        else -> false
+    }
+}
+
+internal fun extractSimpleScheduleState(
+    schedule: ReminderSchedule?,
+    alert: AlertConfig,
+    nowMs: Long,
+): SimpleScheduleEditorState {
+    val defaultDate =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            .apply { timeZone = TimeZone.getDefault() }
+            .format(Date(nowMs))
+    val defaultTz = schedule?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
+    val base =
+        SimpleScheduleEditorState(
+            kind = SimpleScheduleKind.NONE,
+            date = defaultDate,
+            time = "09:00",
+            days = setOf(Weekday.MON, Weekday.WED, Weekday.FRI),
+            alertType = alert.alertType,
+            timezone = defaultTz,
+        )
+    if (schedule == null || !isSimpleSchedule(schedule)) return base
+    return when (val rule = schedule.rules.first()) {
+        is ScheduleRule.Once ->
+            base.copy(kind = SimpleScheduleKind.ONCE, date = rule.date, time = rule.time)
+        is ScheduleRule.Daily ->
+            base.copy(kind = SimpleScheduleKind.DAILY, time = rule.times.first())
+        is ScheduleRule.Weekly ->
+            base.copy(
+                kind = SimpleScheduleKind.WEEKLY,
+                days = rule.days.toSet(),
+                time = rule.times.first(),
+            )
+        else -> base
+    }
+}
+
+internal fun buildSimpleScheduleOrNull(editor: SimpleScheduleEditorState): ReminderSchedule? {
+    val trimmedTime = editor.time.trim()
+    val trimmedDate = editor.date.trim()
+    return when (editor.kind) {
+        SimpleScheduleKind.NONE -> null
+        SimpleScheduleKind.ONCE -> {
+            if (!DATE_REGEX.matches(trimmedDate) || !TIME_REGEX.matches(trimmedTime)) return null
+            ReminderSchedule(
+                timezone = editor.timezone,
+                rules = listOf(ScheduleRule.Once(date = trimmedDate, time = trimmedTime)),
+            )
+        }
+        SimpleScheduleKind.DAILY -> {
+            if (!TIME_REGEX.matches(trimmedTime)) return null
+            ReminderSchedule(
+                timezone = editor.timezone,
+                rules = listOf(ScheduleRule.Daily(times = listOf(trimmedTime), interval = 1)),
+            )
+        }
+        SimpleScheduleKind.WEEKLY -> {
+            if (!TIME_REGEX.matches(trimmedTime) || editor.days.isEmpty()) return null
+            val orderedDays = Weekday.entries.filter { it in editor.days }
+            ReminderSchedule(
+                timezone = editor.timezone,
+                rules =
+                    listOf(
+                        ScheduleRule.Weekly(
+                            days = orderedDays,
+                            times = listOf(trimmedTime),
+                            interval = 1,
+                        ),
+                    ),
+            )
+        }
+    }
+}
+
+internal fun isSimpleScheduleValid(editor: SimpleScheduleEditorState): Boolean =
+    editor.kind == SimpleScheduleKind.NONE || buildSimpleScheduleOrNull(editor) != null
+
+internal fun deriveEffectiveNoteTitle(title: String, body: String): String {
+    val trimmedTitle = title.trim()
+    if (trimmedTitle.isNotEmpty()) return trimmedTitle
+    val cleanedFirstLine =
+        body
+            .lineSequence()
+            .map { it.trim().trimStart('#', '-', '*', ' ').trim() }
+            .firstOrNull { it.isNotEmpty() }
+            ?: body.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    return cleanedFirstLine.take(MAX_FALLBACK_TITLE_CHARS)
+}
+
+private const val MAX_FALLBACK_TITLE_CHARS = 120
+
+/**
+ * Full-screen reading & simple human editing view for a single note/reminder.
+ *
+ * When `note.lockedByTabId != null`, displays a prominent tappable banner (*"Working in: <Tab>"*)
+ * plus a Detach button and keeps all note fields strictly read-only.
+ */
+@Composable
+fun NoteFullModeScreen(
+    state: NoteFullModeState,
+    callbacks: NoteFullModeCallbacks,
+    modifier: Modifier = Modifier,
+) {
+    val note = state.note
+    val lockTabId = note?.lockedByTabId
+    val isLocked = lockTabId != null
+    val canEdit = !isLocked && state.isConnected
+    val noteKey = note?.id ?: "__new__"
+    val noteRevision = note?.updatedAt ?: 0L
+
+    var title by remember(noteKey, noteRevision) { mutableStateOf(note?.title.orEmpty()) }
+    var body by remember(noteKey, noteRevision) { mutableStateOf(note?.body.orEmpty()) }
+    var previewMarkdown by remember(noteKey) { mutableStateOf(!state.isNewNote && isLocked) }
+    var keepComplexSchedule by
+        remember(noteKey, noteRevision) {
+            mutableStateOf(note?.schedule != null && !isSimpleSchedule(note.schedule))
+        }
+    var simpleSchedule by
+        remember(noteKey, noteRevision) {
+            mutableStateOf(
+                extractSimpleScheduleState(
+                    schedule = note?.schedule,
+                    alert = note?.alert ?: AlertConfig(),
+                    nowMs = state.nowMs,
+                ),
+            )
+        }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val noPickerMsg = stringResource(R.string.notes_full_no_photo_picker)
+    val photoPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) callbacks.onAttachPhoto(uri)
+        }
+
+    val scheduleValid = keepComplexSchedule || isSimpleScheduleValid(simpleSchedule)
+    val effectiveTitle = deriveEffectiveNoteTitle(title, body)
+    val canSave = canEdit && !state.isSaving && scheduleValid && effectiveTitle.isNotEmpty()
+
+    fun submitSave() {
+        if (!canSave) return
+        val resolvedSchedule =
+            if (keepComplexSchedule) note?.schedule else buildSimpleScheduleOrNull(simpleSchedule)
+        val baseAlert = note?.alert ?: AlertConfig()
+        val resolvedAlert =
+            if (keepComplexSchedule) baseAlert
+            else baseAlert.copy(alertType = simpleSchedule.alertType)
+        callbacks.onSave(
+            NoteDraftEdit(
+                title = effectiveTitle,
+                body = body,
+                schedule = resolvedSchedule,
+                alert = resolvedAlert,
+            ),
+        )
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize().imePadding().testTag("note_full_mode_screen"),
+    ) {
+        NoteFullModeTopBar(
+            isNewNote = state.isNewNote,
+            isLocked = isLocked,
+            isSaving = state.isSaving,
+            canSave = canSave,
+            previewMarkdown = previewMarkdown,
+            onTogglePreview = { previewMarkdown = !previewMarkdown },
+            onBack = callbacks.onBack,
+            onSave = ::submitSave,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        if (lockTabId != null) {
+            LockedNoteBanner(
+                tabTitle = state.lockedByTabTitle ?: lockTabId,
+                onJumpToTab = { callbacks.onJumpToLockedTab(lockTabId) },
+                onDetach = { callbacks.onDetachFromTab(lockTabId) },
+            )
+        }
+
+        Column(
+            modifier =
+                Modifier.weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (!state.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = themedCorner(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth().testTag("note_full_error"),
+                ) {
+                    Text(
+                        text = state.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            if (isLocked || previewMarkdown) {
+                NoteReadOnlyContent(
+                    title = title,
+                    body = body,
+                )
+            } else {
+                ThemedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    enabled = canEdit,
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.notes_full_title_label)) },
+                    placeholder = { Text(stringResource(R.string.notes_full_title_placeholder)) },
+                    shape = themedCorner(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("note_full_title_input"),
+                )
+                ThemedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    enabled = canEdit,
+                    minLines = 5,
+                    maxLines = 16,
+                    label = { Text(stringResource(R.string.notes_full_body_label)) },
+                    placeholder = { Text(stringResource(R.string.notes_full_body_placeholder)) },
+                    shape = themedCorner(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("note_full_body_input"),
+                )
+            }
+
+            if (note != null) {
+                NoteAttachmentsSection(
+                    note = note,
+                    canEdit = canEdit,
+                    onAttachPhoto = {
+                        try {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, noPickerMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDeleteMedia = callbacks.onDeleteMedia,
+                    onOpenHtmlMedia = callbacks.onOpenHtmlMedia,
+                    onResolveMediaFile = callbacks.onResolveMediaFile,
+                    onLoadMediaBytes = callbacks.onLoadMediaBytes,
+                )
+            }
+
+            NoteScheduleSection(
+                note = note,
+                canEdit = canEdit,
+                isLocked = isLocked,
+                keepComplexSchedule = keepComplexSchedule,
+                simpleSchedule = simpleSchedule,
+                nowMs = state.nowMs,
+                onSimpleScheduleChange = { simpleSchedule = it },
+                onClearComplexSchedule = { keepComplexSchedule = false },
+                onEditViaAgent = callbacks.onForkAgent,
+            )
+
+            if (note != null && !isLocked) {
+                NoteFullModeBottomActions(
+                    note = note,
+                    isConnected = state.isConnected,
+                    onForkAgent = callbacks.onForkAgent,
+                    onComplete = callbacks.onComplete,
+                    onArchive = callbacks.onArchive,
+                    onReopen = callbacks.onReopen,
+                    onRequestDelete = { showDeleteConfirm = true },
+                )
+            }
+
+            Spacer(Modifier.navigationBarsPadding().height(12.dp))
+        }
+    }
+
+    if (showDeleteConfirm) {
+        ThemedAlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            modifier = Modifier.testTag("note_delete_confirm_dialog"),
+            title = { Text(stringResource(R.string.notes_delete_dialog_title)) },
+            text = { Text(stringResource(R.string.notes_delete_dialog_body)) },
+            confirmButton = {
+                ThemedTextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        callbacks.onDelete()
+                    },
+                    modifier = Modifier.testTag("note_delete_confirm_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.notes_action_delete),
+                        color = AppTheme.colors.danger,
+                    )
+                }
+            },
+            dismissButton = {
+                ThemedTextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(CoreUiR.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun NoteFullModeTopBar(
+    isNewNote: Boolean,
+    isLocked: Boolean,
+    isSaving: Boolean,
+    canSave: Boolean,
+    previewMarkdown: Boolean,
+    onTogglePreview: () -> Unit,
+    onBack: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("note_full_back_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.notes_full_back),
+                )
+            }
+            Text(
+                text =
+                    stringResource(
+                        if (isNewNote) R.string.notes_full_new_title
+                        else R.string.notes_full_edit_title,
+                    ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            if (!isLocked) {
+                ThemedTextButton(
+                    onClick = onTogglePreview,
+                    modifier = Modifier.testTag("note_full_preview_toggle"),
+                ) {
+                    Text(
+                        stringResource(
+                            if (previewMarkdown) R.string.notes_full_mode_edit
+                            else R.string.notes_full_mode_preview,
+                        ),
+                    )
+                }
+                ThemedButton(
+                    onClick = onSave,
+                    enabled = canSave,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("note_full_save_button"),
+                ) {
+                    Text(
+                        stringResource(
+                            if (isSaving) R.string.notes_full_saving else R.string.notes_full_save,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockedNoteBanner(
+    tabTitle: String,
+    onJumpToTab: () -> Unit,
+    onDetach: () -> Unit,
+) {
+    Surface(
+        color = AppTheme.colors.warning.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.45f)),
+        modifier =
+            Modifier.fillMaxWidth().clickable(onClick = onJumpToTab).testTag("note_locked_banner"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = AppTheme.colors.warning,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.notes_locked_working_in, tabTitle),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.notes_locked_tap_to_jump),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ThemedOutlinedButton(
+                onClick = onDetach,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("note_locked_detach_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.notes_action_detach),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteReadOnlyContent(
+    title: String,
+    body: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = title.ifBlank { stringResource(R.string.notes_untitled) },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("note_full_readonly_title"),
+        )
+        if (body.isNotBlank()) {
+            MarkdownText(
+                markdown = body,
+                modifier = Modifier.fillMaxWidth().testTag("note_full_readonly_body"),
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.notes_full_empty_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoteAttachmentsSection(
+    note: ReminderNote,
+    canEdit: Boolean,
+    onAttachPhoto: () -> Unit,
+    onDeleteMedia: (String) -> Unit,
+    onOpenHtmlMedia: (NoteMediaItem) -> Unit,
+    onResolveMediaFile: (String) -> File?,
+    onLoadMediaBytes: (suspend (String, String) -> ByteArray?)?,
+) {
+    val images = remember(note.media) { note.media.filter { it.kind == NoteMediaKind.IMAGE } }
+    val htmls =
+        remember(note.media) { note.media.filter { it.kind == NoteMediaKind.HTML_ARTIFACT } }
+    if (!canEdit && images.isEmpty() && htmls.isEmpty()) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.notes_full_attachments_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (canEdit) {
+                ThemedOutlinedButton(
+                    onClick = onAttachPhoto,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.testTag("note_full_attach_photo_button"),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.notes_full_attach_photo),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
+        if (images.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (media in images) {
+                    Box {
+                        NoteImageThumbnail(
+                            noteId = note.id,
+                            media = media,
+                            resolveFile = onResolveMediaFile,
+                            loadBytes = onLoadMediaBytes,
+                        )
+                        if (canEdit) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                modifier =
+                                    Modifier.align(Alignment.TopEnd)
+                                        .padding(3.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onDeleteMedia(media.id) }
+                                        .testTag("note_remove_media_${media.id}"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription =
+                                            stringResource(R.string.notes_full_remove_media),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (htmls.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (media in htmls) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        NoteHtmlArtifactChip(
+                            media = media,
+                            onOpen = { onOpenHtmlMedia(media) },
+                        )
+                        if (canEdit) {
+                            IconButton(
+                                onClick = { onDeleteMedia(media.id) },
+                                modifier =
+                                    Modifier.size(28.dp).testTag("note_remove_media_${media.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription =
+                                        stringResource(R.string.notes_full_remove_media),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoteScheduleSection(
+    note: ReminderNote?,
+    canEdit: Boolean,
+    isLocked: Boolean,
+    keepComplexSchedule: Boolean,
+    simpleSchedule: SimpleScheduleEditorState,
+    nowMs: Long,
+    onSimpleScheduleChange: (SimpleScheduleEditorState) -> Unit,
+    onClearComplexSchedule: () -> Unit,
+    onEditViaAgent: () -> Unit,
+) {
+    Surface(
+        shape = themedCorner(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("note_schedule_section"),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.notes_full_schedule_label),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (isLocked || keepComplexSchedule) {
+                ComplexOrReadOnlyScheduleCard(
+                    note = note,
+                    isLocked = isLocked,
+                    isComplex = keepComplexSchedule,
+                    nowMs = nowMs,
+                    onEditViaAgent = onEditViaAgent,
+                    onClearSchedule = onClearComplexSchedule,
+                )
+            } else {
+                SimpleScheduleEditor(
+                    state = simpleSchedule,
+                    enabled = canEdit,
+                    onChange = onSimpleScheduleChange,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplexOrReadOnlyScheduleCard(
+    note: ReminderNote?,
+    isLocked: Boolean,
+    isComplex: Boolean,
+    nowMs: Long,
+    onEditViaAgent: () -> Unit,
+    onClearSchedule: () -> Unit,
+) {
+    val summary = note?.let { resolveScheduleSummary(it) }
+    val nextTrigger = note?.let { effectiveNextTriggerMs(it, nowMs) }?.let(::formatTriggerTimestamp)
+    if (summary == null) {
+        Text(
+            text = stringResource(R.string.notes_schedule_none),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    if (isComplex) {
+        Text(
+            text = stringResource(R.string.notes_schedule_complex_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    Text(
+        text = summary,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.testTag("note_complex_schedule_summary"),
+    )
+    if (nextTrigger != null) {
+        Text(
+            text = stringResource(R.string.notes_schedule_next_trigger, nextTrigger),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (isComplex && !isLocked) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemedButton(
+                onClick = onEditViaAgent,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("note_edit_via_agent_button"),
+            ) {
+                Icon(
+                    imageVector = AppIcons.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.notes_schedule_edit_via_agent))
+            }
+            ThemedTextButton(
+                onClick = onClearSchedule,
+                modifier = Modifier.testTag("note_schedule_clear_button"),
+            ) {
+                Text(stringResource(R.string.notes_schedule_clear))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SimpleScheduleEditor(
+    state: SimpleScheduleEditorState,
+    enabled: Boolean,
+    onChange: (SimpleScheduleEditorState) -> Unit,
+) {
+    val kindOptions =
+        listOf(
+            SimpleScheduleKind.NONE to R.string.notes_schedule_none,
+            SimpleScheduleKind.ONCE to R.string.notes_schedule_once,
+            SimpleScheduleKind.DAILY to R.string.notes_schedule_daily,
+            SimpleScheduleKind.WEEKLY to R.string.notes_schedule_weekly,
+        )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for ((kind, labelRes) in kindOptions) {
+            ThemedFilterChip(
+                selected = state.kind == kind,
+                onClick = { if (enabled) onChange(state.copy(kind = kind)) },
+                label = { Text(stringResource(labelRes)) },
+                modifier = Modifier.testTag("schedule_kind_${kind.name.lowercase()}"),
+            )
+        }
+    }
+
+    if (state.kind != SimpleScheduleKind.NONE) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.kind == SimpleScheduleKind.ONCE) {
+                ThemedTextField(
+                    value = state.date,
+                    onValueChange = { onChange(state.copy(date = it)) },
+                    enabled = enabled,
+                    singleLine = true,
+                    isError = !DATE_REGEX.matches(state.date.trim()),
+                    label = { Text(stringResource(R.string.notes_schedule_date_label)) },
+                    textStyle =
+                        MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                    shape = themedCorner(10.dp),
+                    modifier = Modifier.weight(1f).testTag("schedule_date_input"),
+                )
+            }
+            ThemedTextField(
+                value = state.time,
+                onValueChange = { onChange(state.copy(time = it)) },
+                enabled = enabled,
+                singleLine = true,
+                isError = !TIME_REGEX.matches(state.time.trim()),
+                label = { Text(stringResource(R.string.notes_schedule_time_label)) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                shape = themedCorner(10.dp),
+                modifier = Modifier.weight(1f).testTag("schedule_time_input"),
+            )
+        }
+
+        if (state.kind == SimpleScheduleKind.WEEKLY) {
+            Text(
+                text = stringResource(R.string.notes_schedule_days_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val dayLabels =
+                listOf(
+                    Weekday.MON to R.string.notes_day_mon,
+                    Weekday.TUE to R.string.notes_day_tue,
+                    Weekday.WED to R.string.notes_day_wed,
+                    Weekday.THU to R.string.notes_day_thu,
+                    Weekday.FRI to R.string.notes_day_fri,
+                    Weekday.SAT to R.string.notes_day_sat,
+                    Weekday.SUN to R.string.notes_day_sun,
+                )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for ((day, labelRes) in dayLabels) {
+                    val chosen = day in state.days
+                    ThemedFilterChip(
+                        selected = chosen,
+                        onClick = {
+                            if (enabled) {
+                                val next = if (chosen) state.days - day else state.days + day
+                                if (next.isNotEmpty()) onChange(state.copy(days = next))
+                            }
+                        },
+                        label = { Text(stringResource(labelRes)) },
+                        modifier = Modifier.testTag("schedule_day_${day.wireValue}"),
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = stringResource(R.string.notes_schedule_alert_type),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemedFilterChip(
+                selected = state.alertType == AlertType.NOTIFICATION,
+                onClick = {
+                    if (enabled) onChange(state.copy(alertType = AlertType.NOTIFICATION))
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.notes_alert_notification)) },
+                modifier = Modifier.testTag("alert_type_notification"),
+            )
+            ThemedFilterChip(
+                selected = state.alertType == AlertType.ALARM,
+                onClick = { if (enabled) onChange(state.copy(alertType = AlertType.ALARM)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = AppIcons.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.notes_alert_alarm)) },
+                modifier = Modifier.testTag("alert_type_alarm"),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoteFullModeBottomActions(
+    note: ReminderNote,
+    isConnected: Boolean,
+    onForkAgent: () -> Unit,
+    onComplete: () -> Unit,
+    onArchive: () -> Unit,
+    onReopen: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ThemedButton(
+            onClick = onForkAgent,
+            enabled = isConnected,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("note_full_fork_button"),
+        ) {
+            Icon(
+                imageVector = AppIcons.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.notes_action_fork_agent))
+        }
+        if (note.status == NoteStatus.ACTIVE) {
+            ThemedOutlinedButton(
+                onClick = onComplete,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("note_full_done_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.notes_action_done))
+            }
+            ThemedOutlinedButton(
+                onClick = onArchive,
+                enabled = isConnected,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("note_full_archive_button"),
+            ) {
+                Text(stringResource(R.string.notes_action_archive))
+            }
+        } else {
+            ThemedOutlinedButton(
+                onClick = onReopen,
+                enabled = isConnected,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("note_full_reopen_button"),
+            ) {
+                Text(stringResource(R.string.notes_action_reopen))
+            }
+        }
+        ThemedTextButton(
+            onClick = onRequestDelete,
+            enabled = isConnected,
+            modifier = Modifier.testTag("note_full_delete_button"),
+        ) {
+            Icon(
+                imageVector = AppIcons.DeleteOutline,
+                contentDescription = null,
+                tint = AppTheme.colors.danger,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.notes_action_delete),
+                color = AppTheme.colors.danger,
+            )
+        }
+    }
+}

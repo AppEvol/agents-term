@@ -11,6 +11,7 @@ import com.appevol.agentsterm.connect.parseSshSetupUri
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -30,6 +31,7 @@ import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugUiSnapshot
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.di.AppContainer
+import com.appevol.agentsterm.reminders.ReminderController
 import com.appevol.agentsterm.skills.SkillController
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.TabHistoryController
@@ -47,6 +49,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -202,6 +206,9 @@ class MainViewModel(
             clockMs = container.clockMs,
         )
     val desktop = container.createDesktopController(repo = repo, scope = viewModelScope)
+    val reminders: ReminderController =
+        container.createReminderController(repo = repo, scope = viewModelScope)
+    val notesNav = NotesTabNavController { _route.value = AppRoute.Workspace }
     internal val chatFeedStore: ChatFeedStore = container.createChatFeedStore(viewModelScope)
     internal val activeChatFeed: StateFlow<ActiveChatFeedState> = chatFeedStore.activeFeed
     val createTabError: StateFlow<String?> = newTabController.error
@@ -238,6 +245,13 @@ class MainViewModel(
             chromeState = repo.chromeState,
             tabStoreFor = repo::tabStore,
         )
+        viewModelScope.launch {
+            repo.chromeState
+                .filter { it.connectionState == ConnectionState.CONNECTED }
+                .map { it.reminders }
+                .distinctUntilChanged()
+                .collect { reminders.onRemoteNotesSynced(it) }
+        }
         if (container.autoStartSideEffects) {
             appUpdateController.checkIfDue()
             viewModelScope.launch(container.ioDispatcher) {
@@ -252,6 +266,7 @@ class MainViewModel(
         desktop.stream.onForegroundChanged(inForeground)
         if (inForeground) {
             debugRecorder.record("lifecycle", "on_foreground", "App resumed to foreground")
+            reminders.reloadFromMirror()
             repo.ensureConnectedOnForeground()
             appUpdateController.checkIfDue()
         } else {
@@ -370,6 +385,7 @@ class MainViewModel(
     }
 
     fun selectTab(tabId: String) {
+        notesNav.exitNotes()
         repo.selectTab(tabId)
         chatFeedStore.syncNow()
     }
@@ -656,6 +672,7 @@ class NewTabController(
         model: String? = null,
         systemPrompt: String? = null,
         shellMode: ShellMode? = null,
+        attachedNoteIds: List<String> = emptyList(),
         onCreated: () -> Unit = {},
     ) {
         if (_isCreating.value) return
@@ -674,6 +691,9 @@ class NewTabController(
                             systemPrompt =
                                 if (agent.isShell) null else systemPrompt?.trim().orEmpty(),
                             shellMode = if (agent.isShell) shellMode else null,
+                            attachedNoteIds =
+                                if (agent.isShell || attachedNoteIds.isEmpty()) null
+                                else attachedNoteIds,
                         ),
                     )
                 res.onSuccess {
@@ -687,5 +707,42 @@ class NewTabController(
                 _isCreating.value = false
             }
         }
+    }
+}
+
+/** Coordinates navigation state for the persistent Notes tab and Full Mode editor. */
+class NotesTabNavController(
+    private val showWorkspace: () -> Unit,
+) {
+    private val _isNotesSelected = MutableStateFlow(false)
+    val isNotesSelected: StateFlow<Boolean> = _isNotesSelected.asStateFlow()
+
+    private val _fullModeTarget = MutableStateFlow<NoteFullModeTarget?>(null)
+    val fullModeTarget: StateFlow<NoteFullModeTarget?> = _fullModeTarget.asStateFlow()
+
+    fun selectNotesTab() {
+        _isNotesSelected.value = true
+        showWorkspace()
+    }
+
+    fun openNoteInFullMode(noteId: String) {
+        _isNotesSelected.value = true
+        _fullModeTarget.value = NoteFullModeTarget.Existing(noteId)
+        showWorkspace()
+    }
+
+    fun openNewNoteEditor() {
+        _isNotesSelected.value = true
+        _fullModeTarget.value = NoteFullModeTarget.New
+        showWorkspace()
+    }
+
+    fun closeFullMode() {
+        _fullModeTarget.value = null
+    }
+
+    fun exitNotes() {
+        _isNotesSelected.value = false
+        _fullModeTarget.value = null
     }
 }
