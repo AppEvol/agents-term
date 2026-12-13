@@ -107,6 +107,7 @@ async fn register_ws_client(
         throughput: rates,
         stream_epoch: st.store.stream_epoch(),
         desktop: st.desktop.status(),
+        reminders: st.reminders.list(),
         ts: now_ms(),
     };
     let snapshot_text = serde_json::to_string(&snapshot).ok()?;

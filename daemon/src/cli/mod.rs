@@ -11,7 +11,7 @@ use crate::sys::config::{
 };
 use crate::sys::log::{set_level as set_log_level, LogLevel};
 
-const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|trace|desktop] [options]\n\
+const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|reminder|trace|desktop] [options]\n\
 \n\
   serve           run the daemon (default); binds the Tailscale IPv4 unless --host is given\n\
   install         install/update systemd --user or detached+@reboot service and verify health\n\
@@ -23,6 +23,7 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   version         print the daemon version and build hash (--hash-only for hash only)\n\
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
   artifact        create, list, or inspect HTML artifacts for the current tab\n\
+  reminder        list, search, create, update, or schedule persistent notes & reminders\n\
   trace           start or stop a Perfetto trace of the running daemon (see 'trace --help')\n\
   desktop         start, stop, or inspect the virtual desktop shown in the app (see 'desktop --help')\n\
 \n\
@@ -102,6 +103,15 @@ pub fn run_main() -> ExitCode {
             return ExitCode::from(crate::content::artifacts::run_artifact_cli(
                 "agentsterm-daemon artifact",
                 artifact_args,
+            ) as u8);
+        }
+        if first == "reminder" {
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            }
+            return ExitCode::from(crate::reminders::cli::run_reminder_cli(
+                "agentsterm-daemon reminder",
+                &argv[1..],
             ) as u8);
         }
         if first == "update" {

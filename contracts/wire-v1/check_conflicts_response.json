@@ -1,0 +1,14 @@
+{
+  "conflicts": [
+    {
+      "gapMinutes": 0,
+      "kind": "overlap",
+      "otherEndMs": 1781646000000,
+      "otherNoteId": "note_fedcba9876543210",
+      "otherStartMs": 1781644200000,
+      "otherTitle": "Multi-rule schedule sample",
+      "proposedEndMs": 1781645400000,
+      "proposedStartMs": 1781643600000
+    }
+  ]
+}

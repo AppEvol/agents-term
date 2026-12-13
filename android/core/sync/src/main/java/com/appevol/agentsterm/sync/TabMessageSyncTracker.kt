@@ -38,6 +38,9 @@ internal val WsServerEvent.isLiveTailEvent: Boolean
             is WsServerEvent.ModelThroughput,
             is WsServerEvent.DaemonUpdateStatus,
             is WsServerEvent.DesktopStatus,
+            is WsServerEvent.ReminderCreated,
+            is WsServerEvent.ReminderUpdated,
+            is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
             is WsServerEvent.Unknown -> false
         }

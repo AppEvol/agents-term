@@ -20,6 +20,14 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory
 
+@JsonClass(generateAdapter = true)
+data class AckReminderRequest(
+    val action: ReminderAckAction,
+    val triggeredAtMs: Long? = null,
+    val snoozeMinutes: Int? = null,
+    val snoozedUntilMs: Long? = null,
+)
+
 /**
  * Identifier of a coding-agent harness or the built-in shell. Tolerates unrecognized harness
  * identifiers so new VM harnesses work across versions.
@@ -115,6 +123,28 @@ data class AgentUsageResponse(
     val error: String? = null,
 )
 
+/** Alert behavior configuration when a reminder triggers. */
+@JsonClass(generateAdapter = true)
+data class AlertConfig(
+    val alertType: AlertType = AlertType.NOTIFICATION,
+    val snoozeMinutes: Int = 10,
+    val autoSilenceMinutes: Int = 10,
+    val vibrate: Boolean = true,
+    /** Optional advance heads-up notifications (minutes before the main trigger). */
+    val leadMinutes: List<Int> = emptyList(),
+)
+
+/** Delivery style when a scheduled reminder fires on the phone. */
+@JsonClass(generateAdapter = false)
+enum class AlertType(val wireValue: String) {
+    @Json(name = "notification") NOTIFICATION("notification"),
+    @Json(name = "alarm") ALARM("alarm");
+
+    companion object {
+        fun fromWireValue(raw: String): AlertType? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class AppHelloReporter(
     val enabled: Boolean = false,
@@ -137,6 +167,20 @@ data class ArtifactCapabilities(
 @JsonClass(generateAdapter = true)
 data class ArtifactsResponse(
     val artifacts: List<HtmlArtifact>,
+)
+
+@JsonClass(generateAdapter = true)
+data class AttachReminderHtmlArtifactRequest(
+    val tabId: String? = null,
+    val artifactId: String? = null,
+    val html: String? = null,
+    val title: String? = null,
+    val actorTabId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AttachTabNotesRequest(
+    val noteIds: List<String> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -204,6 +248,21 @@ data class ChatMessage(
 )
 
 @JsonClass(generateAdapter = true)
+data class CheckConflictsRequest(
+    val schedule: ReminderSchedule,
+    val durationMinutes: Int? = null,
+    val bufferMinutes: Int? = null,
+    val days: Int? = null,
+    val fromMs: Long? = null,
+    val ignoreNoteId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class CheckConflictsResponse(
+    val conflicts: List<ScheduleConflict>,
+)
+
+@JsonClass(generateAdapter = true)
 data class ClosedTabSummary(
     val id: String,
     val title: String,
@@ -221,6 +280,36 @@ data class ClosedTabsResponse(
     val closedTabs: List<ClosedTabSummary>,
 )
 
+/** Classification of a detected schedule conflict between two events. */
+@JsonClass(generateAdapter = false)
+enum class ConflictKind(val wireValue: String) {
+    @Json(name = "overlap") OVERLAP("overlap"),
+    @Json(name = "proximity") PROXIMITY("proximity");
+
+    companion object {
+        fun fromWireValue(raw: String): ConflictKind? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class CreateReminderRequest(
+    val title: String = "",
+    val body: String? = null,
+    val pinned: Boolean? = null,
+    val tags: List<String>? = null,
+    val location: String? = null,
+    val durationMinutes: Int? = null,
+    val metadata: Map<String, String>? = null,
+    val schedule: ReminderSchedule? = null,
+    val alert: AlertConfig? = null,
+    /** When set to an open non-shell tab ID, the new note auto-attaches and locks to that tab. */
+    val sourceTabId: String? = null,
+    val sourceMessageId: String? = null,
+    val checkConflicts: Boolean? = null,
+    val bufferMinutes: Int? = null,
+    val strictConflicts: Boolean? = null,
+)
+
 @JsonClass(generateAdapter = true)
 data class CreateTabRequest(
     val agent: AgentKind? = null,
@@ -230,6 +319,7 @@ data class CreateTabRequest(
     val model: String? = null,
     val systemPrompt: String? = null,
     val shellMode: ShellMode? = null,
+    val attachedNoteIds: List<String>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -381,6 +471,12 @@ data class DebugDumpUploadResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class DeleteReminderResponse(
+    val ok: Boolean,
+    val deletedId: String,
+)
+
+@JsonClass(generateAdapter = true)
 data class DeleteTabResponse(
     val ok: Boolean,
     val closedTab: ClosedTabSummary? = null,
@@ -480,6 +576,13 @@ data class InterruptTabRequest(
     val clientMutationId: String? = null,
 )
 
+/** Explicit local date (`YYYY-MM-DD`) and local wall-clock time (`HH:MM`) entry. */
+@JsonClass(generateAdapter = true)
+data class LocalDateTimeEntry(
+    val date: String,
+    val time: String,
+)
+
 @JsonClass(generateAdapter = true)
 data class MessageAttachment(
     val id: String,
@@ -561,6 +664,44 @@ data class ModelThroughput(
     val tokensPerSecond: Double,
     val expiresAt: Long,
 )
+
+/**
+ * Metadata for an image or HTML artifact owned by a note under `$AGENTSTERM_HOME/reminders/media/`.
+ */
+@JsonClass(generateAdapter = true)
+data class NoteMediaItem(
+    val id: String,
+    val kind: NoteMediaKind,
+    val name: String = "",
+    val title: String? = null,
+    val mimeType: String = "",
+    val bytes: Long = 0L,
+    val sha256: String = "",
+    val createdAt: Long = 0L,
+)
+
+/** Type of binary/rich payload owned by a note. */
+@JsonClass(generateAdapter = false)
+enum class NoteMediaKind(val wireValue: String) {
+    @Json(name = "image") IMAGE("image"),
+    @Json(name = "html_artifact") HTML_ARTIFACT("html_artifact");
+
+    companion object {
+        fun fromWireValue(raw: String): NoteMediaKind? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
+/** Lifecycle status of a persistent note/reminder. */
+@JsonClass(generateAdapter = false)
+enum class NoteStatus(val wireValue: String) {
+    @Json(name = "active") ACTIVE("active"),
+    @Json(name = "completed") COMPLETED("completed"),
+    @Json(name = "archived") ARCHIVED("archived");
+
+    companion object {
+        fun fromWireValue(raw: String): NoteStatus? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
 
 /** Tool-execution permission policy for an agent tab or single turn override. */
 @JsonClass(generateAdapter = false)
@@ -678,6 +819,89 @@ data class QueuedMessage(
     val clientMutationId: String? = null,
 )
 
+/** Action reported when a user interacts with a fired notification or alarm. */
+@JsonClass(generateAdapter = false)
+enum class ReminderAckAction(val wireValue: String) {
+    @Json(name = "dismiss") DISMISS("dismiss"),
+    @Json(name = "snooze") SNOOZE("snooze"),
+    @Json(name = "complete") COMPLETE("complete");
+
+    companion object {
+        fun fromWireValue(raw: String): ReminderAckAction? = entries.firstOrNull {
+            it.wireValue == raw
+        }
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class ReminderMediaResponse(
+    val reminder: ReminderNote,
+    val media: NoteMediaItem,
+)
+
+/** Persistent Keep-style note and optional scheduled reminder/alarm. */
+@JsonClass(generateAdapter = true)
+data class ReminderNote(
+    val id: String,
+    val title: String = "",
+    val body: String = "",
+    val status: NoteStatus = NoteStatus.ACTIVE,
+    val pinned: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val location: String? = null,
+    /** Event duration in minutes used for deterministic conflict overlap detection. */
+    val durationMinutes: Int? = null,
+    val metadata: Map<String, String> = emptyMap(),
+    val media: List<NoteMediaItem> = emptyList(),
+    val schedule: ReminderSchedule? = null,
+    val alert: AlertConfig = AlertConfig(),
+    /** Active snooze override instant (epoch ms), if currently snoozed. */
+    val snoozedUntilMs: Long? = null,
+    val lastTriggeredAtMs: Long? = null,
+    val lastDismissedAtMs: Long? = null,
+    val occurrenceCount: Int = 0,
+    /** Computed next trigger instant (epoch ms) for display and sorting. */
+    val nextTriggerAtMs: Long? = null,
+    /** Compact human-readable schedule summary generated by the daemon. */
+    val scheduleSummary: String? = null,
+    /** Open agent tab currently holding an exclusive write-lock on this note, if any. */
+    val lockedByTabId: String? = null,
+    val sourceTabId: String? = null,
+    val sourceMessageId: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+/** Timezone-aware, multi-rule schedule configuration for a reminder. */
+@JsonClass(generateAdapter = true)
+data class ReminderSchedule(
+    /** IANA timezone ID (e.g. `"America/Denver"`). */
+    val timezone: String,
+    /** One or more schedule rules combined onto a single chronological timeline. */
+    val rules: List<ScheduleRule> = emptyList(),
+    /** Optional inclusive start date (`YYYY-MM-DD`) in `timezone`. */
+    val startDate: String? = null,
+    /** Optional inclusive end date (`YYYY-MM-DD`) in `timezone`. */
+    val endDate: String? = null,
+    /** Optional maximum number of occurrences from the start of the schedule. */
+    val maxOccurrences: Int? = null,
+    /** Local dates (`YYYY-MM-DD`) skipped without breaking the series. */
+    val excludeDates: List<String> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class RemindersCapabilities(
+    val maxNotes: Int = 0,
+    val maxMediaPerNote: Int = 0,
+    val maxImageBytes: Long = 0L,
+    val maxHtmlBytes: Long = 0L,
+)
+
+@JsonClass(generateAdapter = true)
+data class RemindersResponse(
+    val reminders: List<ReminderNote>,
+)
+
 @JsonClass(generateAdapter = true)
 data class ReviveTabResponse(
     val tab: TabRecord,
@@ -688,6 +912,95 @@ data class ReviveTabResponse(
     val totalCount: Int = 0,
     val seq: Long = 0L,
     val streamEpoch: String = "",
+)
+
+/** Detected time overlap or tight-proximity warning against an existing active reminder. */
+@JsonClass(generateAdapter = true)
+data class ScheduleConflict(
+    val kind: ConflictKind,
+    val otherNoteId: String,
+    val otherTitle: String,
+    val proposedStartMs: Long,
+    val proposedEndMs: Long,
+    val otherStartMs: Long,
+    val otherEndMs: Long,
+    val gapMinutes: Long,
+)
+
+/**
+ * One firing rule inside a [`ReminderSchedule`]. Multiple rules merge onto one timeline (e.g.
+ * `Tue/Thu @ 15:00` plus `Fri @ 17:00`).
+ */
+sealed interface ScheduleRule {
+    /** Fires once on `date` (`YYYY-MM-DD`) at `time` (`HH:MM`) in the schedule's timezone. */
+    @JsonClass(generateAdapter = true)
+    data class Once(
+        val date: String,
+        val time: String,
+    ) : ScheduleRule
+
+    /** Fires on an explicit list of irregular local date/time pairs. */
+    @JsonClass(generateAdapter = true)
+    data class Dates(
+        val entries: List<LocalDateTimeEntry>,
+    ) : ScheduleRule
+
+    /** Fires every `interval` days at each wall-clock time in `times` (`HH:MM`). */
+    @JsonClass(generateAdapter = true)
+    data class Daily(
+        val times: List<String>,
+        val interval: Int = 1,
+    ) : ScheduleRule
+
+    /** Fires every `interval` weeks on `days` at each time in `times` (`HH:MM`). */
+    @JsonClass(generateAdapter = true)
+    data class Weekly(
+        val days: List<Weekday>,
+        val times: List<String>,
+        val interval: Int = 1,
+    ) : ScheduleRule
+
+    /** Fires every `interval` months on `daysOfMonth` (`1..=31` or `-1` for last day of month). */
+    @JsonClass(generateAdapter = true)
+    data class MonthlyDay(
+        val daysOfMonth: List<Int>,
+        val times: List<String>,
+        val interval: Int = 1,
+    ) : ScheduleRule
+
+    /** Fires every `interval` months on the `nth` weekday (`1..=5`, or `-1` for last weekday). */
+    @JsonClass(generateAdapter = true)
+    data class MonthlyNthWeekday(
+        val nth: Int,
+        val times: List<String>,
+        val weekday: Weekday,
+        val interval: Int = 1,
+    ) : ScheduleRule
+
+    /**
+     * Fires every `interval` years on `month` (`1..=12`) and `day` (`1..=31`, clamped on non-leap
+     * years).
+     */
+    @JsonClass(generateAdapter = true)
+    data class Yearly(
+        val day: Int,
+        val month: Int,
+        val times: List<String>,
+        val interval: Int = 1,
+    ) : ScheduleRule
+}
+
+/** One materialized occurrence of a scheduled reminder within a query window. */
+@JsonClass(generateAdapter = true)
+data class ScheduledOccurrence(
+    val noteId: String,
+    val title: String,
+    val alertType: AlertType,
+    val triggerAtMs: Long,
+    val endAtMs: Long,
+    val durationMinutes: Int,
+    val isSnooze: Boolean = false,
+    val location: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -740,6 +1053,7 @@ data class ServerInfo(
     val artifacts: ArtifactCapabilities = ArtifactCapabilities(),
     val skills: SkillsCapabilities = SkillsCapabilities(),
     val pty: PtyCapabilities = PtyCapabilities(),
+    val reminders: RemindersCapabilities = RemindersCapabilities(),
     val selfUpdate: DaemonSelfUpdateInfo = DaemonSelfUpdateInfo(),
 )
 
@@ -763,6 +1077,12 @@ data class SingleArtifactResponse(
 @JsonClass(generateAdapter = true)
 data class SingleMessageResponse(
     val message: ChatMessage,
+)
+
+@JsonClass(generateAdapter = true)
+data class SingleReminderResponse(
+    val reminder: ReminderNote,
+    val conflicts: List<ScheduleConflict> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -795,6 +1115,12 @@ data class TabMessagesResponse(
      * newest message when `messages` is empty), used as an exact splice anchor.
      */
     val prevMessageId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class TabNotesMutationResponse(
+    val tab: TabRecord,
+    val reminders: List<ReminderNote>,
 )
 
 @JsonClass(generateAdapter = true)
@@ -832,6 +1158,10 @@ data class TabRecord(
      * artifact mutation within the current daemon `stream_epoch`).
      */
     val seq: Long = 0L,
+    /**
+     * Persistent note/reminder IDs currently attached to and exclusively locked by this open tab.
+     */
+    val attachedNoteIds: List<String> = emptyList(),
 )
 
 /** Lifecycle status of an agent or shell tab. */
@@ -902,10 +1232,36 @@ enum class ToolCallStatus(val wireValue: String) {
     }
 }
 
+@JsonClass(generateAdapter = true)
+data class UpcomingRemindersResponse(
+    val fromMs: Long,
+    val toMs: Long,
+    val occurrences: List<ScheduledOccurrence>,
+)
+
 /** Body of `PATCH /api/tabs/:id/messages/:message`. */
 @JsonClass(generateAdapter = true)
 data class UpdateMessageRequest(
     val pinned: Boolean? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateReminderRequest(
+    val title: String? = null,
+    val body: String? = null,
+    val status: NoteStatus? = null,
+    val pinned: Boolean? = null,
+    val tags: List<String>? = null,
+    val location: String? = null,
+    val durationMinutes: Int? = null,
+    val metadata: Map<String, String>? = null,
+    val schedule: ReminderSchedule? = null,
+    val alert: AlertConfig? = null,
+    /** Agent tab performing this mutation (enforces strict attached-only write locking). */
+    val actorTabId: String? = null,
+    val checkConflicts: Boolean? = null,
+    val bufferMinutes: Int? = null,
+    val strictConflicts: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -943,6 +1299,22 @@ data class UsageStats(
     val sessionCostUsd: Double? = null,
     val durationMs: Long? = null,
 )
+
+/** Day of week used in weekly and monthly-nth-weekday schedule rules. */
+@JsonClass(generateAdapter = false)
+enum class Weekday(val wireValue: String) {
+    @Json(name = "mon") MON("mon"),
+    @Json(name = "tue") TUE("tue"),
+    @Json(name = "wed") WED("wed"),
+    @Json(name = "thu") THU("thu"),
+    @Json(name = "fri") FRI("fri"),
+    @Json(name = "sat") SAT("sat"),
+    @Json(name = "sun") SUN("sun");
+
+    companion object {
+        fun fromWireValue(raw: String): Weekday? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
 
 /** Policy for daemon self-update or rollback when agent turns are currently running. */
 @JsonClass(generateAdapter = false)
@@ -1005,6 +1377,7 @@ sealed interface WsServerEvent {
         val closedTabs: List<ClosedTabSummary> = emptyList(),
         val desktop: com.appevol.agentsterm.data.DesktopStatus =
             com.appevol.agentsterm.data.DesktopStatus(),
+        val reminders: List<ReminderNote> = emptyList(),
         val server: ServerInfo = ServerInfo(),
         val streamEpoch: String = "",
         val tabs: List<TabRecord> = emptyList(),
@@ -1121,6 +1494,21 @@ sealed interface WsServerEvent {
     ) : WsServerEvent
 
     @JsonClass(generateAdapter = true)
+    data class ReminderCreated(
+        val reminder: ReminderNote,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ReminderUpdated(
+        val reminder: ReminderNote,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ReminderDeleted(
+        val reminderId: String,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
     data class AppStateRequest(
         val command: String,
         val requestId: String,
@@ -1146,6 +1534,7 @@ data class RawJson(val json: String) {
 fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder =
     add(ptyClientCommandAdapterFactory())
         .add(ptyServerControlAdapterFactory())
+        .add(scheduleRuleAdapterFactory())
         .add(wsClientMessageAdapterFactory())
         .add(wsServerEventAdapterFactory())
         .add(
@@ -1180,6 +1569,7 @@ fun wireEnvelopeClassFor(value: Any?): Class<*>? =
     when (value) {
         is PtyClientCommand -> PtyClientCommand::class.java
         is PtyServerControl -> PtyServerControl::class.java
+        is ScheduleRule -> ScheduleRule::class.java
         is WsClientMessage -> WsClientMessage::class.java
         is WsServerEvent -> WsServerEvent::class.java
         else -> null
@@ -1197,6 +1587,16 @@ private fun ptyServerControlAdapterFactory(): PolymorphicJsonAdapterFactory<PtyS
         .withSubtype(PtyServerControl.Exit::class.java, "exit")
         .withSubtype(PtyServerControl.Error::class.java, "error")
         .withFallbackJsonAdapter(unknownEnvelopeAdapter(PtyServerControl::Unknown))
+
+private fun scheduleRuleAdapterFactory(): PolymorphicJsonAdapterFactory<ScheduleRule> =
+    PolymorphicJsonAdapterFactory.of(ScheduleRule::class.java, "type")
+        .withSubtype(ScheduleRule.Once::class.java, "once")
+        .withSubtype(ScheduleRule.Dates::class.java, "dates")
+        .withSubtype(ScheduleRule.Daily::class.java, "daily")
+        .withSubtype(ScheduleRule.Weekly::class.java, "weekly")
+        .withSubtype(ScheduleRule.MonthlyDay::class.java, "monthly_day")
+        .withSubtype(ScheduleRule.MonthlyNthWeekday::class.java, "monthly_nth_weekday")
+        .withSubtype(ScheduleRule.Yearly::class.java, "yearly")
 
 private fun wsClientMessageAdapterFactory(): PolymorphicJsonAdapterFactory<WsClientMessage> =
     PolymorphicJsonAdapterFactory.of(WsClientMessage::class.java, "type")
@@ -1223,6 +1623,9 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.ModelThroughput::class.java, "model_throughput")
         .withSubtype(WsServerEvent.DaemonUpdateStatus::class.java, "daemon_update_status")
         .withSubtype(WsServerEvent.DesktopStatus::class.java, "desktop_status")
+        .withSubtype(WsServerEvent.ReminderCreated::class.java, "reminder_created")
+        .withSubtype(WsServerEvent.ReminderUpdated::class.java, "reminder_updated")
+        .withSubtype(WsServerEvent.ReminderDeleted::class.java, "reminder_deleted")
         .withSubtype(WsServerEvent.AppStateRequest::class.java, "app_state_request")
         .withFallbackJsonAdapter(unknownEnvelopeAdapter(WsServerEvent::Unknown))
 

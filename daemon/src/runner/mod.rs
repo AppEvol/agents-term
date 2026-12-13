@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::protocol::{ChatMessage, MessageRole, MessageStatus, WsServerEvent};
+use crate::reminders::ReminderStore;
 use crate::store::StateStore;
 use crate::sys::util::{now_ms, rand_hex, MutexExt};
 
@@ -43,6 +44,7 @@ pub struct InterruptRequest<'a> {
 #[derive(Clone)]
 pub struct AgentRunner {
     store: StateStore,
+    reminders: Option<ReminderStore>,
     broadcast: BroadcastFn,
     /// Serializes synchronous prompt submission, interrupt-with-prompt, and queue drain decisions
     /// so concurrent identical `clientMutationId` retries cannot spawn duplicate turns/queue items.
@@ -72,6 +74,7 @@ impl AgentRunner {
         let status = StatusCoalescer::new(Arc::clone(&broadcast), status_detail_throttle);
         Self {
             store,
+            reminders: None,
             broadcast,
             submit_lock: Arc::new(Mutex::new(())),
             turns: TurnRegistry::new(),
@@ -80,6 +83,11 @@ impl AgentRunner {
             shutting_down: Arc::new(AtomicBool::new(false)),
             on_idle: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn with_reminders(mut self, reminders: ReminderStore) -> Self {
+        self.reminders = Some(reminders);
+        self
     }
 
     pub fn set_on_idle(&self, cb: Arc<dyn Fn() + Send + Sync>) {

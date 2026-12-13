@@ -13,6 +13,7 @@ use crate::protocol::{
     PermissionMode, SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::pty::shell::signal_process_group;
+use crate::reminders::prompt_with_attached_notes;
 use crate::store::RESTART_INTERRUPTED_REASON;
 use crate::sys::config::home_dir;
 use crate::sys::log::{log_error, log_info};
@@ -265,11 +266,29 @@ impl AgentRunner {
             assistant_message: Box::new(assistant_message),
         };
 
-        // Agents are handed any quoted reply excerpt, image file paths, and active per-message
-        // skill instructions in the prompt sent to the CLI while keeping the saved user message
-        // transcript clean.
+        // Agents are handed any quoted reply excerpt, attached persistent notes, image file paths,
+        // and active per-message skill instructions in the prompt sent to the CLI while keeping the
+        // saved user message transcript clean.
+        let attached_notes = if !agent.is_shell() {
+            let note_ids = self
+                .store
+                .get_tab(&tab_id)
+                .map(|t| t.attached_note_ids)
+                .unwrap_or_else(|| tab.attached_note_ids.clone());
+            if note_ids.is_empty() {
+                Vec::new()
+            } else {
+                self.reminders
+                    .as_ref()
+                    .map(|r| r.get_many(&note_ids))
+                    .unwrap_or_default()
+            }
+        } else {
+            Vec::new()
+        };
         let agent_prompt =
             prompt_with_reply(prompt_text, effective_reply.zip(reply_excerpt.as_deref()));
+        let agent_prompt = prompt_with_attached_notes(&agent_prompt, &attached_notes);
         let agent_prompt = prompt_with_attachments(&agent_prompt, attachments);
         let agent_prompt = prompt_with_skills(&agent_prompt, skills);
 

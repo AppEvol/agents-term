@@ -18,6 +18,7 @@
 mod desktop;
 mod enums;
 mod http;
+mod reminders;
 mod server_info;
 mod tabs;
 mod ws;
@@ -33,6 +34,7 @@ pub use enums::{
     ShellMode, TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,
 };
 pub use http::*;
+pub use reminders::*;
 pub use server_info::*;
 pub use tabs::*;
 pub use ws::*;

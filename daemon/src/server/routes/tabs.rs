@@ -10,19 +10,21 @@ use crate::protocol::{
     ReviveTabResponse, SendStdinRequest, ShellMode, SingleTabResponse, TabPatch, TabStatus,
     UpdateTabRequest, WsServerEvent,
 };
+use crate::reminders::ReminderStoreError;
 use crate::runner::InterruptRequest;
 use crate::store::{
-    validate_working_dir_async, MutationOutcome, ReviveTabError, StateStore, TabPublishLock,
-    DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
+    validate_working_dir_async, CreateTabError, MutationOutcome, ReviveTabError, StateStore,
+    TabPublishLock, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
 };
+use crate::sys::log::log_warn;
 
 use super::super::auth::{
     error_status, json_status, parse_optional_json, reject_non_json_content_type,
 };
 use super::super::AppState;
 use super::{
-    create_tab_error_response, enqueue_error_response, message_attachments, message_reply_to,
-    message_skills,
+    create_tab_error_response, dedup_note_ids, enqueue_error_response, message_attachments,
+    message_reply_to, message_skills, reminder_error_response,
 };
 
 pub(in crate::server) async fn get_tabs(State(st): State<Arc<AppState>>) -> Response {
@@ -48,13 +50,37 @@ pub(in crate::server) async fn post_tabs(
         },
         None => None,
     };
+    let attached_note_ids = dedup_note_ids(req.attached_note_ids.as_deref().unwrap_or(&[]));
+    if !attached_note_ids.is_empty() && agent == AgentKind::SHELL {
+        return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot attach notes");
+    }
     let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(req.cwd.as_deref()).await {
         Ok(cwd) => cwd,
         Err(err) => return create_tab_error_response(err),
     };
     let tab = {
         let _ws_guard = st.store.lock_workspace_publish();
-        let tab = match st.store.create_tab_with_resolved_cwd(
+        if !attached_note_ids.is_empty() {
+            if st.store.open_tab_count() >= MAX_OPEN_TABS {
+                return create_tab_error_response(CreateTabError::OpenTabLimitReached);
+            }
+            for nid in &attached_note_ids {
+                match st.reminders.get(nid) {
+                    None => {
+                        return reminder_error_response(ReminderStoreError::NotFound(nid.clone()));
+                    }
+                    Some(note) => {
+                        if let Some(owner) = note.locked_by_tab_id {
+                            return reminder_error_response(ReminderStoreError::NoteLocked {
+                                note_id: nid.clone(),
+                                owner_tab_id: owner,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let mut tab = match st.store.create_tab_with_resolved_cwd(
             agent,
             req.title.as_deref(),
             resolved_cwd,
@@ -66,8 +92,28 @@ pub(in crate::server) async fn post_tabs(
             Ok(tab) => tab,
             Err(err) => return create_tab_error_response(err),
         };
+        let locked_notes = if !attached_note_ids.is_empty() {
+            match st.reminders.lock_notes_for_tab(&tab.id, &attached_note_ids) {
+                Ok(notes) => {
+                    if let Some(updated) = st.store.attach_notes_to_tab(&tab.id, &attached_note_ids)
+                    {
+                        tab = updated;
+                    }
+                    notes
+                }
+                Err(err) => {
+                    let _ = st.store.delete_tab(&tab.id);
+                    return reminder_error_response(err);
+                }
+            }
+        } else {
+            Vec::new()
+        };
         st.artifacts_cache.seed_empty(tab.id.clone());
         st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+        for reminder in locked_notes {
+            st.broadcast_event(&WsServerEvent::ReminderUpdated { reminder });
+        }
         tab
     };
     json_status(StatusCode::OK, SingleTabResponse { tab })
@@ -188,12 +234,24 @@ pub(in crate::server) async fn delete_tab(
         let _tab_guard = tab_pub.as_ref().map(TabPublishLock::lock);
         let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
         let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
+        let released_notes = match st.reminders.unlock_all_for_tab(&tab_id) {
+            Ok(notes) => notes,
+            Err(err) => {
+                log_warn(&format!(
+                    "Failed releasing reminder locks for closed tab {tab_id}: {err}"
+                ));
+                Vec::new()
+            }
+        };
         st.clear_tab_subscriptions(&tab_id);
         st.broadcast_event(&WsServerEvent::TabDeleted {
             tab_id: tab_id.clone(),
             closed_tab: closed_tab.clone(),
             pruned_tab_ids: pruned_tab_ids.clone(),
         });
+        for reminder in released_notes {
+            st.broadcast_event(&WsServerEvent::ReminderUpdated { reminder });
+        }
         (closed_tab, pruned_tab_ids)
     };
     st.artifacts_cache.invalidate(&tab_id);

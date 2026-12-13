@@ -1,0 +1,15 @@
+{
+  "fromMs": 1781600000000,
+  "occurrences": [
+    {
+      "alertType": "alarm",
+      "durationMinutes": 30,
+      "endAtMs": 1781645400000,
+      "location": "Boulder Community Park",
+      "noteId": "note_0123456789abcdef",
+      "title": "Summer camp pickup",
+      "triggerAtMs": 1781643600000
+    }
+  ],
+  "toMs": 1782204800000
+}

@@ -35,6 +35,7 @@ pub const EMBEDDED_BUILD_HASH_MARKER: &str = concat!(
 #[used]
 static EMBEDDED_BUILD_HASH_MARKER_ANCHOR: &[u8] = EMBEDDED_BUILD_HASH_MARKER.as_bytes();
 pub const EMBEDDED_LIVE_DEBUGGING_MD: &str = include_str!("../../../docs/live-debugging.md");
+pub const EMBEDDED_REMINDERS_MD: &str = include_str!("../../../docs/reminders.md");
 
 const TAILSCALE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SERVER_INFO_CACHE_TTL: Duration = Duration::from_secs(15);
@@ -154,8 +155,32 @@ pub fn tabs_root() -> PathBuf {
     agents_term_home().join("agents_tabs")
 }
 
+pub fn reminders_dir() -> PathBuf {
+    agents_term_home().join("reminders")
+}
+
+pub fn reminders_notes_path() -> PathBuf {
+    reminders_dir().join("notes.jsonl")
+}
+
+pub fn reminders_media_dir() -> PathBuf {
+    reminders_dir().join("media")
+}
+
 pub fn is_safe_tab_id(tab_id: &str) -> bool {
     crate::sys::security_checks::is_safe_tab_id_bytes(tab_id.as_bytes())
+}
+
+pub fn is_safe_note_id(id: &str) -> bool {
+    id.strip_prefix("note_").is_some_and(|hex| {
+        !hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+pub fn is_safe_media_id(id: &str) -> bool {
+    id.strip_prefix("med_").is_some_and(|hex| {
+        !hex.is_empty() && hex.len() <= 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
 }
 
 /// Validates a host string accepted on CLI flags, `AGENTSTERM_HOST`, `config.json`, or HTTP
@@ -553,6 +578,10 @@ pub fn agents_debugging_tips_path() -> PathBuf {
     agents_term_home().join("docs/agents_debugging_tips.md")
 }
 
+pub fn reminders_doc_path() -> PathBuf {
+    agents_term_home().join("docs/reminders.md")
+}
+
 pub fn ensure_debugging_docs() {
     let _ = ensure_config_dir();
     let _ = write_atomic_file(
@@ -565,11 +594,17 @@ pub fn ensure_debugging_docs() {
         include_bytes!("../../../docs/agents_debugging_tips.md"),
         0o644,
     );
+    let _ = write_atomic_file(
+        &reminders_doc_path(),
+        EMBEDDED_REMINDERS_MD.as_bytes(),
+        0o644,
+    );
 }
 
 pub fn default_system_prompt(full_access: bool) -> String {
     let root = agents_term_home();
     let doc_path = live_debugging_doc_path();
+    let reminders_doc = reminders_doc_path();
     let dumps_latest = debug_dumps_root().join("latest");
     let base = format!(
         "You are responding inside AgentsTerm, a mobile app terminal/chat view on a phone or tablet. \
@@ -579,6 +614,10 @@ Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or d
 (run `agents_term_app_cli --help` for usage, or `agentsterm-daemon app`) or check uploaded dumps in \
 `{}/`. Prefer `ui --brief` and `--ui-diff --brief` over `screenshot` except for visual/layout checks. \
 For commands, prerequisites, and rules, read `{}`.\n\n\
+Notes & reminders: you have full read visibility into all persistent notes and scheduled reminders \
+via `agentsterm-daemon reminder` (`list`, `upcoming`, `search`, `conflicts`). \
+You can edit notes attached to this tab (or create new ones, which automatically attach and write-lock to this tab). \
+Read `{}` for schedule schema, conflict checks, and CLI details.\n\n\
 Virtual desktop: for browser or GUI work the user should be able to watch live in the app, run \
 `agentsterm-daemon desktop start` and use what it prints: attach browser tools to `browserDebugUrl` \
 instead of launching another browser, and set `DISPLAY` and `XAUTHORITY` for other GUI programs \
@@ -589,6 +628,7 @@ VM state rule: treat `{}/` as read-only — never create, edit, or delete files 
 only `agentsterm-daemon` manages files in that directory.",
         dumps_latest.display(),
         doc_path.display(),
+        reminders_doc.display(),
         root.display(),
     );
     if full_access {
@@ -1261,5 +1301,38 @@ mod tests {
         assert!(prompt.contains("ui --brief"));
         assert!(prompt.contains("--ui-diff --brief"));
         assert!(prompt.contains("live-debugging.md"));
+        assert!(prompt.contains("agentsterm-daemon reminder"));
+        assert!(prompt.contains("reminders.md"));
+    }
+
+    #[test]
+    fn is_safe_note_and_media_ids_enforce_prefix_and_hex() {
+        assert!(is_safe_note_id("note_0123abcdefABCDEF"));
+        assert!(is_safe_note_id(&format!("note_{}", "a".repeat(64))));
+        for bad in [
+            "",
+            "note_",
+            "med_0123",
+            "note_0123g",
+            "note_../etc",
+            "../note_01",
+            &format!("note_{}", "a".repeat(65)),
+        ] {
+            assert!(!is_safe_note_id(bad), "expected unsafe note id: {bad:?}");
+        }
+
+        assert!(is_safe_media_id("med_0123abcdefABCDEF"));
+        assert!(is_safe_media_id(&format!("med_{}", "f".repeat(64))));
+        for bad in [
+            "",
+            "med_",
+            "note_0123",
+            "med_0123z",
+            "med_../../etc",
+            "med_01.png",
+            &format!("med_{}", "f".repeat(65)),
+        ] {
+            assert!(!is_safe_media_id(bad), "expected unsafe media id: {bad:?}");
+        }
     }
 }

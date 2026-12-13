@@ -29,6 +29,7 @@ use crate::desktop::DesktopManager;
 use crate::harnesses::models::warm_agent_models_cache;
 use crate::protocol::{HtmlArtifact, WsServerEvent};
 use crate::pty::PtyManager;
+use crate::reminders::{ReminderStore, MAX_NOTE_HTML_REQUEST_BODY, MAX_NOTE_IMAGE_BYTES};
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::store::StateStore;
 use crate::sys::config::{daemon_commit, ensure_debugging_docs, SERVER_VERSION};
@@ -57,14 +58,17 @@ use desktop_ws::desktop_ws_handler;
 use info::{build_server_info, build_server_info_with_probes, ServerInfoProbeCache};
 use pty_ws::pty_ws_handler;
 use routes::{
-    delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
-    get_closed_tabs, get_daemon_update, get_desktop, get_dumps, get_fs, get_info, get_models,
-    get_tab_artifact, get_tab_artifact_content, get_tab_artifacts, get_tab_attachment,
-    get_tab_message_tool_call, get_tab_messages, get_tabs, get_usage, not_found, patch_tab,
-    patch_tab_message, post_app_command, post_daemon_rollback, post_daemon_update,
-    post_debug_trace, post_desktop_start, post_desktop_stop, post_dumps, post_revive_closed_tab,
+    delete_daemon_update, delete_debug_trace, delete_reminder, delete_reminder_media, delete_tab,
+    delete_tab_note, delete_tab_queue_item, get_app_status, get_closed_tabs, get_daemon_update,
+    get_desktop, get_dumps, get_fs, get_info, get_models, get_reminder, get_reminder_media,
+    get_reminders, get_reminders_upcoming, get_tab_artifact, get_tab_artifact_content,
+    get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call, get_tab_messages, get_tabs,
+    get_usage, not_found, patch_reminder, patch_tab, patch_tab_message, post_app_command,
+    post_daemon_rollback, post_daemon_update, post_debug_trace, post_desktop_start,
+    post_desktop_stop, post_dumps, post_reminder_ack, post_reminder_media_artifact,
+    post_reminder_media_image, post_reminders, post_reminders_conflicts, post_revive_closed_tab,
     post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
-    post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
+    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
     put_tab_artifact,
 };
 use ws::ws_handler;
@@ -148,6 +152,7 @@ pub(super) struct AppState {
     host: String,
     pub(super) token_hash: Option<[u8; 32]>,
     pub(super) store: StateStore,
+    pub(super) reminders: ReminderStore,
     app_state: AppStateBroker,
     pub(super) runner: AgentRunner,
     pty: PtyManager,
@@ -408,6 +413,7 @@ pub(super) async fn stop_trace_async() -> Result<Option<trace::Summary>, tokio::
     tokio::task::spawn_blocking(trace::stop).await
 }
 
+#[allow(clippy::too_many_lines)] // Top-level HTTP/WS route table registration.
 fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
@@ -493,6 +499,32 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))
+        .route("/api/tabs/{id}/notes", post(post_tab_notes))
+        .route("/api/tabs/{id}/notes/{note}", delete(delete_tab_note))
+        .route("/api/reminders", get(get_reminders).post(post_reminders))
+        .route("/api/reminders/upcoming", get(get_reminders_upcoming))
+        .route("/api/reminders/conflicts", post(post_reminders_conflicts))
+        .route(
+            "/api/reminders/{id}",
+            get(get_reminder)
+                .patch(patch_reminder)
+                .delete(delete_reminder),
+        )
+        .route("/api/reminders/{id}/ack", post(post_reminder_ack))
+        .route(
+            "/api/reminders/{id}/media/image",
+            // The limit sits just above the cap so an oversized image gets the JSON error.
+            post(post_reminder_media_image).layer(DefaultBodyLimit::max(MAX_NOTE_IMAGE_BYTES + 1)),
+        )
+        .route(
+            "/api/reminders/{id}/media/artifact",
+            post(post_reminder_media_artifact)
+                .layer(DefaultBodyLimit::max(MAX_NOTE_HTML_REQUEST_BODY)),
+        )
+        .route(
+            "/api/reminders/{id}/media/{media}",
+            get(get_reminder_media).delete(delete_reminder_media),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_bearer_auth,
@@ -523,6 +555,7 @@ pub async fn run_daemon(
     warm_agent_models_cache();
 
     let store = StateStore::new();
+    let reminders = ReminderStore::load(&store.open_tab_ids());
     let app_state = AppStateBroker::new();
     let (restart_tx, restart_rx) = tokio::sync::oneshot::channel::<RestartPlan>();
     let (ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
@@ -535,7 +568,8 @@ pub async fn run_daemon(
                 st.broadcast_event(&ev);
             }
         });
-        let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast));
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast))
+            .with_reminders(reminders.clone());
         let desktop_broadcast = Arc::clone(&broadcast);
         let desktop = DesktopManager::new(Arc::new(move |status| {
             desktop_broadcast(WsServerEvent::DesktopStatus {
@@ -559,6 +593,7 @@ pub async fn run_daemon(
             host: host.clone(),
             token_hash: token_digest(&token),
             store: store.clone(),
+            reminders: reminders.clone(),
             app_state: app_state.clone(),
             runner,
             pty: PtyManager::new(),
@@ -840,6 +875,10 @@ mod tests {
             host: "127.0.0.1".to_string(),
             token_hash: token_digest("secret"),
             store,
+            reminders: ReminderStore::load_in(
+                tmp.0.join("reminders"),
+                &std::collections::HashSet::new(),
+            ),
             app_state: app_state.clone(),
             runner,
             pty: PtyManager::new(),
@@ -1001,6 +1040,10 @@ mod tests {
             host: "127.0.0.1".to_string(),
             token_hash: token_digest("secret"),
             store,
+            reminders: ReminderStore::load_in(
+                tmp.0.join("reminders"),
+                &std::collections::HashSet::new(),
+            ),
             app_state,
             runner,
             pty: PtyManager::new(),
@@ -1186,6 +1229,10 @@ mod tests {
             host: "127.0.0.1".to_string(),
             token_hash: token_digest("secret"),
             store: store.clone(),
+            reminders: ReminderStore::load_in(
+                tmp.0.join("reminders"),
+                &std::collections::HashSet::new(),
+            ),
             app_state,
             runner,
             pty: PtyManager::new(),
@@ -1350,6 +1397,10 @@ mod tests {
             host: "127.0.0.1".to_string(),
             token_hash: token_digest("test-token"),
             store,
+            reminders: ReminderStore::load_in(
+                tmp.0.join("reminders"),
+                &std::collections::HashSet::new(),
+            ),
             app_state,
             runner,
             pty: PtyManager::new(),
@@ -1464,6 +1515,10 @@ mod tests {
             host: "127.0.0.1".to_string(),
             token_hash: token_digest("secret"),
             store,
+            reminders: ReminderStore::load_in(
+                tmp.0.join("reminders"),
+                &std::collections::HashSet::new(),
+            ),
             app_state,
             runner,
             pty: PtyManager::new(),
@@ -1580,6 +1635,10 @@ mod tests {
                 host: "127.0.0.1".to_string(),
                 token_hash: token_digest("test-token"),
                 store,
+                reminders: ReminderStore::load_in(
+                    tmp.0.join("reminders"),
+                    &std::collections::HashSet::new(),
+                ),
                 app_state,
                 runner,
                 pty: PtyManager::new(),

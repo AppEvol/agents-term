@@ -9,14 +9,18 @@ use std::{fs, io};
 
 mod index;
 mod migration;
+mod notes;
 mod page_plan;
 mod persistence;
 mod tab_messages;
 mod throughput;
 
+pub use index::{
+    default_agent_label, resolve_abs_path, validate_working_dir, validate_working_dir_async,
+};
 use index::{
-    normalize_queued_messages, prune_closed_tabs_locked, sync_tab_message_meta, trim_non_empty,
-    WorkspaceIndex,
+    derive_task_summary_from_messages, normalize_attached_note_ids, normalize_queued_messages,
+    prune_closed_tabs_locked, sync_tab_message_meta, trim_non_empty, WorkspaceIndex,
 };
 use migration::load_tab_messages;
 #[cfg(any(test, feature = "bench-support"))]
@@ -30,10 +34,10 @@ use throughput::ThroughputStore;
 
 use crate::content::skills::skill_summaries;
 use crate::protocol::{
-    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageReplyRef, MessageRole,
-    MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput,
-    PermissionMode, PinnedMessageSummary, QueuedMessage, SendMessageResponse, ShellMode, TabPatch,
-    TabRecord, TabStatus, TabsResponse, ToolCallItem,
+    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageReplyRef, MessageSegment,
+    MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput, PermissionMode,
+    PinnedMessageSummary, QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord,
+    TabStatus, TabsResponse, ToolCallItem,
 };
 use crate::sys::config::{
     agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
@@ -41,26 +45,7 @@ use crate::sys::config::{
 };
 use crate::sys::failpoint;
 use crate::sys::log::{log_error, log_warn};
-use crate::sys::util::{
-    is_model_slash_command, lock_or_recover, now_ms, rand_hex, sanitize_persisted_assistant_text,
-    summarize_task_prompt,
-};
-
-fn derive_task_summary_from_messages(messages: &[ChatMessage], max_len: usize) -> Option<String> {
-    for msg in messages {
-        if msg.role != MessageRole::User {
-            continue;
-        }
-        let trimmed = msg.text.trim();
-        if trimmed.is_empty() || is_model_slash_command(trimmed) {
-            continue;
-        }
-        if let Some(summary) = summarize_task_prompt(trimmed, max_len) {
-            return Some(summary);
-        }
-    }
-    None
-}
+use crate::sys::util::{lock_or_recover, now_ms, rand_hex, sanitize_persisted_assistant_text};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
@@ -127,64 +112,6 @@ pub enum EnqueueMessageError {
     NotFound,
     #[error("Message queue is full")]
     QueueFull,
-}
-
-pub fn default_agent_label(agent: &str) -> &str {
-    match agent {
-        AgentKind::CLAUDE => "Claude",
-        AgentKind::CODEX => "Codex",
-        AgentKind::AGY => "Antigravity",
-        AgentKind::SHELL => "Shell",
-        other => other,
-    }
-}
-
-pub fn resolve_abs_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let expanded = if trimmed == "~" {
-        home_dir()
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        home_dir().join(rest)
-    } else {
-        std::path::PathBuf::from(trimmed)
-    };
-    let joined = if expanded.is_absolute() {
-        expanded
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| home_dir())
-            .join(expanded)
-    };
-    let mut normalized = std::path::PathBuf::new();
-    for comp in joined.components() {
-        match comp {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        "/".to_string()
-    } else {
-        normalized.to_string_lossy().to_string()
-    }
-}
-
-pub fn validate_working_dir(raw: &str) -> Result<String, String> {
-    let resolved = resolve_abs_path(raw);
-    match fs::metadata(&resolved) {
-        Ok(meta) if meta.is_dir() => Ok(resolved),
-        Ok(_) => Err(format!("Working directory is not a directory: {resolved}")),
-        Err(_) => Err(format!("Working directory does not exist: {resolved}")),
-    }
-}
-
-pub async fn validate_working_dir_async(raw: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || validate_working_dir(&raw))
-        .await
-        .map_err(|e| format!("Failed to validate working directory: {e}"))?
 }
 
 struct StoreWriter {
@@ -543,6 +470,11 @@ impl StateStore {
                     if is_closed {
                         tab.queued_messages.clear();
                         tab.unread = false;
+                        if !tab.attached_note_ids.is_empty() {
+                            tab.attached_note_ids.clear();
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
                         if tab.interrupted_by_restart {
                             tab.interrupted_by_restart = false;
                             recovered_any = true;
@@ -567,6 +499,17 @@ impl StateStore {
                     } else {
                         tab.closed_at = None;
                         tab.queued_messages = normalize_queued_messages(tab.queued_messages);
+                        let original_notes = std::mem::take(&mut tab.attached_note_ids);
+                        let normalized_notes = if tab.is_shell() {
+                            Vec::new()
+                        } else {
+                            normalize_attached_note_ids(original_notes.clone())
+                        };
+                        if normalized_notes != original_notes {
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
+                        tab.attached_note_ids = normalized_notes;
                         if tab.status == TabStatus::Working {
                             log_warn(&format!(
                                 "Startup recovery: resetting working tab {} to idle after daemon restart",
@@ -1061,6 +1004,7 @@ impl StateStore {
             message_count: 0,
             last_message_id: None,
             seq: 0,
+            attached_note_ids: Vec::new(),
         };
 
         {
@@ -1124,6 +1068,13 @@ impl StateStore {
             }
             if let Some(summary) = patch.task_summary {
                 tab.task_summary = summary;
+            }
+            if let Some(note_ids) = patch.attached_note_ids {
+                tab.attached_note_ids = if tab.is_shell() {
+                    Vec::new()
+                } else {
+                    normalize_attached_note_ids(note_ids)
+                };
             }
             tab.updated_at = now_ms();
             let cloned = tab.clone();
@@ -1530,6 +1481,7 @@ impl StateStore {
             tab.unread = false;
             tab.pinned = false;
             tab.interrupted_by_restart = false;
+            tab.attached_note_ids.clear();
             tab.closed_at = Some(now);
             idx.closed_tabs.retain(|t| t.id != tab_id);
             let summary = ClosedTabSummary::from(&tab);
@@ -1576,6 +1528,7 @@ impl StateStore {
             tab.unread = false;
             tab.pinned = false;
             tab.interrupted_by_restart = false;
+            tab.attached_note_ids.clear();
             let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
                 idx.queued_skill_instructions.remove(&q.id);

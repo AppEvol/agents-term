@@ -1,6 +1,7 @@
 mod artifacts;
 mod desktop;
 mod messages;
+mod reminders;
 mod system;
 mod tabs;
 
@@ -29,6 +30,13 @@ pub(super) use messages::UploadAttachmentQuery;
 pub(super) use messages::{
     get_tab_attachment, get_tab_message_tool_call, get_tab_messages, patch_tab_message,
     post_tab_attachment, post_tab_messages,
+};
+use reminders::{dedup_note_ids, reminder_error_response};
+pub(super) use reminders::{
+    delete_reminder, delete_reminder_media, delete_tab_note, get_reminder, get_reminder_media,
+    get_reminders, get_reminders_upcoming, patch_reminder, post_reminder_ack,
+    post_reminder_media_artifact, post_reminder_media_image, post_reminders,
+    post_reminders_conflicts, post_tab_notes,
 };
 pub(super) use system::{
     delete_daemon_update, delete_debug_trace, get_app_status, get_daemon_update, get_dumps, get_fs,

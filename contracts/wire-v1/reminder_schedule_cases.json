@@ -1,0 +1,518 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "summer_camp_multi_rule",
+      "description": "Multi-rule Tue/Thu 15:00 + Fri 17:00 in America/Denver bounded Jun 15 - Aug 14",
+      "schedule": {
+        "timezone": "America/Denver",
+        "rules": [
+          {
+            "type": "weekly",
+            "interval": 1,
+            "days": [
+              "tue",
+              "thu"
+            ],
+            "times": [
+              "15:00"
+            ]
+          },
+          {
+            "type": "weekly",
+            "interval": 1,
+            "days": [
+              "fri"
+            ],
+            "times": [
+              "17:00"
+            ]
+          }
+        ],
+        "startDate": "2026-06-15",
+        "endDate": "2026-08-14"
+      },
+      "fromMs": 1781481600000,
+      "toMs": 1782691199000,
+      "emittedCount": 0,
+      "maxItems": 20,
+      "expectedInstantsMs": [
+        1781643600000,
+        1781816400000,
+        1781910000000,
+        1782248400000,
+        1782421200000,
+        1782514800000
+      ],
+      "expectedIsoUtc": [
+        "2026-06-16T21:00:00Z",
+        "2026-06-18T21:00:00Z",
+        "2026-06-19T23:00:00Z",
+        "2026-06-23T21:00:00Z",
+        "2026-06-25T21:00:00Z",
+        "2026-06-26T23:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1781643600000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "dst_spring_forward_denver",
+      "description": "Spring-forward gap 02:30 in America/Denver shifts forward by 1h gap to 03:30 MDT",
+      "schedule": {
+        "timezone": "America/Denver",
+        "rules": [
+          {
+            "type": "daily",
+            "interval": 1,
+            "times": [
+              "02:30"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1772841600000,
+      "toMs": 1773100800000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1772875800000,
+        1772962200000,
+        1773045000000
+      ],
+      "expectedIsoUtc": [
+        "2026-03-07T09:30:00Z",
+        "2026-03-08T09:30:00Z",
+        "2026-03-09T08:30:00Z"
+      ],
+      "expectedNextAfterFromMs": 1772875800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "dst_fall_back_denver",
+      "description": "Fall-back fold 01:30 in America/Denver picks earlier MDT offset",
+      "schedule": {
+        "timezone": "America/Denver",
+        "rules": [
+          {
+            "type": "daily",
+            "interval": 1,
+            "times": [
+              "01:30"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1793404800000,
+      "toMs": 1793664000000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1793431800000,
+        1793518200000,
+        1793608200000
+      ],
+      "expectedIsoUtc": [
+        "2026-10-31T07:30:00Z",
+        "2026-11-01T07:30:00Z",
+        "2026-11-02T08:30:00Z"
+      ],
+      "expectedNextAfterFromMs": 1793431800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "yearly_leap_day_clamp",
+      "description": "Yearly Feb 29 clamps to Feb 28 in non-leap years and fires Feb 29 in 2028",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "yearly",
+            "interval": 1,
+            "month": 2,
+            "day": 29,
+            "times": [
+              "09:00"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1767225600000,
+      "toMs": 1924991999000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1772269200000,
+        1803805200000,
+        1835427600000,
+        1866963600000,
+        1898499600000
+      ],
+      "expectedIsoUtc": [
+        "2026-02-28T09:00:00Z",
+        "2027-02-28T09:00:00Z",
+        "2028-02-29T09:00:00Z",
+        "2029-02-28T09:00:00Z",
+        "2030-02-28T09:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1772269200000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "monthly_day_end_clamp",
+      "description": "MonthlyDay 31 clamps to month end (Feb 28, Apr 30)",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "monthly_day",
+            "interval": 1,
+            "daysOfMonth": [
+              31
+            ],
+            "times": [
+              "09:00"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1767225600000,
+      "toMs": 1780271999000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1769850000000,
+        1772269200000,
+        1774947600000,
+        1777539600000,
+        1780218000000
+      ],
+      "expectedIsoUtc": [
+        "2026-01-31T09:00:00Z",
+        "2026-02-28T09:00:00Z",
+        "2026-03-31T09:00:00Z",
+        "2026-04-30T09:00:00Z",
+        "2026-05-31T09:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1769850000000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "monthly_last_day_minus_one",
+      "description": "MonthlyDay -1 fires on last day of month including leap Feb 29 2028",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "monthly_day",
+            "interval": 1,
+            "daysOfMonth": [
+              -1
+            ],
+            "times": [
+              "17:00"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1830297600000,
+      "toMs": 1840751999000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1832950800000,
+        1835456400000,
+        1838134800000,
+        1840726800000
+      ],
+      "expectedIsoUtc": [
+        "2028-01-31T17:00:00Z",
+        "2028-02-29T17:00:00Z",
+        "2028-03-31T17:00:00Z",
+        "2028-04-30T17:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1832950800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "monthly_nth_weekday_last_friday",
+      "description": "MonthlyNthWeekday -1 Fri in America/New_York across spring-forward",
+      "schedule": {
+        "timezone": "America/New_York",
+        "rules": [
+          {
+            "type": "monthly_nth_weekday",
+            "interval": 1,
+            "nth": -1,
+            "weekday": "fri",
+            "times": [
+              "16:00"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1767225600000,
+      "toMs": 1777593599000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1769806800000,
+        1772226000000,
+        1774641600000,
+        1777060800000
+      ],
+      "expectedIsoUtc": [
+        "2026-01-30T21:00:00Z",
+        "2026-02-27T21:00:00Z",
+        "2026-03-27T20:00:00Z",
+        "2026-04-24T20:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1769806800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "monthly_nth_weekday_fifth_monday",
+      "description": "MonthlyNthWeekday 5 Mon skips months without a 5th Monday",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "monthly_nth_weekday",
+            "interval": 1,
+            "nth": 5,
+            "weekday": "mon",
+            "times": [
+              "10:00"
+            ]
+          }
+        ]
+      },
+      "fromMs": 1767225600000,
+      "toMs": 1785542399000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1774864800000,
+        1782727200000
+      ],
+      "expectedIsoUtc": [
+        "2026-03-30T10:00:00Z",
+        "2026-06-29T10:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1774864800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "exclude_dates_skip",
+      "description": "Daily rule skips dates listed in excludeDates",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "daily",
+            "interval": 1,
+            "times": [
+              "08:00"
+            ]
+          }
+        ],
+        "excludeDates": [
+          "2026-06-02",
+          "2026-06-04"
+        ]
+      },
+      "fromMs": 1780272000000,
+      "toMs": 1780790399000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1780300800000,
+        1780473600000,
+        1780646400000,
+        1780732800000
+      ],
+      "expectedIsoUtc": [
+        "2026-06-01T08:00:00Z",
+        "2026-06-03T08:00:00Z",
+        "2026-06-05T08:00:00Z",
+        "2026-06-06T08:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1780300800000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "start_and_end_date_bounds",
+      "description": "Inclusive startDate and endDate clip wider query windows",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "daily",
+            "interval": 1,
+            "times": [
+              "12:00"
+            ]
+          }
+        ],
+        "startDate": "2026-05-10",
+        "endDate": "2026-05-12"
+      },
+      "fromMs": 1777593600000,
+      "toMs": 1780271999000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1778414400000,
+        1778500800000,
+        1778587200000
+      ],
+      "expectedIsoUtc": [
+        "2026-05-10T12:00:00Z",
+        "2026-05-11T12:00:00Z",
+        "2026-05-12T12:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1778414400000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "max_occurrences_with_emitted_count",
+      "description": "maxOccurrences=5 with emittedCount=3 yields only 2 remaining occurrences",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "daily",
+            "interval": 1,
+            "times": [
+              "09:00"
+            ]
+          }
+        ],
+        "maxOccurrences": 5
+      },
+      "fromMs": 1780272000000,
+      "toMs": 1781567999000,
+      "emittedCount": 3,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1780304400000,
+        1780390800000
+      ],
+      "expectedIsoUtc": [
+        "2026-06-01T09:00:00Z",
+        "2026-06-02T09:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1780304400000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "weekly_interval_two_anchored",
+      "description": "Weekly interval=2 anchored to Monday of startDate week (2026-06-15)",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "weekly",
+            "interval": 2,
+            "days": [
+              "mon",
+              "fri"
+            ],
+            "times": [
+              "10:00"
+            ]
+          }
+        ],
+        "startDate": "2026-06-17"
+      },
+      "fromMs": 1781481600000,
+      "toMs": 1783900799000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1781863200000,
+        1782727200000,
+        1783072800000
+      ],
+      "expectedIsoUtc": [
+        "2026-06-19T10:00:00Z",
+        "2026-06-29T10:00:00Z",
+        "2026-07-03T10:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1781863200000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "dates_list_irregular_dedup",
+      "description": "Dates list sorts, deduplicates identical entries, and respects excludeDates",
+      "schedule": {
+        "timezone": "America/Los_Angeles",
+        "rules": [
+          {
+            "type": "dates",
+            "entries": [
+              {
+                "date": "2026-07-10",
+                "time": "14:00"
+              },
+              {
+                "date": "2026-07-04",
+                "time": "09:30"
+              },
+              {
+                "date": "2026-07-04",
+                "time": "09:30"
+              },
+              {
+                "date": "2026-07-08",
+                "time": "18:15"
+              }
+            ]
+          }
+        ],
+        "excludeDates": [
+          "2026-07-08"
+        ]
+      },
+      "fromMs": 1782864000000,
+      "toMs": 1785542399000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1783182600000,
+        1783717200000
+      ],
+      "expectedIsoUtc": [
+        "2026-07-04T16:30:00Z",
+        "2026-07-10T21:00:00Z"
+      ],
+      "expectedNextAfterFromMs": 1783182600000,
+      "expectedIsOneShot": false
+    },
+    {
+      "name": "once_single_shot",
+      "description": "Single Once rule fires once and reports isOneShot=true",
+      "schedule": {
+        "timezone": "UTC",
+        "rules": [
+          {
+            "type": "once",
+            "date": "2026-09-01",
+            "time": "07:45"
+          }
+        ]
+      },
+      "fromMs": 1788134400000,
+      "toMs": 1788393599000,
+      "emittedCount": 0,
+      "maxItems": 10,
+      "expectedInstantsMs": [
+        1788248700000
+      ],
+      "expectedIsoUtc": [
+        "2026-09-01T07:45:00Z"
+      ],
+      "expectedNextAfterFromMs": 1788248700000,
+      "expectedIsOneShot": true
+    }
+  ]
+}

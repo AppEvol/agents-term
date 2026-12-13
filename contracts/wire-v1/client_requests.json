@@ -167,5 +167,127 @@
     "tabId": "tab_abc123",
     "data": "yes\n",
     "eof": false
+  },
+  "createReminder": {
+    "title": "Summer camp pickup",
+    "body": "Pick up at North Entrance.",
+    "tags": [
+      "camp",
+      "kids"
+    ],
+    "location": "Boulder Community Park",
+    "durationMinutes": 30,
+    "schedule": {
+      "timezone": "America/Denver",
+      "rules": [
+        {
+          "type": "weekly",
+          "interval": 1,
+          "days": [
+            "tue",
+            "thu"
+          ],
+          "times": [
+            "15:00"
+          ]
+        },
+        {
+          "type": "weekly",
+          "interval": 1,
+          "days": [
+            "fri"
+          ],
+          "times": [
+            "17:00"
+          ]
+        }
+      ],
+      "startDate": "2026-06-15",
+      "endDate": "2026-08-14",
+      "excludeDates": [
+        "2026-07-04"
+      ]
+    },
+    "alert": {
+      "alertType": "alarm",
+      "snoozeMinutes": 10,
+      "autoSilenceMinutes": 10,
+      "vibrate": true,
+      "leadMinutes": [
+        15
+      ]
+    },
+    "sourceTabId": "tab_abc123",
+    "sourceMessageId": "msg_a1"
+  },
+  "updateReminder": {
+    "title": "Updated pickup",
+    "location": "South Entrance",
+    "actorTabId": "tab_abc123"
+  },
+  "updateReminderClearNulls": {
+    "title": null,
+    "body": null,
+    "status": null,
+    "pinned": null,
+    "tags": null,
+    "location": null,
+    "durationMinutes": null,
+    "metadata": null,
+    "schedule": null,
+    "alert": null,
+    "actorTabId": null,
+    "checkConflicts": null,
+    "bufferMinutes": null,
+    "strictConflicts": null
+  },
+  "ackReminder": {
+    "action": "snooze",
+    "snoozeMinutes": 15
+  },
+  "attachReminderHtmlArtifact": {
+    "tabId": "tab_abc123",
+    "artifactId": "art_0123456789abcdef",
+    "actorTabId": "tab_abc123"
+  },
+  "checkConflicts": {
+    "schedule": {
+      "timezone": "America/Denver",
+      "rules": [
+        {
+          "type": "weekly",
+          "interval": 1,
+          "days": [
+            "tue",
+            "thu"
+          ],
+          "times": [
+            "15:00"
+          ]
+        },
+        {
+          "type": "weekly",
+          "interval": 1,
+          "days": [
+            "fri"
+          ],
+          "times": [
+            "17:00"
+          ]
+        }
+      ],
+      "startDate": "2026-06-15",
+      "endDate": "2026-08-14",
+      "excludeDates": [
+        "2026-07-04"
+      ]
+    },
+    "durationMinutes": 30,
+    "bufferMinutes": 15
+  },
+  "attachTabNotes": {
+    "noteIds": [
+      "note_0123456789abcdef"
+    ]
   }
 }

@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use super::{
     ChatMessage, ClosedTabSummary, DaemonUpdateStatus, DesktopStatus, HtmlArtifact,
-    ModelThroughput, PinnedMessageSummary, ServerInfo, TabRecord, TabStatus, TabSyncMode,
-    ToolCallItem,
+    ModelThroughput, PinnedMessageSummary, ReminderNote, ServerInfo, TabRecord, TabStatus,
+    TabSyncMode, ToolCallItem,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -27,6 +27,8 @@ pub enum WsServerEvent {
         stream_epoch: String,
         #[serde(default)]
         desktop: DesktopStatus,
+        #[serde(default)]
+        reminders: Vec<ReminderNote>,
         #[serde(default)]
         ts: i64,
     },
@@ -139,6 +141,12 @@ pub enum WsServerEvent {
         #[serde(default)]
         ts: i64,
     },
+    #[serde(rename_all = "camelCase")]
+    ReminderCreated { reminder: ReminderNote },
+    #[serde(rename_all = "camelCase")]
+    ReminderUpdated { reminder: ReminderNote },
+    #[serde(rename_all = "camelCase")]
+    ReminderDeleted { reminder_id: String },
     #[serde(rename_all = "camelCase")]
     AppStateRequest {
         request_id: String,

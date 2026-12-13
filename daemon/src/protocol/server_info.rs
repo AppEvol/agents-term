@@ -175,6 +175,16 @@ pub struct PtyCapabilities {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+pub struct RemindersCapabilities {
+    pub max_notes: usize,
+    pub max_media_per_note: usize,
+    pub max_image_bytes: u64,
+    pub max_html_bytes: u64,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct DaemonSelfUpdateInfo {
     pub supported: bool,
     pub rollback_available: bool,
@@ -240,6 +250,7 @@ pub struct ServerInfo {
     pub artifacts: ArtifactCapabilities,
     pub skills: SkillsCapabilities,
     pub pty: PtyCapabilities,
+    pub reminders: RemindersCapabilities,
     pub self_update: DaemonSelfUpdateInfo,
 }
 
