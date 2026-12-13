@@ -147,6 +147,48 @@ restartable skippable fun com.appevol.agentsterm.ui.chat.Row(
             self.assertIn("wildcard entry", joined)
             self.assertNotIn("GoodModel", joined)
 
+    def test_aggregates_multiple_report_paths(self) -> None:
+        report_a = """\
+restartable skippable fun com.appevol.agentsterm.ui.chat.Row(
+  stable item: GoodModel
+)
+"""
+        report_b = """\
+restartable skippable fun com.appevol.agentsterm.ui.markdown.MarkdownText(
+  stable markdown: String
+)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_a = root / "android/app/build/compose_compiler/debug/app-composables.txt"
+            p_b = root / "android/ui/markdown/build/compose_compiler/debug/ui-markdown-composables.txt"
+            p_a.parent.mkdir(parents=True, exist_ok=True)
+            p_b.parent.mkdir(parents=True, exist_ok=True)
+            p_a.write_text(report_a, encoding="utf-8")
+            p_b.write_text(report_b, encoding="utf-8")
+            cfg = root / "config/compose-stability-guard.json"
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "report_paths": [
+                            "android/app/build/compose_compiler/debug/app-composables.txt",
+                            "android/ui/markdown/build/compose_compiler/debug/ui-markdown-composables.txt",
+                        ],
+                        "min_guarded_composables": 2,
+                        "guarded_package_prefixes": [
+                            "com.appevol.agentsterm.ui.chat.",
+                            "com.appevol.agentsterm.ui.markdown.",
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            errors, stats = checker.check_compose_stability(root, cfg)
+            self.assertEqual(errors, [])
+            self.assertEqual(stats["guarded_composables"], 2)
+
     def test_repo_stability_conf_is_valid(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent.parent
         errors = checker.verify_stability_conf(repo_root, repo_root / "config/compose-stability.conf")

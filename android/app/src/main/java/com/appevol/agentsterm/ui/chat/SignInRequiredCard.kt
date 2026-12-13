@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -94,7 +95,7 @@ internal fun SignInRequiredCard(
                         shape = themedCorner(10.dp),
                         modifier = Modifier.height(48.dp).testTag("sign_in_retry_button"),
                     ) {
-                        Text(text = stringResource(R.string.action_retry))
+                        Text(text = stringResource(CoreUiR.string.action_retry))
                     }
                 }
             }

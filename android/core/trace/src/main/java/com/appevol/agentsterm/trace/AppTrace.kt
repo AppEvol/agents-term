@@ -1,6 +1,13 @@
 package com.appevol.agentsterm.trace
 
 import androidx.tracing.Trace
+import java.util.UUID
+
+/** HTTP/WebSocket correlation header shared between the Android app and VM daemon. */
+const val REQUEST_ID_HEADER = "X-Request-Id"
+
+/** Generates a short opaque correlation ID (`req_<12hex>`), safe for headers, logs, and traces. */
+fun generateRequestId(): String = "req_${UUID.randomUUID().toString().replace("-", "").take(12)}"
 
 /**
  * Stable Perfetto / Systrace section names emitted by the app and queried by macrobenchmarks via
@@ -10,6 +17,8 @@ import androidx.tracing.Trace
  * paths, or tokens).
  */
 object AppTrace {
+    const val HTTP_REQUEST = "Http.request"
+    const val WS_CONNECT = "Ws.connect"
     const val MARKDOWN_PARSE_DOCUMENT = "MarkdownParser.parseDocument"
     const val STREAMING_MARKDOWN_UPDATE = "StreamingMarkdown.update"
     const val STREAMING_MARKDOWN_OPEN_FENCE = "StreamingMarkdown.openFenceFastPath"
@@ -56,4 +65,18 @@ inline fun <T> appTrace(label: String, block: () -> T): T {
     } finally {
         Trace.endSection()
     }
+}
+
+/** Starts an overlapping async Perfetto / Systrace section keyed by [cookie]. */
+fun beginAsyncTrace(label: String, cookie: Int) {
+    if (!isAndroidTracingAvailable) return
+    Trace.beginAsyncSection(label, cookie)
+}
+
+/**
+ * Ends an overlapping async Perfetto / Systrace section previously started with [beginAsyncTrace].
+ */
+fun endAsyncTrace(label: String, cookie: Int) {
+    if (!isAndroidTracingAvailable) return
+    Trace.endAsyncSection(label, cookie)
 }

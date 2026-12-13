@@ -11,6 +11,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             extensions.configure(LibraryExtension::class.java) { ext ->
                 ext.configureAgentsTermAndroidDefaults()
             }
+            configureAgentsTermUnitTests()
         }
     }
 }

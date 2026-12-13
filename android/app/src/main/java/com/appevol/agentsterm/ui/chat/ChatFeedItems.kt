@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageReplyRef
@@ -89,7 +90,7 @@ internal fun ScrollToBottomFab(
         ) {
             Icon(
                 imageVector = AppIcons.ArrowDownward,
-                contentDescription = stringResource(R.string.scroll_to_bottom),
+                contentDescription = stringResource(CoreUiR.string.scroll_to_bottom),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -385,7 +386,7 @@ private fun UserMessageFooterRow(
             )
             if (item.isRetryable) {
                 Text(
-                    text = stringResource(R.string.action_retry),
+                    text = stringResource(CoreUiR.string.action_retry),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,

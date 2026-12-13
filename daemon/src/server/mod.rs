@@ -8,6 +8,7 @@ mod routes;
 mod ws;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
+use axum::http::header::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::{delete, get, patch, post};
@@ -17,7 +18,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 
@@ -31,7 +32,10 @@ use crate::pty::PtyManager;
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::store::StateStore;
 use crate::sys::config::{daemon_commit, ensure_debugging_docs, SERVER_VERSION};
-use crate::sys::log::{log_info, log_warn};
+use crate::sys::log::{
+    generate_request_id, is_valid_request_id, log_fields, log_info, log_warn, LogLevel, LogValue,
+};
+use crate::sys::security_checks::is_safe_tab_id_bytes;
 use crate::sys::trace::{self, TRACE_ROUTE};
 use crate::sys::util::{lock_or_recover, now_ms};
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
@@ -245,22 +249,113 @@ impl AppState {
     }
 }
 
-/// Records the request as a span named after the route template, never the concrete path.
-async fn trace_http_request(req: Request, next: Next) -> Response {
-    if !trace::enabled() {
-        return next.run(req).await;
+/// HTTP header carrying the phone <-> daemon correlation ID.
+pub(in crate::server) const REQUEST_ID_HEADER: &str = "x-request-id";
+const SLOW_REQUEST_WARN_MS: u64 = 5_000;
+
+/// Per-request correlation ID attached to Axum request extensions by `observe_http_request`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::server) struct RequestId(pub String);
+
+fn resolve_request_id(req: &Request) -> String {
+    req.headers()
+        .get(REQUEST_ID_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| is_valid_request_id(s))
+        .map_or_else(generate_request_id, ToOwned::to_owned)
+}
+
+fn extract_validated_tab_id(route: &str, path: &str) -> Option<String> {
+    let raw = if route.starts_with("/api/tabs/closed/{id}") {
+        path.strip_prefix("/api/tabs/closed/")?.split('/').next()?
+    } else if route.starts_with("/api/tabs/{id}") {
+        path.strip_prefix("/api/tabs/")?.split('/').next()?
+    } else {
+        return None;
+    };
+    is_safe_tab_id_bytes(raw.as_bytes()).then(|| raw.to_string())
+}
+
+fn http_log_level(method: &str, status: u16, latency_ms: u64) -> LogLevel {
+    if status >= 500 || latency_ms >= SLOW_REQUEST_WARN_MS {
+        LogLevel::Warn
+    } else if status >= 400 || status == 101 || method != "GET" {
+        LogLevel::Info
+    } else {
+        LogLevel::Debug
     }
+}
+
+/// Propagates/echoes `X-Request-Id`, records Perfetto HTTP spans (using route templates and
+/// validated correlation IDs, never user content), and emits structured logfmt access logs.
+async fn observe_http_request(mut req: Request, next: Next) -> Response {
+    let req_id = resolve_request_id(&req);
+    req.extensions_mut().insert(RequestId(req_id.clone()));
+
+    let method = req.method().as_str().to_string();
     let route = req
         .extensions()
         .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str);
-    if route == TRACE_ROUTE {
-        // Requests that control the recording would only add noise.
-        return next.run(req).await;
+        .map_or("unmatched", MatchedPath::as_str)
+        .to_string();
+    let tab_id = extract_validated_tab_id(&route, req.uri().path());
+    let started = Instant::now();
+
+    // Perfetto spans carry only the route template and ephemeral `req_id` (never `tab_id` or
+    // user content); structured daemon logs below carry `tab_id` alongside `req_id`.
+    let mut span = if trace::enabled() && route != TRACE_ROUTE {
+        trace::async_span_with_str_args(
+            "http",
+            format!("{method} {route}"),
+            &[("req_id", req_id.as_str())],
+        )
+    } else {
+        trace::async_span("http", "")
+    };
+
+    let mut response = next.run(req).await;
+    let status = response.status().as_u16();
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    if let Ok(header_val) = HeaderValue::from_str(&req_id) {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static(REQUEST_ID_HEADER), header_val);
     }
-    let mut span = trace::async_span("http", format!("{} {route}", req.method()));
-    let response = next.run(req).await;
-    span.arg_int("status", i64::from(response.status().as_u16()));
+
+    span.arg_int("status", i64::from(status));
+    span.arg_int("latency_ms", latency_ms as i64);
+
+    if route != TRACE_ROUTE {
+        let lvl = http_log_level(&method, status, latency_ms);
+        if let Some(ref tid) = tab_id {
+            log_fields(
+                lvl,
+                "HTTP request",
+                &[
+                    ("req_id", LogValue::from(req_id.as_str())),
+                    ("method", LogValue::from(method.as_str())),
+                    ("route", LogValue::from(route.as_str())),
+                    ("tab_id", LogValue::from(tid.as_str())),
+                    ("status", LogValue::from(status)),
+                    ("latency_ms", LogValue::from(latency_ms)),
+                ],
+            );
+        } else {
+            log_fields(
+                lvl,
+                "HTTP request",
+                &[
+                    ("req_id", LogValue::from(req_id.as_str())),
+                    ("method", LogValue::from(method.as_str())),
+                    ("route", LogValue::from(route.as_str())),
+                    ("status", LogValue::from(status)),
+                    ("latency_ms", LogValue::from(latency_ms)),
+                ],
+            );
+        }
+    }
     response
 }
 
@@ -404,7 +499,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         ))
         .fallback(not_found)
         .layer(axum::middleware::from_fn(reject_browser_origin))
-        .layer(axum::middleware::from_fn(trace_http_request))
+        .layer(axum::middleware::from_fn(observe_http_request))
         .with_state(state)
 }
 
@@ -1128,6 +1223,7 @@ mod tests {
             .unwrap();
             let resp = post_tab_messages(
                 State(state.clone()),
+                None,
                 headers.clone(),
                 AxumPath(tab.id.clone()),
                 body.into(),
@@ -1167,6 +1263,7 @@ mod tests {
         .unwrap();
         let empty_resp = post_tab_messages(
             State(state.clone()),
+            None,
             headers.clone(),
             AxumPath(tab.id.clone()),
             empty_body.into(),
@@ -1183,6 +1280,7 @@ mod tests {
         .unwrap();
         let resp1 = post_tab_messages(
             State(state.clone()),
+            None,
             headers.clone(),
             AxumPath(tab.id.clone()),
             ok_body.clone().into(),
@@ -1196,6 +1294,7 @@ mod tests {
         // Duplicate retry returns the exact same userMessage & assistantMessage.
         let resp2 = post_tab_messages(
             State(state.clone()),
+            None,
             headers.clone(),
             AxumPath(tab.id.clone()),
             ok_body.into(),
@@ -1226,5 +1325,208 @@ mod tests {
         .await;
         assert_eq!(int_resp.status(), StatusCode::OK);
         assert!(store.get_tab(&tab.id).unwrap().queued_messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn observe_http_request_echoes_and_validates_request_id() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tmp = TempDirGuard::new("agentsterm-reqid-http-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), noop_broadcast);
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            0,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("test-token"),
+            store,
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+        let app = build_router(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        async fn send_raw(addr: SocketAddr, req_id_header: Option<&str>) -> String {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let mut raw = format!(
+                "GET /api/info HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer test-token\r\nConnection: close\r\n"
+            );
+            if let Some(val) = req_id_header {
+                raw.push_str(&format!("X-Request-Id: {val}\r\n"));
+            }
+            raw.push_str("\r\n");
+            stream.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            resp
+        }
+
+        fn header_value(resp: &str, name: &str) -> Option<String> {
+            let target = name.to_ascii_lowercase();
+            resp.split("\r\n\r\n")
+                .next()?
+                .lines()
+                .skip(1)
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    if k.trim().eq_ignore_ascii_case(&target) {
+                        Some(v.trim().to_string())
+                    } else {
+                        None
+                    }
+                })
+        }
+
+        // 1. Valid client X-Request-Id is preserved and echoed back.
+        let resp_valid = send_raw(addr, Some("req_client123456")).await;
+        assert!(resp_valid.starts_with("HTTP/1.1 200"));
+        assert_eq!(
+            header_value(&resp_valid, REQUEST_ID_HEADER).as_deref(),
+            Some("req_client123456")
+        );
+
+        // 2. Missing X-Request-Id generates a valid daemon req_* ID.
+        let resp_missing = send_raw(addr, None).await;
+        assert!(resp_missing.starts_with("HTTP/1.1 200"));
+        let generated = header_value(&resp_missing, REQUEST_ID_HEADER).unwrap_or_default();
+        assert!(generated.starts_with("req_"), "got {generated:?}");
+        assert!(is_valid_request_id(&generated));
+
+        // 3. Invalid X-Request-Id (spaces) is replaced with a fresh daemon ID.
+        let resp_bad = send_raw(addr, Some("bad id with spaces")).await;
+        assert!(resp_bad.starts_with("HTTP/1.1 200"));
+        let sanitized = header_value(&resp_bad, REQUEST_ID_HEADER).unwrap_or_default();
+        assert_ne!(sanitized, "bad id with spaces");
+        assert!(sanitized.starts_with("req_"));
+
+        server.abort();
+
+        // 4. Route tab_id extraction only accepts safe tab IDs.
+        assert_eq!(
+            extract_validated_tab_id("/api/tabs/{id}/messages", "/api/tabs/tab_42/messages"),
+            Some("tab_42".to_string())
+        );
+        assert_eq!(
+            extract_validated_tab_id(
+                "/api/tabs/closed/{id}/revive",
+                "/api/tabs/closed/tab_9/revive"
+            ),
+            Some("tab_9".to_string())
+        );
+        assert_eq!(
+            extract_validated_tab_id("/api/tabs/{id}/messages", "/api/tabs/../etc/messages"),
+            None
+        );
+        assert_eq!(extract_validated_tab_id("/api/info", "/api/info"), None);
+    }
+
+    #[tokio::test]
+    async fn bearer_auth_origin_and_required_json_middleware_enforce_guards() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tmp = TempDirGuard::new("agentsterm-auth-mw-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store,
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = build_router(state);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        async fn send_http(addr: std::net::SocketAddr, raw: &str) -> String {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            resp
+        }
+
+        // Unauthenticated request to protected route must return 401 with JSON error.
+        let unauth = send_http(
+            addr,
+            &format!("GET /api/tabs HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(unauth.starts_with("HTTP/1.1 401"), "got: {unauth}");
+        assert!(unauth.contains("Invalid bearer token"), "got: {unauth}");
+
+        // Cross-origin request must be blocked with 403 even with valid bearer token.
+        let cross_origin = send_http(
+            addr,
+            &format!(
+                "GET /api/tabs HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer secret\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            cross_origin.starts_with("HTTP/1.1 403"),
+            "got: {cross_origin}"
+        );
+
+        server.abort();
+
+        // parse_required_json rejects empty body with non-JSON Content-Type as 415,
+        // and empty body without Content-Type as 400 (not 415).
+        let mut plain_headers = HeaderMap::new();
+        plain_headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain".parse().unwrap(),
+        );
+        let err_415 =
+            auth::parse_required_json::<serde_json::Value>(&plain_headers, b"").unwrap_err();
+        assert_eq!(err_415.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let err_400 =
+            auth::parse_required_json::<serde_json::Value>(&HeaderMap::new(), b"").unwrap_err();
+        assert_eq!(err_400.status(), StatusCode::BAD_REQUEST);
     }
 }

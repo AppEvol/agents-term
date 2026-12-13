@@ -66,18 +66,21 @@ class ThemeEncapsulationTest {
 
     @Test
     fun featureSourcesDoNotReachIntoThemeInternals() {
-        val root = resolveMainSourceRoot()
+        val roots = resolveMainSourceRoots()
         val kotlinFiles =
-            root
-                .walkTopDown()
-                .filter { it.isFile && it.extension == "kt" }
-                .map { file -> file to file.relativeTo(root).invariantSeparatorsPath }
-                .filterNot { (_, relativePath) -> relativePath.startsWith("ui/theme/") }
+            roots
+                .flatMap { root ->
+                    root
+                        .walkTopDown()
+                        .filter { it.isFile && it.extension == "kt" }
+                        .map { file -> file to file.relativeTo(root).invariantSeparatorsPath }
+                        .filterNot { (_, relativePath) -> relativePath.startsWith("ui/theme/") }
+                        .toList()
+                }
                 .sortedBy { (_, relativePath) -> relativePath }
-                .toList()
 
         assertTrue(
-            "Expected to scan feature Kotlin sources under ${root.absolutePath}, found none",
+            "Expected to scan feature Kotlin sources under ${roots.joinToString { it.absolutePath }}, found none",
             kotlinFiles.isNotEmpty(),
         )
 
@@ -130,17 +133,29 @@ class ThemeEncapsulationTest {
         )
     }
 
-    private fun resolveMainSourceRoot(): File {
-        val candidates =
-            listOf(
-                File("src/main/java/com/appevol/agentsterm"),
-                File("android/app/src/main/java/com/appevol/agentsterm"),
-            )
-        return candidates.firstOrNull { it.isDirectory }
-            ?: error(
-                "Could not locate main source root from CWD=${File("").absolutePath}; tried " +
-                    candidates.joinToString { it.path },
-            )
+    private fun resolveMainSourceRoots(): List<File> {
+        val androidDir =
+            listOf(File(".."), File("android")).firstOrNull {
+                File(it, "app/src/main/java/com/appevol/agentsterm").isDirectory
+            }
+                ?: error(
+                    "Could not locate android/ directory from CWD=${File("").absolutePath}",
+                )
+        val roots =
+            androidDir
+                .walkTopDown()
+                .onEnter { dir -> dir.name != "build" && dir.name != ".gradle" }
+                .maxDepth(10)
+                .filter {
+                    it.isDirectory &&
+                        it.invariantSeparatorsPath.endsWith("src/main/java/com/appevol/agentsterm")
+                }
+                .sortedBy { it.invariantSeparatorsPath }
+                .toList()
+        check(roots.isNotEmpty()) {
+            "No main source roots found under ${androidDir.absolutePath}"
+        }
+        return roots
     }
 
     private fun findViolations(relativePath: String, source: String): List<String> {

@@ -402,6 +402,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_build": "true",
                 "run_android_e2e": "true",
                 "run_android_benchmarks": "true",
+                "run_android_microbenchmarks": "false",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -494,6 +495,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "run_android_build": "false",
                         "run_android_e2e": "false",
                         "run_android_benchmarks": "false",
+                        "run_android_microbenchmarks": "false",
                     },
                 )
                 self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -690,6 +692,8 @@ class ChangeCheckTest(unittest.TestCase):
             "scripts/daemon_build_hash.py",
             "specs/tla/TabHistorySyncTrace.tla",
             "specs/tla/TabHistorySyncTrace.cfg",
+            "specs/tla/OptimisticSendQueueTrace.tla",
+            "specs/tla/OptimisticSendQueueTrace.cfg",
             "infra/tests/test_android_retries.py",
             "infra/tests/test_benchmarks.py",
             "infra/tests/test_emulator_diagnostics.py",
@@ -743,6 +747,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "run_android_build": "true",
                         "run_android_e2e": "true",
                         "run_android_benchmarks": "true",
+                        "run_android_microbenchmarks": "true",
                     },
                 )
                 self.assertFalse((self.repo / "dist-daemon").exists())
@@ -778,6 +783,45 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["run_android_build"], "true")
         self.assertEqual(outputs["run_android_e2e"], "true")
         self.assertEqual(outputs["run_android_benchmarks"], "true")
+
+    def test_app_only_and_core_ui_changes_skip_microbenchmarks_on_pr(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+
+        for rel_path in (
+            "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
+            "android/feature/terminal/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt",
+        ):
+            with self.subTest(skip_micro=rel_path):
+                base = self._git("rev-parse", "HEAD").stdout.strip()
+                self._commit_change(rel_path, f"// {rel_path}\n")
+                pr_out, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=base)
+                self.assertEqual(pr_out["run_android_benchmarks"], "true")
+                self.assertEqual(pr_out["run_android_microbenchmarks"], "false")
+
+                mq_out, _ = self._run_check(EVENT_NAME="merge_group", MERGE_GROUP_BASE_SHA=base)
+                self.assertEqual(mq_out["run_android_benchmarks"], "true")
+                self.assertEqual(mq_out["run_android_microbenchmarks"], "false")
+
+                main_out, _ = self._run_check(
+                    EVENT_NAME="push",
+                    GITHUB_REF="refs/heads/main",
+                    PUSH_BEFORE_SHA=base,
+                )
+                self.assertEqual(main_out["run_android_microbenchmarks"], "true")
+
+        for rel_path in (
+            "android/core/markdown/src/main/java/com/appevol/agentsterm/ui/markdown/MarkdownParser.kt",
+            "android/core/data/src/main/java/com/appevol/agentsterm/data/WorkspaceStore.kt",
+            "android/benchmarks/micro/src/androidTest/java/Micro.kt",
+            "gradle/libs.versions.toml",
+        ):
+            with self.subTest(run_micro=rel_path):
+                base = self._git("rev-parse", "HEAD").stdout.strip()
+                self._commit_change(rel_path, f"// {rel_path}\n")
+                pr_out, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=base)
+                self.assertEqual(pr_out["run_android_benchmarks"], "true")
+                self.assertEqual(pr_out["run_android_microbenchmarks"], "true")
 
     def test_specific_test_path_triggers_and_force_flag(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)

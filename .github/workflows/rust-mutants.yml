@@ -1,0 +1,74 @@
+name: Rust Mutation Testing (cargo-mutants)
+
+on:
+  schedule:
+    # Weekly on Sunday at 07:17 UTC
+    - cron: '17 7 * * 0'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Daemon mutation profile (security, parsers, queue-sync, or all)'
+        required: false
+        default: 'security'
+        type: choice
+        options:
+          - security
+          - parsers
+          - queue-sync
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  rust-mutants:
+    name: Daemon Mutation Audit (${{ inputs.profile || 'security' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: ./.github/actions/setup-rust
+        with:
+          key-prefix: cargo-mutants
+
+      - name: Cache pinned cargo-mutants binary
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/agentsterm-cargo-mutants
+          key: cargo-mutants-${{ runner.os }}-${{ hashFiles('scripts/run-mutation-tests.sh') }}
+
+      - name: Ensure pinned cargo-mutants binary
+        run: scripts/run-mutation-tests.sh --ensure-tool
+
+      - name: Run targeted daemon mutation audit
+        id: mutants
+        continue-on-error: true
+        env:
+          MUTANTS_PROFILE: ${{ inputs.profile || 'security' }}
+        run: |
+          set -euo pipefail
+          scripts/run-mutation-tests.sh \
+            --profile "${MUTANTS_PROFILE}" \
+            --out-dir daemon \
+            --jobs 2
+
+      - name: Upload cargo-mutants report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cargo-mutants-${{ inputs.profile || 'security' }}
+          path: daemon/mutants.out
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail if cargo-mutants reported uncaught or errored mutants
+        if: steps.mutants.outcome != 'success'
+        run: |
+          echo "cargo-mutants exited non-zero; inspect the step summary and uploaded report."
+          exit 1

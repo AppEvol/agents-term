@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.ToolCallItem
@@ -525,7 +526,7 @@ private fun ToolCallRow(
                                 },
                                 modifier = Modifier.testTag("tool_details_retry_${toolCall.id}"),
                             ) {
-                                Text(text = stringResource(R.string.action_retry))
+                                Text(text = stringResource(CoreUiR.string.action_retry))
                             }
                         }
                     }

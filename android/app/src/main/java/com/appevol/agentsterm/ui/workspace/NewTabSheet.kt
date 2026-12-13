@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -730,6 +731,8 @@ internal fun NewTabSheetContent(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                val systemPromptLabel =
+                                    stringResource(R.string.new_tab_system_prompt_label)
                                 ThemedSwitch(
                                     checked = includeSystemPrompt,
                                     onCheckedChange = { checked ->
@@ -741,7 +744,10 @@ internal fun NewTabSheetContent(
                                             showSystemPromptEditor = false
                                         }
                                     },
-                                    modifier = Modifier.testTag("new_tab_system_prompt_switch"),
+                                    modifier =
+                                        Modifier.testTag("new_tab_system_prompt_switch").semantics {
+                                            contentDescription = systemPromptLabel
+                                        },
                                 )
                             }
 

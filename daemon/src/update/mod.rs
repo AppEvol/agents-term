@@ -359,6 +359,21 @@ mod tests {
         );
         assert_eq!(parse_ed25519_public_key(&pem).unwrap(), verifying_key);
 
+        // 64-character hex and 32-byte raw base64 public keys must decode identically,
+        // while malformed hex or unexpected lengths must fail.
+        let hex_key: String = verifying_key
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(parse_ed25519_public_key(&hex_key).unwrap(), verifying_key);
+        assert!(parse_ed25519_public_key(&"z".repeat(64)).is_err());
+
+        let raw_b64 = base64::engine::general_purpose::STANDARD.encode(verifying_key.to_bytes());
+        assert_eq!(parse_ed25519_public_key(&raw_b64).unwrap(), verifying_key);
+        let bad_len_b64 = base64::engine::general_purpose::STANDARD.encode([0u8; 31]);
+        assert!(parse_ed25519_public_key(&bad_len_b64).is_err());
+
         let sha_bytes =
             b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  agentsterm-daemon-linux-x86_64\n";
         let mut payload = Vec::new();
@@ -467,7 +482,17 @@ mod tests {
         let file = dir.join("payload.bin");
         fs::write(&file, b"hello agentsterm\n").unwrap();
         let digest = compute_file_sha256(&file).unwrap();
-        assert_eq!(digest.len(), 64);
+        let expected_hello: String = <sha2::Sha256 as sha2::Digest>::digest(b"hello agentsterm\n")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(digest, expected_hello);
+        let empty_file = dir.join("empty.bin");
+        fs::write(&empty_file, b"").unwrap();
+        assert_eq!(
+            compute_file_sha256(&empty_file).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
 
         let parsed = parse_sha256_file_for_asset(
             &format!(
@@ -788,6 +813,40 @@ mod tests {
                 "failed spawn_fully_detached leaked zombie intermediate child: {leaked:?}"
             );
         }
+    }
+
+    #[test]
+    fn release_url_asset_and_build_hash_boundary_guards() {
+        // Userinfo / query / fragment in release URL authority must be rejected.
+        assert!(validate_release_base_url("http://user@127.0.0.1:7500", true).is_err());
+        assert!(validate_release_base_url("https://user@example.com/releases", false).is_err());
+
+        // Platform asset name must match the current Linux architecture.
+        let expected_asset = match env::consts::ARCH {
+            "x86_64" => "agentsterm-daemon-linux-x86_64",
+            "aarch64" => "agentsterm-daemon-linux-aarch64",
+            other => panic!("unexpected test arch {other}"),
+        };
+        assert_eq!(verify::release_asset_name().unwrap(), expected_asset);
+
+        // Embedded build hash extraction boundary conditions: exact length, 1-byte short,
+        // trailing marker, and missing :END terminator.
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let exact = format!("AGENTSTERM_BUILD_HASH_V1:{hash}:END");
+        assert_eq!(
+            extract_embedded_build_hash_from_bytes(exact.as_bytes()).unwrap(),
+            hash
+        );
+        assert!(
+            extract_embedded_build_hash_from_bytes(&exact.as_bytes()[..exact.len() - 1]).is_err()
+        );
+        let with_prefix = format!("prefix-bytes-{exact}");
+        assert_eq!(
+            extract_embedded_build_hash_from_bytes(with_prefix.as_bytes()).unwrap(),
+            hash
+        );
+        let bad_suffix = format!("AGENTSTERM_BUILD_HASH_V1:{hash}:BAD");
+        assert!(extract_embedded_build_hash_from_bytes(bad_suffix.as_bytes()).is_err());
     }
 }
 

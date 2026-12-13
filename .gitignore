@@ -33,6 +33,8 @@ macrobenchmark-results/
 emulator-diagnostics/
 app-traces/
 daemon-traces/
+mutants.out/
+mutants.out.old/
 .tmp/
 /tmp/
 /screenshot*.png

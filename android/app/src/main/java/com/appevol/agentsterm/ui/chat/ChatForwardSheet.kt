@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.ui.agentIcon
@@ -126,7 +127,7 @@ internal fun ChatForwardSheetContent(
                 modifier = Modifier.testTag("forward_sheet_close_button"),
             ) {
                 Text(
-                    text = stringResource(R.string.action_cancel),
+                    text = stringResource(CoreUiR.string.action_cancel),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

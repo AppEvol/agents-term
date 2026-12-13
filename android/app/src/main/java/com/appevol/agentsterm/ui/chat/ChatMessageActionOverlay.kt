@@ -68,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageReplyRef
@@ -153,6 +154,7 @@ internal fun ChatMessageActionOverlayContent(
     val isUser = message.role == MessageRole.USER
     val scrimInteraction = remember { MutableInteractionSource() }
     val menuDescription = stringResource(R.string.message_action_menu_description)
+    val dismissDescription = stringResource(CoreUiR.string.action_close)
     val appear = remember { Animatable(0f) }
     LaunchedEffect(appear) {
         appear.animateTo(1f, tween(ENTER_MILLIS, easing = FastOutSlowInEasing))
@@ -170,9 +172,11 @@ internal fun ChatMessageActionOverlayContent(
             modifier =
                 Modifier.fillMaxSize()
                     .drawBehind { drawRect(Color.Black, alpha = SCRIM_ALPHA * appear.value) }
+                    .semantics { contentDescription = dismissDescription }
                     .clickable(
                         interactionSource = scrimInteraction,
                         indication = null,
+                        onClickLabel = dismissDescription,
                         onClick = callbacks.onDismiss,
                     ),
         )

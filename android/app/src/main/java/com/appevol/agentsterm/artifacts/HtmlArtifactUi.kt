@@ -58,6 +58,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -363,7 +364,7 @@ internal fun HtmlArtifactViewerDialog(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             ThemedButton(onClick = { loadAttempt += 1 }) {
-                                Text(stringResource(R.string.action_retry))
+                                Text(stringResource(CoreUiR.string.action_retry))
                             }
                         }
                     }

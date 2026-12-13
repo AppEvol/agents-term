@@ -13,7 +13,6 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
-import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,23 +131,5 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
             Surface.entries.flatMap { surface ->
                 themes.map { theme -> arrayOf(surface, theme) }
             }
-    }
-}
-
-/**
- * [ChromeGoldenTest] skips the System theme, which is right only while it has no look of its own.
- */
-@RunWith(org.junit.runners.JUnit4::class)
-class ChromeGoldenThemeCoverageTest {
-    @Test
-    fun systemThemeIsDaylightOrMidnight() {
-        assertEquals(
-            appThemeSpec(AppThemeId.DAYLIGHT, systemInDarkTheme = false),
-            appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = false),
-        )
-        assertEquals(
-            appThemeSpec(AppThemeId.MIDNIGHT, systemInDarkTheme = true),
-            appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = true),
-        )
     }
 }

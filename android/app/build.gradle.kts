@@ -1,11 +1,10 @@
 import com.appevol.agentsterm.buildlogic.RepoBuildMetadata
 import com.appevol.agentsterm.buildlogic.RepoBuildMetadata.gradlePropOrEnv
 import java.io.File
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     id("agentsterm.android.application")
-    alias(libs.plugins.kotlin.compose)
+    id("agentsterm.android.compose")
     alias(libs.plugins.google.devtools.ksp)
     alias(libs.plugins.dependency.analysis)
 }
@@ -181,14 +180,12 @@ android {
         }
     }
     buildFeatures {
-        compose = true
         buildConfig = true
     }
     sourceSets {
-        getByName("main") {
-            jniLibs.directories.add(
-                layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path,
-            )
+        getByName("test") {
+            // Share golden markdown sample fixtures owned by :ui-markdown with :app pipeline tests.
+            resources.directories.add("../ui/markdown/src/test/resources")
         }
         getByName("benchmarkProfile") {
             java.directories.add("src/benchmark/java")
@@ -214,7 +211,7 @@ android {
                 test.maxParallelForks =
                     (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
                 val ghosttyHostLibDir =
-                    layout.buildDirectory.dir("ghostty-vt/host").get().asFile.absolutePath
+                    rootProject.file("android/feature/terminal/build/ghostty-vt/host").absolutePath
                 val existingLibPath = System.getProperty("java.library.path").orEmpty()
                 test.systemProperty(
                     "java.library.path",
@@ -262,47 +259,6 @@ android {
     }
 }
 
-composeCompiler {
-    stabilityConfigurationFiles.add(
-        rootProject.layout.projectDirectory.file("config/compose-stability.conf"),
-    )
-}
-
-// Emit Compose compiler stability reports & metrics for `:app:compileDebugKotlin` when requested
-// via `-Pagentsterm.composeCompilerReports=true` (enabled in CI). Setting `incremental = false`
-// alongside the flag ensures cached and fresh runs always emit full-module reports rather than
-// partial incremental slices, while keeping normal local builds fast and incremental.
-val composeCompilerReportsEnabled =
-    providers
-        .gradleProperty("agentsterm.composeCompilerReports")
-        .map { it.equals("true", ignoreCase = true) }
-        .orElse(false)
-val composeDebugReportsDir = layout.buildDirectory.dir("compose_compiler/debug")
-
-if (composeCompilerReportsEnabled.get()) {
-    tasks.withType<KotlinCompile>().configureEach {
-        if (name == "compileDebugKotlin") {
-            // `incremental` is @Internal on KotlinCompile and excluded from Gradle's cache key;
-            // keying the full-report mode explicitly prevents reusing any partial incremental
-            // entry.
-            incremental = false
-            inputs.property("composeCompilerReportsMode", "full-v1")
-            outputs.dir(composeDebugReportsDir)
-            compilerOptions.freeCompilerArgs.addAll(
-                composeDebugReportsDir.map { dir ->
-                    val path = dir.asFile.absolutePath
-                    listOf(
-                        "-P",
-                        "plugin:androidx.compose.compiler.plugins.kotlin:reportsDestination=$path",
-                        "-P",
-                        "plugin:androidx.compose.compiler.plugins.kotlin:metricsDestination=$path",
-                    )
-                },
-            )
-        }
-    }
-}
-
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -315,14 +271,19 @@ dependencies {
     implementation(libs.androidx.compose.runtime.saveable)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.metrics.performance)
+    implementation(project(":core-attachments"))
     implementation(project(":core-data"))
     implementation(project(":core-markdown"))
+    implementation(project(":core-sync"))
     implementation(project(":core-terminal"))
     implementation(project(":core-trace"))
+    implementation(project(":core-ui"))
+    implementation(project(":feature-desktop"))
+    implementation(project(":feature-terminal"))
+    implementation(project(":ui-markdown"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.moshi)
     implementation(libs.mwiede.jsch)
@@ -354,37 +315,4 @@ dependencies {
     "ksp"(libs.moshi.kotlin.codegen)
 }
 
-val buildGhosttyVtHostNative =
-    tasks.register<Exec>("buildGhosttyVtHostNative") {
-        description =
-            "Builds libghostty-vt 1.0.2 and the host Linux JNI library for JVM unit tests."
-        workingDir = rootProject.projectDir
-        commandLine(
-            "bash",
-            rootProject.file("scripts/build-libghostty-vt.sh").absolutePath,
-            "--host-only",
-        )
-        inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
-        inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
-        outputs.file(layout.buildDirectory.file("ghostty-vt/host/libghostty_vt_jni.so"))
-    }
-
-val buildGhosttyVtAndroidNative =
-    tasks.register<Exec>("buildGhosttyVtAndroidNative") {
-        description = "Cross-builds libghostty-vt 1.0.2 and the Android JNI libraries."
-        workingDir = rootProject.projectDir
-        commandLine(
-            "bash",
-            rootProject.file("scripts/build-libghostty-vt.sh").absolutePath,
-            "--android-only",
-        )
-        inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
-        inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
-        outputs.dir(layout.buildDirectory.dir("ghostty-vt/jniLibs"))
-    }
-
-tasks.withType<Test>().configureEach { dependsOn(buildGhosttyVtHostNative) }
-
-tasks
-    .matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
-    .configureEach { dependsOn(buildGhosttyVtAndroidNative) }
+tasks.withType<Test>().configureEach { dependsOn(":feature-terminal:buildGhosttyVtHostNative") }

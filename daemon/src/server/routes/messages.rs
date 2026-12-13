@@ -1,4 +1,4 @@
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -12,10 +12,10 @@ use crate::protocol::{
     normalize_client_mutation_id, SendMessageRequest, SingleMessageResponse, TabMessagesResponse,
     ToolCallResponse, UpdateMessageRequest, UploadAttachmentResponse,
 };
-use crate::sys::log::log_warn;
+use crate::sys::log::{log_info_fields, log_warn, LogValue};
 
 use super::super::auth::{error_status, json_status, parse_optional_json};
-use super::super::AppState;
+use super::super::{AppState, RequestId};
 use super::{enqueue_error_response, message_attachments, message_reply_to, message_skills};
 
 #[derive(Debug, Default, Deserialize)]
@@ -103,6 +103,7 @@ pub(in crate::server) async fn get_tab_message_tool_call(
 
 pub(in crate::server) async fn post_tab_messages(
     State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
@@ -154,7 +155,19 @@ pub(in crate::server) async fn post_tab_messages(
         reply_to.as_ref(),
         client_mutation_id.as_deref(),
     ) {
-        Ok(result) => json_status(StatusCode::OK, result),
+        Ok(result) => {
+            let cid = req_id.as_ref().map_or("", |Extension(r)| r.0.as_str());
+            let queued = matches!(result, crate::protocol::SendMessageResponse::Queued { .. });
+            log_info_fields(
+                "message submitted",
+                &[
+                    ("req_id", LogValue::from(cid)),
+                    ("tab_id", LogValue::from(tab_id.as_str())),
+                    ("queued", LogValue::from(queued)),
+                ],
+            );
+            json_status(StatusCode::OK, result)
+        }
         Err(err) => enqueue_error_response(err),
     }
 }

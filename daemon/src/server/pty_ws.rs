@@ -1,4 +1,4 @@
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
@@ -9,10 +9,11 @@ use yawc::{HttpWebSocket, IncomingUpgrade, Options};
 use crate::protocol::{PtyClientCommand, PtyServerControl, TabRecord};
 use crate::pty::{encode_output_frame, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS};
 use crate::sys::config::home_dir;
+use crate::sys::log::{log_debug_fields, log_info_fields, LogValue};
 
 use super::auth::error_status;
 use super::ws::{finish_ws_close, ws_send_with_timeout};
-use super::{AppState, PING_INTERVAL, PTY_WS_MAX_MESSAGE_BYTES};
+use super::{AppState, RequestId, PING_INTERVAL, PTY_WS_MAX_MESSAGE_BYTES};
 
 struct PtyConnectParams {
     tab_id: String,
@@ -34,6 +35,7 @@ fn pty_ws_options() -> Options {
 
 pub(super) async fn pty_ws_handler(
     State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
     AxumPath(tab_id): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
     ws: Result<IncomingUpgrade, StatusCode>,
@@ -83,9 +85,25 @@ pub(super) async fn pty_ws_handler(
     let Ok((response, upgrade_fut)) = ws.upgrade(pty_ws_options()) else {
         return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade failed");
     };
+    let correlation_id = req_id.map(|Extension(r)| r.0).unwrap_or_default();
     tokio::spawn(async move {
         if let Ok(socket) = upgrade_fut.await {
+            log_info_fields(
+                "pty ws connected",
+                &[
+                    ("req_id", LogValue::from(correlation_id.as_str())),
+                    ("tab_id", LogValue::from(connect.tab_id.as_str())),
+                ],
+            );
+            let tid = connect.tab_id.clone();
             handle_pty_ws(st, socket, connect).await;
+            log_debug_fields(
+                "pty ws disconnected",
+                &[
+                    ("req_id", LogValue::from(correlation_id.as_str())),
+                    ("tab_id", LogValue::from(tid.as_str())),
+                ],
+            );
         }
     });
     response.into_response()

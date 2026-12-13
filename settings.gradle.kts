@@ -25,9 +25,57 @@ dependencyResolutionManagement {
 
 rootProject.name = "AgentsTerm"
 
+buildCache {
+    local { isEnabled = true }
+    val remoteUrl =
+        providers
+            .gradleProperty("agentsterm.remoteCacheUrl")
+            .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_URL"))
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    if (remoteUrl != null) {
+        val remoteUser =
+            providers
+                .gradleProperty("agentsterm.remoteCacheUser")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_USER"))
+                .orNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val remotePassword =
+            providers
+                .gradleProperty("agentsterm.remoteCachePassword")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_PASSWORD"))
+                .orNull
+                ?.takeIf { it.isNotEmpty() }
+        val remotePush =
+            providers
+                .gradleProperty("agentsterm.remoteCachePush")
+                .orElse(providers.environmentVariable("GRADLE_REMOTE_CACHE_PUSH"))
+                .map { it.equals("true", ignoreCase = true) }
+                .orElse(false)
+                .get()
+        remote<HttpBuildCache> {
+            url = uri(remoteUrl)
+            isPush = remotePush
+            isAllowInsecureProtocol = remoteUrl.startsWith("http://", ignoreCase = true)
+            if (remoteUser != null && remotePassword != null) {
+                credentials {
+                    username = remoteUser
+                    password = remotePassword
+                }
+            }
+        }
+    }
+}
+
 include(":app")
 
 project(":app").projectDir = file("android/app")
+
+include(":core-attachments")
+
+project(":core-attachments").projectDir = file("android/core/attachments")
 
 include(":core-data")
 
@@ -37,6 +85,10 @@ include(":core-markdown")
 
 project(":core-markdown").projectDir = file("android/core/markdown")
 
+include(":core-sync")
+
+project(":core-sync").projectDir = file("android/core/sync")
+
 include(":core-terminal")
 
 project(":core-terminal").projectDir = file("android/core/terminal")
@@ -44,6 +96,22 @@ project(":core-terminal").projectDir = file("android/core/terminal")
 include(":core-trace")
 
 project(":core-trace").projectDir = file("android/core/trace")
+
+include(":core-ui")
+
+project(":core-ui").projectDir = file("android/core/ui")
+
+include(":ui-markdown")
+
+project(":ui-markdown").projectDir = file("android/ui/markdown")
+
+include(":feature-desktop")
+
+project(":feature-desktop").projectDir = file("android/feature/desktop")
+
+include(":feature-terminal")
+
+project(":feature-terminal").projectDir = file("android/feature/terminal")
 
 include(":microbenchmark")
 

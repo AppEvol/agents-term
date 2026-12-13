@@ -2,7 +2,7 @@ package com.appevol.agentsterm.updates
 
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.sync.HTTP_NOT_FOUND
+import com.appevol.agentsterm.sync.OUTDATED_DAEMON_ENDPOINT_ERROR
 import com.appevol.agentsterm.sync.isUnknownEndpointError
 
 /**
@@ -10,11 +10,6 @@ import com.appevol.agentsterm.sync.isUnknownEndpointError
  * `PROTOCOL_VERSION` in `daemon/src/sys/config.rs`.
  */
 const val EXPECTED_DAEMON_PROTOCOL_VERSION = 1
-
-const val OUTDATED_DAEMON_ENDPOINT_ERROR =
-    "Your VM daemon is out of date and does not support this feature. " +
-        "Update it via Settings > Edit VM Connection > SSH Auto-Setup, " +
-        "or run `sh daemon/installer/install.sh` on your VM."
 
 private const val SHORT_COMMIT_LENGTH = 7
 
@@ -161,17 +156,6 @@ fun evaluateDaemonCompatibility(
         previousBuildHash = selfUpdate.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() },
         lastAutoRollbackError = selfUpdate.lastError?.trim()?.takeIf { it.isNotEmpty() },
     )
-}
-
-/**
- * True when an HTTP 404 response indicates the VM daemon does not recognize the requested route (as
- * opposed to a valid resource-not-found error like `"Tab not found"`).
- */
-fun isUnknownEndpointResponse(statusCode: Int, rawError: String?): Boolean {
-    if (statusCode != HTTP_NOT_FOUND) return false
-    val normalized = rawError?.trim().orEmpty()
-    return normalized.contains("unknown endpoint", ignoreCase = true) ||
-        normalized.equals("HTTP 404: Not Found", ignoreCase = true)
 }
 
 fun formatDaemonRequestError(err: Throwable, fallback: String): String {

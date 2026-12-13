@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactShareSheet
 import com.appevol.agentsterm.artifacts.HtmlArtifactViewerDialog
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PermissionMode
@@ -387,7 +388,7 @@ private fun RenameTabDialog(
         },
         dismissButton = {
             ThemedTextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(CoreUiR.string.action_cancel))
             }
         },
     )
@@ -438,7 +439,7 @@ private fun PermissionModeDialog(
         },
         confirmButton = {
             ThemedTextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
+                Text(stringResource(CoreUiR.string.action_close))
             }
         },
     )
@@ -530,7 +531,7 @@ private fun SystemPromptDialog(
         },
         dismissButton = {
             ThemedTextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(CoreUiR.string.action_cancel))
             }
         },
     )
@@ -641,7 +642,7 @@ private fun QuickDebugDumpDialog(
                     Text(stringResource(R.string.dialog_debug_dump_share))
                 }
                 ThemedTextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(stringResource(CoreUiR.string.action_cancel))
                 }
             }
         },

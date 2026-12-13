@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -272,7 +273,7 @@ internal fun InterruptedTabsBanner(
                         onClick = onCancelAutoContinue,
                         modifier = Modifier.testTag("banner_cancel_auto_continue_button"),
                     ) {
-                        Text(stringResource(R.string.action_cancel))
+                        Text(stringResource(CoreUiR.string.action_cancel))
                     }
                 } else {
                     IconButton(
@@ -355,7 +356,7 @@ private fun ConnectionStatusStrip(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.action_retry),
+                        contentDescription = stringResource(CoreUiR.string.action_retry),
                         modifier = Modifier.size(16.dp),
                     )
                 }

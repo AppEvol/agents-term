@@ -10,6 +10,7 @@ data class DebugEvent(
     val event: String,
     val detail: String,
     val payload: String? = null,
+    val requestId: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

@@ -60,6 +60,7 @@ import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.TailscaleStatus
 import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
 import com.appevol.agentsterm.connect.rememberTailscaleStatus
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateStatus
@@ -230,14 +231,14 @@ fun DaemonUpdateStatusBanner(
                     onClick = onCancelPending,
                     modifier = Modifier.testTag("banner_cancel_update_button"),
                 ) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(stringResource(CoreUiR.string.action_cancel))
                 }
             } else if (errorText != null) {
                 ThemedTextButton(
                     onClick = onRetry,
                     modifier = Modifier.testTag("banner_retry_update_button"),
                 ) {
-                    Text(stringResource(R.string.action_retry))
+                    Text(stringResource(CoreUiR.string.action_retry))
                 }
                 ThemedTextButton(
                     onClick = onOpenSshSetup,
@@ -296,7 +297,7 @@ internal fun DaemonAutoRollbackBanner(
                 onClick = onRetry,
                 modifier = Modifier.testTag("banner_retry_after_rollback_button"),
             ) {
-                Text(stringResource(R.string.action_retry))
+                Text(stringResource(CoreUiR.string.action_retry))
             }
             IconButton(
                 onClick = onDismiss,
@@ -487,7 +488,7 @@ internal fun RollbackConfirmDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_rollback_button"),
             ) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(CoreUiR.string.action_cancel))
             }
         },
     )
@@ -775,7 +776,7 @@ internal fun BreakglassSshRollbackDialog(
                     onClick = onDismiss,
                     enabled = !sshRollbackState.isRunning,
                 ) {
-                    Text(stringResource(R.string.action_close))
+                    Text(stringResource(CoreUiR.string.action_close))
                 }
             }
         },
@@ -936,7 +937,7 @@ internal fun DaemonSelfUpdateSettingsSection(
                             shape = themedCorner(10.dp),
                             modifier = Modifier.testTag("settings_cancel_update_button"),
                         ) {
-                            Text(stringResource(R.string.action_cancel))
+                            Text(stringResource(CoreUiR.string.action_cancel))
                         }
                     }
                 } else if (errorText != null) {
@@ -952,7 +953,7 @@ internal fun DaemonSelfUpdateSettingsSection(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_retry))
+                            Text(stringResource(CoreUiR.string.action_retry))
                         }
                         ThemedTextButton(
                             onClick = onDismissUpdateError,

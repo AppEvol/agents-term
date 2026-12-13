@@ -1,4 +1,4 @@
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ use crate::sys::trace;
 use super::super::auth::{error_status, json_status, parse_optional_json};
 use super::super::debug_dumps::{list_debug_dumps_async, save_debug_dump_async};
 use super::super::fs::list_directories_async;
-use super::super::{spawn_trace_sampler, start_trace_async, stop_trace_async, AppState};
+use super::super::{spawn_trace_sampler, start_trace_async, stop_trace_async, AppState, RequestId};
 
 pub(in crate::server) async fn get_info(State(st): State<Arc<AppState>>) -> Response {
     json_status(StatusCode::OK, st.server_info().await)
@@ -144,6 +144,7 @@ pub(in crate::server) async fn get_app_status(State(st): State<Arc<AppState>>) -
 
 pub(in crate::server) async fn post_app_command(
     State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -157,8 +158,13 @@ pub(in crate::server) async fn post_app_command(
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     let timeout_ms = req.timeout_ms.unwrap_or(DEFAULT_COMMAND_TIMEOUT_MS);
+    let preferred_id = req_id.as_ref().map(|Extension(r)| r.0.as_str());
 
-    match st.app_state.request(command, args, timeout_ms).await {
+    match st
+        .app_state
+        .request_with_id(command, args, timeout_ms, preferred_id)
+        .await
+    {
         Ok(res) => json_status(StatusCode::OK, res),
         Err(err) => {
             let status =

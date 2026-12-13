@@ -35,6 +35,7 @@ _RUST_USE_CRATE_RE = re.compile(r"\buse\s+crate::")
 _RUST_PATH_CRATE_RE = re.compile(r"\bcrate::([A-Za-z_][A-Za-z0-9_]*)")
 
 _GRADLE_PROJECT_DEP_RE = re.compile(r'\bproject\(\s*"(:[^"]+)"\s*\)')
+_SETTINGS_PROJECT_DIR_RE = re.compile(r'project\(\s*"(:[^"]+)"\s*\)\.projectDir\s*=\s*file\(\s*"([^"]+)"\s*\)')
 
 _KOTLIN_PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z0-9_.]+)", re.M)
 _KOTLIN_IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z0-9_.*]+)", re.M)
@@ -408,28 +409,41 @@ def check_rust_daemon(repo_root: Path, section: Dict[str, Any]) -> List[str]:
     return _check_observed_edges("rust_daemon", section, discovered, observed)
 
 
-def check_android_gradle(repo_root: Path, section: Dict[str, Any]) -> List[str]:
+def _discover_android_gradle_modules(repo_root: Path) -> Dict[str, Path]:
+    """Discover Android Gradle modules via ``settings.gradle.kts`` (or directory fallback)."""
     module_dirs: Dict[str, Path] = {}
-    core_dir = repo_root / "android" / "core"
-    if core_dir.is_dir():
-        for child in sorted(core_dir.iterdir()):
-            build_file = child / "build.gradle.kts"
+    settings_file = repo_root / "settings.gradle.kts"
+    if settings_file.is_file():
+        raw = _strip_comments_only(settings_file.read_text(encoding="utf-8"))
+        for mod_name, rel_dir in _SETTINGS_PROJECT_DIR_RE.findall(raw):
+            build_file = repo_root / rel_dir / "build.gradle.kts"
             if build_file.is_file():
-                module_dirs[f":core-{child.name}"] = build_file
+                module_dirs[mod_name] = build_file
+        if module_dirs:
+            return module_dirs
+
+    for group, prefix in (("core", ":core-"), ("ui", ":ui-"), ("feature", ":feature-")):
+        group_dir = repo_root / "android" / group
+        if group_dir.is_dir():
+            for child in sorted(group_dir.iterdir()):
+                build_file = child / "build.gradle.kts"
+                if build_file.is_file():
+                    module_dirs[f"{prefix}{child.name}"] = build_file
     app_build = repo_root / "android" / "app" / "build.gradle.kts"
     if app_build.is_file():
         module_dirs[":app"] = app_build
+    return module_dirs
+
+
+def check_android_gradle(repo_root: Path, section: Dict[str, Any]) -> List[str]:
+    module_dirs = _discover_android_gradle_modules(repo_root)
 
     discovered = set(module_dirs.keys())
     observed: Dict[str, Tuple[str, Set[str]]] = {}
 
     for mod_name, build_file in sorted(module_dirs.items()):
-        stripped = _strip_c_style_comments_and_strings(
-            build_file.read_text(encoding="utf-8"), nested_block_comments=False
-        )
-        # Re-read raw without comments only (strings hold `:core-*` names)
+        # Strip comments only (strings hold `:core-*` / `:ui-*` / `:feature-*` names)
         raw_no_comments = _strip_comments_only(build_file.read_text(encoding="utf-8"))
-        _ = stripped
         deps = set(_GRADLE_PROJECT_DEP_RE.findall(raw_no_comments))
         rel_str = build_file.relative_to(repo_root).as_posix()
         observed[rel_str] = (mod_name, deps)
@@ -478,15 +492,15 @@ def _strip_comments_only(text: str) -> str:
 
 
 def _collect_android_core_symbols(repo_root: Path) -> Tuple[Set[str], Dict[str, Set[str]]]:
-    """Collect packages and declared top-level symbols under ``android/core/*``."""
+    """Collect packages and declared top-level symbols under all non-``:app`` Android library modules."""
     core_packages: Set[str] = set()
     core_symbols_by_pkg: Dict[str, Set[str]] = defaultdict(set)
-    core_root = repo_root / "android" / "core"
-    if not core_root.is_dir():
-        return core_packages, core_symbols_by_pkg
+    module_dirs = _discover_android_gradle_modules(repo_root)
 
-    for core_mod in sorted(core_root.iterdir()):
-        src_dir = core_mod / "src" / "main"
+    for mod_name, build_file in sorted(module_dirs.items()):
+        if mod_name == ":app":
+            continue
+        src_dir = build_file.parent / "src" / "main"
         if not src_dir.is_dir():
             continue
         for kt_file in src_dir.rglob("*.kt"):
@@ -538,14 +552,19 @@ def _resolve_android_app_target(
         if not matched_core_pkg and candidate in core_packages:
             matched_core_pkg = candidate
 
+    # Android-generated resource/build-config classes (in `:app` or any library namespace,
+    # e.g. `com.appevol.agentsterm.R` or `com.appevol.agentsterm.core.ui.R`) are not Kotlin layers.
+    if parts and (parts[-1] in ("R", "BuildConfig") or (len(parts) >= 2 and parts[-2] == "R")):
+        return None
+
     # Symbol immediately following the matched package prefix (if any)
     if matched_core_pkg and len(matched_core_pkg) >= len(matched_app_pkg):
+        if len(matched_core_pkg) > len(matched_app_pkg) or not matched_app_pkg:
+            # Pure library module package (e.g. `data`, `trace`, `ui.markdown`)
+            return None
         core_depth = len(matched_core_pkg.split("."))
         sym = parts[core_depth] if core_depth < len(parts) else ""
-        if not matched_app_pkg:
-            # Pure `:core-*` package (e.g. `data`, `trace`)
-            return None
-        # Shared package (e.g. `terminal`, `ui.markdown`): if symbol is declared in `:core-*`, ignore
+        # Shared package (e.g. `terminal`, `storage`, `debug`): if symbol is declared in library, ignore
         if sym and sym in core_symbols_by_pkg.get(matched_core_pkg, set()):
             return None
 

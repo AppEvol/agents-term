@@ -85,6 +85,36 @@ class AgentsTermApiClientTest {
         assertFalse(releaseClient.followRedirects)
         assertFalse(releaseClient.followSslRedirects)
         assertEquals(0, releaseClient.pingIntervalMillis)
+        assertTrue(releaseClient.interceptors.isEmpty())
+    }
+
+    @Test
+    fun httpRequestsPropagateAndRecordCorrelationId() = runBlocking {
+        val recorder = DebugRecorder()
+        val api = AgentsTermApiClient(debugRecorder = recorder)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("X-Request-Id", "req_echoed999")
+                .setBody("""{"version":"1.0","protocolVersion":1,"hostname":"vm","agents":[]}"""),
+        )
+
+        api.getInfo(config)
+
+        val recordedReq = server.takeRequest(2, TimeUnit.SECONDS)
+        val sentId = recordedReq?.getHeader("X-Request-Id")
+        assertTrue(
+            "Expected req_* X-Request-Id header, got $sentId",
+            sentId?.startsWith("req_") == true,
+        )
+
+        val evt = recorder.snapshot().lastOrNull { it.event == "http_ok" }
+        assertEquals("req_echoed999", evt?.requestId)
+        assertTrue(
+            "Expected detail to include echoed req ID: ${evt?.detail}",
+            evt?.detail?.contains("req=req_echoed999") == true,
+        )
     }
 
     @Test
