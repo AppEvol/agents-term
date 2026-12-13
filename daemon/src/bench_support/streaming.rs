@@ -436,6 +436,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         message_count: 0,
         last_message_id: None,
         seq: 0,
+        attached_note_ids: Vec::new(),
     };
     let mut prepared = harness.prepare_turn(TurnRequest {
         fallback_model: None,

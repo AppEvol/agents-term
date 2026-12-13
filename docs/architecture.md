@@ -79,6 +79,12 @@ $HOME/.agents-term/                # mode 0700 (owner-only)
 ├── daemon.pid                     # PID file (detached mode)
 ├── daemon.log                     # daemon stdout/stderr (detached mode, size-capped/rotated)
 ├── live-debugging.md              # mode 0644 — embedded agent guide kept in sync by daemon
+├── docs/                          # mode 0700 — embedded agent reference guides kept in sync by daemon
+│   ├── agents_debugging_tips.md   # mode 0644 — tab lookup & debugging tips
+│   └── reminders.md               # mode 0644 — Notes & Reminders CLI and schedule schema guide
+├── reminders/                     # mode 0700 — persistent Keep-style notes, schedules & media
+│   ├── notes.jsonl                # mode 0600 — atomic snapshot: 1 compact JSON object per note/reminder
+│   └── media/                     # mode 0700 — reminder-owned images & HTML artifacts (med_<id>.*, 0600)
 ├── debug-dumps/                   # mode 0700 — uploaded Android debug bundles
 │   ├── <timestamp>_<dumpId>/
 │   └── latest -> <timestamp>_<dumpId>
@@ -136,7 +142,7 @@ Under a single UID, POSIX mode bits (such as `chmod 0500`) cannot enforce a hard
 
 Instead, single-writer integrity is enforced through concrete engineering invariants:
 
-1. **Daemon-only writes in code:** No CLI subcommand or helper may write to `$HOME/.agents-term/`. In particular, `agents_term_app_cli` and `agentsterm-daemon artifact` must use read-only config loading and never create or rewrite `config.json`.
+1. **Daemon-only writes in code:** No CLI subcommand or helper may write to `$HOME/.agents-term/`. In particular, `agents_term_app_cli`, `agentsterm-daemon artifact`, and `agentsterm-daemon reminder` must use read-only config loading and never create or rewrite `config.json` or state files directly.
 2. **Exclusive daemon lock (`daemon.lock`):** The daemon acquires an exclusive `flock` on `$HOME/.agents-term/daemon.lock` on startup so two daemon processes cannot write concurrently to the same state directory.
 3. **Collision-free atomic writes:** All file updates write to a uniquely named temporary file in the same directory (including a per-write counter/nonce, not just PID), `fsync`, and atomically `rename` into place.
 4. **Owner-only permissions:** `$HOME/.agents-term/` and sensitive subdirectories use `0700`, and `config.json` / state files use `0600`, isolating data from other OS users on the VM.
@@ -214,5 +220,6 @@ For CI job topology, change-aware skipping, the docs-only fast path, isolated re
 - [Virtual Desktop](virtual-desktop.md) — daemon-managed display and browser that the app shows live
 - [Interactive PTY Architecture](pty-architecture.md) — opt-in PTY daemon subsystem, WebSocket replay protocol, `libghostty-vt` JNI bridge, and mobile terminal UI
 - [Daemon API Contract](daemon-api.md) — HTTP and WebSocket endpoints served by `agentsterm-daemon`
+- [Notes & Reminders](reminders.md) — persistent notes, multi-rule schedule schema, strict tab locking, and `agentsterm-daemon reminder` CLI
 - [VM Daemon Setup & Operations](vm-daemon.md) — installation, service lifecycle, and CLI commands
 - [Development & Releases](development.md) — local build toolchains, emulator setup, live tracing, APK builds, and verified releases

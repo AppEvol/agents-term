@@ -71,6 +71,7 @@ fn register_app_wire_types(
     add::<ArtifactCapabilities>(generator, field_orders);
     add::<SkillsCapabilities>(generator, field_orders);
     add::<PtyCapabilities>(generator, field_orders);
+    add::<RemindersCapabilities>(generator, field_orders);
     add::<DaemonSelfUpdateInfo>(generator, field_orders);
     add::<AgentModelsResponse>(generator, field_orders);
     add::<AgentUsageResponse>(generator, field_orders);
@@ -121,6 +122,27 @@ fn register_app_wire_types(
     add::<FsDirectoryEntry>(generator, field_orders);
     add::<DebugDumpUploadRequest>(generator, field_orders);
     add::<DebugDumpUploadResponse>(generator, field_orders);
+    add::<LocalDateTimeEntry>(generator, field_orders);
+    add::<ScheduleRule>(generator, field_orders);
+    add::<ReminderSchedule>(generator, field_orders);
+    add::<AlertConfig>(generator, field_orders);
+    add::<NoteMediaItem>(generator, field_orders);
+    add::<ReminderNote>(generator, field_orders);
+    add::<ScheduledOccurrence>(generator, field_orders);
+    add::<ScheduleConflict>(generator, field_orders);
+    add::<CreateReminderRequest>(generator, field_orders);
+    add::<UpdateReminderRequest>(generator, field_orders);
+    add::<AckReminderRequest>(generator, field_orders);
+    add::<AttachReminderHtmlArtifactRequest>(generator, field_orders);
+    add::<CheckConflictsRequest>(generator, field_orders);
+    add::<AttachTabNotesRequest>(generator, field_orders);
+    add::<RemindersResponse>(generator, field_orders);
+    add::<SingleReminderResponse>(generator, field_orders);
+    add::<DeleteReminderResponse>(generator, field_orders);
+    add::<ReminderMediaResponse>(generator, field_orders);
+    add::<UpcomingRemindersResponse>(generator, field_orders);
+    add::<CheckConflictsResponse>(generator, field_orders);
+    add::<TabNotesMutationResponse>(generator, field_orders);
     add::<AppHelloReporter>(generator, field_orders);
     add::<WsServerEvent>(generator, field_orders);
     add::<WsClientMessage>(generator, field_orders);
@@ -335,6 +357,17 @@ impl Emitter {
                 let marker = if item_nullable { "?" } else { "" };
                 format!("List<{item}{marker}>")
             }
+            "object" => {
+                if let Some(val_schema) =
+                    schema.get("additionalProperties").filter(|v| v.is_object())
+                {
+                    let (val, val_nullable) = self.kotlin_type(val_schema);
+                    let marker = if val_nullable { "?" } else { "" };
+                    format!("Map<String, {val}{marker}>")
+                } else {
+                    panic!("unsupported JSON object without additionalProperties: {schema}");
+                }
+            }
             other => panic!("unsupported JSON type {other}: {schema}"),
         };
         (kotlin, nullable)
@@ -381,6 +414,7 @@ impl Emitter {
                 "Long" => "0L".to_string(),
                 "Double" => "0.0".to_string(),
                 list if list.starts_with("List<") => "emptyList()".to_string(),
+                map if map.starts_with("Map<") => "emptyMap()".to_string(),
                 other => panic!("no Kotlin default for an optional {other}: {schema}"),
             },
             Value::Bool(value) => value.to_string(),
@@ -392,6 +426,9 @@ impl Emitter {
                 _ => value.to_string(),
             },
             Value::Array(items) if items.is_empty() => "emptyList()".to_string(),
+            Value::Object(items) if items.is_empty() && kotlin_type.starts_with("Map<") => {
+                "emptyMap()".to_string()
+            }
             // A struct that is itself all defaults (`#[serde(default)]` on the struct).
             Value::Object(_) => format!("{kotlin_type}()"),
             other => panic!("unsupported default {other}: {schema}"),

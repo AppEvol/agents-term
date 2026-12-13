@@ -156,6 +156,9 @@ class PendingDeltaBuffer(
             is WsServerEvent.ModelThroughput,
             is WsServerEvent.DaemonUpdateStatus,
             is WsServerEvent.DesktopStatus,
+            is WsServerEvent.ReminderCreated,
+            is WsServerEvent.ReminderUpdated,
+            is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
             is WsServerEvent.Unknown -> Unit
         }
@@ -239,6 +242,9 @@ class PendingDeltaBuffer(
             is WsServerEvent.ModelThroughput,
             is WsServerEvent.DaemonUpdateStatus,
             is WsServerEvent.DesktopStatus,
+            is WsServerEvent.ReminderCreated,
+            is WsServerEvent.ReminderUpdated,
+            is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
             is WsServerEvent.Unknown -> current
         }

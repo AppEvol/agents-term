@@ -899,6 +899,16 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
     )
 }
 
+private inline fun updateChromeIfChangedLocked(
+    store: WorkspaceStore,
+    transform: (WorkspaceChromeState) -> WorkspaceChromeState,
+): String? {
+    val cur = store.mutableChromeState.value
+    val next = transform(cur)
+    if (next != cur) store.mutableChromeState.value = next
+    return null
+}
+
 private fun applyEventToStoreLocked(
     store: WorkspaceStore,
     event: WsServerEvent,
@@ -908,13 +918,8 @@ private fun applyEventToStoreLocked(
     when (event) {
         is WsServerEvent.Snapshot ->
             applySnapshotEventLocked(store, event, preferredTabId, clearVisibleUnread)
-        is WsServerEvent.ModelThroughput -> {
-            val cur = store.mutableChromeState.value
-            if (cur.throughput != event.throughput) {
-                store.mutableChromeState.value = cur.copy(throughput = event.throughput)
-            }
-            null
-        }
+        is WsServerEvent.ModelThroughput ->
+            updateChromeIfChangedLocked(store) { it.copy(throughput = event.throughput) }
         is WsServerEvent.TabCreated -> applyTabCreatedEventLocked(store, event, clearVisibleUnread)
         is WsServerEvent.TabUpdated -> applyTabUpdatedEventLocked(store, event, clearVisibleUnread)
         is WsServerEvent.TabStatus -> applyTabStatusEventLocked(store, event, clearVisibleUnread)
@@ -942,21 +947,15 @@ private fun applyEventToStoreLocked(
             applyMessageUpdatedLocked(store, event)
             null
         }
-        is WsServerEvent.DaemonUpdateStatus -> {
-            val next = if (event.update.state == DaemonUpdatePhase.Idle) null else event.update
-            val cur = store.mutableChromeState.value
-            if (cur.daemonUpdateStatus != next) {
-                store.mutableChromeState.value = cur.copy(daemonUpdateStatus = next)
+        is WsServerEvent.DaemonUpdateStatus ->
+            updateChromeIfChangedLocked(store) {
+                it.copy(
+                    daemonUpdateStatus =
+                        event.update.takeUnless { u -> u.state == DaemonUpdatePhase.Idle },
+                )
             }
-            null
-        }
-        is WsServerEvent.DesktopStatus -> {
-            val cur = store.mutableChromeState.value
-            if (cur.desktopStatus != event.desktop) {
-                store.mutableChromeState.value = cur.copy(desktopStatus = event.desktop)
-            }
-            null
-        }
+        is WsServerEvent.DesktopStatus ->
+            updateChromeIfChangedLocked(store) { it.copy(desktopStatus = event.desktop) }
         is WsServerEvent.ArtifactCreated -> {
             applyArtifactEventLocked(store, event.tabId, event.artifact)
             null
@@ -965,6 +964,9 @@ private fun applyEventToStoreLocked(
             applyArtifactEventLocked(store, event.tabId, event.artifact)
             null
         }
+        is WsServerEvent.ReminderCreated,
+        is WsServerEvent.ReminderUpdated,
+        is WsServerEvent.ReminderDeleted,
         is WsServerEvent.TabSync,
         is WsServerEvent.AppStateRequest,
         is WsServerEvent.Unknown -> null

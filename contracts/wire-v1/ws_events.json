@@ -214,6 +214,186 @@
     ],
     "type": "model_throughput"
   },
+  "reminder_created": {
+    "reminder": {
+      "alert": {
+        "alertType": "alarm",
+        "autoSilenceMinutes": 10,
+        "leadMinutes": [
+          15
+        ],
+        "snoozeMinutes": 10,
+        "vibrate": true
+      },
+      "body": "Pick up at North Entrance. Bring signed pickup card on Fridays.",
+      "createdAt": 1700000010000,
+      "durationMinutes": 30,
+      "id": "note_0123456789abcdef",
+      "location": "Boulder Community Park",
+      "lockedByTabId": "tab_abc123",
+      "media": [
+        {
+          "bytes": 8192,
+          "createdAt": 1700000011000,
+          "id": "med_0123456789abcdef",
+          "kind": "image",
+          "mimeType": "image/png",
+          "name": "camp-flyer.png",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        {
+          "bytes": 4096,
+          "createdAt": 1700000012000,
+          "id": "med_fedcba9876543210",
+          "kind": "html_artifact",
+          "mimeType": "text/html",
+          "name": "camp-schedule.html",
+          "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "title": "Summer Camp Schedule"
+        }
+      ],
+      "metadata": {
+        "child": "Maya"
+      },
+      "nextTriggerAtMs": 1781643600000,
+      "occurrenceCount": 0,
+      "pinned": true,
+      "schedule": {
+        "endDate": "2026-08-14",
+        "excludeDates": [
+          "2026-07-04"
+        ],
+        "rules": [
+          {
+            "days": [
+              "tue",
+              "thu"
+            ],
+            "interval": 1,
+            "times": [
+              "15:00"
+            ],
+            "type": "weekly"
+          },
+          {
+            "days": [
+              "fri"
+            ],
+            "interval": 1,
+            "times": [
+              "17:00"
+            ],
+            "type": "weekly"
+          }
+        ],
+        "startDate": "2026-06-15",
+        "timezone": "America/Denver"
+      },
+      "scheduleSummary": "Alarm · Tue, Thu 3:00 PM; Fri 5:00 PM (Jun 15 – Aug 14)",
+      "sourceMessageId": "msg_a1",
+      "sourceTabId": "tab_abc123",
+      "status": "active",
+      "tags": [
+        "camp",
+        "kids"
+      ],
+      "title": "Summer camp pickup",
+      "updatedAt": 1700000012000
+    },
+    "type": "reminder_created"
+  },
+  "reminder_deleted": {
+    "reminderId": "note_0123456789abcdef",
+    "type": "reminder_deleted"
+  },
+  "reminder_updated": {
+    "reminder": {
+      "alert": {
+        "alertType": "alarm",
+        "autoSilenceMinutes": 10,
+        "leadMinutes": [
+          15
+        ],
+        "snoozeMinutes": 10,
+        "vibrate": true
+      },
+      "body": "Pick up at North Entrance. Bring signed pickup card on Fridays.",
+      "createdAt": 1700000010000,
+      "durationMinutes": 30,
+      "id": "note_0123456789abcdef",
+      "location": "Boulder Community Park",
+      "lockedByTabId": "tab_abc123",
+      "media": [
+        {
+          "bytes": 8192,
+          "createdAt": 1700000011000,
+          "id": "med_0123456789abcdef",
+          "kind": "image",
+          "mimeType": "image/png",
+          "name": "camp-flyer.png",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        {
+          "bytes": 4096,
+          "createdAt": 1700000012000,
+          "id": "med_fedcba9876543210",
+          "kind": "html_artifact",
+          "mimeType": "text/html",
+          "name": "camp-schedule.html",
+          "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          "title": "Summer Camp Schedule"
+        }
+      ],
+      "metadata": {
+        "child": "Maya"
+      },
+      "nextTriggerAtMs": 1781643600000,
+      "occurrenceCount": 0,
+      "pinned": true,
+      "schedule": {
+        "endDate": "2026-08-14",
+        "excludeDates": [
+          "2026-07-04"
+        ],
+        "rules": [
+          {
+            "days": [
+              "tue",
+              "thu"
+            ],
+            "interval": 1,
+            "times": [
+              "15:00"
+            ],
+            "type": "weekly"
+          },
+          {
+            "days": [
+              "fri"
+            ],
+            "interval": 1,
+            "times": [
+              "17:00"
+            ],
+            "type": "weekly"
+          }
+        ],
+        "startDate": "2026-06-15",
+        "timezone": "America/Denver"
+      },
+      "scheduleSummary": "Alarm · Tue, Thu 3:00 PM; Fri 5:00 PM (Jun 15 – Aug 14)",
+      "sourceMessageId": "msg_a1",
+      "sourceTabId": "tab_abc123",
+      "status": "active",
+      "tags": [
+        "camp",
+        "kids"
+      ],
+      "title": "Summer camp pickup",
+      "updatedAt": 1700000012000
+    },
+    "type": "reminder_updated"
+  },
   "snapshot": {
     "activeTabId": "tab_abc123",
     "closedTabs": [
@@ -237,6 +417,93 @@
       "width": 1280,
       "xauthority": "/home/tester/.agents-term/desktop/Xauthority"
     },
+    "reminders": [
+      {
+        "alert": {
+          "alertType": "alarm",
+          "autoSilenceMinutes": 10,
+          "leadMinutes": [
+            15
+          ],
+          "snoozeMinutes": 10,
+          "vibrate": true
+        },
+        "body": "Pick up at North Entrance. Bring signed pickup card on Fridays.",
+        "createdAt": 1700000010000,
+        "durationMinutes": 30,
+        "id": "note_0123456789abcdef",
+        "location": "Boulder Community Park",
+        "lockedByTabId": "tab_abc123",
+        "media": [
+          {
+            "bytes": 8192,
+            "createdAt": 1700000011000,
+            "id": "med_0123456789abcdef",
+            "kind": "image",
+            "mimeType": "image/png",
+            "name": "camp-flyer.png",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          },
+          {
+            "bytes": 4096,
+            "createdAt": 1700000012000,
+            "id": "med_fedcba9876543210",
+            "kind": "html_artifact",
+            "mimeType": "text/html",
+            "name": "camp-schedule.html",
+            "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+            "title": "Summer Camp Schedule"
+          }
+        ],
+        "metadata": {
+          "child": "Maya"
+        },
+        "nextTriggerAtMs": 1781643600000,
+        "occurrenceCount": 0,
+        "pinned": true,
+        "schedule": {
+          "endDate": "2026-08-14",
+          "excludeDates": [
+            "2026-07-04"
+          ],
+          "rules": [
+            {
+              "days": [
+                "tue",
+                "thu"
+              ],
+              "interval": 1,
+              "times": [
+                "15:00"
+              ],
+              "type": "weekly"
+            },
+            {
+              "days": [
+                "fri"
+              ],
+              "interval": 1,
+              "times": [
+                "17:00"
+              ],
+              "type": "weekly"
+            }
+          ],
+          "startDate": "2026-06-15",
+          "timezone": "America/Denver"
+        },
+        "scheduleSummary": "Alarm · Tue, Thu 3:00 PM; Fri 5:00 PM (Jun 15 – Aug 14)",
+        "sourceMessageId": "msg_a1",
+        "sourceTabId": "tab_abc123",
+        "status": "active",
+        "tags": [
+          "camp",
+          "kids"
+        ],
+        "title": "Summer camp pickup",
+        "updatedAt": 1700000012000
+      }
+    ],
     "server": {
       "agents": [
         {
@@ -302,6 +569,12 @@
         "maxRows": 256,
         "version": 1
       },
+      "reminders": {
+        "maxHtmlBytes": 2097152,
+        "maxImageBytes": 8388608,
+        "maxMediaPerNote": 16,
+        "maxNotes": 1000
+      },
       "runtime": "rust",
       "selfUpdate": {
         "lastError": null,
@@ -320,6 +593,9 @@
     "tabs": [
       {
         "agent": "claude",
+        "attachedNoteIds": [
+          "note_0123456789abcdef"
+        ],
         "createdAt": 1700000000000,
         "cwd": "/home/dev/repo",
         "id": "tab_abc123",
@@ -410,6 +686,9 @@
   "tab_created": {
     "tab": {
       "agent": "claude",
+      "attachedNoteIds": [
+        "note_0123456789abcdef"
+      ],
       "createdAt": 1700000000000,
       "cwd": "/home/dev/repo",
       "id": "tab_abc123",
@@ -594,6 +873,9 @@
     "syncId": 7,
     "tab": {
       "agent": "claude",
+      "attachedNoteIds": [
+        "note_0123456789abcdef"
+      ],
       "createdAt": 1700000000000,
       "cwd": "/home/dev/repo",
       "id": "tab_abc123",
@@ -653,6 +935,9 @@
   "tab_updated": {
     "tab": {
       "agent": "claude",
+      "attachedNoteIds": [
+        "note_0123456789abcdef"
+      ],
       "createdAt": 1700000000000,
       "cwd": "/home/dev/repo",
       "id": "tab_abc123",

@@ -119,6 +119,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         message_count: 0,
         last_message_id: None,
         seq: 0,
+        attached_note_ids: Vec::new(),
     };
     TurnRequest {
         tab,

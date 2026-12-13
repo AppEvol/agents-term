@@ -1258,6 +1258,7 @@ class DataModelsAndStateTest {
                 "closedAt" to base.copy(closedAt = 300L),
                 "messageCount" to base.copy(messageCount = 3),
                 "lastMessageId" to base.copy(lastMessageId = "m3"),
+                "attachedNoteIds" to base.copy(attachedNoteIds = listOf("note_1")),
             )
         val ephemeralMutations: Map<String, TabRecord> =
             mapOf(

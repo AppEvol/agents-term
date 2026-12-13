@@ -167,6 +167,9 @@ pub struct TabRecord {
     /// artifact mutation within the current daemon `stream_epoch`).
     #[serde(default)]
     pub seq: u64,
+    /// Persistent note/reminder IDs currently attached to and exclusively locked by this open tab.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached_note_ids: Vec<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -245,6 +248,7 @@ pub struct TabPatch {
     pub interrupted_by_restart: Option<bool>,
     pub last_message_preview: Option<Option<String>>,
     pub task_summary: Option<Option<String>>,
+    pub attached_note_ids: Option<Vec<String>>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

@@ -24,6 +24,11 @@
         "protocol",
         "sys"
       ],
+      "reminders": [
+        "content",
+        "protocol",
+        "sys"
+      ],
       "store": [
         "content",
         "protocol",
@@ -43,6 +48,7 @@
         "harnesses",
         "protocol",
         "pty",
+        "reminders",
         "store",
         "sys"
       ],
@@ -59,6 +65,7 @@
         "harnesses",
         "protocol",
         "pty",
+        "reminders",
         "runner",
         "store",
         "sys",
@@ -67,6 +74,7 @@
       "cli": [
         "content",
         "desktop",
+        "reminders",
         "server",
         "sys",
         "update"

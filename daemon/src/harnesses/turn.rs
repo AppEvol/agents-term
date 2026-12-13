@@ -706,6 +706,7 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
         message_count: 0,
         last_message_id: None,
         seq: 0,
+        attached_note_ids: Vec::new(),
     }
 }
 

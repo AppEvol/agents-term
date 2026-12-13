@@ -29,6 +29,7 @@ enum RouteKind {
     JsonWithBody,
     JsonNoBody,
     BinaryAttachmentUpload,
+    BinaryImageUpload,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -255,6 +256,76 @@ const ALL_ROUTES: &[RouteSpec] = &[
         pattern: "/api/tabs/{id}/read",
         kind: RouteKind::JsonNoBody,
     },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/tabs/{id}/notes",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "DELETE",
+        pattern: "/api/tabs/{id}/notes/{note}",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "GET",
+        pattern: "/api/reminders",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/reminders",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "GET",
+        pattern: "/api/reminders/upcoming",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/reminders/conflicts",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "GET",
+        pattern: "/api/reminders/{id}",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "PATCH",
+        pattern: "/api/reminders/{id}",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "DELETE",
+        pattern: "/api/reminders/{id}",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/reminders/{id}/ack",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/reminders/{id}/media/image",
+        kind: RouteKind::BinaryImageUpload,
+    },
+    RouteSpec {
+        method: "POST",
+        pattern: "/api/reminders/{id}/media/artifact",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "GET",
+        pattern: "/api/reminders/{id}/media/{media}",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "DELETE",
+        pattern: "/api/reminders/{id}/media/{media}",
+        kind: RouteKind::ReadOrDelete,
+    },
 ];
 
 fn extract_router_routes_from_server_source() -> BTreeSet<(String, String)> {
@@ -327,8 +398,11 @@ fn materialize_path(
     pty_tab_id: &str,
     closed_tab_id: &str,
     artifact_id: &str,
+    reminder_id: &str,
 ) -> String {
-    let tab_id = if spec.pattern == "/api/tabs/{id}/pty" {
+    let id = if spec.pattern.starts_with("/api/reminders/") {
+        reminder_id
+    } else if spec.pattern == "/api/tabs/{id}/pty" {
         pty_tab_id
     } else if spec.pattern == "/api/tabs/closed/{id}/revive" {
         closed_tab_id
@@ -337,12 +411,14 @@ fn materialize_path(
     };
     spec.pattern
         .replace("{agent}", "claude")
-        .replace("{id}", tab_id)
+        .replace("{id}", id)
         .replace("{message}", "msg_missing")
         .replace("{tool}", "tool_missing")
         .replace("{attachment}", "att_01234567")
         .replace("{artifact}", artifact_id)
         .replace("{item}", "q_missing")
+        .replace("{note}", reminder_id)
+        .replace("{media}", "med_01234567")
 }
 
 #[test]
@@ -400,6 +476,14 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
     assert_eq!(st, 200, "create artifact failed: {art_resp}");
     let artifact_id = art_resp["artifact"]["id"].as_str().unwrap().to_string();
 
+    let (st, rem_resp) = daemon.json_api(
+        "POST",
+        "/api/reminders",
+        Some(json!({ "title": "Security Sweep Reminder" })),
+    );
+    assert_eq!(st, 200, "create reminder failed: {rem_resp}");
+    let reminder_id = rem_resp["reminder"]["id"].as_str().unwrap().to_string();
+
     let bearer = format!("Bearer {}", daemon.token);
     let ws_upgrade_headers: &[(&str, &str)] = &[
         ("Upgrade", "websocket"),
@@ -417,6 +501,7 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
             &pty_tab_id,
             &closed_tab_id,
             &artifact_id,
+            &reminder_id,
         );
         let mut base_headers: Vec<(&str, &str)> = Vec::new();
         if spec.kind == RouteKind::WebSocket {
@@ -471,6 +556,7 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
             &pty_tab_id,
             &closed_tab_id,
             &artifact_id,
+            &reminder_id,
         );
         let query_token_path = format!("{path}?token={}", daemon.token);
         let mut base_headers: Vec<(&str, &str)> = Vec::new();
@@ -523,6 +609,7 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
             &pty_tab_id,
             &closed_tab_id,
             &artifact_id,
+            &reminder_id,
         );
         match spec.kind {
             RouteKind::JsonWithBody | RouteKind::JsonNoBody => {
@@ -620,6 +707,37 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
                 assert!(
                     stored_path.contains("/attachments/att_") && !stored_path.contains(".."),
                     "stored path must stay inside tab attachments folder: {stored_path}"
+                );
+            }
+            RouteKind::BinaryImageUpload => {
+                // Empty payload must return 400 and non-image bytes claiming image/png must return 415.
+                let (code, body) = daemon.raw_request(
+                    spec.method,
+                    &path,
+                    &[
+                        ("Authorization", bearer.as_str()),
+                        ("Content-Type", "application/octet-stream"),
+                    ],
+                    b"",
+                );
+                assert_eq!(
+                    code, 400,
+                    "empty image payload on {} {} must return 400, got {} body={:?}",
+                    spec.method, path, code, body
+                );
+                let (code, body) = daemon.raw_request(
+                    spec.method,
+                    &path,
+                    &[
+                        ("Authorization", bearer.as_str()),
+                        ("Content-Type", "image/png"),
+                    ],
+                    b"not-really-a-png",
+                );
+                assert_eq!(
+                    code, 415,
+                    "non-image payload on {} {} must return 415, got {} body={:?}",
+                    spec.method, path, code, body
                 );
             }
             RouteKind::ReadOrDelete | RouteKind::WebSocket => {}

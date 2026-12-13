@@ -155,6 +155,12 @@ fn sample_server_info() -> ServerInfo {
             max_rows: 256,
             buffer_bytes: 2 * 1024 * 1024,
         },
+        reminders: RemindersCapabilities {
+            max_notes: 1000,
+            max_media_per_note: 16,
+            max_image_bytes: 8 * 1024 * 1024,
+            max_html_bytes: 2 * 1024 * 1024,
+        },
         self_update: DaemonSelfUpdateInfo {
             supported: true,
             rollback_available: true,
@@ -244,6 +250,7 @@ fn sample_open_tab() -> TabRecord {
         message_count: 2,
         last_message_id: Some("msg_a1".to_string()),
         seq: 5,
+        attached_note_ids: vec!["note_0123456789abcdef".to_string()],
     }
 }
 
@@ -273,6 +280,7 @@ fn sample_pty_tab() -> TabRecord {
         message_count: 0,
         last_message_id: None,
         seq: 0,
+        attached_note_ids: Vec::new(),
     }
 }
 
@@ -305,6 +313,7 @@ fn sample_closed_tab() -> ClosedTabSummary {
         message_count: 0,
         last_message_id: None,
         seq: 0,
+        attached_note_ids: Vec::new(),
     })
 }
 
@@ -452,6 +461,189 @@ fn sample_update_status() -> DaemonUpdateStatus {
         previous_build_hash: Some("fedcba9876543210fedcba9876543210fedcba98".to_string()),
         last_error: None,
         updated_at: 1_700_000_020_000,
+    }
+}
+
+fn sample_note_media_image() -> NoteMediaItem {
+    NoteMediaItem {
+        id: "med_0123456789abcdef".to_string(),
+        kind: NoteMediaKind::Image,
+        name: "camp-flyer.png".to_string(),
+        title: None,
+        mime_type: "image/png".to_string(),
+        bytes: 8_192,
+        sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        created_at: 1_700_000_011_000,
+    }
+}
+
+fn sample_note_media_html() -> NoteMediaItem {
+    NoteMediaItem {
+        id: "med_fedcba9876543210".to_string(),
+        kind: NoteMediaKind::HtmlArtifact,
+        name: "camp-schedule.html".to_string(),
+        title: Some("Summer Camp Schedule".to_string()),
+        mime_type: "text/html".to_string(),
+        bytes: 4_096,
+        sha256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_string(),
+        created_at: 1_700_000_012_000,
+    }
+}
+
+fn sample_camp_schedule() -> ReminderSchedule {
+    ReminderSchedule {
+        timezone: "America/Denver".to_string(),
+        rules: vec![
+            ScheduleRule::Weekly {
+                interval: 1,
+                days: vec![Weekday::Tue, Weekday::Thu],
+                times: vec!["15:00".to_string()],
+            },
+            ScheduleRule::Weekly {
+                interval: 1,
+                days: vec![Weekday::Fri],
+                times: vec!["17:00".to_string()],
+            },
+        ],
+        start_date: Some("2026-06-15".to_string()),
+        end_date: Some("2026-08-14".to_string()),
+        max_occurrences: None,
+        exclude_dates: vec!["2026-07-04".to_string()],
+    }
+}
+
+fn sample_all_rules_schedule() -> ReminderSchedule {
+    ReminderSchedule {
+        timezone: "UTC".to_string(),
+        rules: vec![
+            ScheduleRule::Once {
+                date: "2026-06-16".to_string(),
+                time: "09:30".to_string(),
+            },
+            ScheduleRule::Dates {
+                entries: vec![LocalDateTimeEntry {
+                    date: "2026-06-20".to_string(),
+                    time: "14:00".to_string(),
+                }],
+            },
+            ScheduleRule::Daily {
+                interval: 2,
+                times: vec!["08:00".to_string()],
+            },
+            ScheduleRule::MonthlyDay {
+                interval: 1,
+                days_of_month: vec![1, -1],
+                times: vec!["10:00".to_string()],
+            },
+            ScheduleRule::MonthlyNthWeekday {
+                interval: 1,
+                nth: -1,
+                weekday: Weekday::Fri,
+                times: vec!["16:00".to_string()],
+            },
+            ScheduleRule::Yearly {
+                interval: 1,
+                month: 2,
+                day: 29,
+                times: vec!["12:00".to_string()],
+            },
+        ],
+        start_date: Some("2026-06-01".to_string()),
+        end_date: None,
+        max_occurrences: Some(20),
+        exclude_dates: Vec::new(),
+    }
+}
+
+fn sample_reminder_note() -> ReminderNote {
+    let mut metadata = std::collections::BTreeMap::new();
+    metadata.insert("child".to_string(), "Maya".to_string());
+    ReminderNote {
+        id: "note_0123456789abcdef".to_string(),
+        title: "Summer camp pickup".to_string(),
+        body: "Pick up at North Entrance. Bring signed pickup card on Fridays.".to_string(),
+        status: NoteStatus::Active,
+        pinned: true,
+        tags: vec!["camp".to_string(), "kids".to_string()],
+        location: Some("Boulder Community Park".to_string()),
+        duration_minutes: Some(30),
+        metadata,
+        media: vec![sample_note_media_image(), sample_note_media_html()],
+        schedule: Some(sample_camp_schedule()),
+        alert: AlertConfig {
+            alert_type: AlertType::Alarm,
+            snooze_minutes: 10,
+            auto_silence_minutes: 10,
+            vibrate: true,
+            lead_minutes: vec![15],
+        },
+        snoozed_until_ms: None,
+        last_triggered_at_ms: None,
+        last_dismissed_at_ms: None,
+        occurrence_count: 0,
+        next_trigger_at_ms: Some(1_781_643_600_000),
+        schedule_summary: Some(
+            "Alarm · Tue, Thu 3:00 PM; Fri 5:00 PM (Jun 15 – Aug 14)".to_string(),
+        ),
+        locked_by_tab_id: Some("tab_abc123".to_string()),
+        source_tab_id: Some("tab_abc123".to_string()),
+        source_message_id: Some("msg_a1".to_string()),
+        created_at: 1_700_000_010_000,
+        updated_at: 1_700_000_012_000,
+    }
+}
+
+fn sample_all_rules_reminder_note() -> ReminderNote {
+    ReminderNote {
+        id: "note_fedcba9876543210".to_string(),
+        title: "Multi-rule schedule sample".to_string(),
+        body: "Exercises remaining schedule rule variants.".to_string(),
+        status: NoteStatus::Active,
+        pinned: false,
+        tags: vec!["sample".to_string()],
+        location: None,
+        duration_minutes: None,
+        metadata: std::collections::BTreeMap::new(),
+        media: Vec::new(),
+        schedule: Some(sample_all_rules_schedule()),
+        alert: AlertConfig::default(),
+        snoozed_until_ms: Some(1_781_650_000_000),
+        last_triggered_at_ms: Some(1_781_649_400_000),
+        last_dismissed_at_ms: None,
+        occurrence_count: 1,
+        next_trigger_at_ms: Some(1_781_650_000_000),
+        schedule_summary: Some("Notification · 6 rules".to_string()),
+        locked_by_tab_id: None,
+        source_tab_id: None,
+        source_message_id: None,
+        created_at: 1_700_000_013_000,
+        updated_at: 1_700_000_014_000,
+    }
+}
+
+fn sample_schedule_conflict() -> ScheduleConflict {
+    ScheduleConflict {
+        kind: ConflictKind::Overlap,
+        other_note_id: "note_fedcba9876543210".to_string(),
+        other_title: "Multi-rule schedule sample".to_string(),
+        proposed_start_ms: 1_781_643_600_000,
+        proposed_end_ms: 1_781_645_400_000,
+        other_start_ms: 1_781_644_200_000,
+        other_end_ms: 1_781_646_000_000,
+        gap_minutes: 0,
+    }
+}
+
+fn sample_scheduled_occurrence() -> ScheduledOccurrence {
+    ScheduledOccurrence {
+        note_id: "note_0123456789abcdef".to_string(),
+        title: "Summer camp pickup".to_string(),
+        alert_type: AlertType::Alarm,
+        trigger_at_ms: 1_781_643_600_000,
+        end_at_ms: 1_781_645_400_000,
+        duration_minutes: 30,
+        is_snooze: false,
+        location: Some("Boulder Community Park".to_string()),
     }
 }
 
@@ -648,12 +840,60 @@ fn server_http_contract_fixtures_match_rust_serialization() {
             "custom_url_not_allowed",
         ),
     );
+    verify_or_update_fixture(
+        "reminders_response.json",
+        &RemindersResponse {
+            reminders: vec![sample_reminder_note(), sample_all_rules_reminder_note()],
+        },
+    );
+    verify_or_update_fixture(
+        "single_reminder_response.json",
+        &SingleReminderResponse {
+            reminder: sample_reminder_note(),
+            conflicts: vec![sample_schedule_conflict()],
+        },
+    );
+    verify_or_update_fixture(
+        "delete_reminder_response.json",
+        &DeleteReminderResponse {
+            ok: true,
+            deleted_id: "note_0123456789abcdef".to_string(),
+        },
+    );
+    verify_or_update_fixture(
+        "reminder_media_response.json",
+        &ReminderMediaResponse {
+            reminder: sample_reminder_note(),
+            media: sample_note_media_image(),
+        },
+    );
+    verify_or_update_fixture(
+        "upcoming_reminders_response.json",
+        &UpcomingRemindersResponse {
+            from_ms: 1_781_600_000_000,
+            to_ms: 1_782_204_800_000,
+            occurrences: vec![sample_scheduled_occurrence()],
+        },
+    );
+    verify_or_update_fixture(
+        "check_conflicts_response.json",
+        &CheckConflictsResponse {
+            conflicts: vec![sample_schedule_conflict()],
+        },
+    );
+    verify_or_update_fixture(
+        "tab_notes_mutation_response.json",
+        &TabNotesMutationResponse {
+            tab: sample_open_tab(),
+            reminders: vec![sample_reminder_note()],
+        },
+    );
 }
 
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 16] = [
+    let ws_cases: [(&str, WsServerEvent); 19] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -664,6 +904,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 throughput: vec![sample_throughput()],
                 stream_epoch: "epoch_0123456789ab".to_string(),
                 desktop: sample_desktop_status(),
+                reminders: vec![sample_reminder_note()],
                 ts: 1_700_000_025_000,
             },
         ),
@@ -782,6 +1023,24 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             WsServerEvent::DesktopStatus {
                 desktop: sample_desktop_status(),
                 ts: 1_700_000_027_000,
+            },
+        ),
+        (
+            "reminder_created",
+            WsServerEvent::ReminderCreated {
+                reminder: sample_reminder_note(),
+            },
+        ),
+        (
+            "reminder_updated",
+            WsServerEvent::ReminderUpdated {
+                reminder: sample_reminder_note(),
+            },
+        ),
+        (
+            "reminder_deleted",
+            WsServerEvent::ReminderDeleted {
+                reminder_id: "note_0123456789abcdef".to_string(),
             },
         ),
         (
@@ -1130,6 +1389,57 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
             eof: false,
         }
     );
+
+    let create_rem: CreateReminderRequest =
+        serde_json::from_value(root["createReminder"].clone()).expect("createReminder");
+    assert_eq!(create_rem.title, "Summer camp pickup");
+    assert_eq!(create_rem.source_tab_id.as_deref(), Some("tab_abc123"));
+    assert_eq!(create_rem.duration_minutes, Some(30));
+    assert_eq!(create_rem.schedule, Some(sample_camp_schedule()));
+
+    let update_rem: UpdateReminderRequest =
+        serde_json::from_value(root["updateReminder"].clone()).expect("updateReminder");
+    assert_eq!(update_rem.title.as_deref(), Some("Updated pickup"));
+    assert_eq!(
+        update_rem.location,
+        PatchOption::Value("South Entrance".to_string())
+    );
+    assert_eq!(update_rem.schedule, PatchOption::Absent);
+    assert_eq!(update_rem.actor_tab_id.as_deref(), Some("tab_abc123"));
+
+    let update_rem_nulls: UpdateReminderRequest =
+        serde_json::from_value(root["updateReminderClearNulls"].clone())
+            .expect("updateReminderClearNulls");
+    assert_eq!(update_rem_nulls.location, PatchOption::Null);
+    assert_eq!(update_rem_nulls.duration_minutes, PatchOption::Null);
+    assert_eq!(update_rem_nulls.schedule, PatchOption::Null);
+
+    let ack_rem: AckReminderRequest =
+        serde_json::from_value(root["ackReminder"].clone()).expect("ackReminder");
+    assert_eq!(ack_rem.action, ReminderAckAction::Snooze);
+    assert_eq!(ack_rem.snooze_minutes, Some(15));
+
+    let attach_art: AttachReminderHtmlArtifactRequest =
+        serde_json::from_value(root["attachReminderHtmlArtifact"].clone())
+            .expect("attachReminderHtmlArtifact");
+    assert_eq!(attach_art.tab_id.as_deref(), Some("tab_abc123"));
+    assert_eq!(
+        attach_art.artifact_id.as_deref(),
+        Some("art_0123456789abcdef")
+    );
+
+    let check_conf: CheckConflictsRequest =
+        serde_json::from_value(root["checkConflicts"].clone()).expect("checkConflicts");
+    assert_eq!(check_conf.schedule, sample_camp_schedule());
+    assert_eq!(check_conf.duration_minutes, Some(30));
+    assert_eq!(check_conf.buffer_minutes, Some(15));
+
+    let attach_notes: AttachTabNotesRequest =
+        serde_json::from_value(root["attachTabNotes"].clone()).expect("attachTabNotes");
+    assert_eq!(
+        attach_notes.note_ids,
+        vec!["note_0123456789abcdef".to_string()]
+    );
 }
 
 #[test]
@@ -1254,6 +1564,24 @@ fn closed_wire_enums_round_trip_and_reject_unknown_values() {
         (WhenBusy::Defer, "defer"),
         (WhenBusy::Reject, "reject"),
         (WhenBusy::Force, "force"),
+    ]);
+    check(&[
+        (NoteStatus::Active, "active"),
+        (NoteStatus::Completed, "completed"),
+        (NoteStatus::Archived, "archived"),
+    ]);
+    check(&[
+        (AlertType::Notification, "notification"),
+        (AlertType::Alarm, "alarm"),
+    ]);
+    check(&[
+        (Weekday::Mon, "mon"),
+        (Weekday::Tue, "tue"),
+        (Weekday::Wed, "wed"),
+        (Weekday::Thu, "thu"),
+        (Weekday::Fri, "fri"),
+        (Weekday::Sat, "sat"),
+        (Weekday::Sun, "sun"),
     ]);
 }
 

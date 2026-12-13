@@ -2,6 +2,9 @@
   "ok": true,
   "tab": {
     "agent": "claude",
+    "attachedNoteIds": [
+      "note_0123456789abcdef"
+    ],
     "createdAt": 1700000000000,
     "cwd": "/home/dev/repo",
     "id": "tab_abc123",

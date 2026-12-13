@@ -1,13 +1,22 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.AlertConfig
+import com.appevol.agentsterm.data.AlertType
 import com.appevol.agentsterm.data.AppHelloReporter
 import com.appevol.agentsterm.data.ArtifactsResponse
+import com.appevol.agentsterm.data.AttachReminderHtmlArtifactRequest
+import com.appevol.agentsterm.data.AttachTabNotesRequest
 import com.appevol.agentsterm.data.AvailableAgentInfo
+import com.appevol.agentsterm.data.CheckConflictsRequest
+import com.appevol.agentsterm.data.CheckConflictsResponse
 import com.appevol.agentsterm.data.ClosedTabsResponse
+import com.appevol.agentsterm.data.ConflictKind
+import com.appevol.agentsterm.data.CreateReminderRequest
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonUpdatePhase
@@ -15,6 +24,7 @@ import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
@@ -24,6 +34,8 @@ import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.NoteMediaKind
+import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PtyClientCommand
 import com.appevol.agentsterm.data.PtyServerControl
@@ -31,7 +43,12 @@ import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.RawJson
+import com.appevol.agentsterm.data.ReminderAckAction
+import com.appevol.agentsterm.data.ReminderMediaResponse
+import com.appevol.agentsterm.data.ReminderSchedule
+import com.appevol.agentsterm.data.RemindersResponse
 import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.SendStdinRequest
@@ -39,16 +56,21 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleMessageResponse
+import com.appevol.agentsterm.data.SingleReminderResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabNotesMutationResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallResponse
+import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
+import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
+import com.appevol.agentsterm.data.Weekday
 import com.appevol.agentsterm.data.WhenBusy
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsClientMessage
@@ -142,6 +164,10 @@ class WireContractTest {
         assertTrue(info.supportsGistPublish)
         assertEquals(25 * 1024 * 1024L, info.attachments.maxBytes)
         assertTrue(info.attachments.allowAnyFile)
+        assertEquals(1000, info.reminders.maxNotes)
+        assertEquals(16, info.reminders.maxMediaPerNote)
+        assertEquals(8 * 1024 * 1024L, info.reminders.maxImageBytes)
+        assertEquals(2 * 1024 * 1024L, info.reminders.maxHtmlBytes)
 
         val update =
             decodeAgentsTermJson<DaemonUpdateStatus>(readFixture("daemon_update_status.json"))
@@ -180,6 +206,7 @@ class WireContractTest {
         assertEquals("tab_abc123", single.tab.id)
         assertTrue(single.tab.pinned)
         assertEquals("sess-claude-42", single.tab.sessionRef?.value)
+        assertEquals(listOf("note_0123456789abcdef"), single.tab.attachedNoteIds)
 
         val closed =
             decodeAgentsTermJson<ClosedTabsResponse>(readFixture("closed_tabs_response.json"))
@@ -340,6 +367,72 @@ class WireContractTest {
     }
 
     @Test
+    fun decodesReminderAndScheduleFixtures() {
+        val list = decodeAgentsTermJson<RemindersResponse>(readFixture("reminders_response.json"))
+        assertEquals(2, list.reminders.size)
+        val camp = list.reminders[0]
+        assertEquals("note_0123456789abcdef", camp.id)
+        assertEquals(NoteStatus.ACTIVE, camp.status)
+        assertTrue(camp.pinned)
+        assertEquals(AlertType.ALARM, camp.alert.alertType)
+        assertEquals(listOf(15), camp.alert.leadMinutes)
+        assertEquals(2, camp.media.size)
+        assertEquals(NoteMediaKind.IMAGE, camp.media[0].kind)
+        assertEquals(NoteMediaKind.HTML_ARTIFACT, camp.media[1].kind)
+        assertEquals("tab_abc123", camp.lockedByTabId)
+        assertEquals(2, camp.schedule?.rules?.size)
+        val firstRule = camp.schedule?.rules?.first() as ScheduleRule.Weekly
+        assertEquals(listOf(Weekday.TUE, Weekday.THU), firstRule.days)
+
+        val allRules = list.reminders[1].schedule?.rules.orEmpty()
+        assertEquals(6, allRules.size)
+        assertTrue(allRules[0] is ScheduleRule.Once)
+        assertTrue(allRules[1] is ScheduleRule.Dates)
+        assertTrue(allRules[2] is ScheduleRule.Daily)
+        assertTrue(allRules[3] is ScheduleRule.MonthlyDay)
+        assertTrue(allRules[4] is ScheduleRule.MonthlyNthWeekday)
+        assertTrue(allRules[5] is ScheduleRule.Yearly)
+
+        val single =
+            decodeAgentsTermJson<SingleReminderResponse>(
+                readFixture("single_reminder_response.json"),
+            )
+        assertEquals("note_0123456789abcdef", single.reminder.id)
+        assertEquals(ConflictKind.OVERLAP, single.conflicts.single().kind)
+
+        val deleted =
+            decodeAgentsTermJson<DeleteReminderResponse>(
+                readFixture("delete_reminder_response.json"),
+            )
+        assertTrue(deleted.ok)
+        assertEquals("note_0123456789abcdef", deleted.deletedId)
+
+        val mediaResp =
+            decodeAgentsTermJson<ReminderMediaResponse>(readFixture("reminder_media_response.json"))
+        assertEquals("med_0123456789abcdef", mediaResp.media.id)
+
+        val upcoming =
+            decodeAgentsTermJson<UpcomingRemindersResponse>(
+                readFixture("upcoming_reminders_response.json"),
+            )
+        assertEquals(1, upcoming.occurrences.size)
+        assertEquals(AlertType.ALARM, upcoming.occurrences.single().alertType)
+
+        val conflicts =
+            decodeAgentsTermJson<CheckConflictsResponse>(
+                readFixture("check_conflicts_response.json"),
+            )
+        assertEquals("note_fedcba9876543210", conflicts.conflicts.single().otherNoteId)
+
+        val tabNotes =
+            decodeAgentsTermJson<TabNotesMutationResponse>(
+                readFixture("tab_notes_mutation_response.json"),
+            )
+        assertEquals("tab_abc123", tabNotes.tab.id)
+        assertEquals("note_0123456789abcdef", tabNotes.reminders.single().id)
+    }
+
+    @Test
     fun decodesDesktopStatusFixturesAndParsesTheStreamFixture() {
         val running = decodeAgentsTermJson<DesktopStatus>(readFixture("desktop_status.json"))
         assertEquals(DesktopState.RUNNING, running.state)
@@ -403,6 +496,9 @@ class WireContractTest {
                 "model_throughput" to WsServerEvent.ModelThroughput::class.java,
                 "daemon_update_status" to WsServerEvent.DaemonUpdateStatus::class.java,
                 "desktop_status" to WsServerEvent.DesktopStatus::class.java,
+                "reminder_created" to WsServerEvent.ReminderCreated::class.java,
+                "reminder_updated" to WsServerEvent.ReminderUpdated::class.java,
+                "reminder_deleted" to WsServerEvent.ReminderDeleted::class.java,
                 "app_state_request" to WsServerEvent.AppStateRequest::class.java,
             )
         assertEquals(expectedSubtypes.keys, wsEvents.keys)
@@ -421,6 +517,7 @@ class WireContractTest {
         assertEquals("0.3.0", snapshot.server.version)
         assertEquals("epoch_0123456789ab", snapshot.streamEpoch)
         assertEquals(84.5, snapshot.throughput.single().tokensPerSecond, 0.001)
+        assertEquals("note_0123456789abcdef", snapshot.reminders.single().id)
 
         val tabCreated = decoded["tab_created"] as WsServerEvent.TabCreated
         assertEquals("tab_abc123", tabCreated.tab.id)
@@ -469,6 +566,15 @@ class WireContractTest {
 
         val updateStatus = decoded["daemon_update_status"] as WsServerEvent.DaemonUpdateStatus
         assertEquals(DaemonUpdatePhase.PendingRestart, updateStatus.update.state)
+
+        val reminderCreated = decoded["reminder_created"] as WsServerEvent.ReminderCreated
+        assertEquals("note_0123456789abcdef", reminderCreated.reminder.id)
+
+        val reminderUpdated = decoded["reminder_updated"] as WsServerEvent.ReminderUpdated
+        assertEquals("note_0123456789abcdef", reminderUpdated.reminder.id)
+
+        val reminderDeleted = decoded["reminder_deleted"] as WsServerEvent.ReminderDeleted
+        assertEquals("note_0123456789abcdef", reminderDeleted.reminderId)
 
         val appStateReq = decoded["app_state_request"] as WsServerEvent.AppStateRequest
         assertEquals("req_1234abcd", appStateReq.requestId)
@@ -687,11 +793,99 @@ class WireContractTest {
         )
     }
 
+    private fun reminderClientRequests(): Map<String, String> {
+        val updateReminderNullsAdapter =
+            AgentsTermMoshi.adapter(UpdateReminderRequest::class.java).serializeNulls()
+        val campSchedule =
+            ReminderSchedule(
+                timezone = "America/Denver",
+                rules =
+                    listOf(
+                        ScheduleRule.Weekly(
+                            interval = 1,
+                            days = listOf(Weekday.TUE, Weekday.THU),
+                            times = listOf("15:00"),
+                        ),
+                        ScheduleRule.Weekly(
+                            interval = 1,
+                            days = listOf(Weekday.FRI),
+                            times = listOf("17:00"),
+                        ),
+                    ),
+                startDate = "2026-06-15",
+                endDate = "2026-08-14",
+                excludeDates = listOf("2026-07-04"),
+            )
+        return mapOf(
+            "createReminder" to
+                encodeAgentsTermJson(
+                    CreateReminderRequest(
+                        title = "Summer camp pickup",
+                        body = "Pick up at North Entrance.",
+                        tags = listOf("camp", "kids"),
+                        location = "Boulder Community Park",
+                        durationMinutes = 30,
+                        schedule = campSchedule,
+                        alert =
+                            AlertConfig(
+                                alertType = AlertType.ALARM,
+                                snoozeMinutes = 10,
+                                autoSilenceMinutes = 10,
+                                vibrate = true,
+                                leadMinutes = listOf(15),
+                            ),
+                        sourceTabId = "tab_abc123",
+                        sourceMessageId = "msg_a1",
+                    ),
+                ),
+            "updateReminder" to
+                encodeAgentsTermJson(
+                    UpdateReminderRequest(
+                        title = "Updated pickup",
+                        location = "South Entrance",
+                        actorTabId = "tab_abc123",
+                    ),
+                ),
+            "updateReminderClearNulls" to
+                updateReminderNullsAdapter.toJson(UpdateReminderRequest()),
+            "ackReminder" to
+                encodeAgentsTermJson(
+                    AckReminderRequest(
+                        action = ReminderAckAction.SNOOZE,
+                        snoozeMinutes = 15,
+                    ),
+                ),
+            "attachReminderHtmlArtifact" to
+                encodeAgentsTermJson(
+                    AttachReminderHtmlArtifactRequest(
+                        tabId = "tab_abc123",
+                        artifactId = "art_0123456789abcdef",
+                        actorTabId = "tab_abc123",
+                    ),
+                ),
+            "checkConflicts" to
+                encodeAgentsTermJson(
+                    CheckConflictsRequest(
+                        schedule = campSchedule,
+                        durationMinutes = 30,
+                        bufferMinutes = 15,
+                    ),
+                ),
+            "attachTabNotes" to
+                encodeAgentsTermJson(
+                    AttachTabNotesRequest(noteIds = listOf("note_0123456789abcdef")),
+                ),
+        )
+    }
+
     @Test
     fun encodesClientRequestsMatchingRustFixtures() {
         val expected = readObjectFixture("client_requests.json")
         val encoded =
-            tabAndMessageClientRequests() + skillsClientRequests() + daemonDumpAndWsClientRequests()
+            tabAndMessageClientRequests() +
+                skillsClientRequests() +
+                daemonDumpAndWsClientRequests() +
+                reminderClientRequests()
         assertEquals(expected.keys, encoded.keys)
         for ((key, rawJson) in encoded) {
             assertEquals("client request '$key' drifted", expected[key], parseJsonObject(rawJson))

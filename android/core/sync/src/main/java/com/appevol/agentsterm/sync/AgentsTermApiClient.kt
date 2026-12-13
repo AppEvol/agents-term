@@ -1121,6 +1121,9 @@ class WsFrameLogAggregator(
             is WsServerEvent.ArtifactUpdated,
             is WsServerEvent.DaemonUpdateStatus,
             is WsServerEvent.DesktopStatus,
+            is WsServerEvent.ReminderCreated,
+            is WsServerEvent.ReminderUpdated,
+            is WsServerEvent.ReminderDeleted,
             is WsServerEvent.Unknown -> false
         }
 
@@ -1249,6 +1252,9 @@ class WsFrameLogAggregator(
             is WsServerEvent.DaemonUpdateStatus -> "type=daemon_update_status"
             is WsServerEvent.DesktopStatus ->
                 "type=desktop_status state=${event.desktop.state.wireValue}"
+            is WsServerEvent.ReminderCreated -> "type=reminder_created id=${event.reminder.id}"
+            is WsServerEvent.ReminderUpdated -> "type=reminder_updated id=${event.reminder.id}"
+            is WsServerEvent.ReminderDeleted -> "type=reminder_deleted id=${event.reminderId}"
             is WsServerEvent.AppStateRequest -> "type=app_state_request"
             is WsServerEvent.Unknown -> "type=${event.type}"
         }

@@ -97,6 +97,8 @@ pub struct CreateTabRequest {
     pub system_prompt: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
     pub shell_mode: Option<ShellMode>,
+    #[serde(default)]
+    pub attached_note_ids: Option<Vec<String>>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

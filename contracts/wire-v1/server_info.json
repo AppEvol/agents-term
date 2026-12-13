@@ -63,6 +63,12 @@
     "maxRows": 256,
     "version": 1
   },
+  "reminders": {
+    "maxHtmlBytes": 2097152,
+    "maxImageBytes": 8388608,
+    "maxMediaPerNote": 16,
+    "maxNotes": 1000
+  },
   "runtime": "rust",
   "selfUpdate": {
     "lastError": null,

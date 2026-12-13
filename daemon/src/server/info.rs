@@ -14,9 +14,11 @@ use crate::content::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES
 use crate::harnesses::models::get_cached_agent_models;
 use crate::protocol::{
     AgentKind, ArtifactCapabilities, AttachmentLimits, AvailableAgentInfo, PtyCapabilities,
-    ServerInfo, SkillsCapabilities,
+    RemindersCapabilities, ServerInfo, SkillsCapabilities,
 };
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
+use crate::reminders::media::{MAX_MEDIA_PER_NOTE, MAX_NOTE_HTML_BYTES, MAX_NOTE_IMAGE_BYTES};
+use crate::reminders::store::MAX_NOTES;
 use crate::sys::config::{
     daemon_commit, default_system_prompt, detect_tailscale_ip, enriched_path, home_dir, hostname,
     is_executable_file, is_valid_binary_name, is_wildcard_host, resolve_system_binary, ProbeEnvKey,
@@ -293,6 +295,12 @@ pub fn build_server_info_with_probes(
             max_cols: PTY_MAX_COLS,
             max_rows: PTY_MAX_ROWS,
             buffer_bytes: PTY_BUFFER_BYTES,
+        },
+        reminders: RemindersCapabilities {
+            max_notes: MAX_NOTES,
+            max_media_per_note: MAX_MEDIA_PER_NOTE,
+            max_image_bytes: MAX_NOTE_IMAGE_BYTES as u64,
+            max_html_bytes: MAX_NOTE_HTML_BYTES as u64,
         },
         self_update: crate::update::self_update_info(),
     }

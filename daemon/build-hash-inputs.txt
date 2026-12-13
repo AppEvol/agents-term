@@ -8,3 +8,4 @@ build.rs
 ../infra/release/build_daemon.py
 ../docs/live-debugging.md
 ../docs/agents_debugging_tips.md
+../docs/reminders.md

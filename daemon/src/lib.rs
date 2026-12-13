@@ -14,6 +14,7 @@ pub mod fuzz_targets;
 mod harnesses;
 mod protocol;
 mod pty;
+mod reminders;
 mod runner;
 #[cfg(test)]
 mod security_pbt_tests;
