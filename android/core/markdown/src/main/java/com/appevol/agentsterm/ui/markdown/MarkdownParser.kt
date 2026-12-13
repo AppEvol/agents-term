@@ -83,6 +83,8 @@ data class ParsedDocument(
  *   indented by four spaces is common and must not turn into a code block.
  * - Raw HTML is shown as text; nothing is interpreted except `<br>`.
  * - `•` starts a list item like `-` does, because agents print it.
+ * - Strikethrough requires double tildes (`~~text~~`); single tildes stay literal so prose
+ *   approximations (`~$100 ... ~$200`) and shell prompts (`user@host:~$`) are not crossed out.
  */
 object MarkdownParser {
     // Thread-safe and reusable, per the commonmark-java docs.
@@ -95,7 +97,7 @@ object MarkdownParser {
             .extensions(
                 listOf(
                     TablesExtension.create(),
-                    StrikethroughExtension.create(),
+                    StrikethroughExtension.builder().requireTwoTildes(true).build(),
                     TaskListItemsExtension.create(),
                     AutolinkExtension.create(),
                 ),

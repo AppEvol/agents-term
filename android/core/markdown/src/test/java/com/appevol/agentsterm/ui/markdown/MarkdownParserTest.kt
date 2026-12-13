@@ -157,6 +157,49 @@ class MarkdownParserTest {
         )
     }
 
+    @Test
+    fun singleTildeStaysLiteralWhileDoubleTildeStrikesThrough() {
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Text("on ~"),
+                        Code("\$28.8k"),
+                        Text(" of principal (~"),
+                        Code("\$1,267"),
+                        Text(" lost)."),
+                    ),
+                ),
+            ),
+            parse("on ~`\$28.8k` of principal (~`\$1,267` lost)."),
+        )
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Text("user@host:~\$ echo hello"),
+                        LineBreak,
+                        Text("hello"),
+                        LineBreak,
+                        Text("user@host:~\$"),
+                    ),
+                ),
+            ),
+            parse("user@host:~\$ echo hello\nhello\nuser@host:~\$"),
+        )
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Styled(MdEmphasis.Strikethrough, text("old")),
+                        Text(" (~100 to ~200)"),
+                    ),
+                ),
+            ),
+            parse("~~old~~ (~100 to ~200)"),
+        )
+    }
+
     /** Text that only looks like Markdown must come through unchanged. */
     @Test
     fun literalCharactersSurvive() {
@@ -167,6 +210,7 @@ class MarkdownParserTest {
                 "array[0] (x)",
                 "a < b && c > d",
                 "50% of \$5",
+                "~100 to ~200",
             )) {
             assertEquals(literal, listOf(Paragraph(text(literal))), parse(literal))
         }
