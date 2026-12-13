@@ -3,6 +3,8 @@ package com.appevol.agentsterm.ui.workspace
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.feature.reminders.R as RemindersR
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -86,6 +89,9 @@ internal fun QuickTabStrip(
     tabs: List<TabRecord>,
     activeTabId: String?,
     finishedTabIds: Set<String> = emptySet(),
+    isNotesSelected: Boolean = false,
+    notesBadgeCount: Int = 0,
+    onSelectNotes: () -> Unit = {},
     onSelect: (String) -> Unit,
 ) {
     val strip = AppTheme.tabStrip
@@ -94,13 +100,14 @@ internal fun QuickTabStrip(
     var hasAutoScrolled by remember { mutableStateOf(false) }
     val tabIds = remember(tabs) { tabs.map { it.id } }
     val density = LocalDensity.current
-    val horizontalPaddingPx = remember(density) { with(density) { 12.dp.roundToPx() } }
+    val horizontalPaddingPx = remember(density) { with(density) { 2.dp.roundToPx() } }
 
     LaunchedEffect(tabIds) {
         tabBounds.keys.retainAll(tabIds.toSet())
     }
 
-    LaunchedEffect(activeTabId, tabIds, scrollState.viewportSize) {
+    LaunchedEffect(activeTabId, isNotesSelected, tabIds, scrollState.viewportSize) {
+        if (isNotesSelected) return@LaunchedEffect
         val targetId = activeTabId ?: return@LaunchedEffect
         val (bounds, viewport, maxScroll) =
             snapshotFlow {
@@ -140,47 +147,82 @@ internal fun QuickTabStrip(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .horizontalScroll(scrollState)
-                        .selectableGroup()
-                        .padding(start = 12.dp, end = 12.dp, top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                val firstUnpinnedIndex = tabs.indexOfFirst { !it.pinned }
-                val showPinnedDivider = firstUnpinnedIndex > 0
-                for ((index, tab) in tabs.withIndex()) {
-                    if (showPinnedDivider && index == firstUnpinnedIndex) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    modifier =
+                        Modifier.scrollable(
+                                state = scrollState,
+                                orientation = Orientation.Horizontal,
+                                reverseDirection = true,
+                            )
+                            .padding(start = 12.dp),
+                ) {
+                    QuickNotesTabItem(
+                        selected = isNotesSelected,
+                        badgeCount = notesBadgeCount,
+                        strip = strip,
+                        onSelect = onSelectNotes,
+                    )
+                    if (tabs.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
                         Box(
                             modifier =
                                 Modifier.padding(bottom = 11.dp)
                                     .width(1.dp)
                                     .height(18.dp)
                                     .background(strip.baselineColor)
-                                    .testTag("quick_tab_pinned_divider"),
+                                    .testTag("quick_tab_notes_divider"),
                         )
+                        Spacer(Modifier.width(6.dp))
                     }
-                    val selected = tab.id == activeTabId
-                    val finished = tab.id in finishedTabIds
-                    QuickTabItem(
-                        tab = tab,
-                        selected = selected,
-                        finished = finished,
-                        strip = strip,
-                        onSelect = { onSelect(tab.id) },
+                }
+                if (tabs.isNotEmpty()) {
+                    Row(
                         modifier =
-                            Modifier.onPlaced { coordinates ->
-                                val left =
-                                    horizontalPaddingPx +
-                                        coordinates.positionInParent().x.roundToInt()
-                                val right = left + coordinates.size.width
-                                val nextBounds = left to right
-                                if (tabBounds[tab.id] != nextBounds) {
-                                    tabBounds[tab.id] = nextBounds
-                                }
-                            },
-                    )
+                            Modifier.weight(1f)
+                                .horizontalScroll(scrollState)
+                                .padding(start = 2.dp, end = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        val firstUnpinnedIndex = tabs.indexOfFirst { !it.pinned }
+                        val showPinnedDivider = firstUnpinnedIndex > 0
+                        for ((index, tab) in tabs.withIndex()) {
+                            if (showPinnedDivider && index == firstUnpinnedIndex) {
+                                Box(
+                                    modifier =
+                                        Modifier.padding(bottom = 11.dp)
+                                            .width(1.dp)
+                                            .height(18.dp)
+                                            .background(strip.baselineColor)
+                                            .testTag("quick_tab_pinned_divider"),
+                                )
+                            }
+                            val selected = !isNotesSelected && tab.id == activeTabId
+                            val finished = tab.id in finishedTabIds
+                            QuickTabItem(
+                                tab = tab,
+                                selected = selected,
+                                finished = finished,
+                                strip = strip,
+                                onSelect = { onSelect(tab.id) },
+                                modifier =
+                                    Modifier.onPlaced { coordinates ->
+                                        val left =
+                                            horizontalPaddingPx +
+                                                coordinates.positionInParent().x.roundToInt()
+                                        val right = left + coordinates.size.width
+                                        val nextBounds = left to right
+                                        if (tabBounds[tab.id] != nextBounds) {
+                                            tabBounds[tab.id] = nextBounds
+                                        }
+                                    },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -297,6 +339,106 @@ private fun QuickTabItem(
                     .then(
                         if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}")
                         else Modifier,
+                    ),
+        )
+    }
+}
+
+@Composable
+private fun QuickNotesTabItem(
+    selected: Boolean,
+    badgeCount: Int,
+    strip: QuickTabStripChrome,
+    onSelect: () -> Unit,
+) {
+    val tabShape = themedCorner(10.dp)
+    val containerColor =
+        if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        }
+    val borderStroke =
+        if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            strip.unselectedTabBorder
+        }
+    val textColor =
+        if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier =
+            Modifier.width(IntrinsicSize.Max)
+                .semantics {
+                    this.selected = selected
+                    role = Role.Tab
+                }
+                .clickable(onClick = onSelect)
+                .testTag("quick_tab_notes"),
+    ) {
+        Surface(
+            shape = tabShape,
+            color = containerColor,
+            border = borderStroke,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Description,
+                    contentDescription = null,
+                    tint =
+                        if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = stringResource(RemindersR.string.notes_tab_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                )
+                if (badgeCount > 0) {
+                    Surface(
+                        shape = themedCorner(8.dp),
+                        color = AppTheme.colors.warning,
+                        modifier = Modifier.testTag("quick_tab_notes_badge"),
+                    ) {
+                        Text(
+                            text = badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .height(3.5.dp)
+                    .clip(strip.indicatorShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    )
+                    .then(
+                        if (selected) Modifier.testTag("quick_tab_indicator_notes") else Modifier,
                     ),
         )
     }

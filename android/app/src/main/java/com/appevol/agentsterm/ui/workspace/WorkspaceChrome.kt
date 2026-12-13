@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -65,11 +66,14 @@ import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
+import com.appevol.agentsterm.reminders.ui.AttachedNoteChipsBar
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceContent
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.chat.ComposerNotes
+import com.appevol.agentsterm.ui.chat.LocalComposerNotes
 import com.appevol.agentsterm.ui.desktop.DesktopPane
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
@@ -93,6 +97,8 @@ internal fun WorkspaceNavigationShell(
     state: WorkspaceChromeState,
     debugSharingEnabled: Boolean,
     revivingClosedTabId: String? = null,
+    isNotesSelected: Boolean = false,
+    notesBadgeCount: Int = 0,
     actions: WorkspaceActions = WorkspaceActions(),
     content: @Composable () -> Unit,
 ) {
@@ -106,6 +112,9 @@ internal fun WorkspaceNavigationShell(
                     state = state,
                     debugSharingEnabled = debugSharingEnabled,
                     revivingClosedTabId = revivingClosedTabId,
+                    isNotesSelected = isNotesSelected,
+                    notesBadgeCount = notesBadgeCount,
+                    onSelectNotes = actions.onSelectNotes,
                     onSelectTab = actions.onSelectTab,
                     onNewTab = actions.onNewTab,
                     onDeleteTab = actions.onDeleteTab,
@@ -147,6 +156,12 @@ internal fun WorkspaceNavigationShell(
                     debugSharingEnabled = debugSharingEnabled,
                     revivingClosedTabId = revivingClosedTabId,
                     resetSearchKey = drawerSearchResetKey,
+                    isNotesSelected = isNotesSelected,
+                    notesBadgeCount = notesBadgeCount,
+                    onSelectNotes = {
+                        actions.onSelectNotes()
+                        scope.launch { drawerState.close() }
+                    },
                     onSelectTab = { id ->
                         actions.onSelectTab(id)
                         scope.launch { drawerState.close() }
@@ -201,6 +216,7 @@ internal fun WorkspaceScaffold(
     composerAttachments: ComposerAttachments? = null,
     composerSkills: ComposerSkills? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
+    notesContent: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val activeTab = state.activeTab
     val finishedTabIds = state.finishedTabIds
@@ -269,27 +285,50 @@ internal fun WorkspaceScaffold(
                     actions = actions,
                     daemonUpdateActions = daemonUpdateActions,
                 )
-                if (!isExpanded && state.tabs.size > 1) {
+                if (!isExpanded) {
                     QuickTabStrip(
                         tabs = state.orderedTabs,
                         activeTabId = activeTab?.id,
                         finishedTabIds = finishedTabIds,
+                        isNotesSelected = uiState.isNotesSelected,
+                        notesBadgeCount = uiState.notesBadgeCount,
+                        onSelectNotes = actions.onSelectNotes,
                         onSelect = actions.onSelectTab,
                     )
                 }
-                ActiveTabSummaryBanner(
-                    activeTab = activeTab,
-                    showTaskSummary = uiState.showTaskSummary,
-                    showTaskSummaryWhenEmpty = uiState.showTaskSummaryWhenEmpty,
-                    imeVisible = isImeVisible,
-                    activeTabFinished = activeTabFinished,
-                    activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
-                    onDismiss = actions.onDismissTaskSummary,
-                )
+                if (!uiState.isNotesSelected) {
+                    ActiveTabSummaryBanner(
+                        activeTab = activeTab,
+                        showTaskSummary = uiState.showTaskSummary,
+                        showTaskSummaryWhenEmpty = uiState.showTaskSummaryWhenEmpty,
+                        imeVisible = isImeVisible,
+                        activeTabFinished = activeTabFinished,
+                        activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
+                        onDismiss = actions.onDismissTaskSummary,
+                    )
+                    if (
+                        activeTab != null &&
+                            !activeTab.agent.isShell &&
+                            activeTab.attachedNoteIds.isNotEmpty()
+                    ) {
+                        val attachedNotes =
+                            remember(activeTab.attachedNoteIds, uiState.notes) {
+                                val byId = uiState.notes.associateBy { it.id }
+                                activeTab.attachedNoteIds.mapNotNull { byId[it] }
+                            }
+                        AttachedNoteChipsBar(
+                            attachedNotes = attachedNotes,
+                            onOpenNote = actions.onOpenNote,
+                            onDetachNote = actions.onDetachNoteFromActiveTab,
+                        )
+                    }
+                }
             }
         },
     ) { innerPadding ->
-        if (activeTab == null) {
+        if (uiState.isNotesSelected && notesContent != null) {
+            notesContent(Modifier.padding(innerPadding))
+        } else if (activeTab == null) {
             NoTabsPlaceholder(
                 connectionState = state.connectionState,
                 hostname =
@@ -321,19 +360,36 @@ internal fun WorkspaceScaffold(
                 if (desktop != null && !activeTab.agent.isShell) {
                     DesktopPane(status = state.desktopStatus, source = desktop)
                 }
-                ActiveTabChatContent(
-                    tab = activeTab,
-                    state = state,
-                    draft = requireNotNull(activeDraft),
-                    modelLabel = activeModelInfo,
-                    onOpenModelPicker =
-                        if (!activeTab.agent.isShell) actions.onChangeModel else null,
-                    tabContent = tabContent,
-                    chatActions = chatActions,
-                    attachments = composerAttachments,
-                    skills = composerSkills,
-                    modifier = Modifier.weight(1f),
-                )
+                val composerNotes =
+                    remember(
+                        activeTab.agent,
+                        activeTab.attachedNoteIds.size,
+                        actions.onOpenActiveTabNotesPicker,
+                    ) {
+                        if (activeTab.agent.isShell) {
+                            null
+                        } else {
+                            ComposerNotes(
+                                attachedCount = activeTab.attachedNoteIds.size,
+                                onOpenNotesPicker = actions.onOpenActiveTabNotesPicker,
+                            )
+                        }
+                    }
+                CompositionLocalProvider(LocalComposerNotes provides composerNotes) {
+                    ActiveTabChatContent(
+                        tab = activeTab,
+                        state = state,
+                        draft = requireNotNull(activeDraft),
+                        modelLabel = activeModelInfo,
+                        onOpenModelPicker =
+                            if (!activeTab.agent.isShell) actions.onChangeModel else null,
+                        tabContent = tabContent,
+                        chatActions = chatActions,
+                        attachments = composerAttachments,
+                        skills = composerSkills,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

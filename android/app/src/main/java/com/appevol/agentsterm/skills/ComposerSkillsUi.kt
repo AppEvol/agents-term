@@ -62,6 +62,8 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.chat.ComposerNotes
+import com.appevol.agentsterm.ui.chat.LocalComposerNotes
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -71,8 +73,8 @@ import com.appevol.agentsterm.ui.theme.themedCorner
  * ChatGPT-style `+` button anchored on the left of the composer.
  *
  * Opens a sleek rounded popup menu above `+` with circular-icon rows for Camera, Photos (when image
- * attachments are supported), and Skills (on agent tabs, opening [SkillsPickerSheet]). Hidden
- * completely when neither [attachments] nor [skills] are available.
+ * attachments are supported), Skills (on agent tabs, opening [SkillsPickerSheet]), and Notes (on
+ * agent tabs, opening `NotePickerSheet`). Hidden completely when none of these are available.
  */
 @Composable
 internal fun ComposerPlusButton(
@@ -80,8 +82,9 @@ internal fun ComposerPlusButton(
     skills: ComposerSkills?,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    notes: ComposerNotes? = LocalComposerNotes.current,
 ) {
-    if (attachments == null && skills == null) return
+    if (attachments == null && skills == null && notes == null) return
 
     val context = LocalContext.current
     val onAttach by rememberUpdatedState(attachments?.onAttach)
@@ -200,7 +203,7 @@ internal fun ComposerPlusButton(
                     modifier = Modifier.testTag("attach_files"),
                 )
             }
-            if (attachments != null && skills != null) {
+            if (attachments != null && (skills != null || notes != null)) {
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
@@ -217,6 +220,19 @@ internal fun ComposerPlusButton(
                         skillsSheetOpen = true
                     },
                     modifier = Modifier.testTag("composer_menu_skills"),
+                )
+            }
+            if (notes != null) {
+                ComposerPlusMenuRow(
+                    icon = AppIcons.Description,
+                    label = stringResource(R.string.composer_menu_notes),
+                    badgeCount = notes.attachedCount,
+                    accented = notes.attachedCount > 0,
+                    onClick = {
+                        menuOpen = false
+                        notes.onOpenNotesPicker()
+                    },
+                    modifier = Modifier.testTag("composer_menu_notes"),
                 )
             }
         }

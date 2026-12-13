@@ -57,6 +57,7 @@ data class WorkspaceState(
     /** The VM's virtual desktop, as last reported by the daemon. */
     val desktopStatus: DesktopStatus = DesktopStatus(),
     val throughput: List<ModelThroughput> = emptyList(),
+    val reminders: List<ReminderNote> = emptyList(),
 ) {
     val canCreateTab: Boolean
         get() = tabs.size < MAX_OPEN_TABS
@@ -136,7 +137,9 @@ data class WorkspaceState(
                 lastCwd = lastCwd,
                 bannerMessage = bannerMessage,
                 daemonUpdateStatus = daemonUpdateStatus,
+                desktopStatus = desktopStatus,
                 throughput = throughput,
+                reminders = reminders,
             )
         }
 }
@@ -161,6 +164,7 @@ data class WorkspaceChromeState(
     /** The VM's virtual desktop, as last reported by the daemon. */
     val desktopStatus: DesktopStatus = DesktopStatus(),
     val throughput: List<ModelThroughput> = emptyList(),
+    val reminders: List<ReminderNote> = emptyList(),
 ) {
     val canCreateTab: Boolean
         get() = tabs.size < MAX_OPEN_TABS

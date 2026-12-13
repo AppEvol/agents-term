@@ -282,6 +282,7 @@ dependencies {
     implementation(project(":core-trace"))
     implementation(project(":core-ui"))
     implementation(project(":feature-desktop"))
+    implementation(project(":feature-reminders"))
     implementation(project(":feature-terminal"))
     implementation(project(":ui-markdown"))
     implementation(libs.kotlinx.coroutines.core)

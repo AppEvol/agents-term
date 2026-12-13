@@ -64,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,6 +121,15 @@ internal enum class ShellComposerMode {
     QUEUE,
     STDIN,
 }
+
+/** Notes context option surfaced in the composer `+` menu on agent tabs. */
+@Immutable
+internal data class ComposerNotes(
+    val attachedCount: Int,
+    val onOpenNotesPicker: () -> Unit,
+)
+
+internal val LocalComposerNotes = staticCompositionLocalOf<ComposerNotes?> { null }
 
 @Immutable
 internal data class ChatComposerState(
@@ -972,10 +982,12 @@ internal fun ChatComposer(
                                     .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.Bottom,
                         ) {
-                            if (attachments != null || skills != null) {
+                            val composerNotes = LocalComposerNotes.current
+                            if (attachments != null || skills != null || composerNotes != null) {
                                 ComposerPlusButton(
                                     attachments = attachments,
                                     skills = skills,
+                                    notes = composerNotes,
                                     enabled = state.isConnected,
                                     modifier = Modifier.padding(bottom = 2.dp),
                                 )

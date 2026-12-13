@@ -109,6 +109,10 @@ include(":feature-desktop")
 
 project(":feature-desktop").projectDir = file("android/feature/desktop")
 
+include(":feature-reminders")
+
+project(":feature-reminders").projectDir = file("android/feature/reminders")
+
 include(":feature-terminal")
 
 project(":feature-terminal").projectDir = file("android/feature/terminal")

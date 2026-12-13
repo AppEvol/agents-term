@@ -1,16 +1,22 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
+import com.appevol.agentsterm.data.AttachReminderHtmlArtifactRequest
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.CheckConflictsRequest
+import com.appevol.agentsterm.data.CheckConflictsResponse
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.CreateReminderRequest
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.EnvelopeResult
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -19,20 +25,27 @@ import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.ReminderMediaResponse
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.SingleReminderResponse
 import com.appevol.agentsterm.data.TabHistoryUiState
+import com.appevol.agentsterm.data.TabNotesMutationResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabStore
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
+import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
@@ -1213,6 +1226,135 @@ class AgentsTermRepository(
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
         }
         return runCatchingCancellable { api.uploadDebugDump(cfg, request) }
+    }
+
+    suspend fun listReminders(
+        status: NoteStatus? = null,
+        tag: String? = null,
+        query: String? = null,
+        scheduledOnly: Boolean? = null,
+        notesOnly: Boolean? = null,
+    ): Result<List<ReminderNote>> = withValidConfig { cfg ->
+        val notes = api.listReminders(cfg, status, tag, query, scheduledOnly, notesOnly)
+        val isUnfiltered =
+            status == null &&
+                tag.isNullOrBlank() &&
+                query.isNullOrBlank() &&
+                scheduledOnly == null &&
+                notesOnly == null
+        if (isUnfiltered) store.applyRemindersReplaced(notes)
+        notes
+    }
+
+    suspend fun createReminder(request: CreateReminderRequest): Result<SingleReminderResponse> =
+        withValidConfig { cfg ->
+            api.createReminder(cfg, request).also { store.applyReminderUpserted(it.reminder) }
+        }
+
+    suspend fun getReminder(noteId: String): Result<ReminderNote> = withValidConfig { cfg ->
+        api.getReminder(cfg, noteId).also(store::applyReminderUpserted)
+    }
+
+    suspend fun updateReminder(
+        noteId: String,
+        request: UpdateReminderRequest,
+        clearSchedule: Boolean = false,
+    ): Result<SingleReminderResponse> = withValidConfig { cfg ->
+        api.updateReminder(cfg, noteId, request, clearSchedule = clearSchedule).also {
+            store.applyReminderUpserted(it.reminder)
+        }
+    }
+
+    suspend fun deleteReminder(
+        noteId: String,
+        actorTabId: String? = null,
+    ): Result<DeleteReminderResponse> = withValidConfig { cfg ->
+        api.deleteReminder(cfg, noteId, actorTabId).also { store.applyReminderDeleted(noteId) }
+    }
+
+    suspend fun ackReminder(
+        noteId: String,
+        request: AckReminderRequest,
+    ): Result<ReminderNote> = withValidConfig { cfg ->
+        api.ackReminder(cfg, noteId, request).also(store::applyReminderUpserted)
+    }
+
+    suspend fun uploadReminderImage(
+        noteId: String,
+        bytes: ByteArray,
+        mimeType: String,
+        filename: String? = null,
+        actorTabId: String? = null,
+    ): Result<ReminderMediaResponse> = withValidConfig { cfg ->
+        api.uploadReminderImage(cfg, noteId, bytes, mimeType, filename, actorTabId).also {
+            store.applyReminderUpserted(it.reminder)
+        }
+    }
+
+    suspend fun attachReminderArtifact(
+        noteId: String,
+        request: AttachReminderHtmlArtifactRequest,
+    ): Result<ReminderMediaResponse> = withValidConfig { cfg ->
+        api.attachReminderArtifact(cfg, noteId, request).also {
+            store.applyReminderUpserted(it.reminder)
+        }
+    }
+
+    suspend fun downloadReminderMedia(noteId: String, mediaId: String): Result<ByteArray> =
+        withValidConfig { cfg ->
+            api.downloadReminderMedia(cfg, noteId, mediaId)
+        }
+
+    suspend fun deleteReminderMedia(
+        noteId: String,
+        mediaId: String,
+        actorTabId: String? = null,
+    ): Result<ReminderNote> = withValidConfig { cfg ->
+        api.deleteReminderMedia(cfg, noteId, mediaId, actorTabId).also(store::applyReminderUpserted)
+    }
+
+    suspend fun getUpcomingReminders(
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        days: Int? = null,
+    ): Result<UpcomingRemindersResponse> = withValidConfig { cfg ->
+        api.getUpcomingReminders(cfg, fromMs, toMs, days)
+    }
+
+    suspend fun checkReminderConflicts(
+        request: CheckConflictsRequest,
+    ): Result<CheckConflictsResponse> = withValidConfig { cfg ->
+        api.checkReminderConflicts(cfg, request)
+    }
+
+    suspend fun attachTabNotes(
+        tabId: String,
+        noteIds: List<String>,
+    ): Result<TabNotesMutationResponse> = withValidConfig { cfg ->
+        api.attachTabNotes(cfg, tabId, noteIds).also { resp ->
+            store.applyTabReplaced(resp.tab)
+            resp.reminders.forEach(store::applyReminderUpserted)
+        }
+    }
+
+    suspend fun detachTabNote(
+        tabId: String,
+        noteId: String,
+    ): Result<TabNotesMutationResponse> = withValidConfig { cfg ->
+        api.detachTabNote(cfg, tabId, noteId).also { resp ->
+            store.applyTabReplaced(resp.tab)
+            resp.reminders.forEach(store::applyReminderUpserted)
+        }
+    }
+
+    private suspend inline fun <T> withValidConfig(
+        block: (ConnectionConfig) -> T,
+    ): Result<T> {
+        val cfg = store.chromeState.value.config
+        if (!cfg.isValid) {
+            return Result.failure(IllegalStateException("Not connected to a VM daemon"))
+        }
+        return runCatchingCancellable { block(cfg) }
     }
 
     fun applyArtifactUpdate(tabId: String, artifact: HtmlArtifact) {

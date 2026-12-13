@@ -52,6 +52,7 @@
     <string name="composer_menu_photos">Photos</string>
     <string name="composer_menu_files">Files</string>
     <string name="composer_menu_skills">Skills</string>
+    <string name="composer_menu_notes">Notes</string>
     <string name="skills_sheet_title">Skills</string>
     <string name="skills_sheet_subtitle">Apply to your next message only</string>
     <string name="skills_remove_chip">Remove %1$s skill</string>

@@ -35,12 +35,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.feature.reminders.R as RemindersR
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -93,7 +95,8 @@ internal fun WorkspaceTopBar(
             title = {
                 WorkspaceTopBarTitle(
                     state = state,
-                    activeTab = activeTab,
+                    activeTab = if (uiState.isNotesSelected) null else activeTab,
+                    isNotesSelected = uiState.isNotesSelected,
                     activeTabFinished = activeTabFinished,
                     onToggleTaskSummary = actions.onToggleTaskSummary,
                 )
@@ -138,13 +141,19 @@ internal fun WorkspaceTopBar(
 private fun WorkspaceTopBarTitle(
     state: WorkspaceChromeState,
     activeTab: TabRecord?,
+    isNotesSelected: Boolean,
     activeTabFinished: Boolean,
     onToggleTaskSummary: () -> Unit,
 ) {
     val titleBar = AppTheme.titleBar
     Column {
         Text(
-            text = activeTab?.title ?: stringResource(R.string.app_name),
+            text =
+                when {
+                    isNotesSelected -> stringResource(RemindersR.string.notes_tab_label)
+                    activeTab != null -> activeTab.title
+                    else -> stringResource(R.string.app_name)
+                },
             style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -152,13 +161,30 @@ private fun WorkspaceTopBarTitle(
                 Modifier.fillMaxWidth()
                     .clip(themedCorner(6.dp))
                     .clickable(
-                        enabled = activeTab != null,
+                        enabled = activeTab != null && !isNotesSelected,
                         onClickLabel = stringResource(R.string.action_toggle_task_summary),
                         onClick = onToggleTaskSummary,
                     )
                     .testTag("top_bar_tab_title"),
         )
-        if (activeTab != null) {
+        if (isNotesSelected) {
+            val subtitle =
+                if (state.connectionState == ConnectionState.CONNECTED) {
+                    state.serverInfo?.hostname?.ifBlank { state.config.host } ?: ""
+                } else {
+                    stringResource(R.string.drawer_not_connected)
+                }
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = MonoFontFamily,
+                    color = titleBar.mutedContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else if (activeTab != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -292,7 +318,7 @@ private fun WorkspaceOverflowMenuButton(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            if (activeTab != null) {
+            if (!uiState.isNotesSelected && activeTab != null) {
                 ActiveTabOverflowMenuItems(
                     activeTab = activeTab,
                     activeTabFinished = activeTabFinished,
