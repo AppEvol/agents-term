@@ -70,6 +70,7 @@ data class ParsedDocument(
     val blocks: List<TopLevelBlock>,
     val hasLinkReferenceDefinition: Boolean,
     val trailingOpenFence: OpenFenceInfo?,
+    val pendingMathStartOffset: Int = -1,
 )
 
 /**
@@ -85,11 +86,14 @@ data class ParsedDocument(
  * - `•` starts a list item like `-` does, because agents print it.
  * - Strikethrough requires double tildes (`~~text~~`); single tildes stay literal so prose
  *   approximations (`~$100 ... ~$200`) and shell prompts (`user@host:~$`) are not crossed out.
+ * - Inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) TeX math is rendered to Unicode
+ *   before Markdown consumes TeX escapes, falling back verbatim for unsupported expressions.
  */
 object MarkdownParser {
     // Thread-safe and reusable, per the commonmark-java docs.
     private val plainParser: Parser = buildParser(IncludeSourceSpans.NONE)
     private val documentParser: Parser = buildParser(IncludeSourceSpans.BLOCKS)
+    private val mathAstParser: Parser = buildParser(IncludeSourceSpans.BLOCKS_AND_INLINES)
 
     private fun buildParser(sourceSpans: IncludeSourceSpans): Parser =
         Parser.builder()
@@ -117,8 +121,8 @@ object MarkdownParser {
         if (markdown.isEmpty()) return emptyList()
         return appTrace(AppTrace.MARKDOWN_PARSE_DOCUMENT) {
             val normalized = normalizeDotBullets(markdown)
-            val document = plainParser.parse(normalized)
-            blocks(document, state = null)
+            val parsed = parseAstWithMath(normalized, plainParser, mathAstParser)
+            expandSpatialMathBlocks(blocks(parsed.document, state = null), parsed.spatialTokens)
         }
     }
 
@@ -128,64 +132,61 @@ object MarkdownParser {
         }
         return appTrace(AppTrace.MARKDOWN_PARSE_DOCUMENT) {
             val normalized = normalizeDotBullets(markdown)
-            val document = documentParser.parse(normalized)
-            var child: Node? = document.firstChild ?: return@appTrace EMPTY_PARSED_DOCUMENT
-
-            val state = ConversionState()
-            var firstBlock: TopLevelBlock? = null
-            var topLevel: ArrayList<TopLevelBlock>? = null
-            var lastAstNode: Node? = null
-            var lastConverted: MdBlock? = null
-            var lastStartOffset = -1
-
-            while (child != null) {
-                lastAstNode = child
-                val converted = block(child, state)
-                lastConverted = converted
-                if (converted != null) {
-                    val startOffset = blockLineStartOffset(normalized, child)
-                    lastStartOffset = startOffset
-                    val entry = TopLevelBlock(block = converted, startOffset = startOffset)
-                    if (firstBlock == null) {
-                        firstBlock = entry
-                    } else {
-                        val out =
-                            topLevel
-                                ?: ArrayList<TopLevelBlock>(4).also {
-                                    it.add(firstBlock)
-                                    topLevel = it
-                                }
-                        out.add(entry)
-                    }
-                } else {
-                    lastStartOffset = -1
-                }
-                child = child.next
-            }
-
-            val openFence =
-                if (lastAstNode is FencedCodeBlock) {
-                    val language =
-                        (lastConverted as? MdBlock.CodeBlock)?.language
-                            ?: extractLanguage(lastAstNode.info)
-                    extractOpenFenceInfo(
-                        source = normalized,
-                        fence = lastAstNode,
-                        startOffset = lastStartOffset,
-                        language = language,
-                    )
-                } else {
-                    null
-                }
-
-            val resultBlocks =
-                topLevel ?: if (firstBlock != null) listOf(firstBlock) else emptyList()
-            ParsedDocument(
-                blocks = resultBlocks,
-                hasLinkReferenceDefinition = state.hasLinkReferenceDefinition,
-                trailingOpenFence = openFence,
-            )
+            val parsed = parseAstWithMath(normalized, documentParser, mathAstParser)
+            convertTopLevelDocument(normalized, parsed)
         }
+    }
+
+    private fun convertTopLevelDocument(
+        normalized: String,
+        parsed: ParsedMathAst,
+    ): ParsedDocument {
+        var child: Node? = parsed.document.firstChild ?: return EMPTY_PARSED_DOCUMENT
+        val state = ConversionState()
+        var firstBlock: TopLevelBlock? = null
+        var topLevel: ArrayList<TopLevelBlock>? = null
+        var lastAstNode: Node? = null
+        var lastConverted: MdBlock? = null
+        var lastStartOffset = -1
+
+        while (child != null) {
+            lastAstNode = child
+            val converted = block(child, state)
+            lastConverted = converted
+            if (converted != null) {
+                val startOffset = blockLineStartOffset(normalized, child)
+                lastStartOffset = startOffset
+                val entry = TopLevelBlock(block = converted, startOffset = startOffset)
+                if (firstBlock == null) {
+                    firstBlock = entry
+                } else {
+                    val out =
+                        topLevel
+                            ?: ArrayList<TopLevelBlock>(4).also {
+                                it.add(firstBlock)
+                                topLevel = it
+                            }
+                    out.add(entry)
+                }
+            } else {
+                lastStartOffset = -1
+            }
+            child = child.next
+        }
+
+        val openFence =
+            (lastAstNode as? FencedCodeBlock)?.let { fence ->
+                val language =
+                    (lastConverted as? MdBlock.CodeBlock)?.language ?: extractLanguage(fence.info)
+                extractOpenFenceInfo(normalized, fence, lastStartOffset, language)
+            }
+        val rawBlocks = topLevel ?: if (firstBlock != null) listOf(firstBlock) else emptyList()
+        return ParsedDocument(
+            blocks = expandSpatialTopLevelBlocks(rawBlocks, parsed.spatialTokens),
+            hasLinkReferenceDefinition = state.hasLinkReferenceDefinition,
+            trailingOpenFence = openFence,
+            pendingMathStartOffset = parsed.pendingMathStartOffset,
+        )
     }
 
     private class ConversionState {
