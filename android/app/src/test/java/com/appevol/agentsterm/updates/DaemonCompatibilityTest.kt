@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
@@ -291,6 +292,7 @@ class DaemonCompatibilityTest {
 
         // The version summary, the card and its button sit low on the page, below the theme list,
         // so scroll to them first.
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("vm_connection")
         composeRule.onNodeWithTag("settings_version_summary").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithTag("settings_outdated_daemon_card")
