@@ -614,6 +614,11 @@ impl AgentRunner {
                 } else if interrupted {
                     final_status = MessageStatus::Interrupted;
                     tab_status = TabStatus::Idle;
+                    for tc in &mut m.tool_calls {
+                        if tc.status == crate::protocol::ToolCallStatus::Running {
+                            tc.status = crate::protocol::ToolCallStatus::Stopped;
+                        }
+                    }
                     if final_error.is_none() {
                         if let Some(reason) = shutdown_reason {
                             final_error = Some(reason);

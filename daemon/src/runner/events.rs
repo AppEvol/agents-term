@@ -146,7 +146,10 @@ impl AgentRunner {
         }
     }
 
-    pub(crate) fn upsert_tool_call(&self, tab_id: &str, msg_id: &str, tool_call: ToolCallItem) {
+    pub(crate) fn upsert_tool_call(&self, tab_id: &str, msg_id: &str, mut tool_call: ToolCallItem) {
+        if tool_call.status == ToolCallStatus::Error && self.turns.is_interrupted(tab_id, msg_id) {
+            tool_call.status = ToolCallStatus::Stopped;
+        }
         let updated_at = now_ms();
         let wire_summary = tool_call.to_wire_summary();
         let Some(tab_pub) = self.store.tab_publish_lock(tab_id) else {

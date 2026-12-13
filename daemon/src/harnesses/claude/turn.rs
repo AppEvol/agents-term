@@ -4,10 +4,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::harnesses::turn::{
-    denied_from, json_flag_present, nanos_to_usd, prepend_separator, session_ref_value,
-    tool_output_text, truncate_chars, union_interval_ms, usd_to_nanos, validate_model_name,
-    validate_session_id, value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline,
-    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    denied_from, is_user_stopped_tool_output, json_flag_present, nanos_to_usd, prepend_separator,
+    session_ref_value, tool_output_text, truncate_chars, union_interval_ms, usd_to_nanos,
+    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
+    SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{
     AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
@@ -246,6 +246,15 @@ impl TurnParser for ClaudeTurn {
                                 end - s
                             });
                             let is_err = json_flag_present(b.get("is_error"));
+                            let status = if is_err {
+                                if is_user_stopped_tool_output(out_text.as_deref()) {
+                                    ToolCallStatus::Stopped
+                                } else {
+                                    ToolCallStatus::Error
+                                }
+                            } else {
+                                ToolCallStatus::Done
+                            };
                             sink.upsert_tool_call(ToolCallItem {
                                 id: tool_id.to_string(),
                                 name: existing
@@ -258,11 +267,7 @@ impl TurnParser for ClaudeTurn {
                                     .unwrap_or_default(),
                                 input_json: existing.and_then(|e| e.input_json),
                                 output: out_text,
-                                status: if is_err {
-                                    ToolCallStatus::Error
-                                } else {
-                                    ToolCallStatus::Done
-                                },
+                                status,
                                 duration_ms: dur,
                                 has_details: false,
                             });
@@ -796,5 +801,28 @@ mod tests {
         let msg = env.sink.snapshot_message();
         assert_eq!(msg.thinking.as_deref(), Some("step 1\n\nstep 2"));
         assert_eq!(msg.text, "para 1 cont\n\npara 2\n\npara 3");
+    }
+
+    #[test]
+    fn user_stopped_tool_result_maps_to_stopped_while_real_error_stays_error() {
+        let env = TestTurnEnv::new("claude");
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
+        turn.parser.handle_line(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t_stop","name":"Bash","input":{"command":"sleep 60"}},{"type":"tool_use","id":"t_err","name":"Bash","input":{"command":"false"}}]}}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t_stop","is_error":true,"content":"Request interrupted by user for tool use"},{"type":"tool_result","tool_use_id":"t_err","is_error":true,"content":"Exit code 1: connection aborted"}]}}"#,
+            &env.sink,
+        );
+        let msg = env.sink.snapshot_message();
+        let stopped = msg.tool_calls.iter().find(|t| t.id == "t_stop").unwrap();
+        let errored = msg.tool_calls.iter().find(|t| t.id == "t_err").unwrap();
+        assert_eq!(stopped.status, ToolCallStatus::Stopped);
+        assert_eq!(errored.status, ToolCallStatus::Error);
     }
 }

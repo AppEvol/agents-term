@@ -695,6 +695,46 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
+/// Returns true when a tool-call error message explicitly indicates the user stopped or cancelled
+/// the tool call (rather than a real tool execution failure).
+pub(crate) fn is_user_stopped_tool_output(output: Option<&str>) -> bool {
+    let Some(raw) = output else {
+        return false;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "interrupted" | "cancelled" | "canceled" | "stopped" | "aborted"
+    ) {
+        return true;
+    }
+    const PATTERNS: &[&str] = &[
+        "request interrupted by user",
+        "user doesn't want to proceed",
+        "doesn't want to proceed with this tool use",
+        "interrupted by user",
+        "cancelled by user",
+        "canceled by user",
+        "stopped by user",
+        "aborted by user",
+        "tool use cancelled",
+        "tool use canceled",
+        "tool execution cancelled",
+        "tool execution canceled",
+        "tool execution was cancelled",
+        "tool execution was canceled",
+        "tool call cancelled",
+        "tool call canceled",
+        "tool call stopped",
+        "tool call interrupted",
+    ];
+    PATTERNS.iter().any(|pattern| lower.contains(pattern))
+}
+
 #[cfg(test)]
 pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -> TabRecord {
     use crate::protocol::{AgentKind, TabStatus};

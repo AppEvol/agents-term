@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -194,14 +195,16 @@ class ChatQueueUiTest {
 
     @Test
     fun workingAnimationsAppearOnlyWhileActiveAndStreaming() {
-        val streamingMsg =
-            ChatMessage(
-                id = "msg_stream",
-                model = "model-a",
-                tabId = "tab_1",
-                role = MessageRole.ASSISTANT,
-                text = "",
-                status = MessageStatus.STREAMING,
+        var streamingMsg by
+            mutableStateOf(
+                ChatMessage(
+                    id = "msg_stream",
+                    model = "model-a",
+                    tabId = "tab_1",
+                    role = MessageRole.ASSISTANT,
+                    text = "",
+                    status = MessageStatus.STREAMING,
+                ),
             )
 
         composeRule.setContent {
@@ -216,17 +219,27 @@ class ChatQueueUiTest {
             }
         }
 
+        // Empty streaming reply shows the live status inline once (not duplicated above composer).
         composeRule.onNodeWithTag("working_progress_bar").assertDoesNotExist()
-        composeRule
-            .onNodeWithTag("composer_status_detail")
-            .assertIsDisplayed()
-            .assertTextEquals("Antigravity is thinking…")
+        composeRule.onNodeWithTag("composer_status_detail").assertDoesNotExist()
+        composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Antigravity is thinking…").assertCountEquals(1)
         composeRule
             .onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
             .assertCountEquals(0)
         composeRule.onNodeWithTag("streaming_working_badge").assertIsDisplayed()
         composeRule.onNodeWithText("50 tokens/s").assertIsDisplayed()
-        composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+
+        // Once streaming text arrives, the inline activity row disappears and the composer shows
+        // the live status line once.
+        streamingMsg = streamingMsg.copy(text = "Inspecting files…")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("streaming_activity_indicator").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("composer_status_detail")
+            .assertIsDisplayed()
+            .assertTextEquals("Antigravity is thinking…")
+        composeRule.onAllNodesWithText("Antigravity is thinking…").assertCountEquals(1)
     }
 
     @Test

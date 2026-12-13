@@ -24,7 +24,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,17 +81,26 @@ internal fun ScrollToBottomFab(
     modifier: Modifier = Modifier,
 ) {
     if (autoScroll.showScrollToBottom) {
-        SmallFloatingActionButton(
+        Surface(
             onClick = autoScroll::scrollToBottom,
-            containerColor = AppTheme.surfaces.floatingContainer,
+            shape = CircleShape,
+            color = AppTheme.surfaces.floatingContainer.copy(alpha = 0.88f),
             contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = modifier.testTag("scroll_to_bottom_fab"),
+            border =
+                BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+            shadowElevation = 2.dp,
+            modifier = modifier.size(38.dp).testTag("scroll_to_bottom_fab"),
         ) {
-            Icon(
-                imageVector = AppIcons.ArrowDownward,
-                contentDescription = stringResource(CoreUiR.string.scroll_to_bottom),
-                modifier = Modifier.size(18.dp),
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AppIcons.ArrowDownward,
+                    contentDescription = stringResource(CoreUiR.string.scroll_to_bottom),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

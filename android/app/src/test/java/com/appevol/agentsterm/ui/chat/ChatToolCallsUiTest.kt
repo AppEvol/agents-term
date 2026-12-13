@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.chat
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.runtime.getValue
@@ -831,5 +832,200 @@ class ChatToolCallsUiTest {
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun expandedToolCallInputAndOutputSupportCopyWrapAndOverflowCue() {
+        val longSegment = (1..60).joinToString("_") { "segment$it" }
+        val longInput =
+            """{"command":"cd /home/ned/projects/agents-term && ./scripts/static-checks.sh --verbose --args=$longSegment"}"""
+        val longOutput = "MAX_WS_MESSAGE_BYTES_EXCEEDED_DIAGNOSTIC_LINE: $longSegment/tail_marker"
+        val tool =
+            ToolCallItem(
+                id = "t_details",
+                name = "Bash",
+                inputSummary = "static-checks.sh",
+                inputJson = longInput,
+                output = longOutput,
+                status = ToolCallStatus.DONE,
+                durationMs = 240L,
+            )
+        val message =
+            ChatMessage(
+                id = "msg_details",
+                tabId = "tab_1",
+                role = MessageRole.ASSISTANT,
+                toolCalls = listOf(tool),
+                segments =
+                    listOf(MessageSegment(MessageSegmentType.TOOL, toolCallId = "t_details")),
+                status = MessageStatus.COMPLETE,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = testTab,
+                    messages = listOf(message),
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        // Expand the single tool call to reveal its Input and Output code containers.
+        composeRule.onNodeWithTag("tool_call_card_t_details").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tool_detail_input_t_details").assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_detail_output_t_details").assertIsDisplayed()
+        // Long unwrapped lines show the horizontal overflow cue.
+        composeRule.onNodeWithTag("tool_detail_overflow_input_t_details").assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_detail_overflow_output_t_details").assertIsDisplayed()
+
+        // Toggling Wrap on Output removes horizontal overflow and wraps text in place.
+        composeRule.onNodeWithTag("tool_detail_wrap_output_t_details").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_detail_overflow_output_t_details").assertDoesNotExist()
+        composeRule.onNodeWithTag("tool_detail_text_output_t_details").assertIsDisplayed()
+
+        // Copying Input updates the clipboard and displays Copied feedback.
+        val clipboard =
+            ApplicationProvider.getApplicationContext<Context>()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        composeRule.onNodeWithTag("tool_detail_copy_input_t_details").performClick()
+        composeRule.waitForIdle()
+        assertEquals(longInput, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        composeRule.onNodeWithText("Copied").assertIsDisplayed()
+
+        // Copying Output updates the clipboard with the full output text.
+        composeRule.onNodeWithTag("tool_detail_copy_output_t_details").performClick()
+        composeRule.waitForIdle()
+        assertEquals(longOutput, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun stoppedToolCallsRenderNeutralStoppedStatusInsteadOfRedError() {
+        val groupTools =
+            listOf(
+                ToolCallItem(
+                    id = "t_done",
+                    name = "Bash",
+                    inputSummary = "git status",
+                    output = "clean",
+                    status = ToolCallStatus.DONE,
+                    durationMs = 80L,
+                ),
+                ToolCallItem(
+                    id = "t_stopped",
+                    name = "Bash",
+                    inputSummary = "sleep 60",
+                    output = "exit code 130",
+                    status = ToolCallStatus.STOPPED,
+                    durationMs = 400L,
+                ),
+            )
+        val legacyStoppedTool =
+            ToolCallItem(
+                id = "t_legacy_stopped",
+                name = "Bash",
+                inputSummary = "cargo test",
+                output = "Request interrupted by user for tool use",
+                status = ToolCallStatus.ERROR,
+                durationMs = 120L,
+            )
+        val realErrorTool =
+            ToolCallItem(
+                id = "t_real_error",
+                name = "Bash",
+                inputSummary = "false",
+                output = "Exit code 1: syntax error",
+                status = ToolCallStatus.ERROR,
+                durationMs = 50L,
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "msg_stopped_group",
+                    tabId = "tab_1",
+                    role = MessageRole.ASSISTANT,
+                    toolCalls = groupTools,
+                    segments =
+                        groupTools.map {
+                            MessageSegment(MessageSegmentType.TOOL, toolCallId = it.id)
+                        },
+                    status = MessageStatus.INTERRUPTED,
+                ),
+                ChatMessage(
+                    id = "msg_legacy_stopped",
+                    tabId = "tab_1",
+                    role = MessageRole.ASSISTANT,
+                    toolCalls = listOf(legacyStoppedTool),
+                    segments =
+                        listOf(
+                            MessageSegment(
+                                MessageSegmentType.TOOL,
+                                toolCallId = "t_legacy_stopped",
+                            ),
+                        ),
+                    status = MessageStatus.INTERRUPTED,
+                ),
+                ChatMessage(
+                    id = "msg_real_error",
+                    tabId = "tab_1",
+                    role = MessageRole.ASSISTANT,
+                    toolCalls = listOf(realErrorTool),
+                    segments =
+                        listOf(
+                            MessageSegment(MessageSegmentType.TOOL, toolCallId = "t_real_error"),
+                        ),
+                    status = MessageStatus.COMPLETE,
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = testTab,
+                    messages = messages,
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        // Grouped stopped run shows "stopped" summary and neutral stop icon (not error icon).
+        composeRule.onNodeWithText("2 tool calls · 1 done · 1 stopped").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tool_run_status_stopped", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tool_run_status_error", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // Expand group and verify row shows stopped status, not error status.
+        composeRule.onNodeWithTag("tool_run_header").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("tool_status_stopped_t_stopped", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tool_status_error_t_stopped", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // Legacy ERROR with user-interrupted message also renders as stopped, not red error.
+        composeRule
+            .onNodeWithTag("tool_status_stopped_t_legacy_stopped", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tool_status_error_t_legacy_stopped", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // Real tool failure still renders with the error icon.
+        composeRule
+            .onNodeWithTag("tool_status_error_t_real_error", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tool_status_stopped_t_real_error", useUnmergedTree = true)
+            .assertDoesNotExist()
     }
 }

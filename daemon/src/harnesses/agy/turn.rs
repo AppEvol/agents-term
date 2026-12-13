@@ -4,9 +4,10 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::harnesses::turn::{
-    denied_from, json_flag_present, prepend_separator, tool_output_text, truncate_chars,
-    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
-    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    denied_from, is_user_stopped_tool_output, json_flag_present, prepend_separator,
+    tool_output_text, truncate_chars, validate_model_name, validate_session_id, value_as_u64,
+    GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
+    MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{
     AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
@@ -439,7 +440,11 @@ impl TurnParser for AgyTurn {
                         let status = if is_denied {
                             ToolCallStatus::Denied
                         } else if is_err {
-                            ToolCallStatus::Error
+                            if is_user_stopped_tool_output(out_text.as_deref()) {
+                                ToolCallStatus::Stopped
+                            } else {
+                                ToolCallStatus::Error
+                            }
                         } else {
                             ToolCallStatus::Done
                         };
@@ -679,17 +684,22 @@ impl TurnParser for AgyTurn {
                     .map(|e| e.input_summary.clone())
                     .unwrap_or_default();
                 let input_json = existing.and_then(|e| e.input_json);
+                let status = if is_err {
+                    if is_user_stopped_tool_output(out_text.as_deref()) {
+                        ToolCallStatus::Stopped
+                    } else {
+                        ToolCallStatus::Error
+                    }
+                } else {
+                    ToolCallStatus::Done
+                };
                 sink.upsert_tool_call(ToolCallItem {
                     id: tool_id,
                     name,
                     input_summary,
                     input_json,
                     output: out_text,
-                    status: if is_err {
-                        ToolCallStatus::Error
-                    } else {
-                        ToolCallStatus::Done
-                    },
+                    status,
                     duration_ms: dur,
                     has_details: false,
                 });

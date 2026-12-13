@@ -239,6 +239,14 @@ impl TurnRegistry {
         }
     }
 
+    pub(super) fn is_interrupted(&self, tab_id: &str, msg_id: &str) -> bool {
+        let Some(turn_arc) = self.get(tab_id) else {
+            return false;
+        };
+        let turn = turn_arc.lock_recovered();
+        turn.assistant_msg_id == msg_id && turn.interrupted
+    }
+
     pub(super) fn stdin_rx(
         &self,
         tab_id: &str,
