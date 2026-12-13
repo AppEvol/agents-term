@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,6 +25,8 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
@@ -33,6 +36,7 @@ import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.skills.browser.BrowserSkill
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -205,13 +209,71 @@ class ComposerSkillsUiTest {
         composeRule
             .onNodeWithTag("skill_unavailable_html-artifacts", useUnmergedTree = true)
             .assertIsDisplayed()
+            .assertTextEquals("Update daemon to use")
         composeRule
-            .onNodeWithText("Update daemon to use", useUnmergedTree = true)
+            .onNodeWithTag("skill_option_browser")
             .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertIsNotSelected()
+        composeRule
+            .onNodeWithTag("skill_unavailable_browser", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Update daemon to use")
 
         // Tapping a disabled skill does not activate it.
         composeRule.onNodeWithTag("skill_option_html-artifacts").performClick()
         assertTrue(controller.activeSkills(agentTab1.id).isEmpty())
+    }
+
+    @Test
+    fun browserSkillShowsDesktopUnavailableDetailAndEnablesWhenDesktopIsSupported() {
+        val controller = SkillController()
+        val unavailableDetail = "Install tigervnc-standalone-server on the VM."
+        var desktopStatus by
+            mutableStateOf(
+                DesktopStatus(state = DesktopState.UNAVAILABLE, detail = unavailableDetail),
+            )
+        composeRule.setContent {
+            AgentsTermTheme {
+                val activeByTab by controller.activeIdsByTab.collectAsState()
+                ChatWorkspace(
+                    tab = agentTab1,
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                    skills =
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active =
+                                SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty())
+                                    .filter { it.isAvailable(fullServerInfo, desktopStatus) },
+                            serverInfo = fullServerInfo,
+                            desktopStatus = desktopStatus,
+                            onToggle = { controller.toggle(agentTab1.id, it) },
+                            onRemove = { controller.remove(agentTab1.id, it) },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("composer_plus_button").performClick()
+        composeRule.onNodeWithTag("composer_menu_skills").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("skill_option_html-artifacts").assertIsEnabled()
+        composeRule.onNodeWithTag("skill_option_browser").assertIsDisplayed().assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("skill_unavailable_browser", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals(unavailableDetail)
+
+        desktopStatus = DesktopStatus(state = DesktopState.STOPPED)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("skill_option_browser").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("active_skill_chip_browser").assertIsDisplayed()
+        assertEquals(listOf(BrowserSkill), controller.activeSkills(agentTab1.id))
     }
 
     @Test

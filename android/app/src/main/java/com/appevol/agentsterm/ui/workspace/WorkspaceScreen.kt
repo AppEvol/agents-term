@@ -301,7 +301,13 @@ private fun rememberComposerSkills(
     val activeTabId = state.activeTab?.id
     val activeTabAgent = state.activeTab?.agent
     // Null hides Skills on shell tabs.
-    return remember(activeTabId, activeTabAgent, state.serverInfo, activeSkillIdsByTab) {
+    return remember(
+        activeTabId,
+        activeTabAgent,
+        state.serverInfo,
+        state.desktopStatus,
+        activeSkillIdsByTab,
+    ) {
         val tab = state.activeTab
         if (skillsEnabledForTab(tab)) {
             val tabId = requireNotNull(tab).id
@@ -309,12 +315,13 @@ private fun rememberComposerSkills(
                 state.serverInfo?.skills?.maxPerMessage ?: DEFAULT_MAX_SKILLS_PER_MESSAGE
             val active =
                 SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty()).filter {
-                    it.isAvailable(state.serverInfo)
+                    it.isAvailable(state.serverInfo, state.desktopStatus)
                 }
             ComposerSkills(
                 allSkills = SkillRegistry.all,
                 active = active,
                 serverInfo = state.serverInfo,
+                desktopStatus = state.desktopStatus,
                 onToggle = { skillId ->
                     viewModel.skills.toggle(tabId, skillId, maxPerMessage = maxSkills)
                 },

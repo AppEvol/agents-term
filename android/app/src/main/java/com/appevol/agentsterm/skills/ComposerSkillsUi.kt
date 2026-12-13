@@ -341,6 +341,7 @@ internal fun SkillsPickerSheetContent(
                 SkillOptionCard(
                     skill = skill,
                     available = available,
+                    unavailableHint = skills.unavailableHint(skill),
                     isSelected = isSelected,
                     onClick = { onToggleSkill(skill.id) },
                 )
@@ -353,6 +354,7 @@ internal fun SkillsPickerSheetContent(
 private fun SkillOptionCard(
     skill: BuiltInSkill,
     available: Boolean,
+    unavailableHint: String,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -434,7 +436,7 @@ private fun SkillOptionCard(
                 )
                 if (!available) {
                     Text(
-                        text = skill.unavailableHint,
+                        text = unavailableHint,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = AppTheme.colors.warning,

@@ -19,11 +19,14 @@ import androidx.compose.ui.test.performTextReplacement
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.skills.browser.BrowserSkill
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -141,6 +144,7 @@ class SlashSkillSuggestionsTest {
     private fun setChat(
         controller: SkillController,
         serverInfo: ServerInfo? = fullServerInfo,
+        desktopStatus: DesktopStatus = DesktopStatus(state = DesktopState.STOPPED),
         tabProvider: () -> TabRecord = { agentTab },
         onSend: (String, List<MessageSkillInput>) -> Unit = { _, _ -> },
     ) {
@@ -161,6 +165,7 @@ class SlashSkillSuggestionsTest {
                                 allSkills = SkillRegistry.all,
                                 active = SkillRegistry.resolveAll(activeByTab[tab.id].orEmpty()),
                                 serverInfo = serverInfo,
+                                desktopStatus = desktopStatus,
                                 onToggle = { controller.toggle(tab.id, it) },
                                 onRemove = { controller.remove(tab.id, it) },
                             )
@@ -168,7 +173,14 @@ class SlashSkillSuggestionsTest {
                     actions =
                         ChatWorkspaceActions(
                             onSendMessage = { text ->
-                                onSend(text, controller.takeActivePayloads(tab.id, serverInfo))
+                                onSend(
+                                    text,
+                                    controller.takeActivePayloads(
+                                        tab.id,
+                                        serverInfo,
+                                        desktopStatus,
+                                    ),
+                                )
                             },
                         ),
                 )
@@ -268,5 +280,44 @@ class SlashSkillSuggestionsTest {
 
         assertTrue(controller.activeSkills(agentTab.id).isEmpty())
         assertEquals("/artif", composerText())
+    }
+
+    @Test
+    fun browserSlashSuggestionAttachesWhenAvailableAndDisablesWhenDesktopUnavailable() {
+        val controller = SkillController()
+        val sent = mutableListOf<Pair<String, List<MessageSkillInput>>>()
+        setChat(
+            controller,
+            desktopStatus = DesktopStatus(state = DesktopState.STOPPED),
+            onSend = { text, skills -> sent += text to skills },
+        )
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("/bro")
+        composeRule.onNodeWithTag("slash_skill_browser").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("active_skill_chip_browser").assertIsDisplayed()
+        assertEquals("", composerText())
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("Check Hacker News")
+        composeRule.onNodeWithTag("send_button").performClick()
+        assertEquals(listOf("Check Hacker News" to listOf(BrowserSkill.toWirePayload())), sent)
+    }
+
+    @Test
+    fun browserSlashSuggestionShowsUnavailableHintWhenDesktopIsMissing() {
+        val controller = SkillController()
+        val detail = "Install tigervnc-standalone-server"
+        setChat(
+            controller,
+            desktopStatus = DesktopStatus(state = DesktopState.UNAVAILABLE, detail = detail),
+        )
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("/browser")
+        composeRule.onNodeWithTag("slash_skill_browser").assertIsNotEnabled().performClick()
+        composeRule.onNodeWithText(detail, useUnmergedTree = true).assertIsDisplayed()
+
+        assertTrue(controller.activeSkills(agentTab.id).isEmpty())
+        assertEquals("/browser", composerText())
     }
 }

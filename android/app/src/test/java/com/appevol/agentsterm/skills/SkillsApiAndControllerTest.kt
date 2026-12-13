@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.DesktopState
+import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.QueuedMessage
@@ -12,6 +14,7 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.skills.browser.BrowserSkill
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -57,13 +60,17 @@ class SkillsApiAndControllerTest {
             override val icon: ImageVector = AppIcons.Code
             override val instructions: String = "Instructions for $name"
 
-            override fun isAvailable(serverInfo: ServerInfo?): Boolean = available(serverInfo)
+            override fun isAvailable(
+                serverInfo: ServerInfo?,
+                desktopStatus: DesktopStatus,
+            ): Boolean = available(serverInfo)
         }
 
     @Test
-    fun registryContainsHtmlArtifactsAndAllSkillsSatisfyDaemonWireBounds() {
+    fun registryContainsBuiltInSkillsAndAllSkillsSatisfyDaemonWireBounds() {
         assertTrue(SkillRegistry.all.isNotEmpty())
         assertEquals(HtmlArtifactsSkill, SkillRegistry.byId("html-artifacts"))
+        assertEquals(BrowserSkill, SkillRegistry.byId("browser"))
         assertNull(SkillRegistry.byId("non-existent"))
 
         val ids = HashSet<String>()
@@ -99,6 +106,55 @@ class SkillsApiAndControllerTest {
 
         assertTrue(HtmlArtifactsSkill.isAvailable(ServerInfo()))
         assertFalse(HtmlArtifactsSkill.isAvailable(null))
+    }
+
+    @Test
+    fun browserSkillDefinesLiveDesktopGuidanceAndGatesOnDesktopAvailability() {
+        assertEquals("browser", BrowserSkill.id)
+        assertTrue(BrowserSkill.instructions.contains("agentsterm-daemon desktop start"))
+        assertTrue(BrowserSkill.instructions.contains("browserDebugUrl"))
+        assertTrue(BrowserSkill.instructions.contains("Control"))
+
+        val serverInfo = ServerInfo()
+        val unavailable =
+            DesktopStatus(
+                state = DesktopState.UNAVAILABLE,
+                detail = "Install tigervnc-standalone-server",
+            )
+        val stopped = DesktopStatus(state = DesktopState.STOPPED)
+        val starting = DesktopStatus(state = DesktopState.STARTING)
+        val running = DesktopStatus(state = DesktopState.RUNNING)
+
+        assertFalse(BrowserSkill.isAvailable(null, running))
+        assertEquals(
+            BuiltInSkill.DEFAULT_UNAVAILABLE_HINT,
+            BrowserSkill.unavailableHint(null, running),
+        )
+
+        assertFalse(BrowserSkill.isAvailable(serverInfo, unavailable))
+        assertEquals(
+            "Install tigervnc-standalone-server",
+            BrowserSkill.unavailableHint(serverInfo, unavailable),
+        )
+        assertEquals(
+            "Install Xvnc on the VM to use",
+            BrowserSkill.unavailableHint(
+                serverInfo,
+                DesktopStatus(state = DesktopState.UNAVAILABLE),
+            ),
+        )
+
+        assertTrue(BrowserSkill.isAvailable(serverInfo, stopped))
+        assertTrue(BrowserSkill.isAvailable(serverInfo, starting))
+        assertTrue(BrowserSkill.isAvailable(serverInfo, running))
+
+        // Controller filters out BrowserSkill when desktop is unavailable on the VM.
+        val controller = SkillController()
+        controller.toggle("tab_1", BrowserSkill.id)
+        assertTrue(controller.takeActive("tab_1", serverInfo, unavailable).isEmpty())
+
+        controller.toggle("tab_1", BrowserSkill.id)
+        assertEquals(listOf(BrowserSkill), controller.takeActive("tab_1", serverInfo, stopped))
     }
 
     @Test
