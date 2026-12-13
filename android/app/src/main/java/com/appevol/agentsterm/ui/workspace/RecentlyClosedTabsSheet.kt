@@ -119,7 +119,8 @@ internal fun RecentlyClosedTabsContent(
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 24.dp)
+                .testTag("recently_closed_sheet"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(

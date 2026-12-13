@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -490,7 +491,10 @@ private fun ShellRunningControlRow(
     val eofDescription = stringResource(R.string.action_send_stdin_eof)
     Row(
         modifier =
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("shell_running_controls"),
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 4.dp)
+                .selectableGroup()
+                .testTag("shell_running_controls"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -717,7 +721,7 @@ internal fun ChatComposer(
     Surface(
         color = composer.dockColor,
         tonalElevation = composer.dockTonalElevation,
-        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("chat_composer"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(

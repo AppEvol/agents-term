@@ -67,6 +67,7 @@ internal fun WorkspaceTopBar(
     val titleBar = AppTheme.titleBar
     TitleBarBackground {
         TopAppBar(
+            modifier = Modifier.testTag("workspace_top_bar"),
             colors = titleBarColors(),
             navigationIcon = {
                 if (!isExpanded) {
@@ -250,6 +251,7 @@ private fun WorkspaceOverflowMenuButton(
         ThemedDropdownMenu(
             expanded = uiState.showOverflowMenu,
             onDismissRequest = { actions.onToggleOverflow(false) },
+            modifier = Modifier.testTag("workspace_overflow_menu"),
         ) {
             val availableRelease = uiState.appUpdateState.latestRelease
             if (uiState.appUpdateState.updateAvailable && availableRelease != null) {
@@ -340,6 +342,7 @@ private fun WorkspaceOverflowMenuButton(
                     actions.onToggleOverflow(false)
                     actions.onOpenSettings()
                 },
+                modifier = Modifier.testTag("menu_vm_settings"),
             )
         }
     }
@@ -359,6 +362,7 @@ private fun ActiveTabOverflowMenuItems(
             actions.onToggleOverflow(false)
             actions.onRenameTab()
         },
+        modifier = Modifier.testTag("menu_rename_tab"),
     )
     DropdownMenuItem(
         text = {
@@ -389,6 +393,7 @@ private fun ActiveTabOverflowMenuItems(
                 actions.onToggleOverflow(false)
                 actions.onChangePermission()
             },
+            modifier = Modifier.testTag("menu_permission_mode"),
         )
         val activeSystemPrompt = activeTab.systemPrompt
         val systemPromptStatus =
@@ -434,5 +439,6 @@ private fun ActiveTabOverflowMenuItems(
             actions.onToggleOverflow(false)
             actions.onDeleteTab(activeTab.id)
         },
+        modifier = Modifier.testTag("menu_close_tab"),
     )
 }

@@ -140,6 +140,11 @@ class MainViewModel(
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
 
+    @Volatile private var activeModalName: String? = null
+    @Volatile private var isDrawerOpen: Boolean = false
+
+    val ptySessions = container.createPtySessionManager()
+
     val debugController =
         DebugController(
             settings = settings,
@@ -156,8 +161,11 @@ class MainViewModel(
                     isTestingConnection = _isTestingConnection.value,
                     hasPendingPairing = _pendingPairingConfig.value != null,
                     bootstrap = bootstrapState.value,
+                    activeModal = activeModalName,
+                    drawerOpen = isDrawerOpen,
                 )
             },
+            readPtyTelemetry = { ptySessions.snapshotTelemetry() },
             mainDispatcher = container.mainDispatcher,
             ioDispatcher = container.ioDispatcher,
             defaultDispatcher = container.defaultDispatcher,
@@ -193,7 +201,6 @@ class MainViewModel(
             scope = viewModelScope,
             clockMs = container.clockMs,
         )
-    val ptySessions = container.createPtySessionManager()
     val desktop = container.createDesktopController(repo = repo, scope = viewModelScope)
     internal val chatFeedStore: ChatFeedStore = container.createChatFeedStore(viewModelScope)
     internal val activeChatFeed: StateFlow<ActiveChatFeedState> = chatFeedStore.activeFeed
@@ -581,6 +588,11 @@ class MainViewModel(
 
     fun clearBanner() {
         repo.clearBanner()
+    }
+
+    fun updateOverlayState(activeModal: String?, drawerOpen: Boolean) {
+        activeModalName = activeModal
+        isDrawerOpen = drawerOpen
     }
 
     class Factory(

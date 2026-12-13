@@ -3,7 +3,6 @@ package com.appevol.agentsterm.ui.workspace
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +22,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AssistChip
@@ -46,7 +47,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -266,7 +270,8 @@ internal fun NewTabSheetContent(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding(),
+        modifier =
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding().testTag("new_tab_sheet"),
     ) {
         LazyColumn(
             state = listState,
@@ -285,7 +290,7 @@ internal fun NewTabSheetContent(
                         },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("new_tab_sheet_title"),
+                    modifier = Modifier.semantics { heading() }.testTag("new_tab_sheet_title"),
                 )
             }
 
@@ -298,7 +303,10 @@ internal fun NewTabSheetContent(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         for (rowAgents in agents.chunked(2)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -328,12 +336,16 @@ internal fun NewTabSheetContent(
                                             },
                                         modifier =
                                             Modifier.weight(1f)
-                                                .clickable {
-                                                    if (selectedAgent != agent.type) {
-                                                        selectedAgent = agent.type
-                                                        selectedModel = null
-                                                    }
-                                                }
+                                                .selectable(
+                                                    selected = isSelected,
+                                                    role = Role.RadioButton,
+                                                    onClick = {
+                                                        if (selectedAgent != agent.type) {
+                                                            selectedAgent = agent.type
+                                                            selectedModel = null
+                                                        }
+                                                    },
+                                                )
                                                 .testTag("agent_option_${agent.type.wireValue}"),
                                     ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
@@ -393,7 +405,10 @@ internal fun NewTabSheetContent(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             ThemedFilterChip(
                                 selected = isPtyMode,
                                 onClick = { selectedShellMode = ShellMode.PTY },
@@ -560,7 +575,9 @@ internal fun NewTabSheetContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            val normalizedCwd = cwdField.text.trim().trimEnd('/')
                             for (dir in dirs) {
+                                val isCurrentDir = normalizedCwd == dir.path.trimEnd('/')
                                 AssistChip(
                                     onClick = { browseTo(dir.path) },
                                     label = {
@@ -577,6 +594,9 @@ internal fun NewTabSheetContent(
                                             modifier = Modifier.size(16.dp),
                                         )
                                     },
+                                    modifier =
+                                        Modifier.semantics { selected = isCurrentDir }
+                                            .testTag("new_tab_dir_chip_${dir.name}"),
                                 )
                             }
                         }
@@ -608,7 +628,9 @@ internal fun NewTabSheetContent(
                         )
                         Row(
                             modifier =
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                Modifier.fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             ThemedFilterChip(
@@ -658,7 +680,10 @@ internal fun NewTabSheetContent(
                                 PermissionMode.PLAN to "Plan Only",
                                 PermissionMode.DEFAULT to "Ask / Safe",
                             )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             for ((value, label) in modes) {
                                 ThemedFilterChip(
                                     selected = permissionMode == value,

@@ -12,12 +12,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +62,7 @@ import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateActions
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private class WorkspaceTransientUiState(
@@ -139,6 +142,18 @@ internal fun WorkspaceScreen(
             snackbarHostState.showSnackbar(msg)
             viewModel.clearBanner()
         }
+    }
+
+    LaunchedEffect(viewModel, drawerState, transientUi) {
+        snapshotFlow { transientUi.activeModal.value?.debugName to drawerState.isOpen }
+            .distinctUntilChanged()
+            .collect { (modalName, drawerOpen) ->
+                viewModel.updateOverlayState(activeModal = modalName, drawerOpen = drawerOpen)
+            }
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.updateOverlayState(activeModal = null, drawerOpen = false) }
     }
 
     val openModelPickerForActiveTab =

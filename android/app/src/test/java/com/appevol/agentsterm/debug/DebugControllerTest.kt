@@ -7,9 +7,19 @@ import com.appevol.agentsterm.artifacts.ArtifactPreviewImage
 import com.appevol.agentsterm.artifacts.ArtifactPreviewRenderer
 import com.appevol.agentsterm.connect.BootstrapUiState
 import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.ArtifactCapabilities
+import com.appevol.agentsterm.data.AttachmentLimits
+import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.PtyCapabilities
+import com.appevol.agentsterm.data.PtyScrollbarTelemetry
+import com.appevol.agentsterm.data.PtySessionTelemetry
+import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.SkillsCapabilities
+import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.CachedAppUpdateState
 import com.appevol.agentsterm.sync.AgentsTermApiClient
@@ -414,6 +424,115 @@ class DebugControllerTest {
         }
     }
 
+    @Test
+    fun sanitizedWorkspaceIncludesServerCapabilitiesAndMetadataOnlyPtyTelemetry() {
+        val state =
+            WorkspaceState(
+                config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "secret"),
+                serverInfo =
+                    ServerInfo(
+                        version = "1.2.3",
+                        protocolVersion = 5,
+                        hostname = "dev-vm",
+                        pty =
+                            PtyCapabilities(
+                                version = 1,
+                                maxCols = 300,
+                                maxRows = 120,
+                                bufferBytes = 65536,
+                            ),
+                        attachments = AttachmentLimits(maxBytes = 10_000_000L, maxPerMessage = 8),
+                        artifacts =
+                            ArtifactCapabilities(
+                                maxBytes = 2_000_000L,
+                                maxPerTab = 10,
+                                gistPublishAvailable = true,
+                            ),
+                        skills =
+                            SkillsCapabilities(maxPerMessage = 5, maxInstructionBytes = 32_768),
+                        agents =
+                            listOf(
+                                AvailableAgentInfo(
+                                    type = AgentKind.Codex,
+                                    name = "Codex",
+                                    available = true,
+                                ),
+                                AvailableAgentInfo(
+                                    type = AgentKind.Shell,
+                                    name = "Shell",
+                                    available = true,
+                                ),
+                            ),
+                    ),
+            )
+        val pty =
+            mapOf(
+                "tab_pty_1" to
+                    PtySessionTelemetry(
+                        connectionState = "CONNECTED",
+                        cols = 120,
+                        rows = 40,
+                        isAlternateScreen = false,
+                        isReplaying = false,
+                        exitCode = null,
+                        exitSignal = null,
+                        isPasswordInput = true,
+                        scrollbar = PtyScrollbarTelemetry(offset = 10, len = 40, total = 200),
+                        appliedSeq = 42L,
+                    ),
+            )
+        val json = buildSanitizedWorkspaceJson(state, ptySessions = pty)
+        assertTrue(json.contains("\"supportsPtyShell\":true"))
+        assertTrue(json.contains("\"maxCols\":300"))
+        assertTrue(json.contains("\"gistPublishAvailable\":true"))
+        assertTrue(json.contains("\"type\":\"codex\""))
+        assertTrue(json.contains("\"tab_pty_1\""))
+        assertTrue(json.contains("\"isPasswordInput\":true"))
+        assertTrue(json.contains("\"appliedSeq\":42"))
+        assertTrue(json.contains("\"total\":200"))
+        assertFalse(json.contains("secret"))
+    }
+
+    @Test
+    fun stateCommandReportsModalDrawerImeFocusedNodeAndCapabilities() = runBlocking {
+        val harness =
+            createHarness(
+                debugSettings =
+                    DebugSharingSettings(
+                        enabled = true,
+                        remoteInspectionEnabled = true,
+                    ),
+                uiSnapshot =
+                    DebugUiSnapshot(
+                        screen = "workspace",
+                        themeKey = "default",
+                        isTestingConnection = false,
+                        hasPendingPairing = false,
+                        bootstrap = BootstrapUiState(),
+                        activeModal = "new_tab",
+                        drawerOpen = true,
+                    ),
+                ptyTelemetry =
+                    mapOf(
+                        "tab_1" to
+                            PtySessionTelemetry(
+                                connectionState = "CONNECTED",
+                                cols = 80,
+                                rows = 24,
+                                appliedSeq = 7L,
+                            ),
+                    ),
+            )
+        withContext(mainDispatcher) { harness.controller.initialize() }
+        val handler = requireNotNull(harness.repo.appStateHandler)
+        val resp = handler.handleRequest("req-state", "state", emptyMap())
+        assertTrue(resp.contains("\"activeModal\":\"new_tab\""))
+        assertTrue(resp.contains("\"drawerOpen\":true"))
+        assertTrue(resp.contains("\"imeVisible\":false"))
+        assertTrue(resp.contains("\"imeHeightPx\":0"))
+        assertTrue(resp.contains("\"tab_1\""))
+    }
+
     private fun drainExecutor(executor: ExecutorService) {
         executor.submit {}.get(5, TimeUnit.SECONDS)
     }
@@ -431,6 +550,15 @@ class DebugControllerTest {
                 includeScreenshot = true,
                 includeLogcat = true,
             ),
+        uiSnapshot: DebugUiSnapshot =
+            DebugUiSnapshot(
+                screen = "workspace",
+                themeKey = "default",
+                isTestingConnection = false,
+                hasPendingPairing = false,
+                bootstrap = BootstrapUiState(),
+            ),
+        ptyTelemetry: Map<String, PtySessionTelemetry> = emptyMap(),
     ): TestHarness {
         val settings = FakeAppSettings(connection = connection, debugSettings = debugSettings)
         val debugRecorder = DebugRecorder()
@@ -456,15 +584,8 @@ class DebugControllerTest {
                 platform = platform,
                 scope = scope,
                 appVersionLabel = "test-1.0.0",
-                readUiSnapshot = {
-                    DebugUiSnapshot(
-                        screen = "workspace",
-                        themeKey = "default",
-                        isTestingConnection = false,
-                        hasPendingPairing = false,
-                        bootstrap = BootstrapUiState(),
-                    )
-                },
+                readUiSnapshot = { uiSnapshot },
+                readPtyTelemetry = { ptyTelemetry },
                 mainDispatcher = mainDispatcher,
                 ioDispatcher = ioDispatcher,
                 defaultDispatcher = defaultDispatcher,
@@ -472,6 +593,7 @@ class DebugControllerTest {
             )
         return TestHarness(
             controller = controller,
+            repo = repo,
             debugRecorder = debugRecorder,
             jankStatsTracker = jankStatsTracker,
             platform = platform,
@@ -482,6 +604,7 @@ class DebugControllerTest {
 
     private data class TestHarness(
         val controller: DebugController,
+        val repo: AgentsTermRepository,
         val debugRecorder: DebugRecorder,
         val jankStatsTracker: JankStatsTracker,
         val platform: RecordingDebugPlatform,

@@ -8,6 +8,7 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugEvent
+import com.appevol.agentsterm.data.PtySessionTelemetry
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import java.io.File
@@ -33,6 +34,8 @@ data class DebugUiSnapshot(
     val isTestingConnection: Boolean,
     val hasPendingPairing: Boolean,
     val bootstrap: BootstrapUiState,
+    val activeModal: String? = null,
+    val drawerOpen: Boolean = false,
 )
 
 /**
@@ -48,6 +51,7 @@ class DebugController(
     private val scope: CoroutineScope,
     private val appVersionLabel: String,
     private val readUiSnapshot: () -> DebugUiSnapshot,
+    private val readPtyTelemetry: () -> Map<String, PtySessionTelemetry> = { emptyMap() },
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -75,6 +79,13 @@ class DebugController(
     private val _hasLastCrash = MutableStateFlow(false)
     val hasLastCrash: StateFlow<Boolean> = _hasLastCrash.asStateFlow()
 
+    private val uiDriver: AppUiDriver =
+        if (platform is AndroidDebugPlatform) {
+            platform.createUiDriverWithHeader(readHeader = { buildUiHeaderMetadata() })
+        } else {
+            platform.createUiDriver()
+        }
+
     private val appStateReporter =
         AppStateReporter(
             recorder = debugRecorder,
@@ -84,6 +95,8 @@ class DebugController(
                     repo = repo,
                     readDebugSettings = { _debugSettings.value },
                     readUiState = { buildAppStateUiMap() },
+                    readUiStateLive = { buildLiveAppStateUiMap() },
+                    readPtyTelemetry = readPtyTelemetry,
                     uploadDump = { note, shot ->
                         performDebugDumpUpload(note = note, screenshotBase64 = shot)
                     },
@@ -94,7 +107,7 @@ class DebugController(
             clockMs = clockMs,
             ui =
                 AppUiController(
-                    driver = platform.createUiDriver(),
+                    driver = uiDriver,
                     onControl = { notifyRemoteControl() },
                 ),
             isControlEnabled = { _debugSettings.value.remoteControlActive },
@@ -283,6 +296,7 @@ class DebugController(
             createdAtMs = clockMs(),
             note = note,
             screenshotBase64 = screenshotBase64,
+            readPtyTelemetry = readPtyTelemetry,
             ioDispatcher = ioDispatcher,
             defaultDispatcher = defaultDispatcher,
         )
@@ -360,6 +374,18 @@ class DebugController(
         scope.launch(mainDispatcher) { platform.showControlToast(activity) }
     }
 
+    private fun buildUiHeaderMetadata(): UiHeaderMetadata {
+        val uiSnap = readUiSnapshot()
+        val chrome = repo.chromeState.value
+        return UiHeaderMetadata(
+            screen = uiSnap.screen,
+            activeModal = uiSnap.activeModal,
+            drawerOpen = uiSnap.drawerOpen,
+            selectedTabId = chrome.selectedTabId,
+            connectionState = chrome.connectionState.name,
+        )
+    }
+
     private fun buildAppStateUiMap(): Map<String, Any?> {
         val snapshot = readUiSnapshot()
         return formatAppStateUiMap(
@@ -370,6 +396,33 @@ class DebugController(
             hasLastCrash = platform.crashLog.hasLastCrash(),
             upload = _debugUploadState.value,
         ) + ("jankStats" to jankStatsTracker.snapshot().toMap())
+    }
+
+    private suspend fun buildLiveAppStateUiMap(): Map<String, Any?> {
+        val base = buildAppStateUiMap()
+        if (platform.currentActivity() == null) {
+            return base +
+                mapOf(
+                    "imeVisible" to false,
+                    "imeHeightPx" to 0,
+                    "focusedNode" to null,
+                )
+        }
+        val uiSnap = runCatchingCancellable { uiDriver.snapshot() }.getOrNull()
+        val focused = uiSnap?.allNodes(allWindows = false)?.firstOrNull { it.focused }
+        val focusedSummary = focused?.let { node ->
+            buildMap<String, Any?> {
+                put("id", node.id)
+                node.tag?.let { put("tag", it) }
+                node.kind?.let { put("kind", it) }
+            }
+        }
+        return base +
+            mapOf(
+                "imeVisible" to (uiSnap?.header?.ime?.visible ?: false),
+                "imeHeightPx" to (uiSnap?.header?.ime?.heightPx ?: 0),
+                "focusedNode" to focusedSummary,
+            )
     }
 
     companion object {
@@ -400,6 +453,7 @@ private suspend fun buildDebugDumpPayload(
     createdAtMs: Long,
     note: String? = null,
     screenshotBase64: String? = null,
+    readPtyTelemetry: () -> Map<String, PtySessionTelemetry> = { emptyMap() },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ): DebugDumpUploadRequest = coroutineScope {
@@ -436,7 +490,8 @@ private suspend fun buildDebugDumpPayload(
             CpuDebugDumpParts(
                 dumpId = generateDebugDumpId(),
                 connectionSummary = connectionSummary,
-                workspaceStateJson = buildSanitizedWorkspaceJson(wsState),
+                workspaceStateJson =
+                    buildSanitizedWorkspaceJson(wsState, ptySessions = readPtyTelemetry()),
                 eventsNdjson = debugRecorder.toNdjson(),
                 note = note?.trim()?.takeIf { it.isNotEmpty() }?.let(::sanitizeDebugText),
             )
@@ -470,6 +525,8 @@ private fun formatAppStateUiMap(
 ): Map<String, Any?> =
     mapOf(
         "screen" to snapshot.screen,
+        "activeModal" to snapshot.activeModal,
+        "drawerOpen" to snapshot.drawerOpen,
         "theme" to snapshot.themeKey,
         "appInForeground" to appInForeground,
         "isTestingConnection" to snapshot.isTestingConnection,
@@ -514,6 +571,8 @@ internal class ViewModelAppStateSources(
     private val readUiState: () -> Map<String, Any?>,
     private val uploadDump:
         suspend (note: String?, screenshotBase64: String?) -> Result<DebugDumpUploadResponse>,
+    private val readUiStateLive: suspend () -> Map<String, Any?> = { readUiState() },
+    private val readPtyTelemetry: () -> Map<String, PtySessionTelemetry> = { emptyMap() },
     private val currentActivity: () -> Activity? = { platform.currentActivity() },
     private val captureScreenshot: suspend (Activity) -> String? = {
         platform.captureScreenshot(it)
@@ -524,8 +583,13 @@ internal class ViewModelAppStateSources(
 ) : AppStateSources {
     override fun uiState(): Map<String, Any?> = readUiState()
 
+    override suspend fun uiStateLive(): Map<String, Any?> = readUiStateLive()
+
     override fun workspaceJson(): String =
-        buildSanitizedWorkspaceJson(repo.snapshotStateWithPendingDeltas())
+        buildSanitizedWorkspaceJson(
+            repo.snapshotStateWithPendingDeltas(),
+            ptySessions = readPtyTelemetry(),
+        )
 
     override suspend fun logcat(lines: Int): String {
         if (!readDebugSettings().includeLogcat) {

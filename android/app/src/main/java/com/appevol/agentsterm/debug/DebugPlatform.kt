@@ -128,8 +128,13 @@ class AndroidDebugPlatform(
     override fun encodeBase64(bytes: ByteArray): String =
         Base64.encodeToString(bytes, Base64.NO_WRAP)
 
-    override fun createUiDriver(): AppUiDriver =
-        AndroidUiDriver(activity = { ForegroundActivityTracker.current() })
+    override fun createUiDriver(): AppUiDriver = createUiDriverWithHeader { UiHeaderMetadata() }
+
+    internal fun createUiDriverWithHeader(readHeader: () -> UiHeaderMetadata): AppUiDriver =
+        AndroidUiDriver(
+            activity = { ForegroundActivityTracker.current() },
+            readHeader = readHeader,
+        )
 
     override fun createArtifactPreviewRenderer(daemonHost: () -> String): ArtifactPreviewRenderer =
         AndroidArtifactPreviewRenderer(

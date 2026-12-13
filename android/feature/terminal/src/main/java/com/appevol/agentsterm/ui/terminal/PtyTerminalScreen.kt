@@ -61,6 +61,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -516,12 +522,21 @@ fun PtyTerminalContent(
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             // Hidden Android IME anchor view for direct soft-keyboard + hardware-key input.
+            val inputStatus =
+                remember(chrome.connectionState, chrome.isReplaying, chrome.isPasswordInput) {
+                    buildString {
+                        append(chrome.connectionState.name.lowercase())
+                        if (chrome.isReplaying) append(", replaying")
+                        if (chrome.isPasswordInput) append(", password")
+                    }
+                }
             TerminalImeInputAnchor(
                 onCommitText = actions.onCommitText,
                 onSpecialKey = actions.onSpecialKey,
                 onPasteFromClipboard = actions.onPaste,
                 onPasteText = actions.onPasteText,
                 onBound = actions.onInputViewBound,
+                statusDescription = inputStatus,
                 modifier = Modifier.size(1.dp).align(Alignment.TopStart),
             )
 
@@ -939,7 +954,8 @@ private fun PtyControlToolbar(
             modifier =
                 Modifier.fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("pty_toolbar"),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -952,6 +968,7 @@ private fun PtyControlToolbar(
                 label = "Ctrl",
                 tag = "pty_key_ctrl",
                 active = ctrlLatched,
+                toggleable = true,
                 onClick = actions.onToggleCtrl,
             )
             PtyKeyCap(
@@ -998,6 +1015,7 @@ private fun PtyControlToolbar(
                 label = "Alt",
                 tag = "pty_key_alt",
                 active = altLatched,
+                toggleable = true,
                 onClick = actions.onToggleAlt,
             )
             PtyIconKeyCap(
@@ -1057,6 +1075,7 @@ private fun PtyKeyCap(
     label: String,
     tag: String,
     active: Boolean = false,
+    toggleable: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -1080,6 +1099,15 @@ private fun PtyKeyCap(
         modifier =
             Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
                 .clip(themedCorner(8.dp))
+                .semantics {
+                    if (toggleable || active) {
+                        selected = active
+                    }
+                    if (toggleable) {
+                        toggleableState = ToggleableState(active)
+                    }
+                    role = if (toggleable) Role.Switch else Role.Button
+                }
                 .clickable(onClick = onClick)
                 .testTag(tag),
     ) {

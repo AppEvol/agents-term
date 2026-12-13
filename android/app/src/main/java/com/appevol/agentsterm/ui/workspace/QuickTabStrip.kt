@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +42,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -140,6 +143,7 @@ internal fun QuickTabStrip(
                 modifier =
                     Modifier.fillMaxWidth()
                         .horizontalScroll(scrollState)
+                        .selectableGroup()
                         .padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
@@ -218,7 +222,10 @@ private fun QuickTabItem(
         modifier =
             modifier
                 .width(IntrinsicSize.Max)
-                .semantics { this.selected = selected }
+                .semantics {
+                    this.selected = selected
+                    role = Role.Tab
+                }
                 .clickable(onClick = onSelect)
                 .testTag("quick_tab_${tab.id}"),
     ) {

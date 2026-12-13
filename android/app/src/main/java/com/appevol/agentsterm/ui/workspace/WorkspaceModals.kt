@@ -1,12 +1,13 @@
 package com.appevol.agentsterm.ui.workspace
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -363,6 +365,7 @@ private fun RenameTabDialog(
     var titleInput by remember(tab.id) { mutableStateOf(tab.title) }
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("rename_tab_dialog"),
         title = { Text(stringResource(R.string.dialog_rename_title)) },
         text = {
             ThemedTextField(
@@ -370,6 +373,7 @@ private fun RenameTabDialog(
                 onValueChange = { titleInput = it },
                 singleLine = true,
                 label = { Text(stringResource(R.string.dialog_rename_label)) },
+                modifier = Modifier.testTag("rename_tab_input"),
             )
         },
         confirmButton = {
@@ -382,12 +386,16 @@ private fun RenameTabDialog(
                         onDismiss()
                     }
                 },
+                modifier = Modifier.testTag("rename_tab_save_button"),
             ) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            ThemedTextButton(onClick = onDismiss) {
+            ThemedTextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rename_tab_cancel_button"),
+            ) {
                 Text(stringResource(CoreUiR.string.action_cancel))
             }
         },
@@ -409,9 +417,13 @@ private fun PermissionModeDialog(
         )
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("permission_mode_dialog"),
         title = { Text(stringResource(R.string.dialog_permission_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 for ((value, label) in modes) {
                     val selected = currentMode == value
                     Surface(
@@ -423,9 +435,14 @@ private fun PermissionModeDialog(
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
                         modifier =
-                            Modifier.fillMaxWidth().clip(themedCorner(10.dp)).clickable {
-                                onSelectMode(value)
-                            },
+                            Modifier.fillMaxWidth()
+                                .clip(themedCorner(10.dp))
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectMode(value) },
+                                )
+                                .testTag("permission_option_${value.wireValue}"),
                     ) {
                         Text(
                             text = label,
@@ -462,6 +479,7 @@ private fun SystemPromptDialog(
         }
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("system_prompt_dialog"),
         title = { Text(stringResource(R.string.dialog_system_prompt_title)) },
         text = {
             Column(
@@ -555,6 +573,7 @@ private fun QuickDebugDumpDialog(
     val isConnected = state.connectionState == ConnectionState.CONNECTED && state.config.isValid
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("quick_debug_dump_dialog"),
         title = { Text(stringResource(R.string.dialog_debug_dump_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

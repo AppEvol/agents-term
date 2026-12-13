@@ -1,10 +1,14 @@
 package com.appevol.agentsterm.debug
 
 import com.appevol.agentsterm.connect.cleanHost
+import com.appevol.agentsterm.data.AvailableAgentCapability
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.PtySessionTelemetry
 import com.appevol.agentsterm.data.SanitizedWorkspaceSnapshot
+import com.appevol.agentsterm.data.ServerCapabilitiesSnapshot
+import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -195,7 +199,29 @@ private fun copySanitizedJsonValue(
     }
 }
 
-fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
+fun buildServerCapabilitiesSnapshot(serverInfo: ServerInfo?): ServerCapabilitiesSnapshot? {
+    val info = serverInfo ?: return null
+    return ServerCapabilitiesSnapshot(
+        supportsPtyShell = info.pty.version > 0,
+        pty = info.pty,
+        attachments = info.attachments,
+        artifacts = info.artifacts,
+        skills = info.skills,
+        agents =
+            info.agents.map { agent ->
+                AvailableAgentCapability(
+                    type = agent.type.wireValue,
+                    name = sanitizeDebugText(agent.name),
+                    available = agent.available,
+                )
+            },
+    )
+}
+
+fun buildSanitizedWorkspaceJson(
+    state: WorkspaceState,
+    ptySessions: Map<String, PtySessionTelemetry> = emptyMap(),
+): String {
     val activeMsgs = state.activeMessages.takeLast(50).map(::sanitizeChatMessage)
     val sanitizedTabs = state.tabs.map(::sanitizeTabRecord)
     val snapshot =
@@ -217,6 +243,8 @@ fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
             tabs = sanitizedTabs,
             activeTabMessages = activeMsgs,
             messageCountsByTab = state.messagesByTab.mapValues { it.value.size },
+            serverCapabilities = buildServerCapabilitiesSnapshot(state.serverInfo),
+            ptySessions = ptySessions.takeIf { it.isNotEmpty() },
         )
     return sanitizeJsonStringLeaves(encodeAgentsTermJson(snapshot))
 }

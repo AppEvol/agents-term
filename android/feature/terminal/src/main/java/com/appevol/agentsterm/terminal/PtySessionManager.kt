@@ -4,7 +4,9 @@ import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PtyClientCommand
+import com.appevol.agentsterm.data.PtyScrollbarTelemetry
 import com.appevol.agentsterm.data.PtyServerControl
+import com.appevol.agentsterm.data.PtySessionTelemetry
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.decodePtyServerControl
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -210,6 +212,27 @@ class PtyTabSession(
     val uiState: StateFlow<PtyTabUiState> = statePublisher.uiState
     val frameState: StateFlow<TerminalFrame?> = statePublisher.frameState
     val chromeState: StateFlow<PtyTabChromeState> = statePublisher.chromeState
+
+    /** Returns strictly metadata-only session telemetry (zero terminal grid text or raw bytes). */
+    fun snapshotTelemetry(): PtySessionTelemetry {
+        val state = uiState.value
+        val frame = state.frame
+        return PtySessionTelemetry(
+            connectionState = state.connectionState.name,
+            cols = frame?.cols ?: 0,
+            rows = frame?.rows ?: 0,
+            isAlternateScreen = frame?.isAlternateScreen == true,
+            isReplaying = state.isReplaying,
+            exitCode = state.exitCode,
+            exitSignal = state.exitSignal,
+            isPasswordInput = frame?.cursor?.passwordInput == true,
+            scrollbar =
+                frame?.scrollbar?.let {
+                    PtyScrollbarTelemetry(offset = it.offset, len = it.len, total = it.total)
+                },
+            appliedSeq = state.appliedSeq,
+        )
+    }
 
     private val inputHandler =
         PtyUserInputHandler(
@@ -1594,6 +1617,17 @@ class PtySessionManager(
 
     val sessionCount: Int
         get() = synchronized(lock) { sessions.size }
+
+    /** Returns metadata-only telemetry for every open PTY tab (zero terminal text or raw bytes). */
+    fun snapshotTelemetry(): Map<String, PtySessionTelemetry> {
+        val entries = synchronized(lock) { sessions.entries.map { it.key to it.value } }
+        if (entries.isEmpty()) return emptyMap()
+        return buildMap(entries.size) {
+            for ((tabId, session) in entries) {
+                put(tabId, session.snapshotTelemetry())
+            }
+        }
+    }
 
     fun closeAll() {
         val all =

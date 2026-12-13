@@ -57,26 +57,50 @@ internal fun AppRoute.closeConnect(): AppRoute =
  * intentionally stays outside this state machine.
  */
 sealed interface WorkspaceModal {
-    data object NewTab : WorkspaceModal
+    val debugName: String
 
-    data object RecentlyClosed : WorkspaceModal
+    data object NewTab : WorkspaceModal {
+        override val debugName: String = "new_tab"
+    }
 
-    data object ModelPicker : WorkspaceModal
+    data object RecentlyClosed : WorkspaceModal {
+        override val debugName: String = "recently_closed"
+    }
 
-    data object RenameTab : WorkspaceModal
+    data object ModelPicker : WorkspaceModal {
+        override val debugName: String = "model_picker"
+    }
 
-    data object PermissionMode : WorkspaceModal
+    data object RenameTab : WorkspaceModal {
+        override val debugName: String = "rename_tab"
+    }
 
-    data object SystemPrompt : WorkspaceModal
+    data object PermissionMode : WorkspaceModal {
+        override val debugName: String = "permission_mode"
+    }
 
-    data class QuickDebugDump(val screenshotBase64: String?) : WorkspaceModal
+    data object SystemPrompt : WorkspaceModal {
+        override val debugName: String = "system_prompt"
+    }
 
-    data object AppUpdate : WorkspaceModal
+    data class QuickDebugDump(val screenshotBase64: String?) : WorkspaceModal {
+        override val debugName: String = "quick_debug_dump"
+    }
 
-    data class ArtifactViewer(val artifact: HtmlArtifact) : WorkspaceModal
+    data object AppUpdate : WorkspaceModal {
+        override val debugName: String = "app_update"
+    }
 
-    data class ArtifactShare(val artifact: HtmlArtifact) : WorkspaceModal
+    data class ArtifactViewer(val artifact: HtmlArtifact) : WorkspaceModal {
+        override val debugName: String = "artifact_viewer"
+    }
+
+    data class ArtifactShare(val artifact: HtmlArtifact) : WorkspaceModal {
+        override val debugName: String = "artifact_share"
+    }
 
     /** The VM's virtual desktop on the whole screen. */
-    data object DesktopViewer : WorkspaceModal
+    data object DesktopViewer : WorkspaceModal {
+        override val debugName: String = "desktop_viewer"
+    }
 }

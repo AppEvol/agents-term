@@ -11,11 +11,13 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,6 +29,15 @@ import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import com.appevol.agentsterm.data.RawSemanticsNode
+import com.appevol.agentsterm.data.UI_TREE_MAX_TEXT_CHARS
+import com.appevol.agentsterm.data.UiCollectionInfo
+import com.appevol.agentsterm.data.UiCollectionItemInfo
+import com.appevol.agentsterm.data.UiProgressInfo
+import com.appevol.agentsterm.data.UiScrollAxis
+import com.appevol.agentsterm.data.UiScrollInfo
+import com.appevol.agentsterm.data.computeWindowVisibility
+import com.appevol.agentsterm.data.pruneSemanticsTree
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -68,12 +79,13 @@ fun appWindowRoots(activity: Activity): List<View> {
 
 /**
  * [AppUiDriver] for the foreground Activity. Needs no permission: it reads the Compose semantics
- * tree and hands touch and key events to the app's own windows, so it can only ever act on this
- * app. The system keyboard and system dialogs (permission prompts, share sheets) are out of reach.
+ * tree and generic Android `View` focus/InputConnection APIs, and hands touch and key events to the
+ * app's own windows. The system keyboard and system dialogs are out of reach.
  */
 class AndroidUiDriver(
     private val activity: () -> Activity?,
     private val uiContext: CoroutineContext = Dispatchers.Main,
+    private val readHeader: () -> UiHeaderMetadata = { UiHeaderMetadata() },
 ) : AppUiDriver {
 
     /** The app's windows and the mapping between screen pixels and screenshot pixels. */
@@ -109,6 +121,10 @@ class AndroidUiDriver(
          * FLAG_NOT_TOUCH_MODAL).
          */
         fun isModal(index: Int): Boolean = index > 0 && flags(roots[index]) and NOT_MODAL_FLAGS == 0
+
+        fun topFocusableRoot(): View = roots.last {
+            it === decorView || flags(it) and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+        }
 
         fun contains(root: View, screenX: Float, screenY: Float): Boolean {
             val loc = IntArray(2).also { root.getLocationOnScreen(it) }
@@ -157,103 +173,94 @@ class AndroidUiDriver(
     }
 
     override suspend fun snapshot(): UiSnapshot =
+        snapshot(unmerged = false, includeHidden = false, allWindows = false)
+
+    @SuppressLint("VisibleForTests")
+    override suspend fun snapshot(
+        unmerged: Boolean,
+        includeHidden: Boolean,
+        allWindows: Boolean,
+    ): UiSnapshot =
         withContext(uiContext) {
             val screen = screen()
-            val nodes = mutableListOf<UiNode>()
-            // Top-most window first, so a selector prefers what is in front.
+            val windows = screen.roots.indices.map(screen::window)
+            val (activeWindow, obscuredWindows) = computeWindowVisibility(windows)
+            val obscuredSet = if (allWindows) emptySet() else obscuredWindows.toSet()
+            val windowBounds = windows.associate { w ->
+                w.index to intArrayOf(w.left, w.top, w.right, w.bottom)
+            }
+
+            val rawRoots = mutableListOf<RawSemanticsNode>()
+            // Top-most window first, so selectors prefer foreground elements.
             for (index in screen.roots.indices.reversed()) {
+                if (index in obscuredSet) continue
                 val root = screen.roots[index]
                 val loc = IntArray(2).also { root.getLocationOnScreen(it) }
                 for (composeRoot in composeRoots(root)) {
-                    for (node in
-                        composeRoot.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)) {
-                        toUiNode(node, index, loc, screen)?.let(nodes::add)
-                    }
+                    val semRoot =
+                        if (unmerged) {
+                            composeRoot.semanticsOwner.unmergedRootSemanticsNode
+                        } else {
+                            composeRoot.semanticsOwner.rootSemanticsNode
+                        }
+                    rawRoots += toRawSemanticsNode(semRoot, index, loc, screen)
                 }
             }
-            UiSnapshot(
-                width = screen.width,
-                height = screen.height,
-                windows = screen.roots.indices.map(screen::window),
-                nodes = nodes,
-            )
+
+            val prunedRoots =
+                pruneSemanticsTree(
+                    roots = rawRoots,
+                    windowBoundsByIndex = windowBounds,
+                    includeHidden = includeHidden,
+                    maxTextChars = UI_TREE_MAX_TEXT_CHARS,
+                    sanitize = ::sanitizeDebugText,
+                )
+            val ime = readImeState(screen)
+            val baseHeader = readHeader()
+            val snapshot =
+                UiSnapshot(
+                    width = screen.width,
+                    height = screen.height,
+                    windows = windows,
+                    roots = prunedRoots,
+                    header = baseHeader.copy(ime = ime),
+                    activeWindow = activeWindow,
+                    obscuredWindows = if (allWindows) emptyList() else obscuredWindows,
+                )
+            val focusedId = snapshot.effectiveFocusedNodeId(allWindows = allWindows)
+            if (focusedId != snapshot.header.focusedNodeId) {
+                snapshot.copy(header = snapshot.header.copy(focusedNodeId = focusedId))
+            } else {
+                snapshot
+            }
         }
+
+    private fun readImeState(screen: Screen): UiImeState {
+        val top = screen.topFocusableRoot()
+        val insets = ViewCompat.getRootWindowInsets(top)
+        val visible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        val bottomRaw = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        val heightPx = if (visible) (bottomRaw * screen.scale).roundToInt() else 0
+        return UiImeState(visible = visible, heightPx = heightPx)
+    }
 
     // Compose only exposes the live SemanticsOwner on AndroidComposeView via ViewRootForTest.
     @SuppressLint("VisibleForTests")
-    private fun composeRoots(view: View): List<ViewRootForTest> {
-        val out = mutableListOf<ViewRootForTest>()
-        fun visit(v: View) {
-            if (v.visibility != View.VISIBLE) return
-            if (v is ViewRootForTest) {
-                out += v
-            } else if (v is ViewGroup) {
-                for (i in 0 until v.childCount) visit(v.getChildAt(i))
-            }
-        }
-        visit(view)
-        return out
-    }
+    private fun composeRoots(view: View): List<ViewRootForTest> = collectComposeRoots(view)
 
-    private fun toUiNode(
+    private fun toRawSemanticsNode(
         node: SemanticsNode,
         window: Int,
         windowLoc: IntArray,
         screen: Screen,
-    ): UiNode? {
-        val config = node.config
-        val bounds = node.boundsInWindow
-        if (bounds.width <= 0f || bounds.height <= 0f) return null
-        val password =
-            config.contains(SemanticsProperties.Password) ||
-                config.getOrNull(SemanticsProperties.ContentType) == ContentType.Password
-        val editable = config.contains(SemanticsActions.SetText)
-        val text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.clean()
-        val value =
-            if (password) null else config.getOrNull(SemanticsProperties.EditableText)?.text.clean()
-        val description =
-            config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ").clean()
-        val tag = config.getOrNull(SemanticsProperties.TestTag)
-        val clickable = config.contains(SemanticsActions.OnClick)
-        val longClickable = config.contains(SemanticsActions.OnLongClick)
-        val scrollable = config.contains(SemanticsActions.ScrollBy)
-        val hasLabel = listOfNotNull(text, value, description, tag).isNotEmpty()
-        val isInteractive = listOf(clickable, longClickable, scrollable, editable).any { it }
-        if (!hasLabel && !isInteractive) {
-            return null
-        }
-        return UiNode(
-            id = node.id,
+    ): RawSemanticsNode =
+        convertSemanticsNode(
+            node = node,
             window = window,
-            left = screen.toShotX(bounds.left + windowLoc[0]),
-            top = screen.toShotY(bounds.top + windowLoc[1]),
-            right = screen.toShotX(bounds.right + windowLoc[0]),
-            bottom = screen.toShotY(bounds.bottom + windowLoc[1]),
-            text = text,
-            value = value,
-            description = description,
-            tag = tag,
-            role = config.getOrNull(SemanticsProperties.Role)?.toString(),
-            clickable = clickable,
-            longClickable = longClickable,
-            scrollable = scrollable,
-            editable = editable,
-            focused = config.getOrNull(SemanticsProperties.Focused) == true,
-            enabled = !config.contains(SemanticsProperties.Disabled),
-            selected = config.getOrNull(SemanticsProperties.Selected),
-            toggle =
-                when (config.getOrNull(SemanticsProperties.ToggleableState)) {
-                    ToggleableState.On -> "on"
-                    ToggleableState.Off -> "off"
-                    ToggleableState.Indeterminate -> "indeterminate"
-                    null -> null
-                },
-            password = password,
+            windowLoc = windowLoc,
+            toShotX = screen::toShotX,
+            toShotY = screen::toShotY,
         )
-    }
-
-    private fun String?.clean(): String? =
-        this?.takeIf { it.isNotBlank() }?.let { sanitizeDebugText(it).take(MAX_TEXT_CHARS) }
 
     private data class StrokeTarget(val index: Int, val outsideWatchers: List<View>)
 
@@ -432,17 +439,10 @@ class AndroidUiDriver(
     }
 
     private fun findNode(screen: Screen, nodeId: Int): SemanticsNode {
-        for (root in screen.roots.asReversed()) {
-            for (composeRoot in composeRoots(root)) {
-                composeRoot.semanticsOwner
-                    .getAllSemanticsNodes(mergingEnabled = true)
-                    .firstOrNull { it.id == nodeId }
-                    ?.let {
-                        return it
-                    }
-            }
-        }
-        throw AppStateCommandException("That element is no longer on screen.")
+        val reversedRoots = screen.roots.asReversed()
+        return findNodeAcrossRoots(reversedRoots, nodeId, merging = true)
+            ?: findNodeAcrossRoots(reversedRoots, nodeId, merging = false)
+            ?: throw AppStateCommandException("That element is no longer on screen.")
     }
 
     override suspend fun setText(nodeId: Int, text: String, replace: Boolean) =
@@ -470,6 +470,30 @@ class AndroidUiDriver(
                 )
         }
 
+    override suspend fun setFocusedViewText(text: String, replace: Boolean) =
+        withContext(uiContext) {
+            val screen = screen()
+            val top = screen.topFocusableRoot()
+            val editor =
+                findTextEditorView(top)
+                    ?: throw AppStateCommandException(
+                        "No text field has focus. Tap one first, or name it with tag, id, or field.",
+                    )
+            if (!editor.isFocused) {
+                editor.requestFocus()
+            }
+            val ic =
+                editor.onCreateInputConnection(EditorInfo())
+                    ?: throw AppStateCommandException(
+                        "Focused text view did not provide an InputConnection.",
+                    )
+            if (replace) {
+                ic.performContextMenuAction(android.R.id.selectAll)
+            }
+            ic.commitText(text, 1)
+            Unit
+        }
+
     override suspend fun imeAction(nodeId: Int) =
         withContext(uiContext) {
             val screen = screen()
@@ -477,25 +501,35 @@ class AndroidUiDriver(
                 findNode(screen, nodeId).config.getOrNull(SemanticsActions.OnImeAction)?.action
             if (action == null || !action()) {
                 // No keyboard action on this field: press Enter instead.
-                sendKey(
-                    screen.roots.last {
-                        screen.flags(it) and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
-                    },
-                    KeyEvent.KEYCODE_ENTER,
-                )
+                sendKey(screen.topFocusableRoot(), KeyEvent.KEYCODE_ENTER)
             }
+        }
+
+    override suspend fun sendKey(chord: UiKeyChord) =
+        withContext(uiContext) {
+            val screen = screen()
+            val top = screen.topFocusableRoot()
+            val keyCode =
+                toAndroidKeyCode(chord.key)
+                    ?: throw AppStateCommandException("Unsupported key '${chord.canonical}'.")
+            val metaState = toAndroidMetaState(chord)
+            val textEditor = findTextEditorView(top)
+            val target = top.findFocus() ?: textEditor ?: top
+            var handled = sendKeyEvent(target, keyCode, metaState)
+            if (!handled && textEditor != null && textEditor !== target) {
+                handled = sendKeyEvent(textEditor, keyCode, metaState)
+            }
+            if (!handled && target !== top && textEditor !== top) {
+                sendKeyEvent(top, keyCode, metaState)
+            }
+            Unit
         }
 
     override suspend fun pressBack(): BackOutcome =
         withContext(uiContext) {
             val screen = screen()
             val decorView = screen.decorView
-            // Back goes to the focused window: the top-most one that takes focus.
-            val top =
-                screen.roots.last {
-                    it === decorView ||
-                        screen.flags(it) and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
-                }
+            val top = screen.topFocusableRoot()
             if (
                 ViewCompat.getRootWindowInsets(top)?.isVisible(WindowInsetsCompat.Type.ime()) ==
                     true
@@ -503,31 +537,109 @@ class AndroidUiDriver(
                 SoftwareKeyboardControllerCompat(top.findFocus() ?: top).hide()
                 return@withContext BackOutcome.KEYBOARD_HIDDEN
             }
-            if (!sendKey(top, KeyEvent.KEYCODE_BACK)) {
-                // Windows that opted in to predictive back ignore the key event; ask their
-                // dispatcher.
-                val dispatcher =
-                    top.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
-                        ?: (screen.activity as? ComponentActivity)?.onBackPressedDispatcher
-                if (dispatcher != null) {
-                    dispatcher.onBackPressed()
-                } else {
-                    @Suppress("DEPRECATION") screen.activity.onBackPressed()
-                }
+
+            val preWindowCount = screen.roots.size
+            val preHeader = readHeader()
+            val isOverlay = top !== decorView
+
+            val dispatched = dispatchBack(screen, top, isOverlay)
+            val outcome =
+                awaitBackOutcome(
+                    activity = screen.activity,
+                    preTop = top,
+                    preWindowCount = preWindowCount,
+                    preHeader = preHeader,
+                    isOverlay = isOverlay,
+                )
+            if (outcome != BackOutcome.NO_EFFECT) {
+                return@withContext outcome
             }
-            BackOutcome.HANDLED
+            // In synchronous single-threaded Robolectric harnesses where frames do not advance
+            // during delay, an enabled overlay or activity dispatcher callback still ran.
+            if (dispatched && !isOverlay) BackOutcome.NAVIGATED else outcome
         }
 
+    private fun dispatchBack(screen: Screen, top: View, isOverlay: Boolean): Boolean {
+        if (isOverlay) {
+            val overlayDispatcher =
+                top.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
+            if (overlayDispatcher != null && overlayDispatcher.hasEnabledCallbacks()) {
+                overlayDispatcher.onBackPressed()
+                return true
+            }
+            val keyHandled = sendKey(top, KeyEvent.KEYCODE_BACK)
+            if (!keyHandled && overlayDispatcher != null) {
+                overlayDispatcher.onBackPressed()
+                return true
+            }
+            return keyHandled
+        }
+        val activityDispatcher = (screen.activity as? ComponentActivity)?.onBackPressedDispatcher
+        if (activityDispatcher != null && activityDispatcher.hasEnabledCallbacks()) {
+            activityDispatcher.onBackPressed()
+            return true
+        }
+        if (sendKey(top, KeyEvent.KEYCODE_BACK)) return true
+        if (activityDispatcher != null) {
+            activityDispatcher.onBackPressed()
+            return true
+        }
+        @Suppress("DEPRECATION") screen.activity.onBackPressed()
+        return true
+    }
+
+    private suspend fun awaitBackOutcome(
+        activity: Activity,
+        preTop: View,
+        preWindowCount: Int,
+        preHeader: UiHeaderMetadata,
+        isOverlay: Boolean,
+    ): BackOutcome {
+        var waitedMs = 0L
+        while (true) {
+            val postRoots = runCatching { appWindowRoots(activity) }.getOrDefault(emptyList())
+            val postHeader = readHeader()
+            val windowClosed =
+                !preTop.isAttachedToWindow ||
+                    postRoots.size < preWindowCount ||
+                    (isOverlay && preTop !in postRoots)
+            val modalClosed =
+                preHeader.activeModal != null && postHeader.activeModal != preHeader.activeModal
+            val navigated =
+                postHeader.screen != preHeader.screen ||
+                    postHeader.drawerOpen != preHeader.drawerOpen
+            when {
+                windowClosed || modalClosed -> return BackOutcome.DISMISSED
+                navigated -> return BackOutcome.NAVIGATED
+                waitedMs >= BACK_SETTLE_MAX_MS -> return BackOutcome.NO_EFFECT
+            }
+            delay(BACK_SETTLE_STEP_MS)
+            waitedMs += BACK_SETTLE_STEP_MS
+        }
+    }
+
     /**
-     * Sends a key press and release to the window of [root]; true if the release was handled. (Back
+     * Sends a key press and release to [target]; returns true if the release was handled. (Back
      * acts on release, and an Activity claims the press of Back even when it then ignores it.)
      */
-    private fun sendKey(root: View, keyCode: Int): Boolean {
+    private fun sendKey(target: View, keyCode: Int): Boolean =
+        sendKeyEvent(target, keyCode, metaState = 0)
+
+    private fun sendKeyEvent(target: View, keyCode: Int, metaState: Int): Boolean {
         val downTime = SystemClock.uptimeMillis()
-        root.dispatchKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0))
-        return root.isAttachedToWindow &&
-            root.dispatchKeyEvent(
-                KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0),
+        target.dispatchKeyEvent(
+            KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0, metaState),
+        )
+        return target.isAttachedToWindow &&
+            target.dispatchKeyEvent(
+                KeyEvent(
+                    downTime,
+                    SystemClock.uptimeMillis(),
+                    KeyEvent.ACTION_UP,
+                    keyCode,
+                    0,
+                    metaState,
+                ),
             )
     }
 
@@ -536,6 +648,205 @@ class AndroidUiDriver(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         const val FRAME_MS = 16L
-        const val MAX_TEXT_CHARS = 500
+        const val BACK_SETTLE_STEP_MS = 25L
+        const val BACK_SETTLE_MAX_MS = 350L
     }
+}
+
+@SuppressLint("VisibleForTests")
+private fun collectComposeRoots(view: View): List<ViewRootForTest> {
+    val out = mutableListOf<ViewRootForTest>()
+    fun visit(v: View) {
+        if (v.visibility != View.VISIBLE) return
+        if (v is ViewRootForTest) {
+            out += v
+        } else if (v is ViewGroup) {
+            for (i in 0 until v.childCount) visit(v.getChildAt(i))
+        }
+    }
+    visit(view)
+    return out
+}
+
+@SuppressLint("VisibleForTests")
+private fun findNodeAcrossRoots(
+    roots: List<View>,
+    nodeId: Int,
+    merging: Boolean,
+): SemanticsNode? {
+    for (root in roots) {
+        for (composeRoot in collectComposeRoots(root)) {
+            val found =
+                composeRoot.semanticsOwner
+                    .getAllSemanticsNodes(mergingEnabled = merging)
+                    .firstOrNull { it.id == nodeId }
+            if (found != null) return found
+        }
+    }
+    return null
+}
+
+@SuppressLint("VisibleForTests")
+private fun findTextEditorView(root: View): View? {
+    val focused = root.findFocus()
+    if (focused != null && focused !is ViewRootForTest && focused.onCheckIsTextEditor()) {
+        return focused
+    }
+    val stack = ArrayDeque<View>()
+    stack.addLast(root)
+    while (stack.isNotEmpty()) {
+        val view = stack.removeLast()
+        if (view.visibility != View.VISIBLE) continue
+        if (view !is ViewRootForTest && view.onCheckIsTextEditor() && view.isFocusable) {
+            return view
+        }
+        if (view is ViewGroup) {
+            for (i in view.childCount - 1 downTo 0) {
+                stack.addLast(view.getChildAt(i))
+            }
+        }
+    }
+    return null
+}
+
+private fun convertSemanticsNode(
+    node: SemanticsNode,
+    window: Int,
+    windowLoc: IntArray,
+    toShotX: (Float) -> Int,
+    toShotY: (Float) -> Int,
+): RawSemanticsNode {
+    val config = node.config
+    val bounds = node.boundsInWindow
+    val password =
+        config.contains(SemanticsProperties.Password) ||
+            config.getOrNull(SemanticsProperties.ContentType) == ContentType.Password
+    val tag = config.getOrNull(SemanticsProperties.TestTag)
+    val isAndroidViewHost = tag == AppUiController.PTY_TERMINAL_INPUT_TAG
+    val scroll = extractScrollInfo(config)
+    return RawSemanticsNode(
+        id = node.id,
+        window = window,
+        left = toShotX(bounds.left + windowLoc[0]),
+        top = toShotY(bounds.top + windowLoc[1]),
+        right = toShotX(bounds.right + windowLoc[0]),
+        bottom = toShotY(bounds.bottom + windowLoc[1]),
+        role = config.getOrNull(SemanticsProperties.Role)?.toString(),
+        text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text },
+        value = if (password) null else config.getOrNull(SemanticsProperties.EditableText)?.text,
+        description = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" "),
+        stateDescription = config.getOrNull(SemanticsProperties.StateDescription),
+        error = config.getOrNull(SemanticsProperties.Error),
+        paneTitle = config.getOrNull(SemanticsProperties.PaneTitle),
+        tag = tag,
+        clickable = config.contains(SemanticsActions.OnClick),
+        longClickable = config.contains(SemanticsActions.OnLongClick),
+        scrollable = config.contains(SemanticsActions.ScrollBy) || scroll != null,
+        editable = config.contains(SemanticsActions.SetText) || isAndroidViewHost,
+        focused = config.getOrNull(SemanticsProperties.Focused) == true,
+        enabled = !config.contains(SemanticsProperties.Disabled),
+        selected = config.getOrNull(SemanticsProperties.Selected),
+        toggle = extractToggleState(config),
+        heading = config.contains(SemanticsProperties.Heading),
+        password = password,
+        isDialog = config.contains(SemanticsProperties.IsDialog),
+        isPopup = config.contains(SemanticsProperties.IsPopup),
+        hiddenFromAccessibility = config.contains(SemanticsProperties.HideFromAccessibility),
+        isAndroidViewHost = isAndroidViewHost,
+        scroll = scroll,
+        collection =
+            config.getOrNull(SemanticsProperties.CollectionInfo)?.let {
+                UiCollectionInfo(rows = it.rowCount, cols = it.columnCount)
+            },
+        collectionItem =
+            config.getOrNull(SemanticsProperties.CollectionItemInfo)?.let {
+                UiCollectionItemInfo(row = it.rowIndex, col = it.columnIndex)
+            },
+        progress = extractProgressInfo(config),
+        children =
+            node.children.map { child ->
+                convertSemanticsNode(child, window, windowLoc, toShotX, toShotY)
+            },
+    )
+}
+
+private fun extractToggleState(
+    config: androidx.compose.ui.semantics.SemanticsConfiguration,
+): String? =
+    when (config.getOrNull(SemanticsProperties.ToggleableState)) {
+        ToggleableState.On -> "on"
+        ToggleableState.Off -> "off"
+        ToggleableState.Indeterminate -> "indeterminate"
+        null -> null
+    }
+
+private fun extractScrollInfo(
+    config: androidx.compose.ui.semantics.SemanticsConfiguration,
+): UiScrollInfo? {
+    val xAxis = extractScrollAxis(config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange))
+    val yAxis = extractScrollAxis(config.getOrNull(SemanticsProperties.VerticalScrollAxisRange))
+    return UiScrollInfo(x = xAxis, y = yAxis).takeUnless { it.isEmpty }
+}
+
+private fun extractScrollAxis(
+    range: androidx.compose.ui.semantics.ScrollAxisRange?,
+): UiScrollAxis? {
+    if (range == null) return null
+    val v = runCatching { range.value().toDouble() }.getOrNull() ?: return null
+    val m = runCatching { range.maxValue().toDouble() }.getOrNull() ?: return null
+    if (!v.isFinite() || !m.isFinite()) return null
+    return UiScrollAxis(value = v, max = m, reverse = range.reverseScrolling)
+}
+
+private fun extractProgressInfo(
+    config: androidx.compose.ui.semantics.SemanticsConfiguration,
+): UiProgressInfo? {
+    val info = config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) ?: return null
+    return if (info == ProgressBarRangeInfo.Indeterminate) {
+        UiProgressInfo(indeterminate = true)
+    } else {
+        UiProgressInfo(
+            current = info.current.toDouble(),
+            min = info.range.start.toDouble(),
+            max = info.range.endInclusive.toDouble(),
+        )
+    }
+}
+
+private fun toAndroidKeyCode(key: String): Int? =
+    when (key) {
+        "back" -> KeyEvent.KEYCODE_BACK
+        "enter" -> KeyEvent.KEYCODE_ENTER
+        "tab" -> KeyEvent.KEYCODE_TAB
+        "esc" -> KeyEvent.KEYCODE_ESCAPE
+        "backspace" -> KeyEvent.KEYCODE_DEL
+        "delete" -> KeyEvent.KEYCODE_FORWARD_DEL
+        "space" -> KeyEvent.KEYCODE_SPACE
+        "up" -> KeyEvent.KEYCODE_DPAD_UP
+        "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+        "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+        "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+        "home" -> KeyEvent.KEYCODE_MOVE_HOME
+        "end" -> KeyEvent.KEYCODE_MOVE_END
+        "pgup" -> KeyEvent.KEYCODE_PAGE_UP
+        "pgdn" -> KeyEvent.KEYCODE_PAGE_DOWN
+        else -> toAsciiKeyCode(key)
+    }
+
+private fun toAsciiKeyCode(key: String): Int? {
+    if (key.length != 1) return null
+    val ch = key[0]
+    return when (ch) {
+        in 'a'..'z' -> KeyEvent.KEYCODE_A + (ch - 'a')
+        in '0'..'9' -> KeyEvent.KEYCODE_0 + (ch - '0')
+        else -> null
+    }
+}
+
+private fun toAndroidMetaState(chord: UiKeyChord): Int {
+    var meta = 0
+    if (chord.ctrl) meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+    if (chord.alt) meta = meta or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+    if (chord.shift) meta = meta or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+    return meta
 }

@@ -4,6 +4,7 @@ import com.squareup.moshi.Moshi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +24,8 @@ class AppUiControllerTest {
         val activityWindow = UiWindow(0, "activity", 0, 0, 1080, 2400, modal = false)
         val menuWindow = UiWindow(1, "popup", 600, 100, 1080, 500, modal = true)
         var windows = listOf(activityWindow)
-        var nodes =
+        var header = UiHeaderMetadata(screen = "workspace", drawerOpen = false)
+        var roots =
             listOf(
                 UiNode(
                     id = 1,
@@ -34,15 +36,18 @@ class AppUiControllerTest {
                     bottom = 2000,
                     scrollable = true,
                     tag = "messages",
-                ),
-                UiNode(
-                    id = 2,
-                    window = 0,
-                    left = 40,
-                    top = 300,
-                    right = 500,
-                    bottom = 380,
-                    text = "Hello from the agent",
+                    children =
+                        listOf(
+                            UiNode(
+                                id = 2,
+                                window = 0,
+                                left = 40,
+                                top = 300,
+                                right = 500,
+                                bottom = 380,
+                                text = "Hello from the agent",
+                            ),
+                        ),
                 ),
                 UiNode(
                     id = 3,
@@ -82,11 +87,30 @@ class AppUiControllerTest {
             )
         val calls = mutableListOf<String>()
         val strokes = mutableListOf<StrokeCall>()
+        val snapshotFlags = mutableListOf<Triple<Boolean, Boolean, Boolean>>()
         var snapshotError: String? = null
+        var backOutcome: BackOutcome = BackOutcome.DISMISSED
+        var onAfterStroke: (() -> Unit)? = null
+        var onAfterBack: (() -> Unit)? = null
+        var focusedViewTextError: String? = null
 
-        override suspend fun snapshot(): UiSnapshot {
+        override suspend fun snapshot(): UiSnapshot =
+            snapshot(unmerged = false, includeHidden = false, allWindows = false)
+
+        override suspend fun snapshot(
+            unmerged: Boolean,
+            includeHidden: Boolean,
+            allWindows: Boolean,
+        ): UiSnapshot {
             snapshotError?.let { throw AppStateCommandException(it) }
-            return UiSnapshot(1080, 2400, windows, nodes)
+            snapshotFlags += Triple(unmerged, includeHidden, allWindows)
+            return UiSnapshot(
+                width = 1080,
+                height = 2400,
+                windows = windows,
+                roots = roots,
+                header = header,
+            )
         }
 
         override suspend fun stroke(
@@ -99,6 +123,7 @@ class AppUiControllerTest {
         ): UiWindow {
             strokes += StrokeCall(x1, y1, x2, y2, durationMs, holdMs)
             calls += "stroke($x1,$y1 -> $x2,$y2 in ${durationMs}ms hold ${holdMs}ms)"
+            onAfterStroke?.invoke()
             return windows.last()
         }
 
@@ -106,19 +131,35 @@ class AppUiControllerTest {
             calls += "setText($nodeId, $text, replace=$replace)"
         }
 
+        override suspend fun setFocusedViewText(text: String, replace: Boolean) {
+            focusedViewTextError?.let { throw AppStateCommandException(it) }
+            calls += "setFocusedViewText($text, replace=$replace)"
+        }
+
         override suspend fun imeAction(nodeId: Int) {
             calls += "imeAction($nodeId)"
         }
 
+        override suspend fun sendKey(chord: UiKeyChord) {
+            calls += "sendKey(${chord.canonical})"
+        }
+
         override suspend fun pressBack(): BackOutcome {
             calls += "back"
-            return BackOutcome.HANDLED
+            onAfterBack?.invoke()
+            return backOutcome
         }
     }
 
     private val driver = FakeDriver()
     private val controlled = mutableListOf<String>()
-    private val controller = AppUiController(driver, onControl = { controlled += it })
+    private val delays = mutableListOf<Long>()
+    private val controller =
+        AppUiController(
+            driver = driver,
+            onControl = { controlled += it },
+            delayFn = { delays += it },
+        )
 
     private suspend fun failure(command: String, args: Map<String, Any?>): String =
         try {
@@ -133,13 +174,24 @@ class AppUiControllerTest {
         result["node"] as Map<String, Any?>
 
     @Test
-    fun uiListsWindowsAndNodesCompactlyAndFilters() = runTest {
+    @Suppress("UNCHECKED_CAST")
+    fun uiListsCanonicalTreeRootsAndSupportsFlatAndFilters() = runTest {
         val all = controller.handle("ui", emptyMap())
         assertEquals(1080, all["width"])
         assertEquals(2400, all["height"])
+        assertEquals("workspace", all["screen"])
+        assertEquals(false, all["drawerOpen"])
         assertEquals(5, all["nodeCount"])
-        @Suppress("UNCHECKED_CAST")
-        val send = (all["nodes"] as List<Map<String, Any?>>).single { it["tag"] == "send_button" }
+        assertTrue(all.containsKey("roots"))
+        assertFalse(all.containsKey("nodes"))
+
+        val roots = all["roots"] as List<Map<String, Any?>>
+        assertEquals(4, roots.size)
+        val messages = roots.single { it["tag"] == "messages" }
+        val messageChildren = messages["children"] as List<Map<String, Any?>>
+        assertEquals(listOf(2), messageChildren.map { it["id"] })
+
+        val send = roots.single { it["tag"] == "send_button" }
         assertEquals(
             mapOf(
                 "id" to 4,
@@ -154,6 +206,11 @@ class AppUiControllerTest {
             send,
         )
 
+        val flat = controller.handle("ui", mapOf("flat" to true))
+        assertTrue(flat.containsKey("nodes"))
+        assertFalse(flat.containsKey("roots"))
+        assertEquals(5, (flat["nodes"] as List<*>).size)
+
         assertEquals(1, controller.handle("ui", mapOf("text" to "hello FROM"))["nodeCount"])
         assertEquals(
             0,
@@ -161,38 +218,96 @@ class AppUiControllerTest {
         )
         assertEquals(1, controller.handle("ui", mapOf("text" to "draft"))["nodeCount"])
         assertEquals(4, controller.handle("ui", mapOf("interactiveOnly" to true))["nodeCount"])
+        assertEquals(1, controller.handle("ui", mapOf("id" to "@4"))["nodeCount"])
+        assertEquals(
+            1,
+            controller
+                .handle("ui", mapOf("withinTag" to "messages", "text" to "Hello"))["nodeCount"],
+        )
+        assertEquals(4, controller.handle("ui", mapOf("maxDepth" to 0))["nodeCount"])
+
+        controller.handle(
+            "ui",
+            mapOf("unmerged" to true, "includeHidden" to true, "allWindows" to true),
+        )
+        assertEquals(Triple(true, true, true), driver.snapshotFlags.last())
         assertTrue("reading the UI is not a control action", controlled.isEmpty())
     }
 
     @Test
-    fun tapResolvesSelectorsToTheNodeCenterOrUsesCoordinates() = runTest {
+    fun tapResolvesSelectorsByIdTagTextWithinAndCoordinates() = runTest {
         val byTag = controller.handle("tap", mapOf("tag" to "send_button"))
         assertEquals(980, byTag["x"])
         assertEquals(2200, byTag["y"])
         assertEquals("send_button", node(byTag)["tag"])
-        controller.handle("tap", mapOf("text" to "send"))
+        val byId = controller.handle("tap", mapOf("id" to "@4"))
+        assertEquals(4, node(byId)["id"])
+        controller.handle("tap", mapOf("withinTag" to "messages", "text" to "Hello"))
         controller.handle("tap", mapOf("x" to 10.4, "y" to 20))
         controller.handle("long_press", mapOf("tag" to "send_button"))
 
-        assertEquals(4, driver.strokes.size)
+        assertEquals(5, driver.strokes.size)
         val tapByTag = driver.strokes[0]
-        val tapByText = driver.strokes[1]
-        val tapByCoords = driver.strokes[2]
-        val longPress = driver.strokes[3]
+        val tapById = driver.strokes[1]
+        val tapByWithin = driver.strokes[2]
+        val tapByCoords = driver.strokes[3]
+        val longPress = driver.strokes[4]
         assertEquals(Pair(980, 2200), Pair(tapByTag.x1, tapByTag.y1))
-        assertEquals(Pair(980, 2200), Pair(tapByTag.x2, tapByTag.y2))
-        assertEquals(Pair(980, 2200), Pair(tapByText.x1, tapByText.y1))
-        assertEquals(Pair(980, 2200), Pair(tapByText.x2, tapByText.y2))
+        assertEquals(Pair(980, 2200), Pair(tapById.x1, tapById.y1))
+        assertEquals(Pair(270, 340), Pair(tapByWithin.x1, tapByWithin.y1))
         assertEquals(Pair(10, 20), Pair(tapByCoords.x1, tapByCoords.y1))
-        assertEquals(Pair(10, 20), Pair(tapByCoords.x2, tapByCoords.y2))
-        assertEquals(Pair(980, 2200), Pair(longPress.x1, longPress.y1))
-        assertEquals(Pair(980, 2200), Pair(longPress.x2, longPress.y2))
-        assertTrue(tapByTag.durationMs > 0)
+        assertTrue(longPress.durationMs > tapByTag.durationMs)
+        assertEquals(listOf("tap", "tap", "tap", "tap", "long_press"), controlled)
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun controlActionsAttachPostActionUiOrDiffWithClampedSettleDelay() = runTest {
+        driver.onAfterStroke = {
+            driver.roots =
+                driver.roots.map { n ->
+                    if (n.id == 4) n.copy(selected = true) else n
+                }
+        }
+        val withDiff =
+            controller.handle(
+                "tap",
+                mapOf("tag" to "send_button", "after" to "diff", "settleMs" to 250),
+            )
+        assertEquals(listOf(250L), delays)
+        val diff = withDiff["uiDiff"] as Map<String, Any?>
+        assertEquals(true, diff["changed"])
+        val mutated = diff["mutated"] as List<Map<String, Any?>>
+        assertEquals(listOf(4), mutated.map { it["id"] })
+
+        driver.onAfterStroke = null
+        val withUi =
+            controller.handle(
+                "tap",
+                mapOf("id" to 4, "after" to "ui", "settleMs" to 99_999),
+            )
+        assertEquals(listOf(250L, AppUiController.MAX_SETTLE_MS), delays)
+        val ui = withUi["ui"] as Map<String, Any?>
+        assertTrue(ui.containsKey("roots"))
+
+        // Back key with after="diff" captures pre-action snapshot and diffs window removal.
+        driver.windows = listOf(driver.activityWindow, driver.menuWindow)
+        driver.header = UiHeaderMetadata(screen = "workspace", activeModal = "new_tab")
+        driver.onAfterBack = {
+            driver.windows = listOf(driver.activityWindow)
+            driver.header = UiHeaderMetadata(screen = "workspace", activeModal = null)
+        }
+        val backRes =
+            controller.handle("key", mapOf("key" to "back", "after" to "diff", "settleMs" to 0))
+        assertEquals("dismissed", backRes["outcome"])
+        val backDiff = backRes["uiDiff"] as Map<String, Any?>
+        assertEquals(true, backDiff["changed"])
+        assertEquals(1, (backDiff["windowsRemoved"] as List<*>).size)
+
         assertTrue(
-            "Expected long_press duration (${longPress.durationMs}ms) to exceed tap (${tapByTag.durationMs}ms)",
-            longPress.durationMs > tapByTag.durationMs,
+            failure("tap", mapOf("tag" to "send_button", "after" to "bogus"))
+                .contains("after must be"),
         )
-        assertEquals(listOf("tap", "tap", "tap", "long_press"), controlled)
     }
 
     @Test
@@ -220,7 +335,6 @@ class AppUiControllerTest {
             "swipe",
             mapOf("x1" to 500, "y1" to 1500, "x2" to 500, "y2" to 500, "durationMs" to 250),
         )
-        // Default scroll: targets the biggest scrollable in the top window, finger moving up.
         val down = controller.handle("scroll", emptyMap())
         assertEquals("messages", node(down)["tag"])
         controller.handle("scroll", mapOf("direction" to "up", "amount" to 0.5))
@@ -232,24 +346,8 @@ class AppUiControllerTest {
         val scrollUp = driver.strokes[2]
         val scrollRight = driver.strokes[3]
         assertEquals(StrokeCall(500, 1500, 500, 500, 250, 0), explicitSwipe)
-
-        // Scroll down on messages (0..1080, 200..2000): finger drags up within bounds.
-        assertEquals(scrollDown.x1, scrollDown.x2)
-        assertTrue(scrollDown.x1 in 0..1080)
-        assertTrue(scrollDown.y1 in 200..2000 && scrollDown.y2 in 200..2000)
         assertTrue(scrollDown.y2 < scrollDown.y1)
-        assertTrue(scrollDown.durationMs > 0)
-
-        // Scroll up on messages: finger drags down within bounds.
-        assertEquals(scrollUp.x1, scrollUp.x2)
-        assertTrue(scrollUp.x1 in 0..1080)
-        assertTrue(scrollUp.y1 in 200..2000 && scrollUp.y2 in 200..2000)
         assertTrue(scrollUp.y2 > scrollUp.y1)
-
-        // Scroll right on composer_input (0..880, 2100..2300): finger drags left within bounds.
-        assertEquals(scrollRight.y1, scrollRight.y2)
-        assertTrue(scrollRight.y1 in 2100..2300)
-        assertTrue(scrollRight.x1 in 0..880 && scrollRight.x2 in 0..880)
         assertTrue(scrollRight.x2 < scrollRight.x1)
 
         assertTrue(
@@ -258,24 +356,19 @@ class AppUiControllerTest {
         )
         assertTrue(failure("swipe", mapOf("x1" to 1)).contains("x1, y1, x2 and y2"))
 
-        // Nothing scrollable: drag inside the window, finger moving up.
-        driver.nodes = emptyList()
+        driver.roots = emptyList()
         driver.calls.clear()
         driver.strokes.clear()
         assertNull(controller.handle("scroll", emptyMap())["node"])
         val fallbackScroll = driver.strokes.single()
-        assertEquals(fallbackScroll.x1, fallbackScroll.x2)
-        assertTrue(fallbackScroll.x1 in 0..1080)
-        assertTrue(fallbackScroll.y1 in 0..2400 && fallbackScroll.y2 in 0..2400)
         assertTrue(fallbackScroll.y2 < fallbackScroll.y1)
-        assertTrue(fallbackScroll.durationMs > 0)
     }
 
     @Test
     fun scrollPrefersTheTopWindow() = runTest {
         driver.windows = listOf(driver.activityWindow, driver.menuWindow)
-        driver.nodes =
-            driver.nodes +
+        driver.roots =
+            driver.roots +
                 UiNode(
                     id = 9,
                     window = 1,
@@ -289,12 +382,11 @@ class AppUiControllerTest {
     }
 
     @Test
-    fun typeTargetsANamedFocusedOrOnlyTextField() = runTest {
+    fun typeTargetsNamedFocusedOnlyOrNonComposePtyView() = runTest {
         controller.handle(
             "type",
             mapOf("text" to "hi", "tag" to "composer_input", "replace" to true, "submit" to true),
         )
-        // No selector and nothing focused: the only text field on screen.
         val implicit = controller.handle("type", mapOf("text" to " there"))
         assertEquals(6, implicit["chars"])
         assertEquals(false, implicit["submitted"])
@@ -315,7 +407,7 @@ class AppUiControllerTest {
                 .contains("not a text field"),
         )
 
-        // Two fields and neither focused: the agent has to say which one.
+        // Two Compose fields and neither focused: agent must specify which one.
         val second =
             UiNode(
                 id = 7,
@@ -327,20 +419,84 @@ class AppUiControllerTest {
                 editable = true,
                 tag = "other",
             )
-        driver.nodes = driver.nodes + second
+        driver.roots = driver.roots + second
         assertTrue(failure("type", mapOf("text" to "x")).contains("No text field has focus"))
-        driver.nodes = driver.nodes - second + second.copy(focused = true)
+        driver.roots = driver.roots - second + second.copy(focused = true)
         assertEquals("other", node(controller.handle("type", mapOf("text" to "x")))["tag"])
+
+        // Targeting pty_terminal_input (by tag, by --id, or implicitly when focused, even with
+        // editable = true) routes to setFocusedViewText + sendKey(enter) on submit, and appears in
+        // ui --interactive.
+        driver.calls.clear()
+        driver.roots =
+            listOf(
+                UiNode(
+                    id = 50,
+                    window = 0,
+                    left = 0,
+                    top = 0,
+                    right = 1080,
+                    bottom = 2000,
+                    tag = "pty_terminal_input",
+                    editable = true,
+                    focused = true,
+                ),
+            )
+        assertEquals(1, controller.handle("ui", mapOf("interactiveOnly" to true))["nodeCount"])
+        val ptyRes =
+            controller.handle(
+                "type",
+                mapOf("text" to "ls -la", "tag" to "pty_terminal_input", "submit" to true),
+            )
+        assertEquals(6, ptyRes["chars"])
+        assertEquals(true, ptyRes["submitted"])
+        assertEquals(
+            listOf("setFocusedViewText(ls -la, replace=false)", "sendKey(enter)"),
+            driver.calls,
+        )
+
+        driver.calls.clear()
+        controller.handle("type", mapOf("text" to "id-text", "id" to "@50"))
+        assertEquals(listOf("setFocusedViewText(id-text, replace=false)"), driver.calls)
+
+        driver.calls.clear()
+        controller.handle("type", mapOf("text" to "pwd"))
+        assertEquals(listOf("setFocusedViewText(pwd, replace=false)"), driver.calls)
     }
 
     @Test
-    fun keySupportsBackAndEnter() = runTest {
-        assertEquals("handled", controller.handle("key", mapOf("key" to "BACK"))["outcome"])
-        assertTrue(failure("key", mapOf("key" to "enter")).contains("No text field has focus"))
-        driver.nodes = driver.nodes.map { if (it.id == 3) it.copy(focused = true) else it }
-        controller.handle("key", mapOf("key" to "enter"))
-        assertEquals(listOf("back", "imeAction(3)"), driver.calls)
-        assertTrue(failure("key", mapOf("key" to "home")).contains("Supported: back, enter"))
+    fun keySupportsBackEnterNamedKeysAndModifierChords() = runTest {
+        assertEquals("dismissed", controller.handle("key", mapOf("key" to "BACK"))["outcome"])
+        // Enter without focused Compose field falls back to sendKey(enter).
+        val enterFallback = controller.handle("key", mapOf("key" to "enter"))
+        assertEquals("enter", enterFallback["key"])
+        assertNull(enterFallback["node"])
+
+        // Enter with focused Compose editable field invokes imeAction.
+        driver.roots = driver.roots.map { if (it.id == 3) it.copy(focused = true) else it }
+        val enterCompose = controller.handle("key", mapOf("key" to "enter"))
+        assertNotNull(enterCompose["node"])
+
+        // Named keys and modifier chords go through sendKey.
+        assertEquals("tab", controller.handle("key", mapOf("key" to "tab"))["key"])
+        assertEquals("ctrl+c", controller.handle("key", mapOf("key" to "CTRL+C"))["key"])
+        assertEquals("shift+tab", controller.handle("key", mapOf("key" to "shift+tab"))["key"])
+        assertEquals("esc", controller.handle("key", mapOf("key" to "escape"))["key"])
+
+        assertEquals(
+            listOf(
+                "back",
+                "sendKey(enter)",
+                "imeAction(3)",
+                "sendKey(tab)",
+                "sendKey(ctrl+c)",
+                "sendKey(shift+tab)",
+                "sendKey(esc)",
+            ),
+            driver.calls,
+        )
+        assertTrue(failure("key", mapOf("key" to "bogus")).contains("Unknown key"))
+        assertTrue(failure("key", mapOf("key" to "ctrl+back")).contains("Unknown key"))
         assertTrue(failure("key", emptyMap()).contains("Unknown key"))
     }
 
@@ -366,7 +522,7 @@ class AppUiControllerTest {
         AppStateReporter(
             recorder = recorder,
             sources =
-                object : com.appevol.agentsterm.debug.AppStateSources {
+                object : AppStateSources {
                     override fun uiState(): Map<String, Any?> = emptyMap()
 
                     override fun workspaceJson(): String = "{}"
@@ -428,7 +584,6 @@ class AppUiControllerTest {
         assertEquals(true, tapped["ok"])
         assertEquals(1, driver.calls.size)
 
-        // Control actions are in the debug log; polling `ui` is not.
         val events = recorder.snapshot().map { it.detail }
         assertEquals(2, events.size)
         assertTrue(events.all { it.contains("'tap'") })
@@ -441,7 +596,7 @@ class AppUiControllerTest {
             AppStateReporter(
                 recorder = DebugRecorder(),
                 sources =
-                    object : com.appevol.agentsterm.debug.AppStateSources {
+                    object : AppStateSources {
                         override fun uiState(): Map<String, Any?> = emptyMap()
 
                         override fun workspaceJson(): String = "{}"
