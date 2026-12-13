@@ -5,9 +5,120 @@ use std::time::{Duration, Instant};
 use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs, SelectorOpts};
 use super::capture::run_action;
 use super::client::{AppClient, CliErr};
-use super::format::{emit, node_matches_selector};
+use super::format::{collect_tree_nodes, emit, node_matches_selector};
 use super::spec::CommandSpec;
 use super::EXIT_APP;
+
+const NAMED_KEYS: &[&str] = &[
+    "back",
+    "enter",
+    "tab",
+    "esc",
+    "backspace",
+    "delete",
+    "space",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pgup",
+    "pgdn",
+];
+
+fn normalize_key_alias(token: &str) -> &str {
+    match token {
+        "escape" => "esc",
+        "return" => "enter",
+        "del" => "delete",
+        "pageup" => "pgup",
+        "pagedown" => "pgdn",
+        other => other,
+    }
+}
+
+pub(super) fn parse_key_chord(raw: &str) -> Result<String, CliErr> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CliErr::bad_args(
+            "key requires KEY (e.g. back, enter, tab, esc, up, ctrl+c, alt+b, shift+tab)",
+        ));
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    let parts: Vec<&str> = lowered.split('+').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return Err(CliErr::bad_args(format!(
+            "Invalid key '{raw}' (expected named key or modifier chord like ctrl+c, shift+tab)"
+        )));
+    }
+
+    let (&raw_base, raw_mods) = parts
+        .split_last()
+        .ok_or_else(|| CliErr::bad_args(format!("Invalid key '{raw}'")))?;
+    let base = normalize_key_alias(raw_base);
+
+    let mut seen_ctrl = false;
+    let mut seen_alt = false;
+    let mut seen_shift = false;
+    let mut mods: Vec<&str> = Vec::with_capacity(raw_mods.len());
+    for &m in raw_mods {
+        let dup = match m {
+            "ctrl" => {
+                let prev = seen_ctrl;
+                seen_ctrl = true;
+                prev
+            }
+            "alt" => {
+                let prev = seen_alt;
+                seen_alt = true;
+                prev
+            }
+            "shift" => {
+                let prev = seen_shift;
+                seen_shift = true;
+                prev
+            }
+            _ => {
+                return Err(CliErr::bad_args(format!(
+                    "Invalid key modifier '{m}' in '{raw}' (supported modifiers: ctrl, alt, shift)"
+                )));
+            }
+        };
+        if dup {
+            return Err(CliErr::bad_args(format!(
+                "Duplicate modifier '{m}' in key '{raw}'"
+            )));
+        }
+        mods.push(m);
+    }
+
+    let is_named = NAMED_KEYS.contains(&base);
+    let is_single_alnum = base.len() == 1
+        && base
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+
+    if mods.is_empty() {
+        if !is_named {
+            return Err(CliErr::bad_args(format!(
+                "Invalid key '{raw}' (supported: {}, or modifier chords like ctrl+c, alt+b, shift+tab)",
+                NAMED_KEYS.join(", ")
+            )));
+        }
+        return Ok(base.to_string());
+    }
+
+    if base == "back" || (!is_named && !is_single_alnum) {
+        return Err(CliErr::bad_args(format!(
+            "Invalid key '{base}' in chord '{raw}' (expected a-z, 0-9, or a named key)"
+        )));
+    }
+
+    mods.push(base);
+    Ok(mods.join("+"))
+}
 
 pub(super) fn cmd_tap(
     ctx: &CommandCtx<'_>,
@@ -182,16 +293,12 @@ pub(super) fn cmd_key(
 ) -> Result<i32, CliErr> {
     let parsed = ParsedArgs::parse(spec, sub_args)?;
     let capture = CaptureAfterOpts::from_parsed(&parsed)?;
-    let key = parsed
-        .take_optional_positional(spec.name)?
-        .ok_or_else(|| CliErr::bad_args("key requires KEY (back or enter)"))?
-        .to_lowercase();
-
-    if !matches!(key.as_str(), "back" | "enter") {
-        return Err(CliErr::bad_args(format!(
-            "Invalid key '{key}' (supported: back, enter)"
-        )));
-    }
+    let raw_key = parsed.take_optional_positional(spec.name)?.ok_or_else(|| {
+        CliErr::bad_args(
+            "key requires KEY (e.g. back, enter, tab, esc, up, ctrl+c, alt+b, shift+tab)",
+        )
+    })?;
+    let key = parse_key_chord(raw_key)?;
 
     run_action(
         ctx.client,
@@ -212,7 +319,7 @@ pub(super) fn cmd_wait(
     parsed.expect_no_positionals(spec.name)?;
     let selector = SelectorOpts::from_parsed(&parsed)?;
     if !selector.has_element_selector() {
-        return Err(CliErr::bad_args("wait needs --tag or --text"));
+        return Err(CliErr::bad_args("wait needs --id, --tag or --text"));
     }
 
     let gone = parsed.flag("--gone");
@@ -229,13 +336,13 @@ pub(super) fn cmd_wait(
             .command("ui", Value::Object(ui_args.clone()), ctx.timeout_s)?;
         let nodes: Vec<Value> = resp
             .get("result")
-            .and_then(|r| r.get("nodes"))
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
+            .map(|res| {
+                collect_tree_nodes(res)
+                    .into_iter()
                     .filter(|n| {
                         node_matches_selector(
                             n,
+                            selector.id,
                             selector.tag.as_deref(),
                             selector.text.as_deref(),
                             selector.exact,

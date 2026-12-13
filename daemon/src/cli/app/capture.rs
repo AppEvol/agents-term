@@ -14,9 +14,9 @@ use crate::sys::config::{
 };
 use crate::sys::util::rand_hex;
 
-use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs};
+use super::args::{AfterUiMode, CaptureAfterOpts, CommandCtx, ParsedArgs};
 use super::client::{AppClient, CliErr};
-use super::format::emit;
+use super::format::{emit, format_action_ui_brief, format_ui_diff, UiFormatOptions};
 use super::spec::CommandSpec;
 use super::{EXIT_APP, EXIT_NOT_READY, EXIT_USAGE, PREVIEW_COMMAND, RECORD_CHUNK_BYTES};
 
@@ -342,14 +342,24 @@ pub(super) fn save_png_command(
 pub(super) fn run_action(
     client: &dyn AppClient,
     command: &str,
-    cmd_args: Value,
+    mut cmd_args: Value,
     timeout_s: f64,
     capture: &CaptureAfterOpts,
     pretty: bool,
 ) -> Result<i32, CliErr> {
-    let mut resp = client.command(command, cmd_args, timeout_s)?;
+    let mut rpc_timeout_s = timeout_s;
+    if let Some(mode) = capture.after_ui {
+        let settle_ms = (capture.settle_s * 1000.0).round() as u64;
+        if let Some(obj) = cmd_args.as_object_mut() {
+            obj.insert("after".into(), json!(mode.wire_value()));
+            obj.insert("settleMs".into(), json!(settle_ms));
+        }
+        rpc_timeout_s = timeout_s + capture.settle_s;
+    }
+
+    let mut resp = client.command(command, cmd_args, rpc_timeout_s)?;
     if let Some(out) = capture.screenshot.as_deref() {
-        if capture.settle_s > 0.0 {
+        if capture.after_ui.is_none() && capture.settle_s > 0.0 {
             thread::sleep(Duration::from_secs_f64(capture.settle_s));
         }
         let shot = save_screenshot(client, timeout_s, Some(out))?;
@@ -362,7 +372,23 @@ pub(super) fn run_action(
             obj.insert("screenshot".into(), shot_path);
         }
     }
-    emit(&resp, pretty);
+
+    if capture.brief {
+        match capture.after_ui {
+            Some(AfterUiMode::Ui) => {
+                println!(
+                    "{}",
+                    format_action_ui_brief(command, &resp, UiFormatOptions::default())
+                );
+            }
+            Some(AfterUiMode::Diff) => {
+                println!("{}", format_ui_diff(command, &resp));
+            }
+            None => emit(&resp, pretty),
+        }
+    } else {
+        emit(&resp, pretty);
+    }
     Ok(0)
 }
 

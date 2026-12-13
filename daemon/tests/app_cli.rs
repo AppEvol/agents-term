@@ -255,12 +255,14 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
         }
         "ui" => {
             st.ui_calls += 1;
+            let flat_mode = args.get("flat").and_then(Value::as_bool) == Some(true);
             let all_nodes = vec![
                 json!({
                     "id": 4,
                     "window": 0,
                     "bounds": [900, 2100, 1060, 2300],
                     "center": [980, 2200],
+                    "kind": "Button",
                     "role": "Button",
                     "description": "Send",
                     "tag": "send_button",
@@ -271,6 +273,7 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
                     "window": 1,
                     "bounds": [0, 2100, 880, 2300],
                     "center": [440, 2200],
+                    "kind": "TextField",
                     "text": "Message",
                     "value": "dra\"ft",
                     "tag": "composer_input",
@@ -281,25 +284,126 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
                     "selected": false,
                 }),
             ];
-            let wanted = args.get("tag").and_then(Value::as_str);
-            let nodes: Vec<Value> = if let Some(w) = wanted {
+            let wanted_tag = args.get("tag").and_then(Value::as_str);
+            let wanted_id = args.get("id").and_then(Value::as_i64);
+            let matching_nodes: Vec<Value> = if wanted_tag.is_some() || wanted_id.is_some() {
                 all_nodes
                     .into_iter()
-                    .filter(|n| n["tag"].as_str() == Some(w) && st.ui_calls >= st.appears_after)
+                    .filter(|n| {
+                        let tag_ok = wanted_tag.is_none_or(|w| n["tag"].as_str() == Some(w));
+                        let id_ok = wanted_id.is_none_or(|id| n["id"].as_i64() == Some(id));
+                        tag_ok && id_ok && st.ui_calls >= st.appears_after
+                    })
                     .collect()
             } else {
                 all_nodes
             };
-            json!({
-                "width": 1080,
-                "height": 2400,
-                "nodeCount": nodes.len(),
-                "nodes": nodes,
-                "windows": [
-                    { "index": 0, "type": "activity" },
-                    { "index": 1, "type": "popup" }
-                ]
-            })
+
+            if flat_mode {
+                json!({
+                    "width": 1080,
+                    "height": 2400,
+                    "nodeCount": matching_nodes.len(),
+                    "nodes": matching_nodes,
+                    "windows": [
+                        { "index": 0, "type": "activity", "bounds": [0, 0, 1080, 2400], "modal": false },
+                        { "index": 1, "type": "popup", "bounds": [0, 2000, 1080, 2400], "modal": true }
+                    ]
+                })
+            } else if wanted_tag.is_some() || wanted_id.is_some() {
+                let roots: Vec<Value> = if matching_nodes.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![json!({
+                        "id": 100,
+                        "window": 0,
+                        "bounds": [0, 0, 1080, 2400],
+                        "center": [540, 1200],
+                        "kind": "Region",
+                        "tag": "root_container",
+                        "children": matching_nodes,
+                    })]
+                };
+                let count = roots
+                    .first()
+                    .and_then(|r| r["children"].as_array())
+                    .map_or(0, Vec::len);
+                json!({
+                    "width": 1080,
+                    "height": 2400,
+                    "screen": "workspace",
+                    "nodeCount": count,
+                    "roots": roots,
+                    "windows": [
+                        { "index": 0, "type": "activity", "bounds": [0, 0, 1080, 2400], "modal": false }
+                    ]
+                })
+            } else {
+                json!({
+                    "width": 1080,
+                    "height": 2400,
+                    "screen": "workspace",
+                    "activeModal": "new_tab",
+                    "drawerOpen": false,
+                    "selectedTabId": "tab_abc",
+                    "connectionState": "CONNECTED",
+                    "ime": { "visible": true, "heightPx": 740 },
+                    "focusedNodeId": 131,
+                    "activeWindow": 1,
+                    "obscuredWindows": [0],
+                    "nodeCount": 4,
+                    "windows": [
+                        { "index": 0, "type": "activity", "bounds": [0, 0, 1080, 2400], "modal": false },
+                        { "index": 1, "type": "dialog", "bounds": [0, 420, 1080, 2400], "modal": true }
+                    ],
+                    "roots": [
+                        {
+                            "id": 108,
+                            "window": 1,
+                            "bounds": [0, 420, 1080, 2400],
+                            "center": [540, 1410],
+                            "kind": "Region",
+                            "tag": "new_tab_sheet",
+                            "scrollable": true,
+                            "scroll": { "y": { "value": 0.0, "max": 1420.0, "reverse": false } },
+                            "children": [
+                                {
+                                    "id": 112,
+                                    "window": 1,
+                                    "bounds": [40, 460, 400, 520],
+                                    "center": [220, 490],
+                                    "kind": "Heading",
+                                    "text": "New Tab",
+                                    "heading": true
+                                },
+                                {
+                                    "id": 124,
+                                    "window": 1,
+                                    "bounds": [40, 540, 500, 640],
+                                    "center": [270, 590],
+                                    "tag": "agent_option_shell",
+                                    "text": "Shell",
+                                    "clickable": true,
+                                    "selected": false
+                                },
+                                {
+                                    "id": 131,
+                                    "window": 1,
+                                    "bounds": [40, 660, 1040, 760],
+                                    "center": [540, 710],
+                                    "kind": "TextField",
+                                    "tag": "new_tab_name_input",
+                                    "value": "fix-tree",
+                                    "truncated": true,
+                                    "originalLength": 20,
+                                    "editable": true,
+                                    "focused": true
+                                }
+                            ]
+                        }
+                    ]
+                })
+            }
         }
         "tap" | "long_press" | "swipe" | "scroll" | "type" | "key" if !st.control => {
             write_http(
@@ -314,6 +418,120 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
                 .as_bytes(),
             );
             return;
+        }
+        "tap" | "long_press" | "swipe" | "scroll" | "type" | "key" => {
+            let mut res = serde_json::Map::new();
+            res.insert("echo".into(), args.clone());
+            if matches!(command, "tap" | "long_press" | "type") {
+                let target_id = args.get("id").and_then(Value::as_i64).unwrap_or(124);
+                let target_tag = args
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .unwrap_or("agent_option_shell");
+                res.insert("node".into(), json!({ "id": target_id, "tag": target_tag }));
+            }
+            if command == "scroll" {
+                if let Some(dir) = args.get("direction").cloned() {
+                    res.insert("direction".into(), dir);
+                }
+            }
+            if command == "swipe" {
+                if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
+                    args.get("x1").and_then(Value::as_i64),
+                    args.get("y1").and_then(Value::as_i64),
+                    args.get("x2").and_then(Value::as_i64),
+                    args.get("y2").and_then(Value::as_i64),
+                ) {
+                    res.insert("from".into(), json!([x1, y1]));
+                    res.insert("to".into(), json!([x2, y2]));
+                }
+            }
+            if command == "key" {
+                if let Some(k) = args.get("key").cloned() {
+                    res.insert("key".into(), k);
+                }
+                res.insert("outcome".into(), json!("dismissed"));
+            }
+            match args.get("after").and_then(Value::as_str) {
+                Some("ui") => {
+                    res.insert(
+                        "ui".into(),
+                        json!({
+                            "width": 1080,
+                            "height": 2400,
+                            "screen": "workspace",
+                            "activeWindow": 1,
+                            "nodeCount": 1,
+                            "windows": [
+                                { "index": 1, "type": "dialog", "bounds": [0, 420, 1080, 2400], "modal": true }
+                            ],
+                            "roots": [
+                                {
+                                    "id": 124,
+                                    "window": 1,
+                                    "bounds": [40, 540, 500, 640],
+                                    "center": [270, 590],
+                                    "tag": "agent_option_shell",
+                                    "text": "Shell",
+                                    "clickable": true,
+                                    "selected": true
+                                }
+                            ]
+                        }),
+                    );
+                }
+                Some("diff") => {
+                    res.insert(
+                        "uiDiff".into(),
+                        json!({
+                            "changed": true,
+                            "headerChanges": {
+                                "activeModal": { "before": "new_tab", "after": null }
+                            },
+                            "windowsAdded": [],
+                            "windowsRemoved": [
+                                { "index": 1, "type": "dialog", "bounds": [0, 420, 1080, 2400], "modal": true }
+                            ],
+                            "mutated": [
+                                {
+                                    "id": 118,
+                                    "window": 1,
+                                    "tag": "agent_option_codex",
+                                    "changes": {
+                                        "selected": { "before": true, "after": false }
+                                    }
+                                },
+                                {
+                                    "id": 124,
+                                    "window": 1,
+                                    "tag": "agent_option_shell",
+                                    "changes": {
+                                        "selected": { "before": false, "after": true }
+                                    }
+                                }
+                            ],
+                            "added": [
+                                {
+                                    "id": 145,
+                                    "window": 1,
+                                    "tag": "shell_notice",
+                                    "text": "Starts an interactive shell session"
+                                }
+                            ],
+                            "removed": [
+                                {
+                                    "id": 99,
+                                    "window": 1,
+                                    "tag": "old_hint",
+                                    "text": "Old"
+                                }
+                            ]
+                        }),
+                    );
+                }
+                _ => {}
+            }
+            Value::Object(res)
         }
         "record_start" | "record_stop" | "record_status" | "record_read" if !st.recording => {
             write_http(
@@ -1056,19 +1274,55 @@ fn action_can_capture_a_screenshot_afterwards() {
 fn ui_json_filters_and_brief_listing() {
     let h = CliHarness::new();
     assert_eq!(
-        h.sent(&["ui", "--text", "send", "--interactive"]),
+        h.sent(&[
+            "ui",
+            "--text",
+            "send",
+            "--interactive",
+            "--all-windows",
+            "--unmerged",
+            "--include-hidden",
+            "--max-depth",
+            "3",
+            "--id",
+            "@124",
+            "--within",
+            "new_tab_sheet",
+            "--within-id",
+            "@108",
+            "--index",
+            "1",
+        ]),
         vec![(
             "ui".into(),
-            json!({ "text": "send", "interactiveOnly": true })
+            json!({
+                "text": "send",
+                "interactiveOnly": true,
+                "allWindows": true,
+                "unmerged": true,
+                "includeHidden": true,
+                "maxDepth": 3,
+                "id": 124,
+                "withinTag": "new_tab_sheet",
+                "withinId": 108,
+                "index": 1,
+            })
         )]
     );
 
     let out = h.run(&["ui"]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(parse_json(&out.stdout)["result"]["nodeCount"], json!(2));
+    let ui_json = parse_json(&out.stdout);
+    assert_eq!(ui_json["result"]["nodeCount"], json!(4));
+    assert!(ui_json["result"]["roots"].is_array());
 
+    // `--brief` and `--tree` produce identical indented DOM-like output.
     let brief = h.run(&["ui", "--brief"]);
     assert_eq!(brief.status.code(), Some(0));
+    let tree = h.run(&["ui", "--tree"]);
+    assert_eq!(tree.status.code(), Some(0));
+    assert_eq!(brief.stdout, tree.stdout);
+
     let lines: Vec<String> = String::from_utf8_lossy(&brief.stdout)
         .lines()
         .map(str::to_string)
@@ -1076,11 +1330,331 @@ fn ui_json_filters_and_brief_listing() {
     assert_eq!(
         lines,
         vec![
-            "# 1080x2400 screenshot pixels; windows 0:activity, 1:popup; [x,y] is each element's center",
-            "[980,2200] Button description=\"Send\" tag=send_button clickable",
-            "[440,2200] \"Message\" value=\"dra\\\"ft\" tag=composer_input toggle=on selected=false editable focused disabled window=1",
+            "# screen=workspace modal=new_tab drawer=closed tab=tab_abc conn=CONNECTED ime=visible(740px) focus=@131",
+            "# viewport=1080x2400 active=window[1:dialog,modal] (obscured: window[0:activity]; use --all-windows)",
+            "window[1] dialog modal [0,420..1080,2400]:",
+            "  @108 region #new_tab_sheet scrollY=0% (can-scroll-down) scrollable:",
+            "    @112 heading \"New Tab\"",
+            "    @124 #agent_option_shell \"Shell\" selected=false clickable",
+            "    @131 textfield #new_tab_name_input val=\"fix-tree\"…[+12] editable focused",
         ]
     );
+
+    // `--bounds` includes `[l,t..r,b]` geometry per node.
+    let with_bounds = h.run(&["ui", "--tree", "--bounds"]);
+    assert_eq!(with_bounds.status.code(), Some(0));
+    let bounds_text = String::from_utf8_lossy(&with_bounds.stdout);
+    assert!(bounds_text.contains("@124 #agent_option_shell [40,540..500,640] \"Shell\""));
+
+    // `--max-depth 0` collapses children with a count hint.
+    let shallow = h.run(&["ui", "--brief", "--max-depth", "0"]);
+    assert_eq!(shallow.status.code(), Some(0));
+    let shallow_text = String::from_utf8_lossy(&shallow.stdout);
+    assert!(shallow_text.contains("(+3 children)"));
+    assert!(!shallow_text.contains("@112"));
+
+    // `--flat` requests flat `nodes` list and renders one-line-per-node output.
+    let flat = h.run(&["ui", "--brief", "--flat"]);
+    assert_eq!(flat.status.code(), Some(0));
+    let flat_lines: Vec<String> = String::from_utf8_lossy(&flat.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        flat_lines,
+        vec![
+            "# viewport=1080x2400 windows=0:activity, 1:popup,modal; [x,y] is center",
+            "[980,2200] @4 button #send_button desc=\"Send\" clickable",
+            "[440,2200] @3 textfield #composer_input \"Message\" val=\"dra\\\"ft\" toggle=on selected=false editable focused disabled window=1",
+        ]
+    );
+
+    // Invalid `ui` flag values fail cleanly with `bad_args`.
+    for argv in [
+        &["ui", "--max-depth", "-1"][..],
+        &["ui", "--id", "@notanumber"][..],
+        &["ui", "--within-id", "bad"][..],
+    ] {
+        let bad = h.run(argv);
+        assert_eq!(bad.status.code(), Some(EXIT_USAGE), "argv={argv:?}");
+        assert_eq!(parse_json(&bad.stderr)["code"], json!("bad_args"));
+    }
+}
+
+#[test]
+fn selector_extensions_id_within_and_all_windows() {
+    let h = CliHarness::new();
+
+    assert_eq!(
+        h.sent(&["tap", "--id", "124"]),
+        vec![("tap".into(), json!({ "id": 124 }))]
+    );
+    assert_eq!(
+        h.sent(&["tap", "--id", "@124", "--all-windows"]),
+        vec![("tap".into(), json!({ "id": 124, "allWindows": true }))]
+    );
+    assert_eq!(
+        h.sent(&["tap", "--within", "tab_row_1", "--text", "Close"]),
+        vec![(
+            "tap".into(),
+            json!({ "withinTag": "tab_row_1", "text": "Close" })
+        )]
+    );
+    assert_eq!(
+        h.sent(&["tap", "--within-id", "@50", "--tag", "close_btn"]),
+        vec![("tap".into(), json!({ "withinId": 50, "tag": "close_btn" }))]
+    );
+    assert_eq!(
+        h.sent(&["long-press", "--id", "@124", "--duration-ms", "900"]),
+        vec![("long_press".into(), json!({ "id": 124, "durationMs": 900 }))]
+    );
+    assert_eq!(
+        h.sent(&["scroll", "down", "--id", "@108", "--all-windows"]),
+        vec![(
+            "scroll".into(),
+            json!({ "id": 108, "allWindows": true, "direction": "down" })
+        )]
+    );
+    assert_eq!(
+        h.sent(&[
+            "type",
+            "hello",
+            "--id",
+            "@131",
+            "--within",
+            "new_tab_sheet",
+            "--replace",
+            "--submit",
+        ]),
+        vec![(
+            "type".into(),
+            json!({
+                "id": 131,
+                "withinTag": "new_tab_sheet",
+                "replace": true,
+                "submit": true,
+                "text": "hello",
+            })
+        )]
+    );
+
+    // Reject conflicting coordinates + new selector flags.
+    for argv in [
+        &["tap", "10", "20", "--id", "42"][..],
+        &["tap", "10", "20", "--within", "row"][..],
+        &["tap", "10", "20", "--within-id", "@5"][..],
+        &["tap", "10", "20", "--all-windows"][..],
+    ] {
+        let bad = h.run(argv);
+        assert_eq!(bad.status.code(), Some(EXIT_USAGE), "argv={argv:?}");
+        assert_eq!(parse_json(&bad.stderr)["code"], json!("bad_args"));
+    }
+}
+
+#[test]
+fn post_action_ui_and_ui_diff_json_and_brief() {
+    let h = CliHarness::new();
+
+    // 1. `--ui` in JSON mode sends `after: "ui"` and `settleMs` in a single RPC.
+    let ui_out = h.run(&[
+        "tap",
+        "--tag",
+        "agent_option_shell",
+        "--ui",
+        "--settle",
+        "0.25",
+    ]);
+    assert_eq!(
+        ui_out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&ui_out.stderr)
+    );
+    let ui_resp = parse_json(&ui_out.stdout);
+    assert_eq!(ui_resp["result"]["echo"]["after"], json!("ui"));
+    assert_eq!(ui_resp["result"]["echo"]["settleMs"], json!(250));
+    assert!(ui_resp["result"]["ui"]["roots"].is_array());
+    assert_eq!(h.server.state.lock().unwrap().requests.len(), 1);
+
+    // 2. `--ui --brief` renders action summary + indented UI tree.
+    let ui_brief = h.run(&[
+        "tap",
+        "--tag",
+        "agent_option_shell",
+        "--ui",
+        "--brief",
+        "--settle",
+        "0",
+    ]);
+    assert_eq!(ui_brief.status.code(), Some(0));
+    let ui_brief_text = String::from_utf8_lossy(&ui_brief.stdout);
+    assert!(ui_brief_text.starts_with("tapped @124 #agent_option_shell\n"));
+    assert!(ui_brief_text.contains("@124 #agent_option_shell \"Shell\" selected=true clickable"));
+
+    // 3. `--ui-diff --brief` (and `--tree` alias) renders concise structural diff.
+    let diff_brief = h.run(&[
+        "tap",
+        "--tag",
+        "agent_option_shell",
+        "--ui-diff",
+        "--brief",
+        "--settle",
+        "0",
+    ]);
+    assert_eq!(diff_brief.status.code(), Some(0));
+    let diff_tree = h.run(&[
+        "tap",
+        "--tag",
+        "agent_option_shell",
+        "--ui-diff",
+        "--tree",
+        "--settle",
+        "0",
+    ]);
+    assert_eq!(diff_tree.status.code(), Some(0));
+    assert_eq!(diff_brief.stdout, diff_tree.stdout);
+    let diff_lines: Vec<String> = String::from_utf8_lossy(&diff_brief.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        diff_lines,
+        vec![
+            "tapped @124 #agent_option_shell",
+            "header activeModal: \"new_tab\" -> null",
+            "- window[1] dialog modal",
+            "~ @118 #agent_option_codex: selected true -> false",
+            "~ @124 #agent_option_shell: selected false -> true",
+            "+ @145 #shell_notice \"Starts an interactive shell session\"",
+            "- @99 #old_hint \"Old\"",
+        ]
+    );
+
+    // 4. `type --ui-diff --brief` NEVER echoes typed text for privacy.
+    let type_diff = h.run(&[
+        "type",
+        "super-secret-value",
+        "--tag",
+        "composer_input",
+        "--ui-diff",
+        "--brief",
+        "--settle",
+        "0",
+    ]);
+    assert_eq!(type_diff.status.code(), Some(0));
+    let type_text = String::from_utf8_lossy(&type_diff.stdout);
+    assert!(type_text.starts_with("typed into @124 #composer_input\n"));
+    assert!(!type_text.contains("super-secret-value"));
+
+    // 5. `key back --ui-diff --brief` renders key outcome + diff, and large `--settle` bumps timeoutMs.
+    h.server.state.lock().unwrap().requests.clear();
+    let key_diff = h.run(&["key", "back", "--ui-diff", "--brief", "--settle", "3"]);
+    assert_eq!(key_diff.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&key_diff.stdout).starts_with("key back -> dismissed\n"));
+    let timeout_ms = h.server.state.lock().unwrap().requests[0]["timeoutMs"]
+        .as_u64()
+        .unwrap();
+    assert!(timeout_ms >= 18_000, "timeoutMs={timeout_ms}");
+
+    // 6. All other control commands accept `--ui-diff --brief`.
+    for argv in [
+        &[
+            "long-press",
+            "--tag",
+            "msg",
+            "--ui-diff",
+            "--brief",
+            "--settle",
+            "0",
+        ][..],
+        &[
+            "swipe",
+            "100",
+            "1200",
+            "900",
+            "1200",
+            "--ui-diff",
+            "--brief",
+            "--settle",
+            "0",
+        ][..],
+        &["scroll", "down", "--ui-diff", "--brief", "--settle", "0"][..],
+    ] {
+        let res = h.run(argv);
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "argv={argv:?} stderr={}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+
+    // 7. Reject invalid flag combinations (`--ui` + `--ui-diff`, `--brief` without `--ui`/`--ui-diff`).
+    for argv in [
+        &["tap", "--tag", "x", "--ui", "--ui-diff"][..],
+        &["tap", "--tag", "x", "--brief"][..],
+        &["key", "back", "--tree"][..],
+        &["swipe", "1", "2", "3", "4", "--ui", "--ui-diff"][..],
+    ] {
+        let bad = h.run(argv);
+        assert_eq!(bad.status.code(), Some(EXIT_USAGE), "argv={argv:?}");
+        assert_eq!(parse_json(&bad.stderr)["code"], json!("bad_args"));
+    }
+}
+
+#[test]
+fn expanded_key_named_keys_and_modifier_chords() {
+    let h = CliHarness::new();
+
+    for (input, expected) in [
+        ("back", "back"),
+        ("enter", "enter"),
+        ("return", "enter"),
+        ("tab", "tab"),
+        ("esc", "esc"),
+        ("escape", "esc"),
+        ("backspace", "backspace"),
+        ("delete", "delete"),
+        ("space", "space"),
+        ("up", "up"),
+        ("down", "down"),
+        ("left", "left"),
+        ("right", "right"),
+        ("home", "home"),
+        ("end", "end"),
+        ("pgup", "pgup"),
+        ("pageup", "pgup"),
+        ("pgdn", "pgdn"),
+        ("pagedown", "pgdn"),
+        ("ctrl+c", "ctrl+c"),
+        ("CTRL+D", "ctrl+d"),
+        ("alt+b", "alt+b"),
+        ("shift+tab", "shift+tab"),
+        ("ctrl+shift+c", "ctrl+shift+c"),
+        ("ctrl+left", "ctrl+left"),
+    ] {
+        assert_eq!(
+            h.sent(&["key", input]),
+            vec![("key".into(), json!({ "key": expected }))],
+            "input={input}"
+        );
+    }
+
+    for invalid in [
+        "",
+        "ctrl+",
+        "+c",
+        "ctrl++c",
+        "meta+c",
+        "ctrl+ctrl+c",
+        "ctrl+back",
+        "foobar",
+        "ctrl+foo",
+    ] {
+        let out = h.run(&["key", invalid]);
+        assert_eq!(out.status.code(), Some(EXIT_USAGE), "invalid={invalid:?}");
+        assert_eq!(parse_json(&out.stderr)["code"], json!("bad_args"));
+    }
 }
 
 #[test]
@@ -1133,6 +1707,30 @@ fn wait_polls_until_element_appears_or_times_out() {
     let bad = h.run(&["wait"]);
     assert_eq!(bad.status.code(), Some(EXIT_USAGE));
     assert_eq!(parse_json(&bad.stderr)["code"], json!("bad_args"));
+
+    // `wait` also works with `--id @N`, `--within`, and `--all-windows` over nested `roots`.
+    h.server.state.lock().unwrap().requests.clear();
+    let by_id = h.run(&[
+        "wait",
+        "--id",
+        "@4",
+        "--within",
+        "root_container",
+        "--all-windows",
+        "--interval",
+        "0.05",
+    ]);
+    assert_eq!(
+        by_id.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&by_id.stderr)
+    );
+    assert_eq!(parse_json(&by_id.stdout)["nodes"][0]["id"], json!(4));
+    let req_args = &h.server.state.lock().unwrap().requests[0]["args"];
+    assert_eq!(req_args["id"], json!(4));
+    assert_eq!(req_args["withinTag"], json!("root_container"));
+    assert_eq!(req_args["allWindows"], json!(true));
 }
 
 #[test]

@@ -204,6 +204,12 @@ pub(super) const GLOBAL_FLAGS: &[FlagSpec] = &[
 ];
 
 // Reusable flag definitions shared across commands.
+const FLAG_ID: FlagSpec = FlagSpec::value_flag(
+    "--id",
+    None,
+    "N",
+    "Element by stable node ID from `ui --brief` (accepts N or @N)",
+);
 const FLAG_TAG: FlagSpec =
     FlagSpec::value_flag("--tag", None, "TAG", "Element with exact Compose testTag");
 const FLAG_TEXT: FlagSpec = FlagSpec::value_flag(
@@ -220,23 +226,56 @@ const FLAG_INDEX: FlagSpec = FlagSpec::value_flag(
     "N",
     "Pick N-th match when several match (default: 0)",
 );
+const FLAG_WITHIN: FlagSpec = FlagSpec::value_flag(
+    "--within",
+    None,
+    "TAG",
+    "Scope search to descendants of element with testTag TAG",
+);
+const FLAG_WITHIN_ID: FlagSpec = FlagSpec::value_flag(
+    "--within-id",
+    None,
+    "N",
+    "Scope search to descendants of node ID N (accepts N or @N)",
+);
+const FLAG_ALL_WINDOWS: FlagSpec = FlagSpec::bool_flag(
+    "--all-windows",
+    None,
+    "Include obscured background windows behind active modals",
+);
 const FLAG_XY: FlagSpec = FlagSpec::pair_flag(
     "--xy",
     "X",
     "Y",
     "Target position in screenshot pixels (alternative to positional X Y)",
 );
+const FLAG_UI_AFTER: FlagSpec = FlagSpec::bool_flag(
+    "--ui",
+    None,
+    "Return settled post-action UI tree in the same call",
+);
+const FLAG_UI_DIFF: FlagSpec = FlagSpec::bool_flag(
+    "--ui-diff",
+    None,
+    "Return structural diff of UI changes after the action settles",
+);
+const FLAG_BRIEF_AFTER: FlagSpec = FlagSpec::bool_flag(
+    "--brief",
+    None,
+    "Render returned --ui or --ui-diff as compact text instead of JSON",
+)
+.with_alias("--tree");
 const FLAG_SCREENSHOT: FlagSpec = FlagSpec::value_flag(
     "--screenshot",
     Some("-s"),
     "PNG",
-    "Capture a PNG after the action and include its path in JSON",
+    "Capture a PNG after the action and include its path in JSON (for visual checks)",
 );
 const FLAG_SETTLE: FlagSpec = FlagSpec::value_flag(
     "--settle",
     None,
     "SEC",
-    "Seconds to wait before --screenshot (default: 0.6)",
+    "Seconds to wait before --ui, --ui-diff, or --screenshot (default: 0.6)",
 );
 
 const LOGS_FLAGS: &[FlagSpec] = &[
@@ -385,22 +424,58 @@ const UI_FLAGS: &[FlagSpec] = &[
     FlagSpec::bool_flag(
         "--brief",
         None,
-        "Print one readable line per element instead of JSON",
+        "Print compact indented DOM-like UI tree instead of JSON",
+    )
+    .with_alias("--tree"),
+    FlagSpec::bool_flag(
+        "--bounds",
+        None,
+        "Include `[l,t..r,b]` bounds on each node in `--brief` output",
+    ),
+    FlagSpec::bool_flag(
+        "--flat",
+        None,
+        "Return flat pre-order `nodes` list instead of nested `roots` tree",
     ),
     FlagSpec::bool_flag(
         "--interactive",
         None,
         "Only clickable, longClickable, scrollable, or editable elements",
     ),
+    FLAG_ALL_WINDOWS,
+    FlagSpec::bool_flag(
+        "--unmerged",
+        None,
+        "Inspect unmerged Compose semantics tree",
+    ),
+    FlagSpec::bool_flag(
+        "--include-hidden",
+        None,
+        "Include nodes marked invisible/hidden from accessibility",
+    ),
+    FlagSpec::value_flag(
+        "--max-depth",
+        None,
+        "N",
+        "Limit rendered/returned tree depth (0 = root level only)",
+    ),
+    FLAG_ID,
     FLAG_TAG,
     FLAG_TEXT,
     FLAG_EXACT,
+    FLAG_INDEX,
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
 ];
 
 const WAIT_FLAGS: &[FlagSpec] = &[
+    FLAG_ID,
     FLAG_TAG,
     FLAG_TEXT,
     FLAG_EXACT,
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
+    FLAG_ALL_WINDOWS,
     FlagSpec::bool_flag("--gone", None, "Wait until no element matches"),
     FlagSpec::value_flag(
         "--wait-timeout",
@@ -418,20 +493,31 @@ const WAIT_FLAGS: &[FlagSpec] = &[
 
 const TAP_FLAGS: &[FlagSpec] = &[
     FLAG_XY,
+    FLAG_ID,
     FLAG_TAG,
     FLAG_TEXT,
     FLAG_EXACT,
     FLAG_INDEX,
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
+    FLAG_ALL_WINDOWS,
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
     FLAG_SCREENSHOT,
     FLAG_SETTLE,
 ];
 
 const LONG_PRESS_FLAGS: &[FlagSpec] = &[
     FLAG_XY,
+    FLAG_ID,
     FLAG_TAG,
     FLAG_TEXT,
     FLAG_EXACT,
     FLAG_INDEX,
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
+    FLAG_ALL_WINDOWS,
     FlagSpec::value_flag(
         "--duration-ms",
         None,
@@ -439,6 +525,9 @@ const LONG_PRESS_FLAGS: &[FlagSpec] = &[
         "Hold duration in ms (default: 800)",
     )
     .with_alias("--duration"),
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
     FLAG_SCREENSHOT,
     FLAG_SETTLE,
 ];
@@ -457,6 +546,9 @@ const SWIPE_FLAGS: &[FlagSpec] = &[
         "MS",
         "Rest at end before lifting to prevent fling (default: 0)",
     ),
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
     FLAG_SCREENSHOT,
     FLAG_SETTLE,
 ];
@@ -474,15 +566,28 @@ const SCROLL_FLAGS: &[FlagSpec] = &[
         "FRAC",
         "Fraction of container size to scroll (0.05..0.9, default: 0.6)",
     ),
+    FLAG_ID,
     FLAG_TAG,
     FLAG_TEXT,
     FLAG_EXACT,
     FLAG_INDEX,
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
+    FLAG_ALL_WINDOWS,
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
     FLAG_SCREENSHOT,
     FLAG_SETTLE,
 ];
 
 const TYPE_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "--id",
+        None,
+        "N",
+        "Text field by stable node ID from `ui --brief` (accepts N or @N)",
+    ),
     FlagSpec::value_flag("--tag", None, "TAG", "Text field with exact testTag"),
     FlagSpec::value_flag(
         "--field",
@@ -497,6 +602,9 @@ const TYPE_FLAGS: &[FlagSpec] = &[
         "N",
         "Pick N-th matching field (default: 0)",
     ),
+    FLAG_WITHIN,
+    FLAG_WITHIN_ID,
+    FLAG_ALL_WINDOWS,
     FlagSpec::bool_flag(
         "--replace",
         None,
@@ -508,11 +616,20 @@ const TYPE_FLAGS: &[FlagSpec] = &[
         None,
         "Run the field's keyboard action (Send, Done, Search...)",
     ),
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
     FLAG_SCREENSHOT,
     FLAG_SETTLE,
 ];
 
-const KEY_FLAGS: &[FlagSpec] = &[FLAG_SCREENSHOT, FLAG_SETTLE];
+const KEY_FLAGS: &[FlagSpec] = &[
+    FLAG_UI_AFTER,
+    FLAG_UI_DIFF,
+    FLAG_BRIEF_AFTER,
+    FLAG_SCREENSHOT,
+    FLAG_SETTLE,
+];
 
 const RAW_FLAGS: &[FlagSpec] = &[FlagSpec::value_flag(
     "--args",
@@ -598,9 +715,10 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "screenshot",
         group: CommandGroup::Inspection,
-        summary: "Capture app window PNG (-o PATH)",
+        summary: "Capture app window PNG (-o PATH) for visual/layout checks",
         usage_tail: "[-o|--output PATH]",
         description: "Capture the foreground app window (including open dialogs and menus) to a PNG file.\n\
+                      Reserve screenshots for visual/layout checks — prefer `ui --brief` and `--ui-diff` for routine inspection.\n\
                       Replaces `pngBase64` in the JSON output with `path` and `bytes`.",
         positionals: &[],
         flags: SCREENSHOT_FLAGS,
@@ -632,21 +750,28 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "ui",
         group: CommandGroup::Inspection,
-        summary: "List on-screen UI elements (--brief, --interactive, --tag, --text, --exact)",
-        usage_tail: "[--brief] [--interactive] [--tag TAG] [--text TEXT] [--exact]",
-        description: "List elements currently visible on screen with screenshot-pixel bounds, center `[x,y]`,\n\
-                      test tags, roles, text/value/description, and interactive flags.",
+        summary: "Inspect hierarchical UI state tree (--brief/--tree, --bounds, --all-windows, --within)",
+        usage_tail: "[--brief|--tree] [--bounds] [--flat] [--interactive] [--all-windows] [--unmerged] [--include-hidden] [--max-depth N] [--id N] [--tag TAG] [--text TEXT] [--exact] [--index N] [--within TAG] [--within-id N]",
+        description: "Inspect the foreground app's hierarchical UI state tree (`roots`) with screen/modal/drawer/IME\n\
+                      header metadata, stable `@id` node IDs, test tags, roles, scroll ranges, and interactive states.\n\
+                      By default scopes to the active modal window when a modal overlay is open (pass `--all-windows` to include obscured windows).\n\
+                      Use `--brief` (or `--tree`) for a compact indented tree.",
         positionals: &[],
         flags: UI_FLAGS,
         subactions: &[],
-        examples: &[],
+        examples: &[
+            "ui --brief",
+            "ui --tree --bounds",
+            "ui --within tab_row_abc --brief",
+            "ui --all-windows --brief",
+        ],
         handler: cmd_ui,
     },
     CommandSpec {
         name: "wait",
         group: CommandGroup::Inspection,
-        summary: "Poll `ui` until a matching element appears or disappears (--gone)",
-        usage_tail: "(--tag TAG | --text TEXT) [--exact] [--gone] [--wait-timeout SEC] [--interval SEC]",
+        summary: "Poll `ui` until a matching element appears or disappears (--id/--tag/--text, --gone)",
+        usage_tail: "(--id N | --tag TAG | --text TEXT) [--exact] [--within TAG] [--within-id N] [--all-windows] [--gone] [--wait-timeout SEC] [--interval SEC]",
         description: "Poll `ui` until a matching element appears (or disappears with --gone). Exits 4 (`wait_timeout`) on timeout.",
         positionals: &[],
         flags: WAIT_FLAGS,
@@ -711,24 +836,30 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "tap",
         group: CommandGroup::Control,
-        summary: "Tap `X Y` (or `--xy X Y`) or `--tag` / `--text`",
-        usage_tail: "(X Y | --xy X Y | --tag TAG | --text TEXT) [--exact] [--index N] [-s|--screenshot PNG] [--settle SEC]",
-        description: "Tap a screenshot-pixel coordinate or UI element. Requires 'Allow VM agents to control the app'.",
+        summary: "Tap `--id N`, `--tag`, `--text`, or `X Y` (supports --ui / --ui-diff)",
+        usage_tail: "(X Y | --xy X Y | --id N | --tag TAG | --text TEXT) [--exact] [--index N] [--within TAG] [--within-id N] [--all-windows] [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
+        description: "Tap a UI element (`--id`, `--tag`, `--text`, optionally scoped with `--within`) or screenshot-pixel coordinate.\n\
+                      Pass `--ui-diff --brief` or `--ui --brief` to verify the settled result without taking a screenshot.\n\
+                      Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
             label: "X Y",
             help: "Tap position in screenshot pixels",
         }],
         flags: TAP_FLAGS,
         subactions: &[],
-        examples: &[],
+        examples: &[
+            "tap --tag agent_option_shell --ui-diff --brief",
+            "tap --id @124 --ui-diff --brief",
+            "tap --within tab_row_abc --text \"Close\" --ui-diff --brief",
+        ],
         handler: cmd_tap,
     },
     CommandSpec {
         name: "long-press",
         group: CommandGroup::Control,
-        summary: "Press and hold `X Y` (or `--xy X Y`) or `--tag` / `--text` (--duration-ms)",
-        usage_tail: "(X Y | --xy X Y | --tag TAG | --text TEXT) [--exact] [--index N] [--duration-ms MS] [-s|--screenshot PNG] [--settle SEC]",
-        description: "Press and hold a screenshot-pixel coordinate or UI element. Requires 'Allow VM agents to control the app'.",
+        summary: "Press and hold `--id N`, `--tag`, `--text`, or `X Y` (--duration-ms)",
+        usage_tail: "(X Y | --xy X Y | --id N | --tag TAG | --text TEXT) [--exact] [--index N] [--within TAG] [--within-id N] [--all-windows] [--duration-ms MS] [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
+        description: "Press and hold a UI element or screenshot-pixel coordinate. Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
             label: "X Y",
             help: "Position in screenshot pixels",
@@ -741,8 +872,8 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "swipe",
         group: CommandGroup::Control,
-        summary: "Drag `X1 Y1 X2 Y2` (--duration-ms, --hold-ms)",
-        usage_tail: "X1 Y1 X2 Y2 [--duration-ms MS] [--hold-ms MS] [-s|--screenshot PNG] [--settle SEC]",
+        summary: "Drag `X1 Y1 X2 Y2` (--duration-ms, --hold-ms, --ui/--ui-diff)",
+        usage_tail: "X1 Y1 X2 Y2 [--duration-ms MS] [--hold-ms MS] [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
         description: "Drag a finger from (X1, Y1) to (X2, Y2) in screenshot pixels. Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
             label: "X1 Y1 X2 Y2",
@@ -756,8 +887,8 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "scroll",
         group: CommandGroup::Control,
-        summary: "Scroll `up|down|left|right` without fling (--amount, --tag/--text)",
-        usage_tail: "[up|down|left|right] [--amount FRAC] [--tag TAG] [--text TEXT] [--exact] [--index N] [-s|--screenshot PNG] [--settle SEC]",
+        summary: "Scroll `up|down|left|right` without fling (--amount, --id/--tag/--text)",
+        usage_tail: "[up|down|left|right] [--amount FRAC] [--id N] [--tag TAG] [--text TEXT] [--exact] [--index N] [--within TAG] [--within-id N] [--all-windows] [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
         description: "Scroll a list by dragging it without a fling. Direction names the content to reveal (default: down).\n\
                       Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
@@ -772,9 +903,9 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "type",
         group: CommandGroup::Control,
-        summary: "Type `TEXT` into focused field or `--tag` / `--field` (--replace, --submit)",
-        usage_tail: "TEXT [--tag TAG] [--field LABEL] [--exact] [--index N] [--replace] [--submit] [-s|--screenshot PNG] [--settle SEC]",
-        description: "Enter TEXT in the focused text field or the field named by --tag / --field.\n\
+        summary: "Type `TEXT` into focused field/PTY or `--id` / `--tag` / `--field` (--replace, --submit)",
+        usage_tail: "TEXT [--id N] [--tag TAG] [--field LABEL] [--exact] [--index N] [--within TAG] [--within-id N] [--all-windows] [--replace] [--submit] [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
+        description: "Enter TEXT into the focused text field (including PTY terminal input) or the field named by `--id` / `--tag` / `--field`.\n\
                       Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
             label: "TEXT",
@@ -788,17 +919,19 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "key",
         group: CommandGroup::Control,
-        summary: "Press `back` or `enter`",
-        usage_tail: "(back|enter) [-s|--screenshot PNG] [--settle SEC]",
-        description: "Press Back (closes keyboard/menu/dialog or navigates back) or Enter (runs focused field's IME action).\n\
+        summary: "Press named key (`back`, `enter`, `tab`, `esc`, arrows...) or chord (`ctrl+c`, `shift+tab`)",
+        usage_tail: "KEY [--ui|--ui-diff] [--brief|--tree] [-s|--screenshot PNG] [--settle SEC]",
+        description: "Send a named key (`back`, `enter`, `tab`, `esc`, `backspace`, `delete`, `space`, `up`, `down`,\n\
+                      `left`, `right`, `home`, `end`, `pgup`, `pgdn`) or modifier chord (`ctrl+<k>`, `alt+<k>`, `shift+<k>`).\n\
+                      `back` dismisses the keyboard, modal sheet/dialog, or navigates back and reports the actual outcome.\n\
                       Requires 'Allow VM agents to control the app'.",
         positionals: &[PositionalDoc {
-            label: "back|enter",
-            help: "Key action to press",
+            label: "KEY",
+            help: "Named key or modifier chord (e.g. back, enter, tab, esc, up, ctrl+c, alt+b, shift+tab)",
         }],
         flags: KEY_FLAGS,
         subactions: &[],
-        examples: &[],
+        examples: &["key back --ui-diff --brief", "key ctrl+c", "key shift+tab"],
         handler: cmd_key,
     },
 ];
@@ -848,27 +981,31 @@ PREREQUISITES (ON THE PHONE)
   4. Screen recording (record) also requires:
        Settings > Debug sharing > Allow VM agents to record the screen
      and the user approves every recording in an Android dialog.
-  5. Screenshots, `ui`, and control commands need the app in the foreground (the user sees
-     a brief toast on the phone). Only drive the app when the task calls for it.
+  5. Screenshots, `ui`, and control commands need the app in the foreground (screenshots show
+     a brief toast on the phone). Prefer `ui --brief` and `--ui-diff` over repeated screenshots,
+     and only drive the app when the task calls for it.
 
-RECOMMENDED AGENT WORKFLOW
+RECOMMENDED AGENT WORKFLOW (TREE-FIRST)
   1. Always run `{prog} status` first.
      - Exit code 3 means disconnected or permission is off; ask the user to enable it
        rather than retrying in a loop. Check `controlReady` before sending UI actions.
-  2. Look before acting:
+  2. Inspect the live UI tree (fast, zero screenshot toast):
        {prog} ui --brief
-       {prog} screenshot
-     Screenshots default to ~/.agents-term/tmp/ (owner-only 0600); pass `-o PATH` to override.
-     All coordinates are in screenshot pixels (shared by `screenshot`, `ui`, `tap`, `swipe`).
-     `ui --brief` prints each element's `[x,y]` center, role, text/value/description, `tag=...`,
-     and interactive flags.
-  3. Drive the app cleanly:
-     - Prefer `--tag` (most stable), then `--text`, then screenshot pixel `X Y` coordinates.
-     - Pass `-s ~/.agents-term/tmp/after.png` on any action to capture the screen right after it settles.
-     - Use `wait --tag ...` or `wait --text ...` (and `--gone`) instead of sleeping.
-     - `ui` only lists what is currently on screen; use `scroll` then `ui` to reach off-screen items.
+     `ui --brief` (alias `--tree`) renders an indented DOM-like tree with header metadata
+     (screen, active modal, drawer, tab, connection, IME), stable `@<id>` node refs, `#tag`,
+     scroll ranges, and selected/toggle/enabled/focused states. When a modal is open, only the
+     active modal window is shown by default (pass `--all-windows` to inspect obscured windows).
+     Reserve `{prog} screenshot` (saved to ~/.agents-term/tmp/, 0600) for visual/layout checks.
+  3. Drive the app and verify structurally in one round-trip:
+     - Prefer `--tag` or `--id @N` (from `ui --brief`), then `--within TAG --text ...`, then `X Y`.
+     - Pass `--ui-diff --brief` (or `--ui --brief`) on any control action to see the settled
+       structural changes in the same RPC without taking a screenshot.
+     - Use `wait --tag ...` / `wait --id ...` / `wait --text ...` (and `--gone`) instead of sleeping.
+     - Check `scrollY=... (can-scroll-down)` in `ui --brief` to see when off-screen content exists;
+       use `scroll` with `--ui --brief` to step through long lists.
   4. Verify & collect evidence:
      - Check `state`, `logs --category error`, `logcat --raw`, `crash --raw`.
+     - Take a `screenshot` only when checking visual styling/layout or capturing a bug repro.
      - Capture a full sanitized bundle with `{prog} dump --note \"context\"`
        (saved to ~/.agents-term/debug-dumps/latest/).
 
@@ -896,7 +1033,7 @@ GLOBAL FLAGS (accepted before or after COMMAND)
     write_aligned_rows(&mut out, &inspection_rows, 17);
 
     out.push_str(
-        "\nUI CONTROL COMMANDS (need remote control opt-in; all accept -s/--screenshot and --settle)\n",
+        "\nUI CONTROL COMMANDS (need remote control opt-in; all accept --ui, --ui-diff, --brief/--tree, -s/--screenshot, --settle)\n",
     );
     let control_rows: Vec<(String, String)> = COMMANDS
         .iter()
@@ -910,21 +1047,25 @@ GLOBAL FLAGS (accepted before or after COMMAND)
         "\nEXAMPLES
   {prog} status
   {prog} ui --brief
-  {prog} tap --tag send_button -s ~/.agents-term/tmp/after-send.png
-  {prog} tap 980 2200
-  {prog} long-press --text \"Summarize\" --duration-ms 1000
-  {prog} type \"hello\" --tag composer_input --replace --submit
-  {prog} scroll down --amount 0.5
-  {prog} swipe 100 1200 900 1200 --hold-ms 150
-  {prog} key back
+  {prog} ui --tree --bounds --all-windows
+  {prog} tap --tag agent_option_shell --ui-diff --brief
+  {prog} tap --id @124 --ui-diff --brief
+  {prog} tap --within tab_row_abc --text \"Close\" --ui-diff --brief
+  {prog} long-press --text \"Summarize\" --duration-ms 1000 --ui --brief
+  {prog} type \"hello\" --tag composer_input --replace --submit --ui-diff --brief
+  {prog} scroll down --amount 0.5 --ui --brief
+  {prog} swipe 100 1200 900 1200 --hold-ms 150 --ui-diff --brief
+  {prog} key back --ui-diff --brief
+  {prog} key ctrl+c
   {prog} wait --tag menu_app_settings --gone --wait-timeout 5
   {prog} logs --category error --category ws --limit 50
+  {prog} screenshot -o ~/.agents-term/tmp/visual-check.png
   {prog} dump --note \"repro context\"
   {prog} record start --max-duration 120 --fps 15
   {prog} record stop
 
 OUTPUT & EXIT CODES
-  Stdout is JSON (unless `--raw` or `--brief`).
+  Stdout is JSON (unless `--raw`, `--brief`, or `--tree`).
   Errors are printed to stderr as `{{\"ok\":false,\"code\":\"...\",\"error\":\"...\"}}`.
     0  Success
     1  Usage or local config error (`bad_args`, `bad_config`)

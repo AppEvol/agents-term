@@ -277,6 +277,12 @@ impl ParsedArgs {
             .transpose()
     }
 
+    pub(super) fn opt_node_id(&self, long: &str) -> Result<Option<i64>, CliErr> {
+        self.value(long)
+            .map(|raw| parse_node_id(raw, long))
+            .transpose()
+    }
+
     pub(super) fn opt_u64(&self, long: &str) -> Result<Option<u64>, CliErr> {
         self.value(long)
             .map(|v| {
@@ -325,14 +331,27 @@ impl ParsedArgs {
     }
 }
 
-/// Shared UI element selector options (`--tag`, `--text`, `--field`, `--exact`, `--index`, `--xy`).
+/// Parses a node ID flag value, accepting either `124` or `@124`.
+pub(super) fn parse_node_id(raw: &str, flag: &str) -> Result<i64, CliErr> {
+    let trimmed = raw.strip_prefix('@').unwrap_or(raw);
+    trimmed
+        .parse::<i64>()
+        .map_err(|_| CliErr::bad_args(format!("Invalid {flag}: {raw} (expected integer or @N)")))
+}
+
+/// Shared UI element selector options (`--id`, `--tag`, `--text`, `--field`, `--exact`, `--index`,
+/// `--within`, `--within-id`, `--all-windows`, `--xy`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct SelectorOpts {
+    pub(super) id: Option<i64>,
     pub(super) tag: Option<String>,
     pub(super) text: Option<String>,
     pub(super) field: Option<String>,
     pub(super) exact: bool,
     pub(super) index: Option<i64>,
+    pub(super) within_tag: Option<String>,
+    pub(super) within_id: Option<i64>,
+    pub(super) all_windows: bool,
     pub(super) xy: Option<(i64, i64)>,
 }
 
@@ -351,24 +370,36 @@ impl SelectorOpts {
             None => None,
         };
         Ok(Self {
+            id: parsed.opt_node_id("--id")?,
             tag: parsed.value("--tag").map(str::to_string),
             text: parsed.value("--text").map(str::to_string),
             field: parsed.value("--field").map(str::to_string),
             exact: parsed.flag("--exact"),
             index: parsed.opt_i64("--index")?,
+            within_tag: parsed.value("--within").map(str::to_string),
+            within_id: parsed.opt_node_id("--within-id")?,
+            all_windows: parsed.flag("--all-windows"),
             xy,
         })
     }
 
     pub(super) fn has_element_selector(&self) -> bool {
-        self.tag.is_some() || self.text.is_some() || self.field.is_some()
+        self.id.is_some() || self.tag.is_some() || self.text.is_some() || self.field.is_some()
     }
 
     pub(super) fn has_any_selector_modifier(&self) -> bool {
-        self.has_element_selector() || self.exact || self.index.is_some()
+        self.has_element_selector()
+            || self.exact
+            || self.index.is_some()
+            || self.within_tag.is_some()
+            || self.within_id.is_some()
+            || self.all_windows
     }
 
     pub(super) fn insert_into_args(&self, args: &mut Map<String, Value>) {
+        if let Some(id) = self.id {
+            args.insert("id".into(), json!(id));
+        }
         if let Some(ref tag) = self.tag {
             args.insert("tag".into(), json!(tag));
         }
@@ -384,10 +415,19 @@ impl SelectorOpts {
         if let Some(index) = self.index {
             args.insert("index".into(), json!(index));
         }
+        if let Some(ref within_tag) = self.within_tag {
+            args.insert("withinTag".into(), json!(within_tag));
+        }
+        if let Some(within_id) = self.within_id {
+            args.insert("withinId".into(), json!(within_id));
+        }
+        if self.all_windows {
+            args.insert("allWindows".into(), json!(true));
+        }
     }
 
     /// Resolves a `tap` / `long-press` target from either positional `X Y`, `--xy X Y`,
-    /// or `--tag`/`--text`, rejecting ambiguous or missing target combinations.
+    /// or `--id`/`--tag`/`--text`, rejecting ambiguous or missing target combinations.
     pub(super) fn resolve_tap_target(
         &self,
         cmd: &str,
@@ -410,22 +450,39 @@ impl SelectorOpts {
 
         if coords.is_some() && self.has_any_selector_modifier() {
             return Err(CliErr::bad_args(format!(
-                "{cmd} takes either X Y or --tag/--text, not both"
+                "{cmd} takes either X Y or --id/--tag/--text, not both"
             )));
         }
         if coords.is_none() && !self.has_element_selector() {
             return Err(CliErr::bad_args(format!(
-                "{cmd} needs a target: X Y (screenshot pixels), --tag or --text"
+                "{cmd} needs a target: X Y (screenshot pixels), --id, --tag or --text"
             )));
         }
         Ok(coords)
     }
 }
 
-/// Shared post-action screenshot capture options (`-s`/`--screenshot`, `--settle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterUiMode {
+    Ui,
+    Diff,
+}
+
+impl AfterUiMode {
+    pub(super) fn wire_value(self) -> &'static str {
+        match self {
+            Self::Ui => "ui",
+            Self::Diff => "diff",
+        }
+    }
+}
+
+/// Shared post-action capture options (`--ui`, `--ui-diff`, `--brief`/`--tree`, `-s`/`--screenshot`, `--settle`).
 #[derive(Debug, PartialEq)]
 pub(super) struct CaptureAfterOpts {
     pub(super) screenshot: Option<String>,
+    pub(super) after_ui: Option<AfterUiMode>,
+    pub(super) brief: bool,
     pub(super) settle_s: f64,
 }
 
@@ -433,8 +490,28 @@ impl CaptureAfterOpts {
     pub(super) const DEFAULT_SETTLE_S: f64 = 0.6;
 
     pub(super) fn from_parsed(parsed: &ParsedArgs) -> Result<Self, CliErr> {
+        let want_ui = parsed.flag("--ui");
+        let want_diff = parsed.flag("--ui-diff");
+        if want_ui && want_diff {
+            return Err(CliErr::bad_args("Cannot combine --ui and --ui-diff"));
+        }
+        let after_ui = if want_ui {
+            Some(AfterUiMode::Ui)
+        } else if want_diff {
+            Some(AfterUiMode::Diff)
+        } else {
+            None
+        };
+        let brief = parsed.flag("--brief");
+        if brief && after_ui.is_none() {
+            return Err(CliErr::bad_args(
+                "--brief/--tree requires --ui or --ui-diff",
+            ));
+        }
         Ok(Self {
             screenshot: parsed.value("--screenshot").map(str::to_string),
+            after_ui,
+            brief,
             settle_s: parsed
                 .opt_non_negative_f64("--settle")?
                 .unwrap_or(Self::DEFAULT_SETTLE_S),

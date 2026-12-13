@@ -6,6 +6,11 @@ mod format;
 mod inspect;
 mod spec;
 
+#[cfg(feature = "bench-support")]
+pub(crate) use format::{
+    collect_tree_nodes, format_ui_brief_with_options, format_ui_diff, UiFormatOptions,
+};
+
 use serde_json::{json, Map, Value};
 use std::io;
 
@@ -222,8 +227,89 @@ mod tests {
     }
 
     #[test]
-    fn ui_brief_formats_android_snapshot_exactly() {
-        let result = json!({
+    fn ui_brief_formats_hierarchical_tree_and_flat_fallback() {
+        // 1. Hierarchical `roots` snapshot with header metadata, obscured window, scroll, and truncation.
+        let tree_result = json!({
+            "width": 1080,
+            "height": 2400,
+            "screen": "workspace",
+            "activeModal": "new_tab",
+            "drawerOpen": false,
+            "selectedTabId": "tab_abc",
+            "connectionState": "CONNECTED",
+            "ime": { "visible": true, "heightPx": 740 },
+            "focusedNodeId": 131,
+            "activeWindow": 1,
+            "obscuredWindows": [0],
+            "nodeCount": 4,
+            "windows": [
+                { "index": 0, "type": "activity", "bounds": [0, 0, 1080, 2400], "modal": false },
+                { "index": 1, "type": "dialog", "bounds": [0, 420, 1080, 2400], "modal": true }
+            ],
+            "roots": [
+                {
+                    "id": 108,
+                    "window": 1,
+                    "bounds": [0, 420, 1080, 2400],
+                    "center": [540, 1410],
+                    "kind": "Region",
+                    "tag": "new_tab_sheet",
+                    "scrollable": true,
+                    "scroll": { "y": { "value": 0.0, "max": 1420.0, "reverse": false } },
+                    "children": [
+                        {
+                            "id": 112,
+                            "window": 1,
+                            "bounds": [40, 460, 400, 520],
+                            "center": [220, 490],
+                            "kind": "Heading",
+                            "text": "New Tab",
+                            "heading": true
+                        },
+                        {
+                            "id": 124,
+                            "window": 1,
+                            "bounds": [40, 540, 500, 640],
+                            "center": [270, 590],
+                            "tag": "agent_option_shell",
+                            "text": "Shell",
+                            "clickable": true,
+                            "selected": true
+                        },
+                        {
+                            "id": 131,
+                            "window": 1,
+                            "bounds": [40, 660, 1040, 760],
+                            "center": [540, 710],
+                            "kind": "TextField",
+                            "tag": "new_tab_name_input",
+                            "value": "fix-tree",
+                            "truncated": true,
+                            "originalLength": 20,
+                            "editable": true,
+                            "focused": true
+                        }
+                    ]
+                }
+            ]
+        });
+        let formatted = format_ui_brief(&tree_result);
+        let lines: Vec<&str> = formatted.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "# screen=workspace modal=new_tab drawer=closed tab=tab_abc conn=CONNECTED ime=visible(740px) focus=@131",
+                "# viewport=1080x2400 active=window[1:dialog,modal] (obscured: window[0:activity]; use --all-windows)",
+                "window[1] dialog modal [0,420..1080,2400]:",
+                "  @108 region #new_tab_sheet scrollY=0% (can-scroll-down) scrollable:",
+                "    @112 heading \"New Tab\"",
+                "    @124 #agent_option_shell \"Shell\" selected=true clickable",
+                "    @131 textfield #new_tab_name_input val=\"fix-tree\"…[+12] editable focused",
+            ]
+        );
+
+        // 2. Flat `nodes` fallback when `roots` is absent.
+        let flat_result = json!({
             "width": 1080,
             "height": 2400,
             "nodeCount": 2,
@@ -258,14 +344,14 @@ mod tests {
                 }
             ]
         });
-        let formatted = format_ui_brief(&result);
-        let lines: Vec<&str> = formatted.lines().collect();
+        let flat_formatted = format_ui_brief(&flat_result);
+        let flat_lines: Vec<&str> = flat_formatted.lines().collect();
         assert_eq!(
-            lines,
+            flat_lines,
             vec![
-                "# 1080x2400 screenshot pixels; windows 0:activity, 1:popup; [x,y] is each element's center",
-                "[980,2200] Button description=\"Send\" tag=send_button clickable",
-                "[440,2200] \"Message\" value=\"dra\\\"ft\" tag=composer_input toggle=on selected=false editable focused disabled window=1",
+                "# viewport=1080x2400 windows=0:activity, 1:popup; [x,y] is center",
+                "[980,2200] @4 button #send_button desc=\"Send\" clickable",
+                "[440,2200] @3 #composer_input \"Message\" val=\"dra\\\"ft\" toggle=on selected=false editable focused disabled window=1",
             ]
         );
     }
