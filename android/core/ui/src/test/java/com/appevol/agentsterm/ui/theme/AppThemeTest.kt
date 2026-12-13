@@ -219,6 +219,56 @@ class AppThemeTest {
         assertTrue(contrast(chrome.primaryAction.content, GlassActionBlue) >= 4.5f)
     }
 
+    @Test
+    fun christmasThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        var showsBackdrop = false
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.CHRISTMAS) {
+                palette = AppTheme.terminalPalette
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.Christmas, palette)
+            assertTrue(showsBackdrop)
+        }
+        val scheme = ChristmasTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(ChristmasTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 7f)
+        assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
+        val chrome = ChristmasTheme.chrome
+        assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
+        assertTrue(contrast(chrome.primaryAction.content, ChristmasRibbonRed) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, ChristmasRibbonDeep) >= 4.5f)
+        assertTrue(contrast(chrome.titleBar.content, ChristmasBarTop) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, ChristmasBarBottom) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, ChristmasBarTop) >= 4.5f)
+        assertTrue(contrast(chrome.panelHeader.content, ChristmasHeaderTop) >= 7f)
+        assertTrue(chrome.titleBar.garland != null)
+        assertTrue(chrome.backdrop is Backdrop.Snowfall)
+    }
+
     /** The backdrop's color at a point, in screen widths: [background] under each light in turn. */
     private fun GlowTexture.colorAt(background: Color, x: Float, y: Float): Color =
         orbs.fold(background) { under, orb ->
@@ -309,6 +359,7 @@ class AppThemeTest {
                 AppThemeId.COMIC,
                 AppThemeId.STEAMPUNK,
                 AppThemeId.NIGHT_GLASS,
+                AppThemeId.CHRISTMAS,
             )) {
             theme = id
             checked = false

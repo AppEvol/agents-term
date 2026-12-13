@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -373,6 +374,7 @@ class InterruptedTabsControllerTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("vm_connection")
         composeRule
             .onNodeWithTag("settings_auto_continue_interrupted_switch")
             .performScrollTo()

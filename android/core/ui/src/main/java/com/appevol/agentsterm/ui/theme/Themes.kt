@@ -256,6 +256,41 @@ private val NightGlassColors =
         onError = GlassOnRose,
     )
 
+// Warm snow on deep evergreen pine, with candlelight gold accents and holly crimson highlights.
+private val ChristmasColors =
+    darkColorScheme(
+        primary = ChristmasGold,
+        onPrimary = ChristmasOnGold,
+        primaryContainer = ChristmasCrimsonContainer,
+        onPrimaryContainer = ChristmasOnCrimsonContainer,
+        inversePrimary = ChristmasRibbonRed,
+        secondary = ChristmasHollyRed,
+        onSecondary = ChristmasOnHollyRed,
+        secondaryContainer = ChristmasPineContainer,
+        onSecondaryContainer = ChristmasOnPineContainer,
+        tertiary = ChristmasPineGreen,
+        onTertiary = ChristmasOnPineGreen,
+        background = ChristmasNight,
+        onBackground = ChristmasSnow,
+        surface = ChristmasSurface,
+        onSurface = ChristmasSnow,
+        surfaceVariant = ChristmasSurfaceContainerHigh,
+        onSurfaceVariant = ChristmasSnowMuted,
+        inverseSurface = ChristmasInverseSurface,
+        inverseOnSurface = ChristmasOnInverseSurface,
+        surfaceBright = ChristmasSurfaceContainerHighest,
+        surfaceDim = ChristmasNight,
+        surfaceContainerLowest = ChristmasSurfaceLowest,
+        surfaceContainerLow = ChristmasSurfaceLow,
+        surfaceContainer = ChristmasSurfaceContainer,
+        surfaceContainerHigh = ChristmasSurfaceContainerHigh,
+        surfaceContainerHighest = ChristmasSurfaceContainerHighest,
+        outline = ChristmasOutline,
+        outlineVariant = ChristmasOutlineVariant,
+        error = ChristmasBerryRed,
+        onError = ChristmasOnHollyRed,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -333,6 +368,17 @@ private val NightGlassSemantic =
         danger = GlassRose,
         accent = GlassLilac,
         idle = GlassTextFaint,
+    )
+
+private val ChristmasSemantic =
+    SemanticColors(
+        info = ChristmasIceBlue,
+        success = ChristmasPineGreen,
+        warning = ChristmasGold,
+        onWarning = ChristmasOnGold,
+        danger = ChristmasBerryRed,
+        accent = ChristmasPlum,
+        idle = ChristmasSnowFaint,
     )
 
 private val RetroTitleBarSemantic =
@@ -736,6 +782,73 @@ internal val NightGlassTheme =
         terminalPalette = TerminalThemePalette.NightGlass,
     )
 
+private val ChristmasFlatChrome = flatChrome(ChristmasColors, ChristmasSemantic, isDark = true)
+
+private val ChristmasGarlandBulbs =
+    listOf(ChristmasBulbGold, ChristmasBulbRed, ChristmasBulbGreen, ChristmasBulbIce)
+
+internal val ChristmasTheme =
+    AppThemeSpec(
+        id = AppThemeId.CHRISTMAS,
+        isDark = true,
+        colorScheme = ChristmasColors,
+        colors = ChristmasSemantic,
+        chrome =
+            ChristmasFlatChrome.copy(
+                titleBar =
+                    ChristmasFlatChrome.titleBar.copy(
+                        background =
+                            Brush.verticalGradient(listOf(ChristmasBarTop, ChristmasBarBottom)),
+                        titleShadow =
+                            Shadow(
+                                color = ChristmasGold.copy(alpha = 0.28f),
+                                offset = Offset.Zero,
+                                blurRadius = 8f,
+                            ),
+                        garland =
+                            GarlandTrim(
+                                wire = ChristmasGarlandWire,
+                                bulbs = ChristmasGarlandBulbs,
+                                accentEdge = ChristmasGold.copy(alpha = 0.30f),
+                            ),
+                    ),
+                panelHeader =
+                    ChristmasFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(ChristmasHeaderTop, ChristmasHeaderBottom),
+                            ),
+                        garland =
+                            GarlandTrim(
+                                wire = ChristmasGarlandWire,
+                                bulbs = ChristmasGarlandBulbs,
+                                accentEdge = Color.Transparent,
+                                subtle = true,
+                            ),
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(ChristmasRibbonRed, ChristmasRibbonDeep),
+                            ),
+                        content = Color.White,
+                        fill = ChristmasRibbonRed,
+                    ),
+                backdrop =
+                    Backdrop.Snowfall(
+                        SnowfallTexture(
+                            snow = ChristmasSnow,
+                            warmGlow = ChristmasGlowGold,
+                            coolGlow = ChristmasGlowPine,
+                        ),
+                    ),
+            ),
+        typography = AgentsTermTypography,
+        shapes = RoundedShapes,
+        terminalPalette = TerminalThemePalette.Christmas,
+    )
+
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
@@ -746,5 +859,6 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.COMIC -> ComicTheme
         AppThemeId.STEAMPUNK -> SteampunkTheme
         AppThemeId.NIGHT_GLASS -> NightGlassTheme
+        AppThemeId.CHRISTMAS -> ChristmasTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }
