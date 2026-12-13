@@ -65,6 +65,28 @@ val unitTestJavaLauncher = javaToolchains.launcherFor {
 
 val resolvedDebugKeystore = RepoBuildMetadata.resolveDebugKeystore(rootDir)
 
+fun quoteJavaStringLiteral(value: String): String =
+    buildString(value.length + 2) {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> {
+                    if (ch < ' ' || ch == '\u007f') {
+                        append("\\u%04x".format(ch.code))
+                    } else {
+                        append(ch)
+                    }
+                }
+            }
+        }
+        append('"')
+    }
+
 android {
     namespace = "com.appevol.agentsterm"
 
@@ -72,19 +94,35 @@ android {
         applicationId = "com.appevol.agentsterm"
         versionCode = ciVersionCode
         versionName = ciVersionName
-        buildConfigField("String", "DAEMON_RELEASE_BASE_URL", "\"$daemonReleaseBaseUrl\"")
-        buildConfigField("String", "EXPECTED_DAEMON_BUILD_HASH", "\"$expectedDaemonBuildHash\"")
-        buildConfigField("String", "EXPECTED_DAEMON_RELEASE_TAG", "\"$expectedDaemonReleaseTag\"")
+        buildConfigField(
+            "String",
+            "DAEMON_RELEASE_BASE_URL",
+            quoteJavaStringLiteral(daemonReleaseBaseUrl),
+        )
+        buildConfigField(
+            "String",
+            "EXPECTED_DAEMON_BUILD_HASH",
+            quoteJavaStringLiteral(expectedDaemonBuildHash),
+        )
+        buildConfigField(
+            "String",
+            "EXPECTED_DAEMON_RELEASE_TAG",
+            quoteJavaStringLiteral(expectedDaemonReleaseTag),
+        )
         buildConfigField(
             "String",
             "DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64",
-            "\"$daemonReleaseSigningPubkeySpkiB64\"",
+            quoteJavaStringLiteral(daemonReleaseSigningPubkeySpkiB64),
         )
         buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "false")
         // True only for the official non-debug release APK, which follows the official update
         // channel instead of every main build.
         buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
-        buildConfigField("String", "APP_RELEASES_BASE_URL", "\"$defaultAppReleasesBaseUrl\"")
+        buildConfigField(
+            "String",
+            "APP_RELEASES_BASE_URL",
+            quoteJavaStringLiteral(defaultAppReleasesBaseUrl),
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -167,7 +205,7 @@ android {
             buildConfigField(
                 "String",
                 "APP_RELEASES_BASE_URL",
-                "\"$releaseE2eAppReleasesBaseUrl\"",
+                quoteJavaStringLiteral(releaseE2eAppReleasesBaseUrl),
             )
         }
         // Unminified, non-debuggable variant used exclusively by `BaselineProfileGenerator` so

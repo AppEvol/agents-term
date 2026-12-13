@@ -12,11 +12,116 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import List, Mapping, Optional, Sequence
+from typing import Dict, List, Mapping, Optional, Sequence
 
 DEFAULT_BINARY_PATH = "dist-daemon/agentsterm-daemon-linux-x86_64"
 DEFAULT_CONTAINER_NAME = "agentsterm-ci-vm"
+SNAPSHOT_DIR_PREFIX = "agentsterm-vm-release."
+ALLOWED_VM_OUTPUT_KEYS = frozenset(
+    {
+        "CONTAINER_NAME",
+        "SSH_PORT",
+        "DAEMON_PORT",
+        "SNAPSHOT_DIR",
+        "BINARY_HASH",
+        "BINARY_SHA256",
+        "SIGNING_KEY_PATH",
+        "SIGNING_PUBKEY",
+    }
+)
+
+
+def parse_vm_metadata(raw_stdout: str) -> Dict[str, str]:
+    """Parse and validate single-line KEY=VALUE metadata emitted by `e2e/docker-vm/start_vm.sh`."""
+    trimmed = raw_stdout[:-1] if raw_stdout.endswith("\n") else raw_stdout
+    if trimmed.endswith("\r"):
+        trimmed = trimmed[:-1]
+    if not trimmed:
+        raise ValueError("start_vm.sh produced empty metadata output")
+
+    parsed: Dict[str, str] = {}
+    for line in trimmed.split("\n"):
+        if not line:
+            raise ValueError("start_vm.sh metadata contains an empty line")
+        if any(ord(ch) < 0x20 or ch == "\x7f" for ch in line):
+            raise ValueError(f"start_vm.sh metadata line contains control characters: {line!r}")
+        if "=" not in line:
+            raise ValueError(f"start_vm.sh metadata line is not KEY=VALUE: {line!r}")
+        key, _, value = line.partition("=")
+        if key not in ALLOWED_VM_OUTPUT_KEYS:
+            raise ValueError(f"Unexpected start_vm.sh metadata key: {key!r}")
+        if key in parsed:
+            raise ValueError(f"Duplicate start_vm.sh metadata key: {key!r}")
+        parsed[key] = value
+    return parsed
+
+
+def _allowed_temp_roots(environ: Mapping[str, str]) -> List[Path]:
+    candidates: List[str] = [tempfile.gettempdir(), "/tmp"]
+    for var in ("TMPDIR", "RUNNER_TEMP"):
+        val = environ.get(var, "").strip()
+        if val:
+            candidates.append(val)
+    roots: List[Path] = []
+    for raw in candidates:
+        p = Path(raw)
+        if not p.is_absolute():
+            continue
+        try:
+            resolved = p.resolve()
+        except OSError:
+            continue
+        if resolved not in roots:
+            roots.append(resolved)
+    return roots
+
+
+def resolve_safe_snapshot_dir(
+    raw_path: str,
+    *,
+    environ: Optional[Mapping[str, str]] = None,
+) -> Optional[Path]:
+    """Return a validated snapshot directory path under a temp root, or None if unsafe."""
+    if not raw_path or any(ord(ch) < 0x20 or ch == "\x7f" for ch in raw_path):
+        return None
+    path = Path(raw_path)
+    if not path.is_absolute() or ".." in path.parts:
+        return None
+    if not path.name.startswith(SNAPSHOT_DIR_PREFIX):
+        return None
+    if path.is_symlink():
+        return None
+
+    env = os.environ if environ is None else environ
+    roots = _allowed_temp_roots(env)
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return None
+
+    for root in roots:
+        if resolved == root:
+            continue
+        try:
+            rel = resolved.relative_to(root)
+        except ValueError:
+            continue
+        if not rel.parts:
+            continue
+        # Ensure no symlink appears along the path under the temp root.
+        cursor = root
+        has_symlink = False
+        for part in rel.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                has_symlink = True
+                break
+        if has_symlink:
+            return None
+        return resolved
+    return None
 
 
 def start_docker_vm(
@@ -50,12 +155,18 @@ def start_docker_vm(
     if trace_dir:
         cmd.extend(["--trace-dir", trace_dir])
 
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, env=environ, check=False)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, env=environ, check=False)
     if proc.returncode != 0:
         return proc.returncode
 
-    meta = proc.stdout.rstrip("\r\n")
-    payload = f"{meta}\n"
+    try:
+        raw_stdout = proc.stdout.decode("utf-8")
+        metadata = parse_vm_metadata(raw_stdout)
+    except (UnicodeDecodeError, ValueError) as exc:
+        print(f"ERROR: invalid Docker VM metadata: {exc}", file=sys.stderr)
+        return 1
+
+    payload = "".join(f"{key}={value}\n" for key, value in metadata.items())
     sys.stdout.write(payload)
     sys.stdout.flush()
 
@@ -98,7 +209,14 @@ def stop_docker_vm(*, env: Optional[Mapping[str, str]] = None) -> int:
 
     snapshot_dir = environ.get("SNAPSHOT_DIR", "")
     if snapshot_dir:
-        shutil.rmtree(snapshot_dir, ignore_errors=True)
+        safe_snapshot_dir = resolve_safe_snapshot_dir(snapshot_dir, environ=environ)
+        if safe_snapshot_dir is None:
+            print(
+                f"ERROR: Refusing to remove unsafe SNAPSHOT_DIR outside temp dir: {snapshot_dir!r}",
+                file=sys.stderr,
+            )
+            return 1
+        shutil.rmtree(safe_snapshot_dir, ignore_errors=True)
 
     return 0
 

@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 from infra import REPO_ROOT
-from infra.process import stream_command
+from infra.process import acquire_file_lock, lock_path_for, stream_command
 from infra.reporting.allure_model import read_results
 from infra.runners.cargo_runner import parse_cargo_test_output
 from infra.runners.native_retries import cargo_failed_targets
@@ -41,6 +44,99 @@ class ProcessHelperTest(unittest.TestCase):
             self.assertIn("out-line", output)
             self.assertIn("err-line", output)
             self.assertEqual(log_path.read_text(encoding="utf-8"), output)
+
+    def test_lock_dir_prefers_xdg_runtime_then_cache_then_tmp(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentsterm-lock-env-") as tmp:
+            base = Path(tmp)
+            runtime_dir = base / "runtime"
+            runtime_dir.mkdir(mode=0o700)
+            cache_dir = base / "cache"
+            home_dir = base / "home"
+            home_dir.mkdir(mode=0o700)
+
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_RUNTIME_DIR": str(runtime_dir), "XDG_CACHE_HOME": str(cache_dir), "HOME": str(home_dir)},
+                clear=True,
+            ):
+                p_runtime = lock_path_for("unit", vm_wide=True)
+                self.assertEqual(p_runtime, runtime_dir / "agentsterm-locks" / "unit.lock")
+
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_CACHE_HOME": str(cache_dir), "HOME": str(home_dir)},
+                clear=True,
+            ):
+                p_cache = lock_path_for("unit", vm_wide=True)
+                self.assertEqual(p_cache, cache_dir / "agentsterm-locks" / "unit.lock")
+
+            with mock.patch.dict(os.environ, {"HOME": str(home_dir)}, clear=True):
+                p_home = lock_path_for("unit", vm_wide=True)
+                self.assertEqual(p_home, home_dir / ".cache" / "agentsterm-locks" / "unit.lock")
+
+            with mock.patch.dict(os.environ, {}, clear=True):
+                p_tmp = lock_path_for("unit", vm_wide=True)
+                self.assertEqual(
+                    p_tmp,
+                    Path(tempfile.gettempdir()) / f"agentsterm-locks-{os.getuid()}" / "unit.lock",
+                )
+
+    def test_lock_refuses_symlinks_world_writable_dirs_wrong_owner_and_bad_names(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentsterm-lock-sec-") as tmp:
+            base = Path(tmp)
+
+            # 1. Refuse symlink lock directory.
+            real_target = base / "real-dir"
+            real_target.mkdir(mode=0o700)
+            link_dir = base / "symlink-locks"
+            link_dir.symlink_to(real_target)
+            with mock.patch.dict(
+                os.environ, {"AGENTSTERM_LOCK_DIR": str(link_dir)}, clear=True
+            ), self.assertRaisesRegex(PermissionError, "symlink lock directory"):
+                lock_path_for("unit", vm_wide=True)
+
+            # 2. Refuse world-writable lock directory.
+            world_dir = base / "world-locks"
+            world_dir.mkdir()
+            world_dir.chmod(0o777)
+            with mock.patch.dict(
+                os.environ, {"AGENTSTERM_LOCK_DIR": str(world_dir)}, clear=True
+            ), self.assertRaisesRegex(PermissionError, "world-writable lock directory"):
+                lock_path_for("unit", vm_wide=True)
+
+            # 3. Refuse lock directory owned by a different UID.
+            safe_dir = base / "safe-locks"
+            safe_dir.mkdir(mode=0o700)
+            fake_uid = os.getuid() + 1
+            with mock.patch.dict(os.environ, {"AGENTSTERM_LOCK_DIR": str(safe_dir)}, clear=True), mock.patch(
+                "infra.process.os.getuid", return_value=fake_uid
+            ), self.assertRaisesRegex(PermissionError, "owned by uid"):
+                lock_path_for("unit", vm_wide=True)
+
+            # 4. Refuse symlink lock file and never truncate its target.
+            victim = base / "victim.txt"
+            victim.write_text("precious-data", encoding="utf-8")
+            (safe_dir / "unit.lock").symlink_to(victim)
+            with mock.patch.dict(
+                os.environ, {"AGENTSTERM_LOCK_DIR": str(safe_dir)}, clear=True
+            ), self.assertRaisesRegex(PermissionError, "symlink lock file"), acquire_file_lock("unit", vm_wide=True):
+                pass
+            self.assertEqual(victim.read_text(encoding="utf-8"), "precious-data")
+
+            # 5. Refuse lock names with path traversal / separators.
+            for bad_name in ("", ".", "..", "a/b", "a\\b"):
+                with mock.patch.dict(
+                    os.environ, {"AGENTSTERM_LOCK_DIR": str(safe_dir)}, clear=True
+                ), self.assertRaisesRegex(ValueError, "Invalid lock name"):
+                    lock_path_for(bad_name, vm_wide=True)
+
+            # 6. Normal lock acquisition works and creates a 0600 file.
+            (safe_dir / "unit.lock").unlink()
+            with mock.patch.dict(os.environ, {"AGENTSTERM_LOCK_DIR": str(safe_dir)}, clear=True), acquire_file_lock(
+                "unit", vm_wide=True
+            ) as lock_path:
+                self.assertEqual(lock_path, safe_dir / "unit.lock")
+                self.assertEqual(stat.S_IMODE(lock_path.stat().st_mode), 0o600)
 
 
 class UnittestRunnerTest(unittest.TestCase):
