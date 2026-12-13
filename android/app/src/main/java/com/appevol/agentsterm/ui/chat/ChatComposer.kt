@@ -56,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,7 +69,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -80,6 +85,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
@@ -240,8 +246,15 @@ internal fun queuedMessageLabel(item: QueuedMessage): String {
     return if (item.text.isBlank()) summary else "${item.text} ($summary)"
 }
 
+private const val QUEUED_TRAY_COLLAPSED_LIMIT = 3
+private val QueuedTrayCollapsedMaxHeight = 160.dp
+private val QueuedTrayExpandedMaxHeight = 260.dp
+private val QueuedTrayScrollFadeHeight = 16.dp
+private val QueuedTrayScrollbarWidth = 3.dp
+
 @Composable
 private fun QueuedMessagesTray(
+    tabId: String,
     queuedMessages: List<QueuedMessage>,
     pendingQueuedMessages: List<PendingOutgoingMessage>,
     isWorking: Boolean,
@@ -250,9 +263,44 @@ private fun QueuedMessagesTray(
     onDismissPending: (String) -> Unit,
 ) {
     val totalCount = queuedMessages.size + pendingQueuedMessages.size
+    val canCollapse = totalCount > QUEUED_TRAY_COLLAPSED_LIMIT
+    var expanded by remember(tabId) { mutableStateOf(false) }
+    LaunchedEffect(canCollapse) {
+        if (!canCollapse) {
+            expanded = false
+        }
+    }
+    val showAll = expanded || !canCollapse
+    val visibleQueued =
+        if (showAll) queuedMessages else queuedMessages.take(QUEUED_TRAY_COLLAPSED_LIMIT)
+    val remainingSlots = (QUEUED_TRAY_COLLAPSED_LIMIT - visibleQueued.size).coerceAtLeast(0)
+    val visiblePendingWithIndex = pendingQueuedMessages.mapIndexedNotNull { pIdx, pending ->
+        val displayIndex = queuedMessages.size + pIdx + 1
+        val include =
+            showAll ||
+                pIdx < remainingSlots ||
+                pending.deliveryState == OutgoingDeliveryState.FAILED
+        if (include) displayIndex to pending else null
+    }
+    val hiddenCount = totalCount - (visibleQueued.size + visiblePendingWithIndex.size)
+    val scrollState = rememberScrollState()
+    LaunchedEffect(tabId, expanded) {
+        if (!expanded) {
+            scrollState.scrollTo(0)
+        }
+    }
+    val hasScrollOverflow by remember(scrollState) { derivedStateOf { scrollState.maxValue > 0 } }
+    val canScrollBackward by
+        remember(scrollState) { derivedStateOf { scrollState.canScrollBackward } }
+    val canScrollForward by
+        remember(scrollState) { derivedStateOf { scrollState.canScrollForward } }
+    val trayColor = MaterialTheme.colorScheme.surfaceContainer
+    val scrollbarColor = AppTheme.colors.info.copy(alpha = 0.45f)
+    val scrollbarTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+
     Surface(
         shape = themedCorner(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = trayColor,
         border = BorderStroke(1.dp, AppTheme.colors.info.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth().testTag("queued_messages_tray"),
     ) {
@@ -291,100 +339,202 @@ private fun QueuedMessagesTray(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Column(
+            Box(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .heightIn(max = 128.dp)
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                queuedMessages.forEachIndexed { idx, item ->
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth().testTag("queued_message_item_${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "${idx + 1}.",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = MonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        .heightIn(
+                            max =
+                                if (expanded) QueuedTrayExpandedMaxHeight
+                                else QueuedTrayCollapsedMaxHeight,
                         )
-                        if (item.attachments.isNotEmpty()) {
-                            Icon(
-                                imageVector =
-                                    if (item.attachments.all { it.isPreviewableImage }) {
-                                        AppIcons.Image
-                                    } else {
-                                        AppIcons.Description
-                                    },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            item.replyTo?.let { reply ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Reply,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(12.dp),
+                        .drawWithContent {
+                            drawContent()
+                            val maxScroll = scrollState.maxValue
+                            if (maxScroll > 0 && size.height > 0f) {
+                                val totalContentHeight = size.height + maxScroll
+                                val minThumbHeight = 16.dp.toPx().coerceAtMost(size.height)
+                                val thumbHeight =
+                                    (size.height * (size.height / totalContentHeight)).coerceIn(
+                                        minThumbHeight,
+                                        size.height,
                                     )
-                                    Text(
-                                        text = reply.preview.ifBlank { reply.messageId },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                val scrollFraction =
+                                    scrollState.value.toFloat() / maxScroll.toFloat()
+                                val thumbOffsetY = (size.height - thumbHeight) * scrollFraction
+                                val barWidth = QueuedTrayScrollbarWidth.toPx()
+                                val barX = size.width - barWidth
+                                val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                                drawRoundRect(
+                                    color = scrollbarTrackColor,
+                                    topLeft = Offset(barX, 0f),
+                                    size = Size(barWidth, size.height),
+                                    cornerRadius = cornerRadius,
+                                )
+                                drawRoundRect(
+                                    color = scrollbarColor,
+                                    topLeft = Offset(barX, thumbOffsetY),
+                                    size = Size(barWidth, thumbHeight),
+                                    cornerRadius = cornerRadius,
+                                )
+                            }
+                        },
+            ) {
+                Column(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .padding(end = if (hasScrollOverflow) 6.dp else 0.dp)
+                            .testTag("queued_messages_list"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    visibleQueued.forEachIndexed { idx, item ->
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth().testTag("queued_message_item_${item.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "${idx + 1}.",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = MonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (item.attachments.isNotEmpty()) {
+                                Icon(
+                                    imageVector =
+                                        if (item.attachments.all { it.isPreviewableImage }) {
+                                            AppIcons.Image
+                                        } else {
+                                            AppIcons.Description
+                                        },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                item.replyTo?.let { reply ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Reply,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = reply.preview.ifBlank { reply.messageId },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = queuedMessageLabel(item),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.skills.isNotEmpty()) {
+                                    QueuedSkillBadges(
+                                        queuedId = item.id,
+                                        skills = item.skills,
                                     )
                                 }
                             }
-                            Text(
-                                text = queuedMessageLabel(item),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.skills.isNotEmpty()) {
-                                QueuedSkillBadges(
-                                    queuedId = item.id,
-                                    skills = item.skills,
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier =
+                                    Modifier.size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemove(item.id) }
+                                        .testTag("remove_queued_${item.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription =
+                                        stringResource(R.string.action_remove_queued),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier =
-                                Modifier.size(28.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onRemove(item.id) }
-                                    .testTag("remove_queued_${item.id}"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_remove_queued),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
+                    }
+                    visiblePendingWithIndex.forEach { (displayIndex, pending) ->
+                        PendingQueuedMessageRow(
+                            index = displayIndex,
+                            pending = pending,
+                            onRetry = onRetryPending,
+                            onDismiss = onDismissPending,
+                        )
                     }
                 }
-                pendingQueuedMessages.forEachIndexed { pIdx, pending ->
-                    PendingQueuedMessageRow(
-                        index = queuedMessages.size + pIdx + 1,
-                        pending = pending,
-                        onRetry = onRetryPending,
-                        onDismiss = onDismissPending,
+                if (canScrollBackward) {
+                    Box(
+                        modifier =
+                            Modifier.align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(QueuedTrayScrollFadeHeight)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(trayColor, Color.Transparent),
+                                    ),
+                                )
+                                .testTag("queued_tray_scroll_fade_top"),
+                    )
+                }
+                if (canScrollForward) {
+                    Box(
+                        modifier =
+                            Modifier.align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(QueuedTrayScrollFadeHeight)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, trayColor),
+                                    ),
+                                )
+                                .testTag("queued_tray_scroll_fade_bottom"),
+                    )
+                }
+            }
+            if (expanded || hiddenCount > 0) {
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .clip(themedCorner(8.dp))
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .testTag("queued_tray_expand_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text =
+                            if (expanded) {
+                                stringResource(R.string.task_summary_show_less)
+                            } else {
+                                "+$hiddenCount more queued"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.colors.info,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                        contentDescription = null,
+                        tint = AppTheme.colors.info,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -748,6 +898,7 @@ internal fun ChatComposer(
             ) {
                 if (state.queuedMessages.isNotEmpty() || state.pendingQueuedMessages.isNotEmpty()) {
                     QueuedMessagesTray(
+                        tabId = state.tabId,
                         queuedMessages = state.queuedMessages,
                         pendingQueuedMessages = state.pendingQueuedMessages,
                         isWorking = state.isWorking,
