@@ -135,6 +135,7 @@ class PendingDeltaBuffer(
         when (event) {
             is WsServerEvent.Snapshot -> clear()
             is WsServerEvent.TabDeleted -> clear(tabId = event.tabId)
+            is WsServerEvent.MessagesTruncated -> clear(tabId = event.tabId)
             is WsServerEvent.ToolUpdate -> applyToStore(store, tabId = event.tabId, consume = true)
             is WsServerEvent.MessageUpdated ->
                 applyToStore(store, tabId = event.tabId, consume = true)
@@ -210,6 +211,11 @@ class PendingDeltaBuffer(
             }
 
             is WsServerEvent.TabDeleted -> {
+                clear(tabId = event.tabId)
+                current
+            }
+
+            is WsServerEvent.MessagesTruncated -> {
                 clear(tabId = event.tabId)
                 current
             }

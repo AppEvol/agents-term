@@ -1433,3 +1433,140 @@ async fn dropping_store_inside_tokio_runtime_aborts_prune_loop_and_joins_writer(
         home.0.display()
     );
 }
+
+#[test]
+fn truncate_messages_from_validates_rewrites_disk_and_forces_full_sync() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
+
+    let shell_id = create_tab(&store);
+    let mut shell_u1 = sample_msg("su1", "ls");
+    shell_u1.role = MessageRole::User;
+    store.add_message(&shell_id, shell_u1);
+    assert_eq!(
+        store.truncate_messages_from(&shell_id, "su1", None).err(),
+        Some(TruncateMessagesError::ShellNotSupported)
+    );
+
+    let tab = store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    let mut u1 = sample_msg("u1", "First question");
+    u1.role = MessageRole::User;
+    let mut a1 = sample_msg("a1", "First answer");
+    a1.pinned = true;
+    a1.pinned_at = Some(100);
+    let mut u2 = sample_msg("u2", "Second question");
+    u2.role = MessageRole::User;
+    let mut a2 = sample_msg("a2", "Second answer");
+    a2.pinned = true;
+    a2.pinned_at = Some(200);
+
+    store.add_message(&tab_id, u1);
+    store.add_message(&tab_id, a1);
+    store.add_message(&tab_id, u2);
+    let seq_before = store.add_message(&tab_id, a2).unwrap();
+    store
+        .update_tab(
+            &tab_id,
+            TabPatch {
+                session_ref: Some(Some(crate::protocol::AgentSessionRef {
+                    kind: "claude".to_string(),
+                    value: "sess-123".to_string(),
+                })),
+                task_summary: Some(Some("Original summary".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .enqueue_message(&tab_id, "queued follow-up", None, &[], &[], None, None)
+        .unwrap();
+    store.save_now().unwrap();
+
+    // Validation errors must not mutate the tab.
+    assert_eq!(
+        store.truncate_messages_from(&tab_id, "a2", None).err(),
+        Some(TruncateMessagesError::NotUserMessage)
+    );
+    assert_eq!(
+        store.truncate_messages_from(&tab_id, "missing", None).err(),
+        Some(TruncateMessagesError::MessageNotFound)
+    );
+    assert_eq!(
+        store
+            .truncate_messages_from(&tab_id, "u2", Some("a2"))
+            .err(),
+        Some(TruncateMessagesError::InvalidReplyTarget)
+    );
+    assert_eq!(store.get_messages(&tab_id).len(), 4);
+
+    // Mid-conversation truncation keeps [u1, a1], resets session/queue, preserves task_summary,
+    // filters pinned summaries, and forces full sync for clients older than `trunc.seq`.
+    let trunc = store
+        .truncate_messages_from(&tab_id, "u2", Some("a1"))
+        .expect("truncate from u2");
+    assert_eq!(trunc.remaining_count, 2);
+    assert_eq!(
+        trunc
+            .remaining_messages
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["u1", "a1"]
+    );
+    assert_eq!(
+        trunc
+            .pinned_messages
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a1"]
+    );
+    assert_eq!(
+        trunc.reply_to.as_ref().map(|r| r.message_id.as_str()),
+        Some("a1")
+    );
+    assert!(trunc.tab.session_ref.is_none());
+    assert!(trunc.tab.queued_messages.is_empty());
+    assert_eq!(trunc.tab.task_summary.as_deref(), Some("Original summary"));
+    assert!(trunc.seq > seq_before);
+
+    let stale_page = store.get_messages_page(&tab_id, Some(seq_before), None, Some(20));
+    assert!(
+        !stale_page.incremental,
+        "clients behind truncation must get full sync"
+    );
+    assert_eq!(stale_page.total_count, 2);
+
+    let current_page = store.get_messages_page(&tab_id, Some(trunc.seq), None, Some(20));
+    assert!(current_page.incremental);
+    assert!(current_page.messages.is_empty());
+
+    // Flush and reopen from disk: truncated messages must never resurrect.
+    store.save_now().unwrap();
+    drop(store);
+
+    let reloaded = StateStore::open(home.files());
+    let reloaded_ids: Vec<String> = reloaded
+        .get_messages(&tab_id)
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(reloaded_ids, vec!["u1", "a1"]);
+    assert!(reloaded.get_tab(&tab_id).unwrap().session_ref.is_none());
+
+    // Truncating from the first user message also clears task_summary and empties disk history.
+    let trunc_first = reloaded
+        .truncate_messages_from(&tab_id, "u1", None)
+        .expect("truncate from u1");
+    assert_eq!(trunc_first.remaining_count, 0);
+    assert!(trunc_first.tab.task_summary.is_none());
+    reloaded.save_now().unwrap();
+    drop(reloaded);
+
+    let reloaded_empty = StateStore::open(home.files());
+    assert!(reloaded_empty.get_messages(&tab_id).is_empty());
+}

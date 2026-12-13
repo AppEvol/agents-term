@@ -239,6 +239,14 @@ data class ChatWorkspaceActions(
     val onSetReplyTarget: ((MessageReplyRef) -> Unit)? = null,
     val onClearReplyTarget: (() -> Unit)? = null,
     val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
+    val onPrepareEditMessage: ((ChatMessage) -> Unit)? = null,
+    val onCancelEditMessage: (() -> Unit)? = null,
+    val onEditMessage:
+        (suspend (message: ChatMessage, editedText: String, replyToMessageId: String?) -> Result<
+                Unit,
+            >)? =
+        null,
+    val editAttachments: ComposerAttachments? = null,
     val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,
     val onShareText: ((String) -> Unit)? = null,
     val onShowMessage: (String) -> Unit = {},
@@ -782,11 +790,15 @@ internal fun ChatWorkspaceContent(
                 }
 
                 ChatMessageModalsHost(
-                    tab = tab,
-                    agentLabel = agentLabel,
-                    messages = messages,
-                    pinnedMessages = pinnedMessages,
-                    forwardableTabs = forwardableTabs,
+                    contextData =
+                        ChatModalsContext(
+                            tab = tab,
+                            agentLabel = agentLabel,
+                            isConnected = isConnected,
+                            messages = messages,
+                            pinnedMessages = pinnedMessages,
+                            forwardableTabs = forwardableTabs,
+                        ),
                     draft = draft,
                     uiState = messageUi,
                     actions = actions,

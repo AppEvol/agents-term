@@ -1,7 +1,9 @@
 use std::sync::atomic::Ordering;
 
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
-use crate::content::replies::{message_reply_excerpt, prompt_with_reply};
+use crate::content::replies::{
+    message_reply_excerpt, prompt_with_prior_conversation, prompt_with_reply,
+};
 use crate::content::skills::{prompt_with_skills, skill_summaries};
 use crate::harnesses;
 use crate::harnesses::turn::{
@@ -116,7 +118,7 @@ impl AgentRunner {
         )
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Turn startup validation, slash-command routing, and queue handoff.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn start_turn_with_mutations(
         &self,
         tab: &TabRecord,
@@ -126,6 +128,30 @@ impl AgentRunner {
         skills: &[MessageSkillInput],
         reply_to: Option<&MessageReplyRef>,
         mutation_ids: &[String],
+    ) -> SendMessageResponse {
+        self.start_turn_with_mutations_and_prior(
+            tab,
+            prompt_text,
+            override_permission_mode,
+            attachments,
+            skills,
+            reply_to,
+            mutation_ids,
+            &[],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Turn startup validation, slash-command routing, and queue handoff.
+    pub(super) fn start_turn_with_mutations_and_prior(
+        &self,
+        tab: &TabRecord,
+        prompt_text: &str,
+        override_permission_mode: Option<PermissionMode>,
+        attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
+        reply_to: Option<&MessageReplyRef>,
+        mutation_ids: &[String],
+        prior_conversation: &[ChatMessage],
     ) -> SendMessageResponse {
         let tab_id = tab.id.clone();
         let agent = tab.agent.clone();
@@ -291,6 +317,7 @@ impl AgentRunner {
         let agent_prompt = prompt_with_attached_notes(&agent_prompt, &attached_notes);
         let agent_prompt = prompt_with_attachments(&agent_prompt, attachments);
         let agent_prompt = prompt_with_skills(&agent_prompt, skills);
+        let agent_prompt = prompt_with_prior_conversation(&agent_prompt, prior_conversation);
 
         log_info(&format!(
             "Turn started tab={tab_id} msg={msg_id} agent={agent} model={:?} cwd={raw_cwd}",

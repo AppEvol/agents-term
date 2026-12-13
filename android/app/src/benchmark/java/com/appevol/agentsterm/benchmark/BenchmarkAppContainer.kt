@@ -262,6 +262,17 @@ internal class OfflineBenchmarkApiClient(
                 if (idx >= 0) list[idx] = event.message else list.add(event.message)
                 event.copy(seq = nextSeq)
             }
+            is WsServerEvent.MessagesTruncated -> {
+                val nextSeq = nextSeqLocked(event.tabId)
+                val list = messagesByTab.getOrPut(event.tabId) { mutableListOf() }
+                val cut = list.indexOfFirst { it.id == event.fromMessageId }
+                if (cut >= 0) {
+                    list.subList(cut, list.size).clear()
+                } else {
+                    list.clear()
+                }
+                event.copy(seq = nextSeq)
+            }
             is WsServerEvent.ArtifactCreated -> {
                 val tabId = event.tabId.ifBlank { event.artifact.tabId }
                 event.copy(seq = nextSeqLocked(tabId))

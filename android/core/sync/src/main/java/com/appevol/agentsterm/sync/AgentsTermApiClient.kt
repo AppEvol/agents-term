@@ -22,6 +22,7 @@ import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.data.EditMessageRequest
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -637,6 +638,35 @@ open class AgentsTermApiClient(
                 body = body,
             )
             .message
+
+    open suspend fun editMessage(
+        config: ConnectionConfig,
+        tabId: String,
+        messageId: String,
+        text: String,
+        overridePermissionMode: PermissionMode? = null,
+        attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
+        clientMutationId: String? = null,
+        replyToMessageId: String? = null,
+    ): SendMessageResponse {
+        val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedReplyToId = replyToMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        return executeIdempotentPost(
+            url = buildApiUrl(config, "api", "tabs", tabId, "messages", messageId, "edit"),
+            config = config,
+            body =
+                EditMessageRequest(
+                    text = text,
+                    overridePermissionMode = overridePermissionMode,
+                    attachments = attachmentIds.takeIf { it.isNotEmpty() },
+                    skills = skills.takeIf { it.isNotEmpty() },
+                    replyToMessageId = normalizedReplyToId,
+                    clientMutationId = normalizedMutationId,
+                ),
+            allowRetry = normalizedMutationId != null,
+        )
+    }
 
     open suspend fun sendStdin(
         config: ConnectionConfig,
@@ -1395,6 +1425,7 @@ class WsFrameLogAggregator(
             is WsServerEvent.TabSync,
             is WsServerEvent.MessageCreated,
             is WsServerEvent.MessageUpdated,
+            is WsServerEvent.MessagesTruncated,
             is WsServerEvent.ArtifactCreated,
             is WsServerEvent.ArtifactUpdated,
             is WsServerEvent.DaemonUpdateStatus,
@@ -1521,6 +1552,12 @@ class WsFrameLogAggregator(
                     tabId = event.tabId,
                     messageId = event.message.id,
                     messageStatus = event.message.status,
+                )
+            is WsServerEvent.MessagesTruncated ->
+                formatDetail(
+                    "messages_truncated",
+                    tabId = event.tabId,
+                    messageId = event.fromMessageId,
                 )
             is WsServerEvent.ArtifactCreated ->
                 formatDetail("artifact_created", tabId = event.tabId)

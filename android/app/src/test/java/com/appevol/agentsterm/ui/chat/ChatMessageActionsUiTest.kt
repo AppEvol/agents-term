@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
@@ -682,5 +683,114 @@ class ChatMessageActionsUiTest {
         composeRule.waitForIdle()
 
         assertEquals("Start\n\nDraft snippet", draftTextProvider())
+    }
+
+    @Test
+    fun editActionShownOnlyForCommittedUserMessagesInAgentTabsAndSubmitsEditedText() {
+        val u1 =
+            ChatMessage(
+                id = "u1",
+                tabId = claudeTab.id,
+                role = MessageRole.USER,
+                text = "1+2",
+                status = MessageStatus.COMPLETE,
+            )
+        val a1 =
+            ChatMessage(
+                id = "a1",
+                tabId = claudeTab.id,
+                role = MessageRole.ASSISTANT,
+                text = "3",
+                status = MessageStatus.COMPLETE,
+            )
+        val submitted = mutableListOf<Triple<String, String, String?>>()
+        var failNext = true
+
+        composeRule.setContent {
+            TestChatHost(
+                tab = claudeTab,
+                messages = listOf(u1, a1),
+                actions =
+                    ChatWorkspaceActions(
+                        onEditMessage = { msg, text, replyToId ->
+                            submitted += Triple(msg.id, text, replyToId)
+                            if (failNext) {
+                                failNext = false
+                                Result.failure(IllegalStateException("Network unavailable"))
+                            } else {
+                                Result.success(Unit)
+                            }
+                        },
+                    ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Assistant message must NOT offer Edit.
+        composeRule.onNodeWithText("3").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_action_overlay").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("message_action_edit").assertCountEquals(0)
+        composeRule.onNodeWithTag("chat_message_action_overlay").performClick()
+        composeRule.waitForIdle()
+
+        // Committed user message in agent tab MUST offer Edit and open the Edit message overlay.
+        composeRule.onNodeWithText("1+2").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_action_edit").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("edit_message_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_notice").assertIsDisplayed()
+
+        // Edit text; first submit fails -> inline error shown and overlay stays open with draft
+        // intact.
+        composeRule.onNodeWithTag("edit_message_input").performTextReplacement("1+2+3")
+        composeRule.onNodeWithTag("edit_message_send").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_message_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_overlay").assertIsDisplayed()
+
+        // Retry submit succeeds -> overlay closes and callback received edited text.
+        composeRule.onNodeWithTag("edit_message_send").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("edit_message_overlay").assertCountEquals(0)
+        assertEquals(
+            listOf(Triple("u1", "1+2+3", null), Triple("u1", "1+2+3", null)),
+            submitted,
+        )
+    }
+
+    @Test
+    fun editActionHiddenInShellTabsAndDismissLeavesConversationUntouched() {
+        val shellUser =
+            ChatMessage(
+                id = "su1",
+                tabId = shellTab.id,
+                role = MessageRole.USER,
+                text = "echo hi",
+                status = MessageStatus.COMPLETE,
+            )
+        var editCount = 0
+        composeRule.setContent {
+            TestChatHost(
+                tab = shellTab,
+                messages = listOf(shellUser),
+                actions =
+                    ChatWorkspaceActions(
+                        onEditMessage = { _, _, _ ->
+                            editCount++
+                            Result.success(Unit)
+                        },
+                    ),
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("echo hi").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("message_action_edit").assertCountEquals(0)
+        assertEquals(0, editCount)
     }
 }

@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -504,6 +506,11 @@ private fun MessageActionMenuCard(
     callbacks: MessageActionOverlayCallbacks,
 ) {
     val canReply = !isShellTab && message.isCommitted
+    val canEdit =
+        !isShellTab &&
+            message.role == MessageRole.USER &&
+            message.isCommitted &&
+            callbacks.onEdit != null
     val canCopyOrForward = message.copyableText().isNotBlank()
     val canSelectText = hasSelectableText(message)
     val canMultiSelect = message.isCommitted || canCopyOrForward
@@ -558,6 +565,17 @@ private fun MessageActionMenuCard(
         )
     val listActions =
         listOfNotNull(
+            if (canEdit) {
+                val onEdit = requireNotNull(callbacks.onEdit)
+                MessageAction(
+                    icon = Icons.Rounded.Edit,
+                    label = stringResource(R.string.message_action_edit),
+                    testTag = "message_action_edit",
+                    onClick = { onEdit(message) },
+                )
+            } else {
+                null
+            },
             if (canSelectText) {
                 MessageAction(
                     icon = AppIcons.SelectAll,

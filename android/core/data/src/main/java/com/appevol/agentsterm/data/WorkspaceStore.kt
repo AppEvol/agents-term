@@ -972,6 +972,10 @@ private fun applyEventToStoreLocked(
             applyMessageUpdatedLocked(store, event)
             null
         }
+        is WsServerEvent.MessagesTruncated -> {
+            applyMessagesTruncatedLocked(store, event)
+            null
+        }
         is WsServerEvent.DaemonUpdateStatus ->
             updateChromeIfChangedLocked(store) {
                 it.copy(
@@ -1317,6 +1321,36 @@ private fun applyToolUpdateLocked(store: WorkspaceStore, event: WsServerEvent.To
 
 private fun applyMessageUpdatedLocked(store: WorkspaceStore, event: WsServerEvent.MessageUpdated) {
     applyMessageUpdatedInStoreLocked(store, event.tabId, event.message)
+}
+
+private fun applyMessagesTruncatedLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent.MessagesTruncated,
+) {
+    val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
+    val existing = tabStore.messages.value
+    val cutIdx = existing.indexOfFirst { it.id == event.fromMessageId }
+    val nextMessages =
+        when {
+            cutIdx >= 0 -> existing.subList(0, cutIdx).toList()
+            else -> emptyList()
+        }
+    val msgsChanged = tabStore.setMessages(nextMessages)
+    val pinnedChanged = tabStore.setPinnedMessages(event.pinnedMessages)
+    val pendingChanged = tabStore.setPendingOutgoing(emptyList())
+    val prevHistory = tabStore.history.value
+    val nextHistory =
+        prevHistory.copy(
+            hasMoreBefore = event.remainingCount > nextMessages.size,
+            historyError = null,
+        )
+    val historyChanged = tabStore.setHistory(nextHistory)
+    if (store.isActiveTabLocked(event.tabId)) {
+        if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (pinnedChanged) store.mutableActivePinnedMessages.value = event.pinnedMessages
+        if (pendingChanged) store.mutableActivePendingOutgoing.value = emptyList()
+        if (historyChanged) store.mutableActiveHistory.value = nextHistory
+    }
 }
 
 private fun applyMessageUpdatedInStoreLocked(

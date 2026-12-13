@@ -29,6 +29,7 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
+import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.desktop.DesktopUiSource
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
@@ -198,6 +199,14 @@ internal data class WorkspaceChatActions(
     val onSetReplyTarget: ((MessageReplyRef) -> Unit)? = null,
     val onClearReplyTarget: (() -> Unit)? = null,
     val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
+    val onPrepareEditMessage: ((ChatMessage) -> Unit)? = null,
+    val onCancelEditMessage: (() -> Unit)? = null,
+    val onEditMessage:
+        (suspend (message: ChatMessage, editedText: String, replyToMessageId: String?) -> Result<
+                Unit,
+            >)? =
+        null,
+    val editAttachments: ComposerAttachments? = null,
     val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,
     val onShareText: ((String) -> Unit)? = null,
     val onShowMessage: (String) -> Unit = {},

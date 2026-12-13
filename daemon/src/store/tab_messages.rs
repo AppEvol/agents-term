@@ -252,6 +252,9 @@ pub(super) struct TabMessageDirty {
     /// Message ID -> revision at last mutation (only messages dirty since last commit).
     pub(super) dirty_msg_revs: HashMap<String, u64>,
     pub(super) needs_compaction: bool,
+    /// Revision at which full compaction was last requested so an in-flight compact save
+    /// started before a truncation cannot clear a newer compaction requirement.
+    pub(super) compaction_rev: u64,
     pub(super) migrating_from_v1: bool,
 }
 
@@ -296,6 +299,9 @@ pub(super) struct TabMessageState {
     /// Latest index in `messages` for each `msg.id` (O(1) hot-path lookups).
     pub(super) msg_index_by_id: HashMap<String, usize>,
     pub(super) mutation_dedup: TabMutationDedup,
+    /// Highest tab `seq` at which messages were truncated. Clients requesting incremental
+    /// `after_seq` catch-up from before this boundary receive a full latest-page sync instead.
+    pub(super) truncated_at_seq: u64,
     revision: u64,
     pub(super) dirty: Option<TabMessageDirty>,
     pub(super) log_stats: LogStats,
@@ -309,6 +315,7 @@ impl TabMessageState {
             message_seqs: Vec::new(),
             msg_index_by_id: HashMap::new(),
             mutation_dedup: TabMutationDedup::default(),
+            truncated_at_seq: 0,
             revision: 0,
             dirty: None,
             log_stats: LogStats::default(),
@@ -334,6 +341,7 @@ impl TabMessageState {
             message_seqs: (1..=len as u64).collect(),
             msg_index_by_id,
             mutation_dedup,
+            truncated_at_seq: 0,
             revision: 0,
             dirty: None,
             log_stats,
@@ -370,6 +378,7 @@ impl TabMessageState {
                     post_snapshot_due_at: None,
                     dirty_msg_revs,
                     needs_compaction: false,
+                    compaction_rev: 0,
                     migrating_from_v1: false,
                 });
                 true
@@ -391,6 +400,7 @@ impl TabMessageState {
                         .map_or(target, |prev| prev.min(target)),
                 );
                 state.needs_compaction = true;
+                state.compaction_rev = rev;
                 state.migrating_from_v1 |= migrating_from_v1;
                 tightened
             }
@@ -401,11 +411,33 @@ impl TabMessageState {
                     post_snapshot_due_at: None,
                     dirty_msg_revs: HashMap::new(),
                     needs_compaction: true,
+                    compaction_rev: rev,
                     migrating_from_v1,
                 });
                 true
             }
         }
+    }
+
+    /// Truncates `messages[pos..]` in place, rebuilds lookup & dedup indices, records
+    /// `truncated_at_seq`, and schedules an immediate full atomic compaction rewrite.
+    pub(super) fn truncate_from(&mut self, pos: usize, seq: u64) -> bool {
+        self.messages.truncate(pos);
+        self.message_seqs.truncate(pos);
+        self.msg_index_by_id.clear();
+        let mut surviving: Vec<ChatMessage> = Vec::with_capacity(self.messages.len());
+        for (idx, msg) in self.messages.iter().enumerate() {
+            self.msg_index_by_id.insert(msg.id.clone(), idx);
+            surviving.push((**msg).clone());
+        }
+        self.mutation_dedup = TabMutationDedup::rebuild(&surviving, &[]);
+        self.truncated_at_seq = seq;
+        if let Some(dirty) = self.dirty.as_mut() {
+            dirty
+                .dirty_msg_revs
+                .retain(|id, _| self.msg_index_by_id.contains_key(id));
+        }
+        self.mark_compaction(false, Duration::ZERO)
     }
 
     pub(super) fn find_msg_pos(&self, msg_id: &str) -> Option<usize> {
@@ -472,12 +504,16 @@ impl TabMessageState {
         let all = &self.messages;
         let total_count = all.len();
         let window = if let Some(after_seq) = after_seq {
-            let first_pos = if after_seq < tab_seq {
-                self.message_seqs.iter().position(|&v| v > after_seq)
+            if after_seq < self.truncated_at_seq {
+                plan_latest_page(total_count, limit)
             } else {
-                None
-            };
-            plan_after_seq_page(total_count, tab_seq, after_seq, first_pos, limit)
+                let first_pos = if after_seq < tab_seq {
+                    self.message_seqs.iter().position(|&v| v > after_seq)
+                } else {
+                    None
+                };
+                plan_after_seq_page(total_count, tab_seq, after_seq, first_pos, limit)
+            }
         } else if let Some(before_id) = before.map(str::trim).filter(|s| !s.is_empty()) {
             let before_pos = all.iter().position(|m| m.id == before_id);
             plan_before_page(total_count, before_pos, limit)
@@ -558,12 +594,17 @@ impl TabMessageState {
     ) -> bool {
         self.log_stats.record_compacted(written);
         if let Some(dirty) = self.dirty.as_mut() {
-            dirty.needs_compaction = false;
-            dirty.migrating_from_v1 = false;
+            if dirty.compaction_rev <= saved_revision {
+                dirty.needs_compaction = false;
+                dirty.migrating_from_v1 = false;
+            }
             dirty
                 .dirty_msg_revs
                 .retain(|id, rev| dirty_revs_snap.get(id).is_none_or(|snap| *rev > *snap));
-            if dirty.dirty_msg_revs.is_empty() && dirty.revision == saved_revision {
+            if dirty.dirty_msg_revs.is_empty()
+                && !dirty.needs_compaction
+                && dirty.revision == saved_revision
+            {
                 self.dirty = None;
                 return false;
             }

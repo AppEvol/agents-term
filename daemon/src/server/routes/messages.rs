@@ -5,13 +5,16 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::content::attachments::{
-    read_attachment_async, referenced_attachment_ids, stage_attachment_async, StageError,
-    MAX_ATTACHMENT_BYTES, MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
+    read_attachment_async, referenced_attachment_ids, remove_attachment_files_async,
+    stage_attachment_async, StageError, MAX_ATTACHMENT_BYTES, MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
+use crate::content::replies::normalize_reply_to_message_id;
 use crate::protocol::{
-    normalize_client_mutation_id, SendMessageRequest, SingleMessageResponse, TabMessagesResponse,
-    ToolCallResponse, UpdateMessageRequest, UploadAttachmentResponse,
+    normalize_client_mutation_id, EditMessageRequest, SendMessageRequest, SingleMessageResponse,
+    TabMessagesResponse, ToolCallResponse, UpdateMessageRequest, UploadAttachmentResponse,
 };
+use crate::runner::EditMessageInput;
+use crate::store::TruncateMessagesError;
 use crate::sys::log::{log_info_fields, log_warn, LogValue};
 
 use super::super::auth::{error_status, json_status, parse_optional_json};
@@ -86,6 +89,91 @@ pub(in crate::server) async fn patch_tab_message(
         return error_status(StatusCode::NOT_FOUND, "Message not found");
     };
     json_status(StatusCode::OK, SingleMessageResponse { message: updated })
+}
+
+pub(in crate::server) async fn post_tab_message_edit(
+    State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, message_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    if tab.is_shell() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Editing messages is not supported in shell tabs",
+        );
+    }
+    let req: EditMessageRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let client_mutation_id = match normalize_client_mutation_id(req.client_mutation_id.as_deref()) {
+        Ok(id) => id,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    if let Some(ref mut_id) = client_mutation_id {
+        if let Some(existing) = st.store.resolve_mutation_send_response(&tab_id, mut_id) {
+            return json_status(StatusCode::OK, existing);
+        }
+    }
+    let text = req.text.as_deref().map(str::trim).unwrap_or("");
+    let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let skills = match message_skills(&tab, req.skills.as_deref().unwrap_or(&[])) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let reply_to_message_id =
+        match normalize_reply_to_message_id(req.reply_to_message_id.as_deref()) {
+            Ok(id) => id,
+            Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+        };
+    if text.is_empty() && attachments.is_empty() {
+        return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
+    }
+    match st.runner.edit_message_and_restart(EditMessageInput {
+        tab_id: &tab_id,
+        message_id: &message_id,
+        text,
+        override_permission_mode: req.override_permission_mode,
+        attachments: &attachments,
+        skills: &skills,
+        reply_to_message_id: reply_to_message_id.as_deref(),
+        client_mutation_id: client_mutation_id.as_deref(),
+    }) {
+        Ok((result, orphan_queued_attachments)) => {
+            if !orphan_queued_attachments.is_empty() {
+                remove_attachment_files_async(tab_id.clone(), orphan_queued_attachments).await;
+            }
+            let cid = req_id.as_ref().map_or("", |Extension(r)| r.0.as_str());
+            log_info_fields(
+                "message edited and conversation restarted",
+                &[
+                    ("req_id", LogValue::from(cid)),
+                    ("tab_id", LogValue::from(tab_id.as_str())),
+                    ("from_message_id", LogValue::from(message_id.as_str())),
+                ],
+            );
+            json_status(StatusCode::OK, result)
+        }
+        Err(TruncateMessagesError::TabNotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Tab not found")
+        }
+        Err(TruncateMessagesError::MessageNotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Message not found")
+        }
+        Err(
+            err @ (TruncateMessagesError::ShellNotSupported
+            | TruncateMessagesError::NotUserMessage
+            | TruncateMessagesError::InvalidReplyTarget),
+        ) => error_status(StatusCode::BAD_REQUEST, err.to_string()),
+    }
 }
 
 pub(in crate::server) async fn get_tab_message_tool_call(

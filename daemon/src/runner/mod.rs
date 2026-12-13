@@ -41,6 +41,18 @@ pub struct InterruptRequest<'a> {
     pub client_mutation_id: Option<&'a str>,
 }
 
+/// Typed request for editing a committed user message and restarting the tab from that point.
+pub struct EditMessageInput<'a> {
+    pub tab_id: &'a str,
+    pub message_id: &'a str,
+    pub text: &'a str,
+    pub override_permission_mode: Option<PermissionMode>,
+    pub attachments: &'a [MessageAttachment],
+    pub skills: &'a [MessageSkillInput],
+    pub reply_to_message_id: Option<&'a str>,
+    pub client_mutation_id: Option<&'a str>,
+}
+
 #[derive(Clone)]
 pub struct AgentRunner {
     store: StateStore,

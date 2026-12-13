@@ -66,6 +66,7 @@ internal data class ChatForwardTarget(
 @Immutable
 internal data class MessageActionOverlayCallbacks(
     val onReply: (ChatMessage) -> Unit = {},
+    val onEdit: ((ChatMessage) -> Unit)? = null,
     val onForward: (ChatMessage) -> Unit = {},
     val onCopy: (ChatMessage) -> Unit = {},
     val onSelectText: (ChatMessage) -> Unit = {},
@@ -78,6 +79,7 @@ internal data class MessageActionOverlayCallbacks(
 @Stable
 internal class ChatMessageUiState {
     var actionOverlayMessage by mutableStateOf<ChatMessage?>(null)
+    var editingMessage by mutableStateOf<ChatMessage?>(null)
     var infoSheetMessage by mutableStateOf<ChatMessage?>(null)
     var forwardTarget by mutableStateOf<ChatForwardTarget?>(null)
     var showPinnedSheet by mutableStateOf(false)
@@ -320,18 +322,30 @@ internal fun ChatFeedDecoratedItem(
     }
 }
 
+@Immutable
+internal data class ChatModalsContext(
+    val tab: TabRecord,
+    val agentLabel: String,
+    val isConnected: Boolean,
+    val messages: List<ChatMessage>,
+    val pinnedMessages: List<PinnedMessageSummary>,
+    val forwardableTabs: List<TabRecord>,
+)
+
 @Composable
 internal fun ChatMessageModalsHost(
-    tab: TabRecord,
-    agentLabel: String,
-    messages: List<ChatMessage>,
-    pinnedMessages: List<PinnedMessageSummary>,
-    forwardableTabs: List<TabRecord>,
+    contextData: ChatModalsContext,
     draft: TextFieldState,
     uiState: ChatMessageUiState,
     actions: ChatWorkspaceActions,
     onOpenSelectionForMessage: (ChatMessage) -> Unit,
 ) {
+    val tab = contextData.tab
+    val agentLabel = contextData.agentLabel
+    val isConnected = contextData.isConnected
+    val messages = contextData.messages
+    val pinnedMessages = contextData.pinnedMessages
+    val forwardableTabs = contextData.forwardableTabs
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -377,6 +391,14 @@ internal fun ChatMessageModalsHost(
                             uiState.localReplyTarget = replyRef
                         }
                     },
+                    onEdit =
+                        actions.onEditMessage?.let {
+                            { msg ->
+                                uiState.actionOverlayMessage = null
+                                actions.onPrepareEditMessage?.invoke(msg)
+                                uiState.editingMessage = msg
+                            }
+                        },
                     onForward = { msg ->
                         uiState.actionOverlayMessage = null
                         val text = msg.copyableText()
@@ -407,6 +429,25 @@ internal fun ChatMessageModalsHost(
                     onDismiss = { uiState.actionOverlayMessage = null },
                 ),
         )
+    }
+
+    uiState.editingMessage?.let { target ->
+        val onEditSubmit = actions.onEditMessage
+        if (onEditSubmit != null) {
+            EditMessageOverlay(
+                message = target,
+                agentLabel = agentLabel,
+                isConnected = isConnected,
+                attachments = actions.editAttachments,
+                onSubmit = { editedText, replyToMessageId ->
+                    onEditSubmit(target, editedText, replyToMessageId)
+                },
+                onDismiss = {
+                    actions.onCancelEditMessage?.invoke()
+                    uiState.editingMessage = null
+                },
+            )
+        }
     }
 
     uiState.infoSheetMessage?.let { seed ->

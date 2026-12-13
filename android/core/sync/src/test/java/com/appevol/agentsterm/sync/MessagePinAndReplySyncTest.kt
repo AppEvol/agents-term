@@ -81,6 +81,7 @@ class MessagePinAndReplySyncTest {
         val subscribeFrames = mutableListOf<WsClientMessage.TabSubscribe>()
         val updateCalls = mutableListOf<Triple<String, String, UpdateMessageRequest>>()
         val sendCalls = mutableListOf<Pair<String, String?>>()
+        val editCalls = mutableListOf<Triple<String, String, String>>()
         var nextUpdateResult: ((String, String, UpdateMessageRequest) -> ChatMessage)? = null
         var failNextSend = false
 
@@ -122,6 +123,31 @@ class MessagePinAndReplySyncTest {
                 userMessage =
                     ChatMessage(
                         id = "msg_sent_1",
+                        tabId = tabId,
+                        role = MessageRole.USER,
+                        text = text,
+                        clientMutationId = clientMutationId,
+                        replyTo = replyToMessageId?.let { MessageReplyRef(messageId = it) },
+                    ),
+            )
+        }
+
+        override suspend fun editMessage(
+            config: ConnectionConfig,
+            tabId: String,
+            messageId: String,
+            text: String,
+            overridePermissionMode: PermissionMode?,
+            attachmentIds: List<String>,
+            skills: List<MessageSkillInput>,
+            clientMutationId: String?,
+            replyToMessageId: String?,
+        ): SendMessageResponse {
+            editCalls += Triple(tabId, messageId, text)
+            return SendMessageResponse(
+                userMessage =
+                    ChatMessage(
+                        id = "msg_edited_1",
                         tabId = tabId,
                         role = MessageRole.USER,
                         text = text,
@@ -322,6 +348,117 @@ class MessagePinAndReplySyncTest {
             assertEquals(OutgoingDeliveryState.CONFIRMED_AWAITING_SYNC, confirmed?.deliveryState)
             assertNull(confirmed?.errorMessage)
             assertFalse(confirmed?.replyTo == null)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun messagesTruncatedClearsBufferedDeltasTruncatesTailAndContinuesLiveTail() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakePinAndReplyApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = MemorySettings(validConfig),
+                ioDispatcher = dispatcher,
+            )
+        try {
+            val tab =
+                TabRecord(id = "t1", title = "Claude", agent = AgentKind.Claude, cwd = "/repo")
+            val u1 = ChatMessage(id = "u1", tabId = "t1", role = MessageRole.USER, text = "1+1")
+            val a1 =
+                ChatMessage(
+                    id = "a1",
+                    tabId = "t1",
+                    role = MessageRole.ASSISTANT,
+                    text = "2",
+                    pinned = true,
+                    pinnedAt = 100L,
+                )
+            val u2 = ChatMessage(id = "u2", tabId = "t1", role = MessageRole.USER, text = "2+2")
+            val a2 =
+                ChatMessage(
+                    id = "a2",
+                    tabId = "t1",
+                    role = MessageRole.ASSISTANT,
+                    text = "4",
+                    pinned = true,
+                    pinnedAt = 200L,
+                )
+            val pinnedA1 =
+                PinnedMessageSummary(
+                    id = "a1",
+                    role = MessageRole.ASSISTANT,
+                    preview = "2",
+                    pinnedAt = 100L,
+                )
+            val pinnedA2 =
+                PinnedMessageSummary(
+                    id = "a2",
+                    role = MessageRole.ASSISTANT,
+                    preview = "4",
+                    pinnedAt = 200L,
+                )
+
+            repo.connect(validConfig)
+            api.wsOnOpen?.invoke()
+            api.wsOnEvent?.invoke(
+                WsServerEvent.Snapshot(tabs = listOf(tab), activeTabId = "t1", streamEpoch = "ep1"),
+            )
+            val syncId = api.subscribeFrames.last().syncId
+            api.wsOnEvent?.invoke(
+                WsServerEvent.TabSync(
+                    tabId = "t1",
+                    mode = TabSyncMode.RESET,
+                    syncId = syncId,
+                    tab = tab.copy(seq = 4L),
+                    messages = listOf(u1, a1, u2, a2),
+                    pinnedMessages = listOf(pinnedA2, pinnedA1),
+                    seq = 4L,
+                    streamEpoch = "ep1",
+                    totalCount = 4,
+                ),
+            )
+            val subscribesBefore = api.subscribeFrames.size
+
+            // Simulate an in-flight delta on a2 right before MessagesTruncated arrives.
+            api.wsOnEvent?.invoke(
+                WsServerEvent.MessageDelta(
+                    tabId = "t1",
+                    seq = 5L,
+                    messageId = "a2",
+                    textDelta = " trailing",
+                ),
+            )
+
+            // Issue edit API call and deliver contiguous MessagesTruncated + new MessageCreated.
+            val editRes = repo.editMessage(tabId = "t1", messageId = "u2", text = "2+3")
+            assertTrue(editRes.isSuccess)
+            assertEquals(listOf(Triple("t1", "u2", "2+3")), api.editCalls)
+
+            api.wsOnEvent?.invoke(
+                WsServerEvent.MessagesTruncated(
+                    tabId = "t1",
+                    seq = 6L,
+                    fromMessageId = "u2",
+                    remainingCount = 2,
+                    pinnedMessages = listOf(pinnedA1),
+                ),
+            )
+            val u2Edited =
+                ChatMessage(id = "u2_new", tabId = "t1", role = MessageRole.USER, text = "2+3")
+            api.wsOnEvent?.invoke(
+                WsServerEvent.MessageCreated(
+                    tabId = "t1",
+                    seq = 7L,
+                    message = u2Edited,
+                ),
+            )
+
+            assertEquals(subscribesBefore, api.subscribeFrames.size)
+            assertEquals(listOf("u1", "a1", "u2_new"), repo.activeMessages.value.map { it.id })
+            assertEquals(listOf(pinnedA1), repo.activePinnedMessages.value)
         } finally {
             repo.close()
         }

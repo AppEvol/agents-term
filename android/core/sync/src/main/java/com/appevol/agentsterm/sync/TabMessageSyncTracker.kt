@@ -26,6 +26,7 @@ internal val WsServerEvent.isLiveTailEvent: Boolean
             is WsServerEvent.MessageDelta,
             is WsServerEvent.ToolUpdate,
             is WsServerEvent.MessageUpdated,
+            is WsServerEvent.MessagesTruncated,
             is WsServerEvent.ArtifactCreated,
             is WsServerEvent.ArtifactUpdated -> true
 
@@ -51,6 +52,7 @@ internal fun WsServerEvent.liveTailTabId(): String? =
         is WsServerEvent.MessageDelta -> tabId.takeIf { it.isNotBlank() }
         is WsServerEvent.ToolUpdate -> tabId.takeIf { it.isNotBlank() }
         is WsServerEvent.MessageUpdated -> tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.MessagesTruncated -> tabId.takeIf { it.isNotBlank() }
         is WsServerEvent.ArtifactCreated ->
             tabId.takeIf { it.isNotBlank() } ?: artifact.tabId.takeIf { it.isNotBlank() }
         is WsServerEvent.ArtifactUpdated ->
@@ -64,6 +66,7 @@ internal fun WsServerEvent.liveTailSeq(): Long? =
         is WsServerEvent.MessageDelta -> seq.takeIf { it > 0L }
         is WsServerEvent.ToolUpdate -> seq.takeIf { it > 0L }
         is WsServerEvent.MessageUpdated -> seq.takeIf { it > 0L }
+        is WsServerEvent.MessagesTruncated -> seq.takeIf { it > 0L }
         is WsServerEvent.ArtifactCreated -> seq.takeIf { it > 0L }
         is WsServerEvent.ArtifactUpdated -> seq.takeIf { it > 0L }
         else -> null

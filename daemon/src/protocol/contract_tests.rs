@@ -893,7 +893,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 19] = [
+    let ws_cases: [(&str, WsServerEvent); 20] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -987,6 +987,16 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 tab_id: "tab_abc123".to_string(),
                 seq: 4,
                 message: sample_assistant_message().to_wire_summary(),
+            },
+        ),
+        (
+            "messages_truncated",
+            WsServerEvent::MessagesTruncated {
+                tab_id: "tab_abc123".to_string(),
+                seq: 5,
+                from_message_id: "msg_u1".to_string(),
+                remaining_count: 2,
+                pinned_messages: vec![sample_pinned_summary()],
             },
         ),
         (
@@ -1176,6 +1186,23 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
     let update_msg: UpdateMessageRequest =
         serde_json::from_value(root["updateMessage"].clone()).expect("updateMessage");
     assert_eq!(update_msg.pinned, Some(true));
+
+    let edit_msg: EditMessageRequest =
+        serde_json::from_value(root["editMessage"].clone()).expect("editMessage");
+    assert_eq!(edit_msg.text.as_deref(), Some("Updated prompt"));
+    assert_eq!(
+        edit_msg.override_permission_mode,
+        Some(PermissionMode::Plan)
+    );
+    assert_eq!(
+        edit_msg.attachments,
+        Some(vec!["att_0123456789abcdef".to_string()])
+    );
+    assert_eq!(edit_msg.reply_to_message_id.as_deref(), Some("msg_a0"));
+    assert_eq!(
+        edit_msg.client_mutation_id.as_deref(),
+        Some("550e8400-e29b-41d4-a716-446655440009")
+    );
 
     let send_msg_skills: SendMessageRequest =
         serde_json::from_value(root["sendMessageWithSkills"].clone())

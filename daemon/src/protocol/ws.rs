@@ -112,6 +112,19 @@ pub enum WsServerEvent {
         seq: u64,
         message: ChatMessage,
     },
+    /// Emitted when a tab's message history is truncated from `from_message_id` onward
+    /// (for example when editing an earlier user message to restart from that point).
+    #[serde(rename_all = "camelCase")]
+    MessagesTruncated {
+        tab_id: String,
+        #[serde(default)]
+        seq: u64,
+        from_message_id: String,
+        #[serde(default)]
+        remaining_count: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pinned_messages: Vec<PinnedMessageSummary>,
+    },
     #[serde(rename_all = "camelCase")]
     ArtifactCreated {
         tab_id: String,
@@ -165,6 +178,7 @@ impl WsServerEvent {
             | Self::MessageDelta { tab_id, .. }
             | Self::ToolUpdate { tab_id, .. }
             | Self::MessageUpdated { tab_id, .. }
+            | Self::MessagesTruncated { tab_id, .. }
             | Self::ArtifactCreated { tab_id, .. }
             | Self::ArtifactUpdated { tab_id, .. } => Some(tab_id.as_str()),
             _ => None,

@@ -529,6 +529,17 @@ data class DesktopStatus(
     val browserDebugUrl: String? = null,
 )
 
+/** Body of `POST /api/tabs/:id/messages/:message/edit`. */
+@JsonClass(generateAdapter = true)
+data class EditMessageRequest(
+    val text: String? = null,
+    val overridePermissionMode: PermissionMode? = null,
+    val attachments: List<String>? = null,
+    val skills: List<MessageSkillInput>? = null,
+    val replyToMessageId: String? = null,
+    val clientMutationId: String? = null,
+)
+
 @JsonClass(generateAdapter = true)
 data class ErrorResponse(
     val error: String,
@@ -1461,6 +1472,19 @@ sealed interface WsServerEvent {
         val seq: Long = 0L,
     ) : WsServerEvent
 
+    /**
+     * Emitted when a tab's message history is truncated from `from_message_id` onward (for example
+     * when editing an earlier user message to restart from that point).
+     */
+    @JsonClass(generateAdapter = true)
+    data class MessagesTruncated(
+        val fromMessageId: String,
+        val tabId: String,
+        val pinnedMessages: List<PinnedMessageSummary> = emptyList(),
+        val remainingCount: Int = 0,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
     @JsonClass(generateAdapter = true)
     data class ArtifactCreated(
         val artifact: HtmlArtifact,
@@ -1618,6 +1642,7 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.MessageDelta::class.java, "message_delta")
         .withSubtype(WsServerEvent.ToolUpdate::class.java, "tool_update")
         .withSubtype(WsServerEvent.MessageUpdated::class.java, "message_updated")
+        .withSubtype(WsServerEvent.MessagesTruncated::class.java, "messages_truncated")
         .withSubtype(WsServerEvent.ArtifactCreated::class.java, "artifact_created")
         .withSubtype(WsServerEvent.ArtifactUpdated::class.java, "artifact_updated")
         .withSubtype(WsServerEvent.ModelThroughput::class.java, "model_throughput")

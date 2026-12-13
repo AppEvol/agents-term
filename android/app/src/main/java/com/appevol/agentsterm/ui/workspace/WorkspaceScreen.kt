@@ -37,6 +37,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.attachments.AttachmentController
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.ConnectionState
@@ -122,7 +123,8 @@ internal fun WorkspaceScreen(
     daemonUpdateActions: DaemonUpdateActions,
     tabDrafts: TabDraftRegistry,
 ) {
-    val composerAttachments = rememberComposerAttachments(viewModel, state)
+    val composerAttachments = rememberComposerAttachments(viewModel.attachments, state)
+    val editMessageAttachments = rememberComposerAttachments(viewModel.editAttachments, state)
     val composerSkills = rememberComposerSkills(viewModel, state)
     val tabContent =
         remember(viewModel) {
@@ -219,6 +221,7 @@ internal fun WorkspaceScreen(
             activeModalState = transientUi.activeModal,
             openModelPickerForActiveTab = openModelPickerForActiveTab,
             tabDrafts = tabDrafts,
+            editAttachments = editMessageAttachments,
         )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -310,14 +313,15 @@ private fun rememberWorkspaceTransientUiState(): WorkspaceTransientUiState {
 
 @Composable
 private fun rememberComposerAttachments(
-    viewModel: MainViewModel,
+    controller: AttachmentController,
     state: WorkspaceChromeState,
 ): ComposerAttachments? {
-    val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
+    val pendingAttachments by controller.pendingByTab.collectAsStateWithLifecycle()
     val activeTabId = state.activeTab?.id
     val activeTabAgent = state.activeTab?.agent
     // Null hides Camera/Photos on shell tabs.
     return remember(
+        controller,
         activeTabId,
         activeTabAgent,
         state.serverInfo?.attachments,
@@ -328,13 +332,11 @@ private fun rememberComposerAttachments(
             ComposerAttachments(
                 limits = limits,
                 pending = pendingAttachments[tab?.id].orEmpty(),
-                onAttach = { uris ->
-                    tab?.let { viewModel.attachments.attach(it.id, uris, limits) }
-                },
+                onAttach = { uris -> tab?.let { controller.attach(it.id, uris, limits) } },
                 onAttachFiles = { uris ->
-                    tab?.let { viewModel.attachments.attachFiles(it.id, uris, limits) }
+                    tab?.let { controller.attachFiles(it.id, uris, limits) }
                 },
-                onRemove = { localId -> tab?.let { viewModel.attachments.remove(it.id, localId) } },
+                onRemove = { localId -> tab?.let { controller.remove(it.id, localId) } },
             )
         }
     }
@@ -736,6 +738,7 @@ private fun rememberWorkspaceChatActions(
     activeModalState: MutableState<WorkspaceModal?>,
     openModelPickerForActiveTab: () -> Unit,
     tabDrafts: TabDraftRegistry,
+    editAttachments: ComposerAttachments?,
 ): WorkspaceChatActions {
     val resources = LocalResources.current
     return remember(
@@ -745,6 +748,7 @@ private fun rememberWorkspaceChatActions(
         activeModalState,
         openModelPickerForActiveTab,
         tabDrafts,
+        editAttachments,
         resources,
     ) {
         WorkspaceChatActions(
@@ -810,6 +814,35 @@ private fun rememberWorkspaceChatActions(
                     }
                 }
             },
+            onPrepareEditMessage = { message ->
+                val tabId =
+                    message.tabId.takeIf { it.isNotBlank() }
+                        ?: viewModel.chromeState.value.activeTab?.id
+                if (tabId != null) {
+                    viewModel.prepareEditMessage(tabId, message)
+                }
+            },
+            onCancelEditMessage = {
+                viewModel.chromeState.value.activeTab?.id?.let { tabId ->
+                    viewModel.clearEditAttachments(tabId)
+                }
+            },
+            onEditMessage = { message, editedText, replyToMessageId ->
+                val tabId =
+                    message.tabId.takeIf { it.isNotBlank() }
+                        ?: viewModel.chromeState.value.activeTab?.id
+                if (tabId == null) {
+                    Result.failure(IllegalStateException("No active tab"))
+                } else {
+                    viewModel.editMessage(
+                        tabId = tabId,
+                        message = message,
+                        editedText = editedText,
+                        replyToMessageId = replyToMessageId,
+                    )
+                }
+            },
+            editAttachments = editAttachments,
             onForwardToTab = { targetTabId, text ->
                 if (tabDrafts.prefillDraft(targetTabId, text)) {
                     val currentState = viewModel.chromeState.value

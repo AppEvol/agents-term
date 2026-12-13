@@ -6,14 +6,16 @@ use crate::content::attachments::remove_attachment_files_async;
 use crate::content::skills::merge_queued_skills;
 use crate::protocol::{
     MessageAttachment, MessageReplyRef, MessageSkillInput, MessageStatus, PermissionMode,
-    QueuedMessage, SendMessageResponse, TabPatch, TabRecord, TabStatus,
+    QueuedMessage, SendMessageResponse, TabPatch, TabRecord, TabStatus, WsServerEvent,
 };
 use crate::pty::shell::signal_process_group;
-use crate::store::{EnqueueMessageError, MutationOutcome, RESTART_INTERRUPTED_REASON};
+use crate::store::{
+    EnqueueMessageError, MutationOutcome, TruncateMessagesError, RESTART_INTERRUPTED_REASON,
+};
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
 
-use super::{AgentRunner, InterruptRequest};
+use super::{AgentRunner, EditMessageInput, InterruptRequest};
 
 pub(super) struct CombinedQueuedMessages {
     pub(super) text: String,
@@ -152,6 +154,99 @@ impl AgentRunner {
             reply_to,
             &mutation_ids,
         ))
+    }
+
+    /// Truncates `req.tab_id` from `req.message_id` onward, stops any active turn cleanly so it
+    /// cannot mutate the restarted conversation, resets harness session state, and starts a fresh
+    /// turn with the edited prompt (seeded with retained prior turns when editing mid-chat).
+    pub fn edit_message_and_restart(
+        &self,
+        req: EditMessageInput<'_>,
+    ) -> Result<(SendMessageResponse, Vec<MessageAttachment>), TruncateMessagesError> {
+        let EditMessageInput {
+            tab_id,
+            message_id,
+            text,
+            override_permission_mode,
+            attachments,
+            skills,
+            reply_to_message_id,
+            client_mutation_id,
+        } = req;
+        let _submit_guard = self.submit_lock.lock_recovered();
+        if let Some(mut_id) = client_mutation_id {
+            if let Some(existing) = self.store.resolve_mutation_send_response(tab_id, mut_id) {
+                return Ok((existing, Vec::new()));
+            }
+        }
+        let Some(tab_pub) = self.store.tab_publish_lock(tab_id) else {
+            return Err(TruncateMessagesError::TabNotFound);
+        };
+        let truncated = {
+            let _pub_guard = tab_pub.lock();
+            let truncated =
+                self.store
+                    .truncate_messages_from(tab_id, message_id, reply_to_message_id)?;
+            if let Some(old_turn_arc) = self.turns.clear_tab(tab_id) {
+                let mut turn = old_turn_arc.lock_recovered();
+                turn.interrupted = true;
+                turn.drain_queue_on_exit = false;
+                if !turn.kill_scheduled {
+                    turn.kill_scheduled = true;
+                    turn.send_signal(libc::SIGTERM);
+                    let weak_turn = Arc::downgrade(&old_turn_arc);
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        turn.escalation_handle = Some(handle.spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(2000)).await;
+                            if let Some(t_arc) = weak_turn.upgrade() {
+                                let mut t = t_arc.lock_recovered();
+                                if t.pid.is_some() {
+                                    t.send_signal(libc::SIGKILL);
+                                }
+                            }
+                        }));
+                    }
+                }
+            }
+            self.clear_pending_status_detail(tab_id, true);
+            (self.broadcast)(WsServerEvent::MessagesTruncated {
+                tab_id: tab_id.to_string(),
+                seq: truncated.seq,
+                from_message_id: message_id.to_string(),
+                remaining_count: truncated.remaining_count,
+                pinned_messages: truncated.pinned_messages.clone(),
+            });
+            truncated
+        };
+
+        let mut keep_ids: std::collections::HashSet<&str> = truncated
+            .remaining_messages
+            .iter()
+            .flat_map(|m| m.attachments.iter().map(|a| a.id.as_str()))
+            .collect();
+        for att in attachments {
+            keep_ids.insert(att.id.as_str());
+        }
+        let orphan_queued_attachments: Vec<MessageAttachment> = truncated
+            .removed_queued_attachments
+            .into_iter()
+            .filter(|a| !keep_ids.contains(a.id.as_str()))
+            .collect();
+
+        let mutation_ids: Vec<String> =
+            client_mutation_id.map(str::to_string).into_iter().collect();
+        let response = self.start_turn_with_mutations_and_prior(
+            &truncated.tab,
+            text,
+            override_permission_mode,
+            attachments,
+            skills,
+            truncated.reply_to.as_ref(),
+            &mutation_ids,
+            &truncated.remaining_messages,
+        );
+        self.store.flush_nonblocking();
+        Ok((response, orphan_queued_attachments))
     }
 
     #[cfg(test)]

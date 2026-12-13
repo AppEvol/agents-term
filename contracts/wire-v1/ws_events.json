@@ -203,6 +203,22 @@
     "tabId": "tab_abc123",
     "type": "message_updated"
   },
+  "messages_truncated": {
+    "fromMessageId": "msg_u1",
+    "pinnedMessages": [
+      {
+        "createdAt": 1700000003100,
+        "id": "msg_a1",
+        "pinnedAt": 1700000007000,
+        "preview": "Ran the suite. All checks passed.",
+        "role": "assistant"
+      }
+    ],
+    "remainingCount": 2,
+    "seq": 5,
+    "tabId": "tab_abc123",
+    "type": "messages_truncated"
+  },
   "model_throughput": {
     "throughput": [
       {

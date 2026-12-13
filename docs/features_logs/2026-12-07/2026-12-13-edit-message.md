@@ -1,0 +1,3 @@
+- **Edit Sent User Message** ([#478](https://github.com/AppEvol/agents-term/issues/478)):
+  - Added an **Edit** action on committed user messages in agent chat tabs (via the message action menu) opening a full-screen **Edit message** overlay with a restart notice, pre-filled composer, attachment support, reply-quote support, and voice input.
+  - Added `POST /api/tabs/{id}/messages/{message}/edit` and sequenced `messages_truncated` WebSocket sync in the daemon to atomically truncate history from the edited message onward, stop any active turn, rewrite `messages.jsonl`, reset harness session state, and restart with prior-conversation context for mid-chat edits.
