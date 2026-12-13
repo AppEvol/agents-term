@@ -1,0 +1,4 @@
+- **Built-in `/browser` skill** ([#471](https://github.com/AppEvol/agents-term/issues/471)):
+  - Added `BrowserSkill` (`id = "browser"`) to the built-in composer skills registry so users can trigger live virtual-desktop browsing from `/browser` slash suggestions or the `+` → Skills picker.
+  - Gated skill availability on the VM's `DesktopStatus`, surfacing the daemon's missing-dependency hint when `DesktopState.UNAVAILABLE` and enabling selection whenever the virtual desktop is supported.
+  - Guided agents to start/reuse `agentsterm-daemon desktop start`, attach browser tools to `browserDebugUrl` instead of spawning an invisible headless browser, and ask the user to use **Control** for sign-ins, 2FA, or CAPTCHAs.

@@ -503,7 +503,8 @@ class MainViewModel(
         val tabId = activeTab.id
         val readyAttachments = attachments.takeReady(tabId)
         if (text.isBlank() && readyAttachments.isEmpty()) return
-        val activeSkills = skills.takeActivePayloads(tabId, currentState.serverInfo)
+        val activeSkills =
+            skills.takeActivePayloads(tabId, currentState.serverInfo, currentState.desktopStatus)
         val replyTo = if (activeTab.agent.isShell) null else consumeReplyTarget(tabId)
         viewModelScope.launch {
             repo.sendMessage(
@@ -529,7 +530,12 @@ class MainViewModel(
         val activeTab = currentState.activeTab ?: return
         val lastUser =
             repo.activeMessages.value.lastOrNull { it.role == MessageRole.USER } ?: return
-        val retrySkills = skills.resolveAvailablePayloads(lastUser.skills, currentState.serverInfo)
+        val retrySkills =
+            skills.resolveAvailablePayloads(
+                lastUser.skills,
+                currentState.serverInfo,
+                currentState.desktopStatus,
+            )
         viewModelScope.launch {
             repo.sendMessage(
                 tabId = activeTab.id,
@@ -549,8 +555,15 @@ class MainViewModel(
         val readyAttachments = if (processQueue) attachments.takeReady(tabId) else emptyList()
         val hasMessage = processQueue && (!text.isNullOrBlank() || readyAttachments.isNotEmpty())
         val activeSkills =
-            if (hasMessage) skills.takeActivePayloads(tabId, currentState.serverInfo)
-            else emptyList()
+            if (hasMessage) {
+                skills.takeActivePayloads(
+                    tabId,
+                    currentState.serverInfo,
+                    currentState.desktopStatus,
+                )
+            } else {
+                emptyList()
+            }
         val replyTo =
             if (hasMessage && !activeTab.agent.isShell) consumeReplyTarget(tabId) else null
         viewModelScope.launch {

@@ -142,6 +142,7 @@ internal fun SlashSkillSuggestions(
                 SlashSkillRow(
                     skill = skill,
                     available = available,
+                    unavailableHint = skills.unavailableHint(skill),
                     isSelected = available && skills.isSelected(skill.id),
                     onClick = { onSelect(skill) },
                 )
@@ -154,6 +155,7 @@ internal fun SlashSkillSuggestions(
 private fun SlashSkillRow(
     skill: BuiltInSkill,
     available: Boolean,
+    unavailableHint: String,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -189,7 +191,7 @@ private fun SlashSkillRow(
             )
             if (!available) {
                 Text(
-                    text = skill.unavailableHint,
+                    text = unavailableHint,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     color = AppTheme.colors.warning,

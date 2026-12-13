@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.skills
 
+import com.appevol.agentsterm.skills.browser.BrowserSkill
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 
 /**
@@ -13,6 +14,7 @@ object SkillRegistry {
     val all: List<BuiltInSkill> =
         listOf(
             HtmlArtifactsSkill,
+            BrowserSkill,
         )
 
     private val byIdMap: Map<String, BuiltInSkill> = all.associateBy { it.id }
