@@ -517,6 +517,64 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
 private fun activeTabOf(tabs: List<TabRecord>, selectedTabId: String?): TabRecord? =
     tabs.firstOrNull { it.id == selectedTabId } ?: orderTabsWithPinnedFirst(tabs).firstOrNull()
 
+private fun hasCommittedQueuedMutation(
+    queued: List<QueuedMessage>,
+    serverMessages: List<ChatMessage>,
+): Boolean {
+    if (queued.isEmpty() || serverMessages.isEmpty()) return false
+    val committedMuts = HashSet<String>(serverMessages.size)
+    for (msg in serverMessages) {
+        msg.clientMutationId?.takeIf { it.isNotBlank() }?.let(committedMuts::add)
+        msg.mergedClientMutationIds.filterTo(committedMuts) { it.isNotBlank() }
+    }
+    return committedMuts.isNotEmpty() &&
+        queued.any { q -> q.clientMutationId != null && q.clientMutationId in committedMuts }
+}
+
+private fun isStaleHttpTabSnapshot(
+    existing: TabRecord,
+    incoming: TabRecord,
+    serverMessages: List<ChatMessage>,
+): Boolean {
+    if (existing.seq > incoming.seq) return true
+    val hasStaleTimestamp =
+        existing.seq == incoming.seq &&
+            incoming.updatedAt > 0L &&
+            existing.updatedAt > incoming.updatedAt
+    if (hasStaleTimestamp) return true
+    return hasCommittedQueuedMutation(incoming.queuedMessages, serverMessages)
+}
+
+private fun applyTabReplacementToStoreLocked(
+    store: WorkspaceStore,
+    tabStore: TabStore,
+    effectiveTab: TabRecord,
+    isStale: Boolean,
+    clearPendingMutationId: String?,
+) {
+    val detailChanged =
+        if (isStale) {
+            false
+        } else {
+            tabStore.latestTab = effectiveTab
+            tabStore.setStatusDetail(effectiveTab.statusDetail)
+        }
+    var nextPending =
+        reconcilePendingOutgoingForTab(
+            pending = tabStore.pendingOutgoing.value,
+            serverMessages = tabStore.messages.value,
+            serverQueued = effectiveTab.queuedMessages,
+        )
+    if (clearPendingMutationId != null) {
+        nextPending = removePendingOutgoingItem(nextPending, clearPendingMutationId)
+    }
+    val pendingChanged = tabStore.setPendingOutgoing(nextPending)
+    if (store.isActiveTabLocked(effectiveTab.id)) {
+        if (detailChanged) store.mutableActiveStatusDetail.value = effectiveTab.statusDetail
+        if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
+    }
+}
+
 private fun applyTabReplacedLocked(
     store: WorkspaceStore,
     tab: TabRecord,
@@ -526,25 +584,24 @@ private fun applyTabReplacedLocked(
     val cur = store.mutableChromeState.value
     val idx = cur.tabs.indexOfFirst { it.id == tab.id }
     val tabStore = store.tabStores[tab.id]
-    if (tabStore != null) {
-        tabStore.latestTab = tab
-        val detailChanged = tabStore.setStatusDetail(tab.statusDetail)
-        var nextPending =
-            reconcilePendingOutgoingForTab(
-                pending = tabStore.pendingOutgoing.value,
-                serverMessages = tabStore.messages.value,
-                serverQueued = tab.queuedMessages,
+    val existingTab = if (idx >= 0) cur.tabs[idx] else tabStore?.latestTab
+    val isStale =
+        existingTab != null &&
+            isStaleHttpTabSnapshot(
+                existing = existingTab,
+                incoming = tab,
+                serverMessages = tabStore?.messages?.value.orEmpty(),
             )
-        if (clearPendingMutationId != null) {
-            nextPending = removePendingOutgoingItem(nextPending, clearPendingMutationId)
-        }
-        val pendingChanged = tabStore.setPendingOutgoing(nextPending)
-        if (store.isActiveTabLocked(tab.id)) {
-            if (detailChanged) store.mutableActiveStatusDetail.value = tab.statusDetail
-            if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
-        }
+    if (tabStore != null) {
+        applyTabReplacementToStoreLocked(
+            store = store,
+            tabStore = tabStore,
+            effectiveTab = if (isStale) existingTab else tab,
+            isStale = isStale,
+            clearPendingMutationId = clearPendingMutationId,
+        )
     }
-    val tabsNeedChromeUpdate = idx >= 0 && !cur.tabs[idx].hasSameChromeAs(tab)
+    val tabsNeedChromeUpdate = !isStale && idx >= 0 && !cur.tabs[idx].hasSameChromeAs(tab)
     val cwdChanged = updatedLastCwd != null && updatedLastCwd != cur.lastCwd
     if (tabsNeedChromeUpdate || cwdChanged) {
         val nextTabs =

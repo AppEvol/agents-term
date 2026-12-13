@@ -183,6 +183,10 @@ android {
         buildConfig = true
     }
     sourceSets {
+        getByName("test") {
+            // Share golden markdown sample fixtures owned by :ui-markdown with :app pipeline tests.
+            resources.directories.add("../ui/markdown/src/test/resources")
+        }
         getByName("benchmarkProfile") {
             java.directories.add("src/benchmark/java")
             kotlin.directories.add("src/benchmark/java")

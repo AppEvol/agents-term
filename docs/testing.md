@@ -15,12 +15,14 @@ Our testing strategy is built around three core principles:
 | Layer | Scope & Primary Location | Local Command | CI Job |
 | --- | --- | --- | --- |
 | Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `android-build-and-unit` |
-| Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `android-build-and-unit` |
-| Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `android-build-and-unit`, `rust-daemon-build-and-test` |
-| Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `android-build-and-unit` |
+| Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI across `:app`, `:core-*`, `:ui-markdown`, `:feature-*` | `gradle testDebugUnitTest` | `android-build-and-unit` |
+| Compose accessibility semantics audit | TalkBack accessible-label, `touchBoundsInRoot >= 48dp`, and icon-control size checks across app chrome, sheets, composer, settings, desktop, and PTY (`AccessibilityAuditTest`) | `gradle :app:testDebugUnitTest --tests '*AccessibilityAuditTest*'` | `android-build-and-unit` |
+| Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :core-data:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `android-build-and-unit`, `rust-daemon-build-and-test` |
+| Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest` in `:ui-markdown`) | `gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `android-build-and-unit` |
 | Chrome visual goldens | Pixel-diff Roborazzi snapshots of the theme-dependent app chrome in every theme (`ChromeGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*'` | `android-build-and-unit` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
-| TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `android-build-and-unit` |
+| TLA+ formal verification & trace validation | Exhaustive TLC model checking (`TabHistorySync.tla`, `OptimisticSendQueue.tla`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`, `OptimisticSendVerificationTest` in `:core-sync`) | `scripts/run-tla-checks.sh` & `gradle :core-sync:testDebugUnitTest --tests '*VerificationTest*'` | `tla-verification`, `android-build-and-unit` |
+| Rust mutation testing (`daemon`, scheduled/manual) | Targeted `cargo-mutants` profiles (`security`, `parsers`, `queue-sync`, `all`) over high-risk daemon modules (`daemon/.config/mutants.toml`, `scripts/run-mutation-tests.sh`) | `scripts/run-mutation-tests.sh --profile security` | `rust-mutants.yml` (weekly + manual) |
 | Anneal formal verification (`daemon`) | Lean 4 proofs over Rust MIR (`specs/anneal/`) for `pty/ring_math.rs`, `store/page_plan.rs`, `sys/security_checks.rs` under `-Coverflow-checks=yes` | `scripts/run-anneal-checks.sh` | `rust-daemon-anneal` |
 | Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --features fuzzing --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
@@ -116,24 +118,25 @@ gradle testDebugUnitTest                 # runs :app and all :core-* unit test s
 ```
 
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.
-- **Native `libghostty-vt` JNI unit tests:** `buildGhosttyVtHostNative` compiles a host Linux shared library (`android/app/build/ghostty-vt/host/libghostty_vt_jni.so`) wired into JVM test tasks so `GhosttyVtEngineTest` exercises the real terminal engine without an emulator (see [Interactive PTY Architecture](pty-architecture.md#testing--ci-coverage)).
+- **Native `libghostty-vt` JNI unit tests:** `buildGhosttyVtHostNative` compiles a host Linux shared library (`android/feature/terminal/build/ghostty-vt/host/libghostty_vt_jni.so`) wired into JVM test tasks so `GhosttyVtEngineTest` exercises the real terminal engine without an emulator (see [Interactive PTY Architecture](pty-architecture.md#testing--ci-coverage)).
 - **Shared wire contracts:** the app's Kotlin wire models are generated from the daemon's Rust types, and both sides validate against shared JSON fixtures. See [Wire Contract](#wire-contract) below.
-- **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*` modules via `python3 -m infra android-retries android-unit`, so pure library unit tests can live directly under `android/core/<module>/src/test/`.
+- **Compose accessibility semantics audit:** `AccessibilityAuditTest` (`android/app/src/test/java/com/appevol/agentsterm/ui/AccessibilityAuditTest.kt`) walks the merged Compose semantics tree across chrome scenes, dialogs, menus, composer states, settings, new-tab sheet, desktop views, and PTY bars, asserting accessible labels (`Text` / `EditableText` / `ContentDescription` / `StateDescription`), `touchBoundsInRoot >= 48dp`, and non-cramped icon-only control sizes (`>= 32dp`) with stale-exemption ratcheting.
+- **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*`, `:ui-*`, and `:feature-*` modules via `python3 -m infra android-retries android-unit`.
 
 ---
 
 ## Markdown Visual Golden Tests (Roborazzi)
 
-Chat Markdown is parsed by commonmark-java (`MarkdownParser`) into an immutable block tree, then rendered by composables under `android/app/src/main/java/com/appevol/agentsterm/ui/markdown/`. Always fix syntax handling in the parser rather than via string matching in the UI.
+Chat Markdown is parsed by commonmark-java (`MarkdownParser`) into an immutable block tree, then rendered by composables in `:ui-markdown` (`android/ui/markdown/src/main/java/com/appevol/agentsterm/ui/markdown/`). Always fix syntax handling in the parser rather than via string matching in the UI.
 
-- `MarkdownGoldenTest` and `VirtualizedMarkdownGoldenTest` render documents in `android/app/src/test/resources/markdown-samples/` with `MarkdownText` across phone widths, densities, font scales, and themes, comparing pixels against snapshots in `android/app/src/test/snapshots/markdown/` under Robolectric (no emulator needed).
+- `MarkdownGoldenTest` and `VirtualizedMarkdownGoldenTest` render documents in `android/ui/markdown/src/test/resources/markdown-samples/` with `MarkdownText` across phone widths, densities, font scales, and themes, comparing pixels against snapshots in `android/ui/markdown/src/test/snapshots/markdown/` under Robolectric (no emulator needed).
 - When a rendering change is intentional, record updated goldens **on Linux** (text rendering differs across OSes), inspect every changed PNG, and commit them with the change:
 
   ```bash
-  gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record
+  gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record
   ```
 
-- On failure, inspect `*_compare.png` under `android/app/build/outputs/roborazzi/` (or the `golden-image-differences` CI artifact), which shows the golden, actual rendering, and pixel diff side by side.
+- On failure, inspect `*_compare.png` under `android/ui/markdown/build/outputs/roborazzi/` (or the `golden-image-differences` CI artifact), which shows the golden, actual rendering, and pixel diff side by side.
 - To cover a new Markdown feature, add it to an existing sample document or add a new sample to `MarkdownGoldenTest`.
 
 ### Chrome Visual Golden Tests
@@ -188,16 +191,30 @@ cargo test --manifest-path daemon/Cargo.toml pbt_tests
 
 ## TLA+ Formal Verification & Trace Validation
 
-Formal TLA+ specifications live under `specs/tla/` (see [`specs/tla/README.md`](../specs/tla/README.md)) and verify protocol-level concurrency and state invariants across the Android history-sync layer:
+Formal TLA+ specifications live under `specs/tla/` (see [`specs/tla/README.md`](../specs/tla/README.md)) and verify protocol-level concurrency and state invariants across the Android sync and optimistic-send layers:
 
-- **Exhaustive model checks (`specs/tla/TabHistorySync.tla`):** Checked in single-tab (`TabHistorySyncSingleTab.cfg`) and multi-tab symmetry (`TabHistorySyncMultiTab.cfg`) configurations by TLC in the `tla-verification` CI job.
-- **Implementation trace validation (`specs/tla/TabHistorySyncTrace.tla` + `TabHistorySyncVerificationTest.kt`):** Drives the real Kotlin `AgentsTermRepository` across adversarial and seeded randomized interleavings, records observed transitions into `TraceData.tla`, and invokes TLC during `:app:testDebugUnitTest` to verify the real code satisfies the TLA+ invariants.
+- **Exhaustive model checks (`specs/tla/TabHistorySync.tla`, `specs/tla/OptimisticSendQueue.tla`):** Checked in single-tab (`TabHistorySyncSingleTab.cfg`), multi-tab symmetry (`TabHistorySyncMultiTab.cfg`), and 3-mutation optimistic-send/queue symmetry (`OptimisticSendQueue.cfg`) configurations by TLC in the `tla-verification` CI job.
+- **Implementation trace validation (`TabHistorySyncTrace.tla` + `TabHistorySyncVerificationTest.kt`, `OptimisticSendQueueTrace.tla` + `OptimisticSendVerificationTest.kt`):** Drive the real Kotlin `AgentsTermRepository`, `OutgoingPromptController`, `WorkspaceStore`, and `PendingOutgoingMessage` across adversarial and seeded randomized interleavings, record observed transitions into `TraceData.tla`, and invoke TLC during `:core-sync:testDebugUnitTest` to verify the real code satisfies the TLA+ invariants.
 
 Run locally (`scripts/run-tla-checks.sh` downloads and SHA-256 verifies the pinned `tla2tools.jar` on first use):
 
 ```bash
 scripts/run-tla-checks.sh
-gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'
+gradle :core-sync:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*' --tests '*OptimisticSendVerificationTest*'
+```
+
+---
+
+## Targeted Rust Mutation Testing (`cargo-mutants`)
+
+Mutation testing audits whether unit tests actually fail when subtle logic bugs (inverted conditions, boundary changes, skipped guards) are injected into high-risk daemon modules:
+
+- **Configuration & runner:** `daemon/.config/mutants.toml` runs fast `--lib` unit tests only (excluding logging/tracing/formatting noise) via `scripts/run-mutation-tests.sh` with curated profiles: `security` (`auth.rs`, `verify.rs`), `parsers` (`stream.rs`, `skills.rs`, `replies.rs`, `http.rs`), `queue-sync` (`queue.rs`, `tab_messages.rs`), and `all`.
+- **Scheduled & manual CI:** `.github/workflows/rust-mutants.yml` runs weekly (and on `workflow_dispatch` with a selectable profile), uploads `daemon/mutants.out/` as an artifact, and posts caught/missed/timeout counts to `$GITHUB_STEP_SUMMARY` without slowing down PR merges.
+
+```bash
+scripts/run-mutation-tests.sh --profile security --list
+scripts/run-mutation-tests.sh --profile security --jobs 4
 ```
 
 ---

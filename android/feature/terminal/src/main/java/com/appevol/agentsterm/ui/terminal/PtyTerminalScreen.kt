@@ -695,7 +695,7 @@ private fun PtySelectionBar(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
-                    Modifier.size(28.dp)
+                    Modifier.size(36.dp)
                         .clip(themedCorner(8.dp))
                         .clickable(onClick = onClear)
                         .testTag("pty_selection_clear"),
@@ -734,7 +734,7 @@ private fun PtyPasteActionBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier =
-                    Modifier.defaultMinSize(minHeight = 28.dp)
+                    Modifier.defaultMinSize(minHeight = 36.dp)
                         .clip(themedCorner(8.dp))
                         .clickable(onClick = onPaste)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -765,7 +765,7 @@ private fun PtyPasteActionBar(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
-                    Modifier.size(28.dp)
+                    Modifier.size(36.dp)
                         .clip(themedCorner(8.dp))
                         .clickable(onClick = onDismiss)
                         .testTag("pty_context_dismiss"),
@@ -790,7 +790,7 @@ private fun PtySelectionChip(
     Box(
         contentAlignment = Alignment.Center,
         modifier =
-            Modifier.defaultMinSize(minHeight = 28.dp)
+            Modifier.defaultMinSize(minHeight = 36.dp)
                 .clip(themedCorner(8.dp))
                 .clickable(onClick = onClick)
                 .padding(horizontal = 8.dp, vertical = 4.dp)

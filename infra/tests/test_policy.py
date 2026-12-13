@@ -692,6 +692,8 @@ class ChangeCheckTest(unittest.TestCase):
             "scripts/daemon_build_hash.py",
             "specs/tla/TabHistorySyncTrace.tla",
             "specs/tla/TabHistorySyncTrace.cfg",
+            "specs/tla/OptimisticSendQueueTrace.tla",
+            "specs/tla/OptimisticSendQueueTrace.cfg",
             "infra/tests/test_android_retries.py",
             "infra/tests/test_benchmarks.py",
             "infra/tests/test_emulator_diagnostics.py",

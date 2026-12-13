@@ -46,7 +46,11 @@ internal object TlcTraceValidator {
         output.lineSequence().last().trim()
     }
 
-    fun validateTrace(traceModuleSource: String, label: String) {
+    fun validateTrace(
+        traceModuleSource: String,
+        label: String,
+        specName: String = "TabHistorySyncTrace",
+    ) {
         val workDir = Files.createTempDirectory("tla-trace-$label-").toFile()
         val metaDir = File(workDir, "meta").apply { mkdirs() }
         try {
@@ -66,8 +70,8 @@ internal object TlcTraceValidator {
                         "-metadir",
                         metaDir.absolutePath,
                         "-config",
-                        File(specDir, "TabHistorySyncTrace.cfg").absolutePath,
-                        File(specDir, "TabHistorySyncTrace.tla").absolutePath,
+                        File(specDir, "$specName.cfg").absolutePath,
+                        File(specDir, "$specName.tla").absolutePath,
                     )
                     .directory(repoRoot)
                     .redirectErrorStream(true)

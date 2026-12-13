@@ -302,20 +302,14 @@ async fn observe_http_request(mut req: Request, next: Next) -> Response {
     let tab_id = extract_validated_tab_id(&route, req.uri().path());
     let started = Instant::now();
 
+    // Perfetto spans carry only the route template and ephemeral `req_id` (never `tab_id` or
+    // user content); structured daemon logs below carry `tab_id` alongside `req_id`.
     let mut span = if trace::enabled() && route != TRACE_ROUTE {
-        if let Some(ref tid) = tab_id {
-            trace::async_span_with_str_args(
-                "http",
-                format!("{method} {route}"),
-                &[("req_id", req_id.as_str()), ("tab_id", tid.as_str())],
-            )
-        } else {
-            trace::async_span_with_str_args(
-                "http",
-                format!("{method} {route}"),
-                &[("req_id", req_id.as_str())],
-            )
-        }
+        trace::async_span_with_str_args(
+            "http",
+            format!("{method} {route}"),
+            &[("req_id", req_id.as_str())],
+        )
     } else {
         trace::async_span("http", "")
     };
@@ -1445,5 +1439,94 @@ mod tests {
             None
         );
         assert_eq!(extract_validated_tab_id("/api/info", "/api/info"), None);
+    }
+
+    #[tokio::test]
+    async fn bearer_auth_origin_and_required_json_middleware_enforce_guards() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let tmp = TempDirGuard::new("agentsterm-auth-mw-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store,
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = build_router(state);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        async fn send_http(addr: std::net::SocketAddr, raw: &str) -> String {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(raw.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            resp
+        }
+
+        // Unauthenticated request to protected route must return 401 with JSON error.
+        let unauth = send_http(
+            addr,
+            &format!("GET /api/tabs HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(unauth.starts_with("HTTP/1.1 401"), "got: {unauth}");
+        assert!(unauth.contains("Invalid bearer token"), "got: {unauth}");
+
+        // Cross-origin request must be blocked with 403 even with valid bearer token.
+        let cross_origin = send_http(
+            addr,
+            &format!(
+                "GET /api/tabs HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer secret\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            cross_origin.starts_with("HTTP/1.1 403"),
+            "got: {cross_origin}"
+        );
+
+        server.abort();
+
+        // parse_required_json rejects empty body with non-JSON Content-Type as 415,
+        // and empty body without Content-Type as 400 (not 415).
+        let mut plain_headers = HeaderMap::new();
+        plain_headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain".parse().unwrap(),
+        );
+        let err_415 =
+            auth::parse_required_json::<serde_json::Value>(&plain_headers, b"").unwrap_err();
+        assert_eq!(err_415.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let err_400 =
+            auth::parse_required_json::<serde_json::Value>(&HeaderMap::new(), b"").unwrap_err();
+        assert_eq!(err_400.status(), StatusCode::BAD_REQUEST);
     }
 }

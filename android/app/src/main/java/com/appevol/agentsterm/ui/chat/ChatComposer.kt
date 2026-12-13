@@ -1300,7 +1300,7 @@ private fun ComposerReplyBanner(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
-                    Modifier.size(28.dp)
+                    Modifier.size(36.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onClear)
                         .testTag("composer_reply_clear_button"),

@@ -2,9 +2,9 @@
 # Runs TLA+ formal verification (TLC) for specs under specs/tla/.
 #
 # Usage:
-#   scripts/run-tla-checks.sh                        # exhaustive model check of all specs
-#   scripts/run-tla-checks.sh --ensure-jar           # download/verify tla2tools.jar and print path
-#   scripts/run-tla-checks.sh --validate-trace DIR   # run TabHistorySyncTrace against DIR/TraceData.tla
+#   scripts/run-tla-checks.sh                                       # exhaustive model check of all specs
+#   scripts/run-tla-checks.sh --ensure-jar                          # download/verify tla2tools.jar and print path
+#   scripts/run-tla-checks.sh --validate-trace [--spec NAME] DIR    # validate DIR/TraceData.tla against NAME (default: TabHistorySyncTrace)
 set -euo pipefail
 
 TLA2TOOLS_VERSION="1.7.4"
@@ -93,24 +93,45 @@ case "${1:-}" in
     run_tlc \
       "${repo_root}/specs/tla/TabHistorySync.tla" \
       "${repo_root}/specs/tla/TabHistorySyncMultiTab.cfg"
+    echo "Running TLC model check (optimistic send & turn queue)..."
+    run_tlc \
+      "${repo_root}/specs/tla/OptimisticSendQueue.tla" \
+      "${repo_root}/specs/tla/OptimisticSendQueue.cfg"
     ;;
   --ensure-jar)
     ensure_jar
     echo "$jar_path"
     ;;
   --validate-trace)
-    if [ $# -ne 2 ] || [ ! -d "$2" ]; then
-      echo "usage: $0 --validate-trace <dir-containing-TraceData.tla>" >&2
+    shift
+    trace_spec="TabHistorySyncTrace"
+    if [ "${1:-}" = "--spec" ]; then
+      if [ $# -lt 2 ]; then
+        echo "usage: $0 --validate-trace [--spec TabHistorySyncTrace|OptimisticSendQueueTrace] <dir>" >&2
+        exit 2
+      fi
+      trace_spec="$2"
+      shift 2
+    fi
+    if [ $# -ne 1 ] || [ ! -d "$1" ]; then
+      echo "usage: $0 --validate-trace [--spec TabHistorySyncTrace|OptimisticSendQueueTrace] <dir-containing-TraceData.tla>" >&2
       exit 2
     fi
+    case "$trace_spec" in
+      TabHistorySyncTrace|OptimisticSendQueueTrace) ;;
+      *)
+        echo "error: unsupported trace spec '$trace_spec'" >&2
+        exit 2
+        ;;
+    esac
     ensure_jar
     run_tlc \
-      "${repo_root}/specs/tla/TabHistorySyncTrace.tla" \
-      "${repo_root}/specs/tla/TabHistorySyncTrace.cfg" \
-      "$2"
+      "${repo_root}/specs/tla/${trace_spec}.tla" \
+      "${repo_root}/specs/tla/${trace_spec}.cfg" \
+      "$1"
     ;;
   *)
-    echo "usage: $0 [--ensure-jar | --validate-trace <dir>]" >&2
+    echo "usage: $0 [--ensure-jar | --validate-trace [--spec NAME] <dir>]" >&2
     exit 2
     ;;
 esac

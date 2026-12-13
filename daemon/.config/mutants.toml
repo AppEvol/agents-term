@@ -1,0 +1,17 @@
+# Mutation testing configuration for the AgentsTerm daemon crate.
+# Used by scripts/run-mutation-tests.sh and .github/workflows/rust-mutants.yml.
+
+# Run fast lib unit tests only (skip integration/soak suites that spawn processes or sockets).
+additional_cargo_test_args = ["--lib"]
+
+# Guard against infinite loops caused by loop-condition mutations without cutting off valid runs.
+timeout_multiplier = 3.0
+minimum_test_timeout = 30
+
+# Suppress low-signal logging, tracing, and Debug/Display formatting mutations.
+exclude_re = [
+    "fn fmt\\(",
+    "log_(info|warn|error|debug)",
+    "async_span",
+    "sync_span",
+]

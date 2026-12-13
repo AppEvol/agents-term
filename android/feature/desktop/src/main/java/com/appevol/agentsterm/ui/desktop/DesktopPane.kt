@@ -29,6 +29,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.data.DesktopState
@@ -70,12 +72,15 @@ fun DesktopPane(
                 showsPicture = showPicture,
             )
             if (showPicture) {
+                val fullscreenLabel = stringResource(R.string.desktop_action_fullscreen)
                 Box(
                     modifier =
                         Modifier.fillMaxWidth()
                             .background(Color.Black)
+                            .semantics { contentDescription = fullscreenLabel }
                             .clickable(
-                                onClickLabel = stringResource(R.string.desktop_action_fullscreen),
+                                onClickLabel = fullscreenLabel,
+                                role = Role.Button,
                                 onClick = source.onOpenViewer,
                             )
                             .testTag("desktop_pane_picture"),

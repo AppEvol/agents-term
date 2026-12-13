@@ -50,7 +50,7 @@ ANDROID_SCRIPT_RE = re.compile(
     r"^scripts/(build-libghostty-vt\.sh|check_compose_stability\.py|ensure-debug-keystore\.sh|"
     r"install-android-sdk\.sh|run-tla-checks\.sh|daemon_build_hash\.py)$"
 )
-ANDROID_TLA_TRACE_RE = re.compile(r"^specs/tla/TabHistorySyncTrace\.(tla|cfg)$")
+ANDROID_TLA_TRACE_RE = re.compile(r"^specs/tla/(TabHistorySyncTrace|OptimisticSendQueueTrace)\.(tla|cfg)$")
 ANDROID_INFRA_TEST_RE = re.compile(
     r"^infra/tests/(.*android.*|test_benchmarks\.py|test_emulator_diagnostics\.py|test_verify_release_apk\.py)$"
 )
