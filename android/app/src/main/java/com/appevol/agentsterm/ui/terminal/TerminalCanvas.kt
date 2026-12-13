@@ -226,7 +226,7 @@ internal fun TerminalGridCanvas(
     frameState: State<TerminalFrame?>,
     fallbackBgColor: Color,
     fontSizeSp: Float,
-    resizeKey: Any,
+    resizeKey: String,
     callbacks: TerminalCanvasCallbacks,
     modifier: Modifier = Modifier,
     hasContextMenu: Boolean = false,
@@ -538,25 +538,29 @@ private suspend fun AwaitPointerEventScope.handleTerminalGesture(env: TerminalGe
 
         firstDragChange != null -> trackScrollDrag(down.id, firstDragChange, env)
 
-        waited == null -> {
-            val f = env.frameProvider() ?: return
-            val anchor =
-                pixelToCell(down.position, env.geom, f.cols, f.rows, clamp = true) ?: return
-            env.performLongPressHaptic()
-            if (env.callbacksProvider().onSelectWord(anchor.col, anchor.row)) {
-                trackSelectionDrag(
-                    env = env,
-                    spec =
-                        SelectionDragSpec(
-                            pointerId = down.id,
-                            initialCell = anchor,
-                            xBiasPx = 0f,
-                            yBiasPx = 0f,
-                        ),
-                )
-                env.callbacksProvider().onSelectionFinished()
-            }
-        }
+        waited == null -> handleTerminalLongPress(down, env)
+    }
+}
+
+private suspend fun AwaitPointerEventScope.handleTerminalLongPress(
+    down: PointerInputChange,
+    env: TerminalGestureEnv,
+) {
+    val f = env.frameProvider() ?: return
+    val anchor = pixelToCell(down.position, env.geom, f.cols, f.rows, clamp = true) ?: return
+    env.performLongPressHaptic()
+    if (env.callbacksProvider().onSelectWord(anchor.col, anchor.row)) {
+        trackSelectionDrag(
+            env = env,
+            spec =
+                SelectionDragSpec(
+                    pointerId = down.id,
+                    initialCell = anchor,
+                    xBiasPx = 0f,
+                    yBiasPx = 0f,
+                ),
+        )
+        env.callbacksProvider().onSelectionFinished()
     }
 }
 

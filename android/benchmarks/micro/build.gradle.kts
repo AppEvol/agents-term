@@ -3,6 +3,7 @@ import com.appevol.agentsterm.buildlogic.configureUtpAdditionalTestOutputToggle
 plugins {
     id("agentsterm.android.library")
     alias(libs.plugins.androidx.benchmark)
+    alias(libs.plugins.dependency.analysis)
 }
 
 android {
@@ -23,7 +24,11 @@ dependencies {
     androidTestImplementation(project(":core-terminal"))
     androidTestImplementation(libs.androidx.benchmark.junit4)
     androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.runner)
+    androidTestImplementation(libs.androidx.tracing)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.kotlinx.coroutines.core)
+    androidTestImplementation(libs.moshi)
+    androidTestRuntimeOnly(libs.androidx.runner)
 }
 
 configureUtpAdditionalTestOutputToggle()

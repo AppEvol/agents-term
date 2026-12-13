@@ -41,16 +41,18 @@ All non-Android static checks run through a single entry point that CI also invo
 ```bash
 scripts/static-checks.sh          # check only
 scripts/static-checks.sh --fix    # apply safe automatic fixes, then check
-gradle lintAllDebug               # Android Lint across all Android modules (requires ANDROID_HOME)
+gradle lintAllDebug buildHealth   # Android Lint + Gradle dependency hygiene (requires ANDROID_HOME)
+python3 scripts/check_compose_stability.py  # after `gradle :app:compileDebugKotlin -Pagentsterm.composeCompilerReports=true`
 ```
 
 `scripts/static-checks.sh` requires a JDK on `PATH` plus `uv` or `python3 -m venv`, and caches its pinned tools under `~/.cache/agentsterm-static-checks` on first use.
 
 Tools enforced:
 - **Python:** `ruff` (lint, import order, formatting), `ty` (type checking), `vulture` (dead code), configured in `pyproject.toml`.
-- **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle lintAllDebug` (shared rules in `android/build-logic/`).
-- **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`), `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`), and offline `cargo-deny` (`licenses bans sources` against `daemon/deny.toml`; RustSec `advisories` run daily in `.github/workflows/rust-advisories.yml`).
-- **Dependency Rules:** `scripts/check_dependencies.py` enforces declarative internal layering DAGs and per-file ratchets in `config/dependency-rules.json` across `daemon/src/`, `android/core/*` Gradle modules, `android/app/` packages, and `infra/`.
+- **Kotlin & Android:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). In `android-build-and-unit`, Gradle also enforces Android Lint (`gradle lintAllDebug`, shared rules in `android/build-logic/`), Gradle dependency hygiene (`gradle buildHealth` via `com.autonomousapps.dependency-analysis`), and Compose Compiler stability/skippability for hot chat, markdown, and terminal composables (`scripts/check_compose_stability.py` against `config/compose-stability-guard.json` and `config/compose-stability.conf`).
+- **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`), `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`, with `[lints.clippy]` in `daemon/Cargo.toml` and `daemon/clippy.toml` enforcing `unwrap_used`, `expect_used`, `panic`, `large_futures`, and `too_many_lines` on production code), and offline `cargo-deny` (`licenses bans sources` against `daemon/deny.toml`; RustSec `advisories` run daily in `.github/workflows/rust-advisories.yml`).
+- **Architecture & Size Ratchets:** `scripts/check_dependencies.py` enforces declarative internal layering DAGs and per-file ratchets in `config/dependency-rules.json` across `daemon/src/`, `android/core/*` Gradle modules, `android/app/` packages, and `infra/`. `scripts/check_file_sizes.py` enforces the 2,000-LOC production file cap and per-file ratchets in `config/file-size-ratchets.json` across Kotlin (`android/**/src/main/`) and Rust (`daemon/src/`).
+- **Dependency Updates:** `.github/dependabot.yml` runs weekly grouped, 7-day cooled-down dependency update monitoring across Gradle, Cargo (`daemon` and `daemon/fuzz`), GitHub Actions, and npm (`infra/reporting/allure-cli`).
 - **Shell & Workflows:** `shellcheck` over `git ls-files '*.sh'` (stage new shell scripts with `git add` before running) and `actionlint` over `.github/workflows/*.yml`.
 
 **Rules:**

@@ -1,10 +1,13 @@
-plugins { id("agentsterm.android.library") }
+plugins {
+    id("agentsterm.android.library")
+    alias(libs.plugins.dependency.analysis)
+}
 
 android { namespace = "com.appevol.agentsterm.markdown" }
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.runtime)
+    implementation(libs.androidx.compose.runtime.annotation)
     implementation(project(":core-trace"))
     implementation(libs.commonmark)
     implementation(libs.commonmark.ext.autolink)

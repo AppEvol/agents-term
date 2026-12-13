@@ -6,6 +6,80 @@ plugins {
     alias(libs.plugins.androidx.benchmark) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.google.devtools.ksp) apply false
+    alias(libs.plugins.dependency.analysis)
+}
+
+dependencyAnalysis {
+    structure {
+        // Cohesive multi-artifact families where callers declare the primary artifact and
+        // legitimately reference symbols from its internal sub-artifacts.
+        bundle("core-trace") {
+            primary(":core-trace")
+            includeDependency("androidx.tracing:tracing")
+        }
+        bundle("compose-ui") {
+            primary("androidx.compose.ui:ui")
+            includeDependency("androidx.compose.ui:ui-geometry")
+            includeDependency("androidx.compose.ui:ui-graphics")
+            includeDependency("androidx.compose.ui:ui-text")
+            includeDependency("androidx.compose.ui:ui-unit")
+        }
+        bundle("compose-foundation") {
+            primary("androidx.compose.foundation:foundation")
+            includeDependency("androidx.compose.foundation:foundation-layout")
+        }
+        bundle("compose-animation") {
+            primary("androidx.compose.animation:animation")
+            includeDependency("androidx.compose.animation:animation-core")
+        }
+        bundle("compose-runtime") {
+            primary("androidx.compose.runtime:runtime")
+            includeDependency("androidx.compose.runtime:runtime-annotation")
+        }
+        bundle("compose-ui-test") {
+            primary("androidx.compose.ui:ui-test-junit4")
+            includeDependency("androidx.compose.ui:ui-test")
+        }
+        bundle("androidx-activity") {
+            primary("androidx.activity:activity-compose")
+            includeDependency("androidx.activity:activity")
+        }
+        bundle("androidx-core") {
+            primary("androidx.core:core-ktx")
+            includeDependency("androidx.core:core")
+        }
+        bundle("androidx-lifecycle") {
+            primary("androidx.lifecycle:lifecycle-runtime-compose")
+            includeDependency("androidx.lifecycle:lifecycle-common")
+        }
+        bundle("robolectric") {
+            primary("org.robolectric:robolectric")
+            includeDependency("org.robolectric:annotations")
+            includeDependency("org.robolectric:shadows-framework")
+        }
+        bundle("roborazzi") {
+            primary("io.github.takahirom.roborazzi:roborazzi")
+            includeDependency("io.github.takahirom.roborazzi:roborazzi-core")
+        }
+        bundle("androidx-benchmark-macro") {
+            primary("androidx.benchmark:benchmark-macro-junit4")
+            includeDependency("androidx.benchmark:benchmark-macro")
+            includeDependency("androidx.benchmark:benchmark-common")
+        }
+        bundle("androidx-benchmark-micro") {
+            primary("androidx.benchmark:benchmark-junit4")
+            includeDependency("androidx.benchmark:benchmark-common")
+        }
+        bundle("apache-sshd") {
+            primary("org.apache.sshd:sshd-core")
+            includeDependency("org.apache.sshd:sshd-common")
+        }
+    }
+    issues {
+        all {
+            onAny { severity("fail") }
+        }
+    }
 }
 
 tasks.register("lintAllDebug") {

@@ -26,6 +26,8 @@ SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official 
 GRADLE_BUILD_AND_UNIT_TASKS = (
     "lintAllDebug",
     ":app:assembleDebug",
+    "buildHealth",
+    "-Pagentsterm.composeCompilerReports=true",
     "--stacktrace",
 )
 
@@ -86,6 +88,14 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
     gradle_proc = subprocess.run(["gradle", *GRADLE_BUILD_AND_UNIT_TASKS], env=env, check=False)
     if gradle_proc.returncode != 0:
         return gradle_proc.returncode
+
+    compose_proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_compose_stability.py"), "--root", str(Path.cwd())],
+        env=_with_repo_pythonpath(env),
+        check=False,
+    )
+    if compose_proc.returncode != 0:
+        return compose_proc.returncode
 
     unit_proc = subprocess.run(
         [sys.executable, "-m", "infra", "android-retries", "android-unit"],

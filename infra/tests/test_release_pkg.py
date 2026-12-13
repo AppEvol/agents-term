@@ -692,9 +692,29 @@ class BuildAndroidTest(unittest.TestCase):
     def test_build_android_unit_sets_version_and_daemon_url(self) -> None:
         self.assertEqual(
             build_android.GRADLE_BUILD_AND_UNIT_TASKS,
-            ("lintAllDebug", ":app:assembleDebug", "--stacktrace"),
+            (
+                "lintAllDebug",
+                ":app:assembleDebug",
+                "buildHealth",
+                "-Pagentsterm.composeCompilerReports=true",
+                "--stacktrace",
+            ),
         )
         capture_file = self.tmp / "gradle_capture.jsonl"
+        (self.work / "config").mkdir(parents=True, exist_ok=True)
+        (self.work / "config" / "compose-stability-guard.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "report_path": "android/app/build/compose_compiler/debug/app-composables.txt",
+                    "min_guarded_composables": 1,
+                    "guarded_package_prefixes": ["com.appevol.agentsterm.ui.chat."],
+                    "allow_non_skippable": {},
+                    "allow_unstable_params": {},
+                }
+            ),
+            encoding="utf-8",
+        )
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -702,6 +722,12 @@ class BuildAndroidTest(unittest.TestCase):
                 #!/usr/bin/env python3
                 import json, os, sys
                 from pathlib import Path
+                if ":app:assembleDebug" in sys.argv:
+                    compose_dir = Path("android/app/build/compose_compiler/debug")
+                    compose_dir.mkdir(parents=True, exist_ok=True)
+                    (compose_dir / "app-composables.txt").write_text(
+                        "restartable skippable fun com.appevol.agentsterm.ui.chat.SmokeRow(\\n  stable id: String\\n)\\n"
+                    )
                 if ":app:testDebugUnitTest" in sys.argv:
                     reports = Path("android/app/build/test-results/testDebugUnitTest")
                     reports.mkdir(parents=True, exist_ok=True)
@@ -772,7 +798,16 @@ class BuildAndroidTest(unittest.TestCase):
                     json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
                 ]
                 self.assertEqual(len(invocations), 2)
-                self.assertEqual(invocations[0]["args"], ["lintAllDebug", ":app:assembleDebug", "--stacktrace"])
+                self.assertEqual(
+                    invocations[0]["args"],
+                    [
+                        "lintAllDebug",
+                        ":app:assembleDebug",
+                        "buildHealth",
+                        "-Pagentsterm.composeCompilerReports=true",
+                        "--stacktrace",
+                    ],
+                )
                 self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
                 for captured in invocations:
                     self.assertEqual(captured["APP_VERSION_CODE"], expected_code)

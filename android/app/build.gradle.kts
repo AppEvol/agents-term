@@ -1,11 +1,13 @@
 import com.appevol.agentsterm.buildlogic.RepoBuildMetadata
 import com.appevol.agentsterm.buildlogic.RepoBuildMetadata.gradlePropOrEnv
 import java.io.File
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     id("agentsterm.android.application")
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.devtools.ksp)
+    alias(libs.plugins.dependency.analysis)
 }
 
 val ciVersionCode = gradlePropOrEnv("appVersionCode", "APP_VERSION_CODE")?.toIntOrNull() ?: 1
@@ -260,28 +262,79 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("config/compose-stability.conf"),
+    )
+}
+
+// Emit Compose compiler stability reports & metrics for `:app:compileDebugKotlin` when requested
+// via `-Pagentsterm.composeCompilerReports=true` (enabled in CI). Setting `incremental = false`
+// alongside the flag ensures cached and fresh runs always emit full-module reports rather than
+// partial incremental slices, while keeping normal local builds fast and incremental.
+val composeCompilerReportsEnabled =
+    providers
+        .gradleProperty("agentsterm.composeCompilerReports")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+val composeDebugReportsDir = layout.buildDirectory.dir("compose_compiler/debug")
+
+if (composeCompilerReportsEnabled.get()) {
+    tasks.withType<KotlinCompile>().configureEach {
+        if (name == "compileDebugKotlin") {
+            // `incremental` is @Internal on KotlinCompile and excluded from Gradle's cache key;
+            // keying the full-report mode explicitly prevents reusing any partial incremental
+            // entry.
+            incremental = false
+            inputs.property("composeCompilerReportsMode", "full-v1")
+            outputs.dir(composeDebugReportsDir)
+            compilerOptions.freeCompilerArgs.addAll(
+                composeDebugReportsDir.map { dir ->
+                    val path = dir.asFile.absolutePath
+                    listOf(
+                        "-P",
+                        "plugin:androidx.compose.compiler.plugins.kotlin:reportsDestination=$path",
+                        "-P",
+                        "plugin:androidx.compose.compiler.plugins.kotlin:metricsDestination=$path",
+                    )
+                },
+            )
+        }
+    }
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.annotation)
+    implementation(libs.androidx.compose.animation)
+    implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.runtime.tracing)
+    implementation(libs.androidx.compose.runtime)
+    implementation(libs.androidx.compose.runtime.saveable)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.metrics.performance)
-    implementation(libs.androidx.profileinstaller)
-    implementation(libs.androidx.tracing.perfetto.binary)
     implementation(project(":core-data"))
     implementation(project(":core-markdown"))
     implementation(project(":core-terminal"))
     implementation(project(":core-trace"))
-    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.moshi)
     implementation(libs.mwiede.jsch)
     implementation(libs.okhttp)
+    implementation(libs.okio)
+    runtimeOnly(libs.androidx.compose.runtime.tracing)
+    runtimeOnly(libs.androidx.profileinstaller)
+    runtimeOnly(libs.androidx.tracing.perfetto.binary)
+    runtimeOnly(libs.kotlinx.coroutines.android)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)
+    testImplementation(libs.androidx.junit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
@@ -289,12 +342,15 @@ dependencies {
     testImplementation(libs.roborazzi)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)
+    androidTestImplementation(libs.androidx.test.monitor)
+    androidTestImplementation(libs.junit)
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.sshd.core)
-    androidTestImplementation(libs.slf4j.simple)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestRuntimeOnly(libs.slf4j.simple)
+    debugRuntimeOnly(libs.androidx.compose.ui.test.manifest)
     "ksp"(libs.moshi.kotlin.codegen)
 }
 
