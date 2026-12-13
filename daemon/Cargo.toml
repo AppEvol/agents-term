@@ -61,6 +61,11 @@ name = "runtime_blocking"
 harness = false
 required-features = ["bench-support"]
 
+[[bench]]
+name = "ui_tree_perf"
+harness = false
+required-features = ["bench-support"]
+
 [profile.release]
 opt-level = "s"
 lto = true
