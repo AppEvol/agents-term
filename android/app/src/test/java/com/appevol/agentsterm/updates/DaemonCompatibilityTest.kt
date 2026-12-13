@@ -26,7 +26,9 @@ import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.HTTP_NOT_FOUND
 import com.appevol.agentsterm.sync.HttpStatusException
+import com.appevol.agentsterm.sync.OUTDATED_DAEMON_ENDPOINT_ERROR
 import com.appevol.agentsterm.sync.isUnknownEndpointError
+import com.appevol.agentsterm.sync.isUnknownEndpointResponse
 import com.appevol.agentsterm.ui.settings.SettingsScreen
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.AgentUsageController

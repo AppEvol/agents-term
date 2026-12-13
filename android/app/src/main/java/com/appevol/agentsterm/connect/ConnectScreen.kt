@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.ui.SecureWindowEffect
@@ -384,7 +385,7 @@ fun ConnectScreen(
                     onClick = actions.onDismissUnknownHostKey,
                     modifier = Modifier.testTag("ssh_cancel_host_key_button"),
                 ) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(stringResource(CoreUiR.string.action_cancel))
                 }
             },
         )

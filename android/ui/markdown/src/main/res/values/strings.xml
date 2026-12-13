@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_copy_code">Copy code</string>
+    <string name="markdown_path_copied">Copied VM path: %1$s</string>
+    <string name="markdown_task_done">Done</string>
+    <string name="markdown_task_open">Not done</string>
+</resources>

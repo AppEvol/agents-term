@@ -29,6 +29,10 @@ include(":app")
 
 project(":app").projectDir = file("android/app")
 
+include(":core-attachments")
+
+project(":core-attachments").projectDir = file("android/core/attachments")
+
 include(":core-data")
 
 project(":core-data").projectDir = file("android/core/data")
@@ -37,6 +41,10 @@ include(":core-markdown")
 
 project(":core-markdown").projectDir = file("android/core/markdown")
 
+include(":core-sync")
+
+project(":core-sync").projectDir = file("android/core/sync")
+
 include(":core-terminal")
 
 project(":core-terminal").projectDir = file("android/core/terminal")
@@ -44,6 +52,22 @@ project(":core-terminal").projectDir = file("android/core/terminal")
 include(":core-trace")
 
 project(":core-trace").projectDir = file("android/core/trace")
+
+include(":core-ui")
+
+project(":core-ui").projectDir = file("android/core/ui")
+
+include(":ui-markdown")
+
+project(":ui-markdown").projectDir = file("android/ui/markdown")
+
+include(":feature-desktop")
+
+project(":feature-desktop").projectDir = file("android/feature/desktop")
+
+include(":feature-terminal")
+
+project(":feature-terminal").projectDir = file("android/feature/terminal")
 
 include(":microbenchmark")
 

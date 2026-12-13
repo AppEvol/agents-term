@@ -223,26 +223,37 @@ def check_compose_stability(
     if isinstance(stability_conf_rel, str) and stability_conf_rel:
         errors.extend(verify_stability_conf(repo_root, repo_root / stability_conf_rel))
 
-    report_path = report_override
-    if report_path is None:
-        rel_report = raw.get("report_path")
-        if not isinstance(rel_report, str) or not rel_report:
-            return ["config must specify 'report_path' or pass --report"], {}
-        report_path = repo_root / rel_report
+    report_paths: List[Path]
+    if report_override is not None:
+        report_paths = [report_override]
+    else:
+        rel_reports = raw.get("report_paths")
+        if isinstance(rel_reports, list) and rel_reports and all(isinstance(p, str) and p for p in rel_reports):
+            report_paths = [repo_root / p for p in rel_reports]
+        else:
+            rel_report = raw.get("report_path")
+            if not isinstance(rel_report, str) or not rel_report:
+                return ["config must specify 'report_paths' (or 'report_path') or pass --report"], {}
+            report_paths = [repo_root / rel_report]
 
-    if not report_path.is_file():
+    missing_reports = [p for p in report_paths if not p.is_file()]
+    if missing_reports:
         return [
-            f"Compose compiler report not found at {report_path}. "
-            f"Run `gradle :app:compileDebugKotlin -Pagentsterm.composeCompilerReports=true` first."
+            f"Compose compiler report not found at {p}. "
+            f"Run `gradle :app:assembleDebug -Pagentsterm.composeCompilerReports=true` first."
+            for p in missing_reports
         ], {}
 
-    entries = parse_composables_report(report_path.read_text(encoding="utf-8"))
+    entries: List[ComposableEntry] = []
+    for report_path in report_paths:
+        entries.extend(parse_composables_report(report_path.read_text(encoding="utf-8")))
     guarded = [e for e in entries if any(e.fq_name.startswith(p) for p in prefixes)]
     if len(guarded) < min_guarded:
+        joined = ", ".join(str(p) for p in report_paths)
         errors.append(
-            f"expected at least {min_guarded} guarded composables in {report_path}, "
+            f"expected at least {min_guarded} guarded composables across [{joined}], "
             f"but only found {len(guarded)} (incremental compile or wrong variant? "
-            f"Re-run `gradle :app:compileDebugKotlin -Pagentsterm.composeCompilerReports=true`)"
+            f"Re-run `gradle :app:assembleDebug -Pagentsterm.composeCompilerReports=true`)"
         )
 
     matched_non_skippable: Set[str] = set()

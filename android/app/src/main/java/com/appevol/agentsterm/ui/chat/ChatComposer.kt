@@ -92,6 +92,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.OutgoingDeliveryState
@@ -447,7 +448,7 @@ private fun PendingQueuedMessageRow(
                     )
                     if (pending.isRetryable) {
                         Text(
-                            text = stringResource(R.string.action_retry),
+                            text = stringResource(CoreUiR.string.action_retry),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,

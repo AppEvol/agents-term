@@ -5,7 +5,11 @@ plugins {
 
 group = "com.appevol.agentsterm.buildlogic"
 
-dependencies { compileOnly(libs.android.gradle.plugin) }
+dependencies {
+    compileOnly(libs.android.gradle.plugin)
+    compileOnly(libs.compose.compiler.gradle.plugin)
+    compileOnly(libs.kotlin.gradle.plugin)
+}
 
 gradlePlugin {
     plugins {
@@ -17,6 +21,10 @@ gradlePlugin {
         register("androidLibrary") {
             id = "agentsterm.android.library"
             implementationClass = "com.appevol.agentsterm.buildlogic.AndroidLibraryConventionPlugin"
+        }
+        register("androidCompose") {
+            id = "agentsterm.android.compose"
+            implementationClass = "com.appevol.agentsterm.buildlogic.AndroidComposeConventionPlugin"
         }
         register("androidTest") {
             id = "agentsterm.android.test"

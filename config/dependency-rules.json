@@ -80,6 +80,11 @@
     }
   },
   "android_gradle": {
+    "ignored": [
+      ":macrobenchmark",
+      ":microbenchmark",
+      ":release-e2e"
+    ],
     "allowed": {
       ":core-trace": [],
       ":core-data": [
@@ -91,11 +96,45 @@
       ":core-terminal": [
         ":core-trace"
       ],
+      ":core-attachments": [
+        ":core-data"
+      ],
+      ":core-sync": [
+        ":core-data",
+        ":core-trace"
+      ],
+      ":core-ui": [
+        ":core-data",
+        ":core-terminal"
+      ],
+      ":ui-markdown": [
+        ":core-markdown",
+        ":core-trace",
+        ":core-ui"
+      ],
+      ":feature-desktop": [
+        ":core-data",
+        ":core-sync",
+        ":core-ui"
+      ],
+      ":feature-terminal": [
+        ":core-data",
+        ":core-sync",
+        ":core-terminal",
+        ":core-trace",
+        ":core-ui"
+      ],
       ":app": [
+        ":core-attachments",
         ":core-data",
         ":core-markdown",
+        ":core-sync",
         ":core-terminal",
-        ":core-trace"
+        ":core-trace",
+        ":core-ui",
+        ":feature-desktop",
+        ":feature-terminal",
+        ":ui-markdown"
       ]
     },
     "known_cycles": [],
@@ -103,121 +142,58 @@
   },
   "android_app": {
     "allowed": {
-      "ui/icons": [],
-      "ui/theme": [],
-      "attachments": [],
       "storage": [],
-      "ui/markdown": [
-        "ui/icons",
-        "ui/theme"
-      ],
       "debug": [
         "storage"
       ],
-      "sync": [
-        "debug",
-        "storage"
-      ],
-      "terminal": [
-        "debug",
-        "sync"
-      ],
-      "desktop": [
-        "sync"
-      ],
       "connect": [
         "debug",
-        "storage",
-        "sync",
-        "ui/icons",
-        "ui/theme"
+        "storage"
       ],
       "updates": [
         "connect",
         "debug",
-        "storage",
-        "sync",
-        "ui/icons",
-        "ui/theme"
+        "storage"
       ],
       "artifacts": [
         "connect",
         "debug",
-        "sync",
-        "ui/icons",
-        "ui/theme",
         "updates"
       ],
-      "skills": [
-        "ui/icons",
-        "ui/theme"
-      ],
-      "ui/terminal": [
-        "terminal",
-        "ui/icons",
-        "ui/theme"
-      ],
-      "ui/desktop": [
-        "desktop",
-        "ui/icons",
-        "ui/theme"
-      ],
+      "skills": [],
       "ui/settings": [
         "connect",
         "debug",
-        "ui/icons",
-        "ui/theme",
         "updates"
       ],
       "ui/chat": [
         "artifacts",
-        "attachments",
-        "skills",
-        "sync",
-        "ui/icons",
-        "ui/markdown",
-        "ui/theme"
+        "skills"
       ],
       "ui/workspace": [
         "artifacts",
         "connect",
         "debug",
-        "desktop",
         "skills",
-        "sync",
-        "terminal",
         "ui/chat",
-        "ui/desktop",
-        "ui/icons",
         "ui/settings",
-        "ui/terminal",
-        "ui/theme",
         "updates"
       ],
       "di": [
         "artifacts",
-        "attachments",
         "connect",
         "debug",
-        "desktop",
         "storage",
-        "sync",
-        "terminal",
         "ui/chat",
         "updates"
       ],
       "ui": [
         "connect",
         "debug",
-        "desktop",
         "di",
         "skills",
-        "sync",
         "ui/chat",
-        "ui/icons",
         "ui/settings",
-        "ui/terminal",
-        "ui/theme",
         "ui/workspace",
         "updates"
       ],
@@ -225,8 +201,7 @@
         "debug",
         "di",
         "ui",
-        "ui/chat",
-        "ui/theme"
+        "ui/chat"
       ]
     },
     "known_cycles": [],
@@ -239,8 +214,7 @@
       ],
       "android/app/src/main/java/com/appevol/agentsterm/debug/DebugController.kt": [
         "artifacts",
-        "connect",
-        "sync"
+        "connect"
       ],
       "android/app/src/main/java/com/appevol/agentsterm/debug/DebugPlatform.kt": [
         "artifacts"
@@ -256,11 +230,7 @@
       ],
       "android/app/src/main/java/com/appevol/agentsterm/storage/SettingsStore.kt": [
         "connect",
-        "debug",
-        "ui/theme"
-      ],
-      "android/app/src/main/java/com/appevol/agentsterm/sync/AgentsTermApiClient.kt": [
-        "updates"
+        "debug"
       ],
       "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatFeedItems.kt": [
         "ui"

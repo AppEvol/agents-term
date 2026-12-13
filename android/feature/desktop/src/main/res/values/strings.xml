@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_title">Desktop</string>
+    <string name="desktop_status_starting">Starting…</string>
+    <string name="desktop_status_connecting">Connecting…</string>
+    <string name="desktop_status_live">Live</string>
+    <string name="desktop_status_reconnecting">Reconnecting…</string>
+    <string name="desktop_action_fullscreen">Open the desktop full screen</string>
+    <string name="desktop_action_collapse">Hide the desktop picture</string>
+    <string name="desktop_action_expand">Show the desktop picture</string>
+    <string name="desktop_action_close">Close the desktop view</string>
+    <string name="desktop_action_start">Start desktop</string>
+    <string name="desktop_action_stop">Stop</string>
+    <string name="desktop_action_check_again">Check again</string>
+    <string name="desktop_action_control">Control</string>
+    <string name="desktop_control_banner">Taps and typing go to the desktop</string>
+    <string name="desktop_text_placeholder">Text to type</string>
+    <string name="desktop_action_type_text">Type it on the desktop</string>
+    <string name="desktop_key_backspace">Backspace</string>
+    <string name="desktop_key_enter">Enter</string>
+    <string name="desktop_starting_body">Starting the desktop…</string>
+    <string name="desktop_stopped_title">The desktop is not running</string>
+    <string name="desktop_stopped_body">Start it to watch agents use a browser or other apps on your VM.</string>
+    <string name="desktop_unavailable_title">The desktop is not set up on this VM</string>
+    <string name="desktop_stop_confirm_title">Stop the desktop?</string>
+    <string name="desktop_stop_confirm_body">This closes the browser and every app on the desktop. Agents that are using it lose their place.</string>
+</resources>

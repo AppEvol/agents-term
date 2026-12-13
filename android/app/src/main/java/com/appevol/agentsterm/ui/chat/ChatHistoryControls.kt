@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -78,7 +79,7 @@ internal fun HistoryUnavailableState(
             shape = themedCorner(12.dp),
             modifier = Modifier.testTag("chat_history_retry_button"),
         ) {
-            Text(text = stringResource(R.string.action_retry))
+            Text(text = stringResource(CoreUiR.string.action_retry))
         }
     }
 }
@@ -141,7 +142,7 @@ internal fun HistorySyncErrorBanner(
                     onClick = onRetry,
                     modifier = Modifier.testTag("chat_history_banner_retry_button"),
                 ) {
-                    Text(text = stringResource(R.string.action_retry))
+                    Text(text = stringResource(CoreUiR.string.action_retry))
                 }
             }
         }
@@ -192,7 +193,7 @@ internal fun LoadEarlierMessagesHeader(
                         onClick = onLoadOlder,
                         modifier = Modifier.testTag("load_earlier_messages_button"),
                     ) {
-                        Text(text = stringResource(R.string.action_retry))
+                        Text(text = stringResource(CoreUiR.string.action_retry))
                     }
                 }
             }

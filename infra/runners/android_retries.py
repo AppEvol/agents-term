@@ -76,7 +76,7 @@ def _has_unit_tests(project_dir: Path) -> bool:
 
 
 def _target_for(suite: Suite, module: str, project_dir: Path) -> ModuleTarget:
-    goldens = project_dir / "build/outputs/roborazzi" if suite.framework == "junit4" and module == ":app" else None
+    goldens = project_dir / "build/outputs/roborazzi" if suite.framework == "junit4" else None
     return ModuleTarget(
         module=module,
         task=f"{module}:{suite.task_name}",
@@ -212,7 +212,9 @@ def _archive_outputs(targets: Sequence[ModuleTarget], stage: Path) -> Dict[str, 
         if target.report.is_dir():
             target.report.rename(stage / "html")
         if target.goldens is not None and target.goldens.is_dir():
-            target.goldens.rename(stage / "goldens")
+            goldens_root = stage / "goldens"
+            goldens_root.mkdir(parents=True, exist_ok=True)
+            target.goldens.rename(goldens_root / target.slug)
         results_by_task[target.task] = stage / "results"
         return results_by_task
 
@@ -227,7 +229,9 @@ def _archive_outputs(targets: Sequence[ModuleTarget], stage: Path) -> Dict[str, 
         if target.report.is_dir():
             target.report.rename(html_root / target.slug)
         if target.goldens is not None and target.goldens.is_dir():
-            target.goldens.rename(stage / "goldens")
+            goldens_root = stage / "goldens"
+            goldens_root.mkdir(parents=True, exist_ok=True)
+            target.goldens.rename(goldens_root / target.slug)
         results_by_task[target.task] = dest_results
     return results_by_task
 

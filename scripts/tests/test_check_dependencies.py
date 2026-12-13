@@ -172,6 +172,32 @@ class DependencyRulesUnitTest(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("android_app: forbidden dependency ui/theme -> terminal", errors[0])
 
+    def test_android_gradle_discovers_feature_and_ui_modules_from_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _minimal_valid_repo(root)
+            _write(
+                root / "settings.gradle.kts",
+                (
+                    'project(":core-trace").projectDir = file("android/core/trace")\n'
+                    'project(":core-data").projectDir = file("android/core/data")\n'
+                    'project(":core-terminal").projectDir = file("android/core/terminal")\n'
+                    'project(":ui-markdown").projectDir = file("android/ui/markdown")\n'
+                    'project(":app").projectDir = file("android/app")\n'
+                ),
+            )
+            _write(
+                root / "android/ui/markdown/build.gradle.kts",
+                'dependencies { implementation(project(":core-trace")) }\n',
+            )
+            errors = checker.check_repository(root, root / "config/dependency-rules.json")
+            self.assertEqual(len(errors), 1)
+            self.assertIn("android_gradle: undeclared module/package ':ui-markdown'", errors[0])
+
+            cfg["android_gradle"]["allowed"][":ui-markdown"] = [":core-trace"]
+            _write(root / "config/dependency-rules.json", json.dumps(cfg, indent=2) + "\n")
+            self.assertEqual(checker.check_repository(root, root / "config/dependency-rules.json"), [])
+
     def test_python_infra_catches_function_local_cycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

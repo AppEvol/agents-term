@@ -22,13 +22,6 @@ import kotlinx.coroutines.CancellationException
  * setting. Control commands ([AppUiController.CONTROL_COMMANDS]: tap, swipe, type…) also need
  * "Allow VM agents to control the app". Every text returned goes through [sanitizeDebugText].
  */
-interface AppStateRequestHandler {
-    /** JSON text of the `app_hello` frame announcing the reporter's current status. */
-    fun helloJson(): String
-
-    /** Handles one request and returns the JSON text of its `app_state_response` frame. */
-    suspend fun handleRequest(requestId: String, command: String, args: Map<String, Any?>): String
-}
 
 /** Thrown by [AppStateSources] to send a readable error back to the agent. */
 class AppStateCommandException(

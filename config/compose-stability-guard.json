@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
-  "report_path": "android/app/build/compose_compiler/debug/app-composables.txt",
+  "report_paths": [
+    "android/app/build/compose_compiler/debug/app-composables.txt",
+    "android/ui/markdown/build/compose_compiler/debug/ui-markdown-composables.txt",
+    "android/feature/terminal/build/compose_compiler/debug/feature-terminal-composables.txt"
+  ],
   "stability_config_path": "config/compose-stability.conf",
   "min_guarded_composables": 100,
   "guarded_package_prefixes": [
