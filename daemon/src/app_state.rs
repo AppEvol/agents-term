@@ -120,6 +120,12 @@ struct PendingRequest {
     tx: oneshot::Sender<Result<AppCommandSuccessResponse, AppStateError>>,
 }
 
+type RegisteredAppRequest = (
+    String,
+    oneshot::Receiver<Result<AppCommandSuccessResponse, AppStateError>>,
+    mpsc::Sender<String>,
+);
+
 struct BrokerInner {
     next_seq: u64,
     clients: HashMap<u64, ClientEntry>,
@@ -358,11 +364,93 @@ impl AppStateBroker {
         }
     }
 
+    #[cfg(test)]
     pub async fn request(
         &self,
         command: &str,
         args: Value,
         timeout_ms: u64,
+    ) -> Result<AppCommandSuccessResponse, AppStateError> {
+        self.request_with_id(command, args, timeout_ms, None).await
+    }
+
+    fn register_pending_request(
+        &self,
+        command: &str,
+        preferred_request_id: Option<&str>,
+    ) -> Result<RegisteredAppRequest, AppStateError> {
+        let candidate_id = preferred_request_id
+            .filter(|id| crate::sys::log::is_valid_request_id(id))
+            .map(ToOwned::to_owned);
+        let mut inner = lock_or_recover(&self.inner);
+        let request_id = match candidate_id {
+            Some(id) if !inner.pending.contains_key(&id) => id,
+            _ => format!("req_{}", rand_hex(8)),
+        };
+        let mut clients: Vec<&ClientEntry> = inner.clients.values().collect();
+        clients.sort_by_key(|c| c.seq);
+
+        if clients.is_empty() {
+            return Err(AppStateError::new(
+                "no_app_connected",
+                "No AgentsTerm app is connected to this daemon",
+            ));
+        }
+        let with_hello: Vec<&ClientEntry> = clients
+            .iter()
+            .copied()
+            .filter(|c| c.hello.is_some())
+            .collect();
+        if with_hello.is_empty() {
+            return Err(AppStateError::new(
+                "unsupported_app",
+                "Connected app build does not support remote state reporting; update the app",
+            ));
+        }
+        let enabled: Vec<&ClientEntry> = with_hello
+            .iter()
+            .copied()
+            .filter(|c| c.hello.as_ref().map(|h| h.enabled).unwrap_or(false))
+            .collect();
+        let Some((target, hello)) = enabled
+            .last()
+            .copied()
+            .and_then(|c| c.hello.as_ref().map(|h| (c, h)))
+        else {
+            return Err(AppStateError::new(
+                "inspection_disabled",
+                "Remote inspection is turned off in the app (Settings > Debug sharing > Allow VM agents to inspect the app)",
+            ));
+        };
+        let is_control_cmd = hello.control_commands.iter().any(|c| c == command);
+        if is_control_cmd && !hello.control_enabled {
+            return Err(AppStateError::new(
+                "control_disabled",
+                "Remote UI control is turned off in the app (Settings > Debug sharing > Allow VM agents to control the app)",
+            ));
+        }
+
+        let client_id = target.client_id.clone();
+        let ws_tx = target.tx.clone();
+        let (otx, orx) = oneshot::channel();
+        inner.pending.insert(
+            request_id.clone(),
+            PendingRequest {
+                client_id,
+                command: command.to_string(),
+                started_at: now_ms(),
+                tx: otx,
+            },
+        );
+        Ok((request_id, orx, ws_tx))
+    }
+
+    pub async fn request_with_id(
+        &self,
+        command: &str,
+        args: Value,
+        timeout_ms: u64,
+        preferred_request_id: Option<&str>,
     ) -> Result<AppCommandSuccessResponse, AppStateError> {
         if !command_name_re().is_match(command) {
             return Err(AppStateError::new(
@@ -371,68 +459,9 @@ impl AppStateBroker {
             ));
         }
         let clamped_ms = timeout_ms.clamp(1_000, MAX_COMMAND_TIMEOUT_MS);
-        let request_id = format!("req_{}", rand_hex(8));
         self.wait_for_hello().await;
-
-        let (rx, tx_ws) = {
-            let mut inner = lock_or_recover(&self.inner);
-            let mut clients: Vec<&ClientEntry> = inner.clients.values().collect();
-            clients.sort_by_key(|c| c.seq);
-
-            if clients.is_empty() {
-                return Err(AppStateError::new(
-                    "no_app_connected",
-                    "No AgentsTerm app is connected to this daemon",
-                ));
-            }
-            let with_hello: Vec<&ClientEntry> = clients
-                .iter()
-                .copied()
-                .filter(|c| c.hello.is_some())
-                .collect();
-            if with_hello.is_empty() {
-                return Err(AppStateError::new(
-                    "unsupported_app",
-                    "Connected app build does not support remote state reporting; update the app",
-                ));
-            }
-            let enabled: Vec<&ClientEntry> = with_hello
-                .iter()
-                .copied()
-                .filter(|c| c.hello.as_ref().map(|h| h.enabled).unwrap_or(false))
-                .collect();
-            let Some((target, hello)) = enabled
-                .last()
-                .copied()
-                .and_then(|c| c.hello.as_ref().map(|h| (c, h)))
-            else {
-                return Err(AppStateError::new(
-                    "inspection_disabled",
-                    "Remote inspection is turned off in the app (Settings > Debug sharing > Allow VM agents to inspect the app)",
-                ));
-            };
-            let is_control_cmd = hello.control_commands.iter().any(|c| c == command);
-            if is_control_cmd && !hello.control_enabled {
-                return Err(AppStateError::new(
-                    "control_disabled",
-                    "Remote UI control is turned off in the app (Settings > Debug sharing > Allow VM agents to control the app)",
-                ));
-            }
-
-            let client_id = target.client_id.clone();
-            let ws_tx = target.tx.clone();
-            let (otx, orx) = oneshot::channel();
-            inner.pending.insert(
-                request_id.clone(),
-                PendingRequest {
-                    client_id,
-                    command: command.to_string(),
-                    started_at: now_ms(),
-                    tx: otx,
-                },
-            );
-            (orx, ws_tx)
-        };
+        let (request_id, rx, tx_ws) =
+            self.register_pending_request(command, preferred_request_id)?;
 
         let frame = WsServerEvent::AppStateRequest {
             request_id: request_id.clone(),

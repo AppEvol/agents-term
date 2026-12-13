@@ -128,9 +128,12 @@ class AppStateReporter(
                 event = if (outcome.isSuccess) "app_state_command" else "app_state_command_failed",
                 detail =
                     buildString {
-                        append("VM agent ran '$command' (${clockMs() - startedAt}ms)")
+                        append(
+                            "VM agent ran '$command' (${clockMs() - startedAt}ms, req=$requestId)",
+                        )
                         outcome.exceptionOrNull()?.let { append(": ${it.message}") }
                     },
+                requestId = requestId,
             )
         }
 
@@ -249,6 +252,7 @@ class AppStateReporter(
                 (contains == null ||
                     ev.event.contains(contains, ignoreCase = true) ||
                     ev.detail.contains(contains, ignoreCase = true) ||
+                    (ev.requestId?.contains(contains, ignoreCase = true) ?: false) ||
                     (ev.payload?.contains(contains, ignoreCase = true) ?: false))
         }
         val returned = matching.takeLast(limit)

@@ -115,6 +115,7 @@
       ":feature-desktop": [
         ":core-data",
         ":core-sync",
+        ":core-trace",
         ":core-ui"
       ],
       ":feature-terminal": [

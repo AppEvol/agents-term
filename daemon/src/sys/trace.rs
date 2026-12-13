@@ -72,6 +72,7 @@ enum Payload {
         id: u64,
         category: &'static str,
         name: Cow<'static, str>,
+        args: Args,
     },
     AsyncEnd {
         id: u64,
@@ -239,14 +240,30 @@ pub fn span(name: &'static str) -> Span {
 
 /// Starts a span that may cross `.await` points and overlap others of its `category`.
 pub fn async_span(category: &'static str, name: impl Into<Cow<'static, str>>) -> Span {
+    async_span_with_str_args(category, name, &[])
+}
+
+/// Starts an async span with initial string debug annotations attached on `TYPE_SLICE_BEGIN`,
+/// so correlation IDs are present in Perfetto even if the recording stops while the span is open.
+/// Do not pass user content.
+pub fn async_span_with_str_args(
+    category: &'static str,
+    name: impl Into<Cow<'static, str>>,
+    initial_args: &[(&'static str, &str)],
+) -> Span {
     if !enabled() {
         return Span(None);
     }
     let id = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
+    let args = initial_args
+        .iter()
+        .map(|(k, v)| (*k, ArgValue::Str((*v).to_string())))
+        .collect();
     let payload = Payload::AsyncBegin {
         id,
         category,
         name: name.into(),
+        args,
     };
     live_span(record(None, payload), SpanKind::Async(id))
 }
@@ -805,7 +822,12 @@ impl Encoder {
                     let track = self.thread_track(out, event.tid, threads);
                     self.event(out, ts, TYPE_SLICE_END, track, None, None, None, args);
                 }
-                Payload::AsyncBegin { id, category, name } => {
+                Payload::AsyncBegin {
+                    id,
+                    category,
+                    name,
+                    args,
+                } => {
                     let lanes = self.lanes.entry(category).or_default();
                     let lane = lanes.iter().position(|busy| !busy).unwrap_or_else(|| {
                         lanes.push(false);
@@ -823,7 +845,7 @@ impl Encoder {
                         Some(category),
                         Some(name),
                         None,
-                        &[],
+                        args,
                     );
                 }
                 Payload::AsyncEnd { id, args } => {
@@ -1000,6 +1022,7 @@ mod tests {
                 id,
                 category: "http",
                 name: Cow::Borrowed(name),
+                args: Vec::new(),
             },
         )
     }

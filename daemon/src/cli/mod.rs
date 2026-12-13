@@ -9,6 +9,7 @@ use crate::sys::config::{
     load_config_if_exists, load_or_create_config, pairing_uri, rotate_token, save_config,
     BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
+use crate::sys::log::{set_level as set_log_level, LogLevel};
 
 const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|trace|desktop] [options]\n\
 \n\
@@ -29,7 +30,8 @@ Options:\n\
   --host HOST       bind/advertise address\n\
   --port PORT       TCP port (default: $AGENT_TERMINAL_PORT or 7501)\n\
   --force-restart   restart even if running build hash matches (install only)\n\
-  --trace-dir DIR   record a Perfetto trace into DIR from startup (serve only)\n";
+  --trace-dir DIR   record a Perfetto trace into DIR from startup (serve only)\n\
+  --log-level LVL   log verbosity: error|warn|info|debug (default: $AGENTSTERM_LOG_LEVEL or info; serve only)\n";
 
 fn parse_port_value(source: &str, raw: &str) -> Result<u16, String> {
     match raw.trim().parse::<u16>() {
@@ -145,6 +147,7 @@ pub fn run_main() -> ExitCode {
     let mut force_restart = false;
     let mut hash_only = false;
     let mut trace_dir: Option<PathBuf> = None;
+    let mut log_level_arg: Option<LogLevel> = None;
 
     let mut i = 0;
     if let Some(first) = argv.first() {
@@ -220,6 +223,21 @@ pub fn run_main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             }
+        } else if arg == "--log-level" || arg.starts_with("--log-level=") {
+            let value = match arg.strip_prefix("--log-level=") {
+                Some(v) => Some(v),
+                None => {
+                    i += 1;
+                    argv.get(i).map(String::as_str)
+                }
+            };
+            match value.and_then(LogLevel::parse) {
+                Some(lvl) => log_level_arg = Some(lvl),
+                None => {
+                    eprintln!("ERROR: --log-level must be one of error, warn, info, debug");
+                    return ExitCode::from(2);
+                }
+            }
         } else if arg == "--force-restart" {
             force_restart = true;
         } else if arg == "--hash-only" {
@@ -244,6 +262,10 @@ pub fn run_main() -> ExitCode {
         }
         if trace_dir.is_some() && command != "serve" {
             eprintln!("ERROR: --trace-dir is only supported by 'serve'");
+            return ExitCode::from(2);
+        }
+        if log_level_arg.is_some() && command != "serve" {
+            eprintln!("ERROR: --log-level is only supported by 'serve'");
             return ExitCode::from(2);
         }
         if command == "version" && (host.is_some() || port_arg.is_some()) {
@@ -374,6 +396,11 @@ pub fn run_main() -> ExitCode {
                 let _ = save_config(&cfg);
             }
 
+            let resolved_log_level = log_level_arg
+                .or_else(LogLevel::from_env)
+                .unwrap_or(LogLevel::Info);
+            set_log_level(resolved_log_level);
+
             let mut serve_args = vec![
                 "serve".to_string(),
                 "--host".to_string(),
@@ -384,6 +411,10 @@ pub fn run_main() -> ExitCode {
             if let Some(dir) = &trace_dir {
                 serve_args.push("--trace-dir".to_string());
                 serve_args.push(dir.to_string_lossy().into_owned());
+            }
+            if resolved_log_level != LogLevel::Info {
+                serve_args.push("--log-level".to_string());
+                serve_args.push(resolved_log_level.as_str().to_string());
             }
 
             match crate::update::check_startup_crash_loop_guard(&serve_args) {

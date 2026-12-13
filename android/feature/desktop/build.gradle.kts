@@ -21,6 +21,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     api(project(":core-data"))
     api(project(":core-sync"))
+    implementation(project(":core-trace"))
     implementation(project(":core-ui"))
     api(libs.kotlinx.coroutines.core)
     api(libs.okhttp)

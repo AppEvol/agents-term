@@ -11,6 +11,8 @@ import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.sync.isAuthStatusCode
+import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
+import com.appevol.agentsterm.trace.generateRequestId
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
@@ -131,7 +133,7 @@ class OkHttpPtySocketClient(
                 cols = request.cols,
                 rows = request.rows,
             )
-        val reqBuilder = Request.Builder().url(url)
+        val reqBuilder = Request.Builder().url(url).header(REQUEST_ID_HEADER, generateRequestId())
         if (request.config.token.isNotBlank()) {
             reqBuilder.header("Authorization", "Bearer ${request.config.token.trim()}")
         }

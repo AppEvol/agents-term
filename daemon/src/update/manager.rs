@@ -150,6 +150,11 @@ impl UpdateManager {
             args.push("--trace-dir".to_string());
             args.push(dir.to_string_lossy().into_owned());
         }
+        let log_lvl = crate::sys::log::level();
+        if log_lvl != crate::sys::log::LogLevel::Info {
+            args.push("--log-level".to_string());
+            args.push(log_lvl.as_str().to_string());
+        }
         args
     }
 

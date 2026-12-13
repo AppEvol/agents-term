@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures_util::SinkExt;
@@ -12,13 +12,13 @@ use yawc::{CompressionLevel, DeflateOptions, HttpWebSocket, IncomingUpgrade, Opt
 
 use crate::protocol::{TabSyncMode, WsClientMessage, WsServerEvent};
 use crate::store::DEFAULT_MESSAGES_PAGE_LIMIT;
-use crate::sys::log::log_warn;
+use crate::sys::log::{log_debug_fields, log_info_fields, log_warn, LogValue};
 use crate::sys::util::{lock_or_recover, now_ms};
 
 use super::auth::error_status;
 use super::{
-    AppState, WsClientHandle, PING_INTERVAL, PTY_WS_WRITE_TIMEOUT, WS_CLIENT_QUEUE_CAPACITY,
-    WS_MAX_MESSAGE_BYTES,
+    AppState, RequestId, WsClientHandle, PING_INTERVAL, PTY_WS_WRITE_TIMEOUT,
+    WS_CLIENT_QUEUE_CAPACITY, WS_MAX_MESSAGE_BYTES,
 };
 
 /// Minimum single-frame payload size compressed on `/ws` with `permessage-deflate`.
@@ -48,6 +48,7 @@ fn chat_ws_options() -> Options {
 
 pub(super) async fn ws_handler(
     State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
     ws: Result<IncomingUpgrade, StatusCode>,
 ) -> Response {
     let Ok(ws) = ws else {
@@ -56,9 +57,10 @@ pub(super) async fn ws_handler(
     let Ok((response, upgrade_fut)) = ws.upgrade(chat_ws_options()) else {
         return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade failed");
     };
+    let correlation_id = req_id.map(|Extension(r)| r.0).unwrap_or_default();
     tokio::spawn(async move {
         if let Ok(socket) = upgrade_fut.await {
-            handle_ws(st, socket).await;
+            handle_ws(st, socket, correlation_id).await;
         }
     });
     response.into_response()
@@ -87,46 +89,57 @@ pub(super) async fn finish_ws_close(socket: &mut HttpWebSocket, flush_obligated_
     }
 }
 
-async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket) {
+async fn register_ws_client(
+    st: &Arc<AppState>,
+    tx: mpsc::Sender<String>,
+    evicted: &Arc<AtomicBool>,
+    disconnect: &Arc<Notify>,
+) -> Option<u64> {
+    let server_info = st.server_info().await;
+    let _pub_guard = st.store.lock_workspace_publish();
+    let listing = st.store.list_tabs();
+    let rates = st.store.throughput_rates();
+    let snapshot = WsServerEvent::Snapshot {
+        server: server_info,
+        tabs: listing.tabs,
+        active_tab_id: listing.active_tab_id,
+        closed_tabs: listing.closed_tabs,
+        throughput: rates,
+        stream_epoch: st.store.stream_epoch(),
+        desktop: st.desktop.status(),
+        ts: now_ms(),
+    };
+    let snapshot_text = serde_json::to_string(&snapshot).ok()?;
+    tx.try_send(snapshot_text).ok()?;
+
+    let client_id = st.app_state.add_socket(tx.clone());
+    lock_or_recover(&st.ws_clients).insert(
+        client_id,
+        WsClientHandle {
+            tx,
+            subscribed_tab_id: None,
+            evicted: evicted.clone(),
+            disconnect: disconnect.clone(),
+        },
+    );
+    Some(client_id)
+}
+
+async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String) {
     let (tx, mut rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
     let evicted = Arc::new(AtomicBool::new(false));
     let disconnect = Arc::new(Notify::new());
 
-    let server_info = st.server_info().await;
-
-    let client_id = {
-        let _pub_guard = st.store.lock_workspace_publish();
-        let listing = st.store.list_tabs();
-        let rates = st.store.throughput_rates();
-        let snapshot = WsServerEvent::Snapshot {
-            server: server_info,
-            tabs: listing.tabs,
-            active_tab_id: listing.active_tab_id,
-            closed_tabs: listing.closed_tabs,
-            throughput: rates,
-            stream_epoch: st.store.stream_epoch(),
-            desktop: st.desktop.status(),
-            ts: now_ms(),
-        };
-        let Ok(snapshot_text) = serde_json::to_string(&snapshot) else {
-            return;
-        };
-        if tx.try_send(snapshot_text).is_err() {
-            return;
-        }
-
-        let client_id = st.app_state.add_socket(tx.clone());
-        lock_or_recover(&st.ws_clients).insert(
-            client_id,
-            WsClientHandle {
-                tx,
-                subscribed_tab_id: None,
-                evicted: evicted.clone(),
-                disconnect: disconnect.clone(),
-            },
-        );
-        client_id
+    let Some(client_id) = register_ws_client(&st, tx, &evicted, &disconnect).await else {
+        return;
     };
+    log_info_fields(
+        "ws connected",
+        &[
+            ("req_id", LogValue::from(req_id.as_str())),
+            ("client_id", LogValue::from(client_id)),
+        ],
+    );
 
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.tick().await; // skip immediate tick
@@ -190,6 +203,13 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket) {
     finish_ws_close(&mut socket, flush_obligated_close).await;
     lock_or_recover(&st.ws_clients).remove(&client_id);
     st.app_state.remove_socket(client_id);
+    log_debug_fields(
+        "ws disconnected",
+        &[
+            ("req_id", LogValue::from(req_id.as_str())),
+            ("client_id", LogValue::from(client_id)),
+        ],
+    );
 }
 
 async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsClientMessage) {

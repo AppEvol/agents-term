@@ -182,9 +182,11 @@ class DebugRecorder(
         payload: String? = null,
         ts: Long = System.currentTimeMillis(),
         payloadLimit: Int = maxPayloadChars,
+        requestId: String? = null,
     ) {
         // Truncate before sanitizing so large frames are never scanned in full (#121).
         val cleanDetail = sanitizeDebugText(detail.take(MAX_DETAIL_CHARS))
+        val cleanRequestId = requestId?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
         val cleanPayload =
             payload
                 ?.takeIf { it.isNotBlank() }
@@ -204,6 +206,7 @@ class DebugRecorder(
                 event = event,
                 detail = cleanDetail,
                 payload = cleanPayload,
+                requestId = cleanRequestId,
             )
         val isTraffic = category in TRAFFIC_CATEGORIES
         val (newSize, newRevision) =

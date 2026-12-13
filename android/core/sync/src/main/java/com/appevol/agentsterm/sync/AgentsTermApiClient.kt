@@ -51,7 +51,11 @@ import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
 import com.appevol.agentsterm.trace.appTrace
+import com.appevol.agentsterm.trace.beginAsyncTrace
+import com.appevol.agentsterm.trace.endAsyncTrace
+import com.appevol.agentsterm.trace.generateRequestId
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -167,13 +171,23 @@ open class AgentsTermApiClient(
         return this
     }
 
+    private fun Request.withCorrelationId(): Pair<Request, String> {
+        val existing = header(REQUEST_ID_HEADER)?.trim()?.takeIf { it.isNotEmpty() }
+        if (existing != null) return this to existing
+        val reqId = generateRequestId()
+        return newBuilder().header(REQUEST_ID_HEADER, reqId).build() to reqId
+    }
+
     private fun handleJsonResponse(
         resp: Response,
         endpoint: String,
         startMs: Long,
         logPayload: Boolean,
+        fallbackReqId: String,
     ): String {
         val durationMs = System.currentTimeMillis() - startMs
+        val reqId =
+            resp.header(REQUEST_ID_HEADER)?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackReqId
         val bodyStr = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) {
             val parsedErr = runCatching {
@@ -185,8 +199,9 @@ open class AgentsTermApiClient(
             debugRecorder?.record(
                 category = "http",
                 event = "http_error",
-                detail = "$endpoint -> ${resp.code} (${durationMs}ms): $errMsg",
+                detail = "$endpoint -> ${resp.code} (${durationMs}ms, req=$reqId): $errMsg",
                 payload = if (logPayload) bodyStr else null,
+                requestId = reqId,
             )
             if (isUnknownEndpointResponse(resp.code, errMsg)) {
                 throw HttpStatusException(
@@ -201,7 +216,8 @@ open class AgentsTermApiClient(
         debugRecorder?.record(
             category = "http",
             event = "http_ok",
-            detail = "$endpoint -> ${resp.code} (${durationMs}ms, ${bodyStr.length}B)",
+            detail = "$endpoint -> ${resp.code} (${durationMs}ms, ${bodyStr.length}B, req=$reqId)",
+            requestId = reqId,
         )
         return bodyStr
     }
@@ -210,20 +226,34 @@ open class AgentsTermApiClient(
         request: Request,
         logPayload: Boolean = true,
     ): String = suspendCancellableCoroutine { cont ->
+        val (correlatedReq, reqId) = request.withCorrelationId()
+        val traceCookie = reqId.hashCode()
+        val traceEnded = AtomicBoolean(false)
+        fun finishTrace() {
+            if (traceEnded.compareAndSet(false, true)) {
+                endAsyncTrace(AppTrace.HTTP_REQUEST, traceCookie)
+            }
+        }
+        beginAsyncTrace(AppTrace.HTTP_REQUEST, traceCookie)
         val startMs = System.currentTimeMillis()
-        val endpoint = "${request.method} ${request.url.encodedPath}"
-        val call = httpClient.newCall(request)
-        cont.invokeOnCancellation { call.cancel() }
+        val endpoint = "${correlatedReq.method} ${correlatedReq.url.encodedPath}"
+        val call = httpClient.newCall(correlatedReq)
+        cont.invokeOnCancellation {
+            finishTrace()
+            call.cancel()
+        }
         call.enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    finishTrace()
                     if (call.isCanceled() || !cont.isActive) return
                     val durationMs = System.currentTimeMillis() - startMs
                     debugRecorder?.record(
                         category = "http",
                         event = "http_exception",
                         detail =
-                            "$endpoint failed (${durationMs}ms): ${e.message ?: e::class.java.simpleName}",
+                            "$endpoint failed (${durationMs}ms, req=$reqId): ${e.message ?: e::class.java.simpleName}",
+                        requestId = reqId,
                     )
                     if (cont.isActive) cont.resumeWithException(e)
                 }
@@ -231,19 +261,23 @@ open class AgentsTermApiClient(
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val bodyStr = response.use { resp ->
-                            handleJsonResponse(resp, endpoint, startMs, logPayload)
+                            handleJsonResponse(resp, endpoint, startMs, logPayload, reqId)
                         }
+                        finishTrace()
                         if (cont.isActive) cont.resume(bodyStr)
                     } catch (err: HttpStatusException) {
+                        finishTrace()
                         if (cont.isActive) cont.resumeWithException(err)
                     } catch (err: IOException) {
+                        finishTrace()
                         if (call.isCanceled() || !cont.isActive) return
                         val durationMs = System.currentTimeMillis() - startMs
                         debugRecorder?.record(
                             category = "http",
                             event = "http_exception",
                             detail =
-                                "$endpoint failed (${durationMs}ms): ${err.message ?: err::class.java.simpleName}",
+                                "$endpoint failed (${durationMs}ms, req=$reqId): ${err.message ?: err::class.java.simpleName}",
+                            requestId = reqId,
                         )
                         if (cont.isActive) cont.resumeWithException(err)
                     }
@@ -723,9 +757,10 @@ open class AgentsTermApiClient(
 
     private suspend fun executeAttachmentDownload(request: Request): ByteArray =
         suspendCancellableCoroutine { cont ->
+            val (correlatedReq, reqId) = request.withCorrelationId()
             val startMs = System.currentTimeMillis()
-            val endpoint = "${request.method} ${request.url.encodedPath}"
-            val call = attachmentDownloadClient.newCall(request)
+            val endpoint = "${correlatedReq.method} ${correlatedReq.url.encodedPath}"
+            val call = attachmentDownloadClient.newCall(correlatedReq)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -736,7 +771,8 @@ open class AgentsTermApiClient(
                             category = "http",
                             event = "http_exception",
                             detail =
-                                "$endpoint failed (${durationMs}ms): ${e.message ?: e::class.java.simpleName}",
+                                "$endpoint failed (${durationMs}ms, req=$reqId): ${e.message ?: e::class.java.simpleName}",
+                            requestId = reqId,
                         )
                         if (cont.isActive) cont.resumeWithException(e)
                     }
@@ -745,13 +781,18 @@ open class AgentsTermApiClient(
                         try {
                             response.use { resp ->
                                 val durationMs = System.currentTimeMillis() - startMs
+                                val resolvedId =
+                                    resp.header(REQUEST_ID_HEADER)?.trim()?.takeIf {
+                                        it.isNotEmpty()
+                                    } ?: reqId
                                 if (!resp.isSuccessful) {
                                     val errMsg = "HTTP ${resp.code}: ${resp.message}"
                                     debugRecorder?.record(
                                         category = "http",
                                         event = "http_error",
                                         detail =
-                                            "$endpoint -> ${resp.code} (${durationMs}ms): $errMsg",
+                                            "$endpoint -> ${resp.code} (${durationMs}ms, req=$resolvedId): $errMsg",
+                                        requestId = resolvedId,
                                     )
                                     throw HttpStatusException(resp.code, errMsg)
                                 }
@@ -762,7 +803,8 @@ open class AgentsTermApiClient(
                                     category = "http",
                                     event = "http_ok",
                                     detail =
-                                        "$endpoint -> ${resp.code} (${durationMs}ms, ${bytes.size}B)",
+                                        "$endpoint -> ${resp.code} (${durationMs}ms, ${bytes.size}B, req=$resolvedId)",
+                                    requestId = resolvedId,
                                 )
                                 if (cont.isActive) cont.resume(bytes)
                             }
@@ -775,7 +817,8 @@ open class AgentsTermApiClient(
                                 category = "http",
                                 event = "http_exception",
                                 detail =
-                                    "$endpoint failed (${durationMs}ms): ${err.message ?: err::class.java.simpleName}",
+                                    "$endpoint failed (${durationMs}ms, req=$reqId): ${err.message ?: err::class.java.simpleName}",
+                                requestId = reqId,
                             )
                             if (cont.isActive) cont.resumeWithException(err)
                         }
@@ -869,18 +912,34 @@ open class AgentsTermApiClient(
         onEvent: (WsServerEvent) -> Unit,
         onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
     ): WebSocket {
-        val req = Request.Builder().url(config.wsUrl()).withAuth(config).build()
+        val wsReqId = generateRequestId()
+        val req =
+            Request.Builder()
+                .url(config.wsUrl())
+                .withAuth(config)
+                .header(REQUEST_ID_HEADER, wsReqId)
+                .build()
+        val wsConnectCookie = wsReqId.hashCode()
+        val wsTraceEnded = AtomicBoolean(false)
+        fun finishWsConnectTrace() {
+            if (wsTraceEnded.compareAndSet(false, true)) {
+                endAsyncTrace(AppTrace.WS_CONNECT, wsConnectCookie)
+            }
+        }
+        beginAsyncTrace(AppTrace.WS_CONNECT, wsConnectCookie)
 
         debugRecorder?.record(
             category = "ws",
             event = "ws_connecting",
-            detail = "Opening WebSocket to ${config.host}:${config.port}/ws",
+            detail = "Opening WebSocket to ${config.host}:${config.port}/ws (req=$wsReqId)",
+            requestId = wsReqId,
         )
 
         val closedNotified = AtomicBoolean(false)
         val frameLogAggregator = WsFrameLogAggregator(debugRecorder)
         debugRecorder?.setPendingFlush(frameLogAggregator::flush)
         fun notifyClosedOnce(reason: String?, httpStatusCode: Int? = null) {
+            finishWsConnectTrace()
             if (closedNotified.compareAndSet(false, true)) {
                 onClosed(reason, httpStatusCode)
             }
@@ -890,15 +949,21 @@ open class AgentsTermApiClient(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    finishWsConnectTrace()
                     val negotiatedExt =
                         response.header("Sec-WebSocket-Extensions")?.trim()?.takeIf {
                             it.isNotEmpty()
                         }
+                    val resolvedReqId =
+                        response.header(REQUEST_ID_HEADER)?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: wsReqId
                     val extSuffix = negotiatedExt?.let { ", ext=$it" }.orEmpty()
                     debugRecorder?.record(
                         category = "ws",
                         event = "ws_open",
-                        detail = "WebSocket connected (HTTP ${response.code}$extSuffix)",
+                        detail =
+                            "WebSocket connected (HTTP ${response.code}, req=$resolvedReqId$extSuffix)",
+                        requestId = resolvedReqId,
                     )
                     onOpen()
                 }

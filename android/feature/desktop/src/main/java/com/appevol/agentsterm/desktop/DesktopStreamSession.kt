@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import androidx.core.graphics.createBitmap
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
+import com.appevol.agentsterm.trace.generateRequestId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +36,10 @@ class OkHttpDesktopSocketClient(private val client: OkHttpClient) : DesktopSocke
         config: ConnectionConfig,
         listener: WebSocketListener,
     ): WebSocket {
-        val request = Request.Builder().url(config.desktopStreamWsUrl())
+        val request =
+            Request.Builder()
+                .url(config.desktopStreamWsUrl())
+                .header(REQUEST_ID_HEADER, generateRequestId())
         if (config.token.isNotBlank()) {
             request.header("Authorization", "Bearer ${config.token.trim()}")
         }

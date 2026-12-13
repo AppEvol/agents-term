@@ -2,7 +2,7 @@
 //!
 //! The message format is described in `crate::desktop::frame`.
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
@@ -11,11 +11,12 @@ use yawc::frame::{Frame, OpCode};
 use yawc::{HttpWebSocket, IncomingUpgrade, Options};
 
 use crate::desktop::{parse_viewer_message, Viewer, ViewerInput, ViewerMessage};
+use crate::sys::log::{log_debug_fields, log_info_fields, LogValue};
 
 use super::auth::error_status;
 use super::routes::desktop_error_response;
 use super::ws::{finish_ws_close, ws_send_with_timeout};
-use super::{AppState, PING_INTERVAL};
+use super::{AppState, RequestId, PING_INTERVAL};
 
 /// The viewer only sends acknowledgements and input events of a few bytes each.
 const DESKTOP_WS_MAX_MESSAGE_BYTES: usize = 1024;
@@ -35,6 +36,7 @@ fn desktop_ws_options() -> Options {
 
 pub(super) async fn desktop_ws_handler(
     State(st): State<Arc<AppState>>,
+    req_id: Option<Extension<RequestId>>,
     ws: Result<IncomingUpgrade, StatusCode>,
 ) -> Response {
     let Ok(ws) = ws else {
@@ -48,10 +50,19 @@ pub(super) async fn desktop_ws_handler(
     let Ok((response, upgrade_fut)) = ws.upgrade(desktop_ws_options()) else {
         return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade failed");
     };
+    let correlation_id = req_id.map(|Extension(r)| r.0).unwrap_or_default();
     tokio::spawn(async move {
         if let Ok(mut socket) = upgrade_fut.await {
+            log_info_fields(
+                "desktop ws connected",
+                &[("req_id", LogValue::from(correlation_id.as_str()))],
+            );
             let flush_obligated_close = stream_desktop(&st, &mut socket, viewer).await;
             finish_ws_close(&mut socket, flush_obligated_close).await;
+            log_debug_fields(
+                "desktop ws disconnected",
+                &[("req_id", LogValue::from(correlation_id.as_str()))],
+            );
         }
     });
     response.into_response()
