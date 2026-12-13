@@ -143,6 +143,8 @@ class ChatAttachmentsUiTest {
         composeRule.onNodeWithText("Camera").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_photos").assertIsDisplayed()
         composeRule.onNodeWithText("Photos").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_files").assertIsDisplayed()
+        composeRule.onNodeWithText("Files").assertIsDisplayed()
     }
 
     @Test
@@ -395,5 +397,95 @@ class ChatAttachmentsUiTest {
         composeRule.onNodeWithText("2 images").assertIsDisplayed()
         composeRule.onNodeWithText("Plain follow-up").assertIsDisplayed()
         composeRule.onAllNodesWithText("Plain follow-up (0 images)").assertCountEquals(0)
+    }
+
+    @Test
+    fun pendingAndSentFileAttachmentsRenderFileCardsAndQueuedCounts() {
+        val downloads = mutableListOf<String>()
+        val images =
+            AttachmentImageStore(
+                cacheDir = null,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { tabId, id ->
+                    downloads += "$tabId/$id"
+                    Result.success("%PDF-1.7".toByteArray())
+                },
+            )
+        val pendingFile =
+            PendingAttachment(
+                localId = "f1",
+                state = PendingAttachmentState.Ready,
+                fileName = "budget.csv",
+                bytes = 2_048L,
+                mimeType = "text/csv",
+                isImage = false,
+                uploaded =
+                    MessageAttachment(
+                        id = "att_f1",
+                        name = "budget.csv",
+                        mimeType = "text/csv",
+                        bytes = 2_048L,
+                    ),
+            )
+        val sentFile =
+            MessageAttachment(
+                id = "att_pdf1",
+                name = "report.pdf",
+                mimeType = "application/pdf",
+                bytes = 15_360L,
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "m1",
+                    tabId = "tab_1",
+                    role = MessageRole.USER,
+                    text = "Summarize this",
+                    attachments = listOf(sentFile),
+                ),
+            )
+        val queued =
+            listOf(
+                QueuedMessage(
+                    id = "q_file",
+                    text = "Parse data",
+                    attachments = listOf(sentFile),
+                ),
+                QueuedMessage(
+                    id = "q_mixed",
+                    text = "",
+                    attachments =
+                        listOf(
+                            MessageAttachment(id = "att_img", mimeType = "image/png"),
+                            sentFile,
+                        ),
+                ),
+            )
+
+        setChat(
+            tab = idleTab.copy(status = TabStatus.WORKING, queuedMessages = queued),
+            messages = messages,
+            images = images,
+        ) {
+            composerAttachments(listOf(pendingFile))
+        }
+        composeRule.waitForIdle()
+
+        // Pending file card displays filename and formatted size and can be removed.
+        composeRule.onNodeWithTag("pending_attachment_f1").assertIsDisplayed()
+        composeRule.onNodeWithText("budget.csv").assertIsDisplayed()
+        composeRule.onNodeWithText("2 KB").assertIsDisplayed()
+        composeRule.onNodeWithTag("remove_attachment_f1").performClick()
+        assertEquals(listOf("f1"), removed)
+
+        // Sent file card displays name and extension/size badge without eager download.
+        composeRule.onNodeWithTag("message_attachment_att_pdf1").assertIsDisplayed()
+        composeRule.onNodeWithText("report.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("PDF · 15 KB").assertIsDisplayed()
+        assertTrue("Non-image files do not download eagerly before tap", downloads.isEmpty())
+
+        // Queued tray shows file and mixed attachment counts.
+        composeRule.onNodeWithText("Parse data (1 file)").assertIsDisplayed()
+        composeRule.onNodeWithText("2 attachments").assertIsDisplayed()
     }
 }

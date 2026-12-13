@@ -92,6 +92,8 @@ pub struct AttachmentLimits {
     pub max_per_message: usize,
     #[serde(default)]
     pub mime_types: Vec<String>,
+    #[serde(default)]
+    pub allow_any_file: bool,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

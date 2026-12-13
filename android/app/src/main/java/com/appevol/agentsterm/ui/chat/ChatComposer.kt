@@ -100,6 +100,7 @@ import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.formatAttachmentCount
+import com.appevol.agentsterm.data.isPreviewableImage
 import com.appevol.agentsterm.skills.ActiveSkillsRow
 import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.skills.ComposerSkills
@@ -222,14 +223,11 @@ private fun ComposerTextField(
     }
 }
 
-/** What the queue shows for a message: its text, with the number of images it carries. */
+/** What the queue shows for a message: its text, with the number of attachments it carries. */
 internal fun queuedMessageLabel(item: QueuedMessage): String {
-    val images = item.attachments.size
-    return when {
-        images == 0 -> item.text
-        item.text.isBlank() -> formatAttachmentCount(images)
-        else -> "${item.text} (${formatAttachmentCount(images)})"
-    }
+    if (item.attachments.isEmpty()) return item.text
+    val summary = formatAttachmentCount(item.attachments)
+    return if (item.text.isBlank()) summary else "${item.text} ($summary)"
 }
 
 @Composable
@@ -305,7 +303,12 @@ private fun QueuedMessagesTray(
                         )
                         if (item.attachments.isNotEmpty()) {
                             Icon(
-                                imageVector = AppIcons.Image,
+                                imageVector =
+                                    if (item.attachments.all { it.isPreviewableImage }) {
+                                        AppIcons.Image
+                                    } else {
+                                        AppIcons.Description
+                                    },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(14.dp),
@@ -403,7 +406,12 @@ private fun PendingQueuedMessageRow(
         )
         if (pending.attachments.isNotEmpty()) {
             Icon(
-                imageVector = AppIcons.Image,
+                imageVector =
+                    if (pending.attachments.all { it.isPreviewableImage }) {
+                        AppIcons.Image
+                    } else {
+                        AppIcons.Description
+                    },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(14.dp),

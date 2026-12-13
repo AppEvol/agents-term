@@ -28,6 +28,7 @@ class AttachmentControllerTest {
     private val limits = AttachmentLimits(maxBytes = 1024, maxPerMessage = 3)
     private val errors = mutableListOf<String>()
     private val uploads = mutableListOf<String>()
+    private val uploadedFileNames = mutableListOf<String?>()
     private val remembered = mutableListOf<String>()
     private val opened = mutableListOf<String>()
 
@@ -51,9 +52,24 @@ class AttachmentControllerTest {
                 }
                 source
             },
-            upload = { tabId, bytes, _ ->
+            openFile = { uri, _ ->
+                val name = uri.lastPathSegment.orEmpty()
+                opened += name
+                val source: () -> PreparedAttachment = {
+                    if (name.startsWith("empty")) throw AttachmentException("That file is empty")
+                    PreparedAttachment(
+                        bytes = name.toByteArray(),
+                        mimeType = "application/pdf",
+                        fileName = name,
+                        thumbnail = null,
+                    )
+                }
+                source
+            },
+            upload = { tabId, bytes, _, fileName ->
                 val name = String(bytes)
                 uploads += "$tabId:$name"
+                uploadedFileNames += fileName
                 uploadGates.getOrPut(name) { CompletableDeferred() }.await()
             },
             onError = { errors += it },
@@ -130,7 +146,7 @@ class AttachmentControllerTest {
         controller.attach("tab_1", listOf(uri("c"), uri("d"), uri("e")), limits)
 
         assertEquals(3, controller.pendingByTab.value.getValue("tab_1").size)
-        assertEquals(listOf("A message can have at most 3 images"), errors)
+        assertEquals(listOf("A message can have at most 3 attachments"), errors)
         assertEquals(listOf("a", "b", "c"), opened)
 
         // Another tab has its own allowance.
@@ -181,5 +197,41 @@ class AttachmentControllerTest {
         assertEquals(listOf("att_c"), controller.takeReady("tab_1").map { it.id })
         assertNull(controller.pendingByTab.value["tab_1"])
         assertTrue(controller.takeReady("tab_1").isEmpty())
+    }
+
+    @Test
+    fun attachedFileUploadsWithFileNameAndNoThumbnail() = runTest {
+        val controller = controller()
+
+        controller.attachFiles("tab_1", listOf(Uri.parse("content://files/report.pdf")), limits)
+        assertEquals(listOf("report.pdf"), opened)
+        var pending = controller.pendingByTab.value.getValue("tab_1").single()
+        assertEquals(PendingAttachmentState.Uploading, pending.state)
+        assertEquals("report.pdf", pending.fileName)
+        assertEquals(false, pending.isImage)
+
+        runCurrent()
+        assertEquals(listOf("tab_1:report.pdf"), uploads)
+        assertEquals(listOf<String?>("report.pdf"), uploadedFileNames)
+
+        finishUpload(
+            "report.pdf",
+            Result.success(
+                MessageAttachment(
+                    id = "att_pdf1",
+                    name = "report.pdf",
+                    mimeType = "application/pdf",
+                    bytes = 10L,
+                ),
+            ),
+        )
+        runCurrent()
+        pending = controller.pendingByTab.value.getValue("tab_1").single()
+        assertEquals(PendingAttachmentState.Ready, pending.state)
+        assertNull(pending.thumbnail)
+        assertEquals(false, pending.isImage)
+        assertEquals("report.pdf", pending.fileName)
+        assertTrue("Non-image uploads are not stored in thumbnail LRU", remembered.isEmpty())
+        assertEquals(listOf("att_pdf1"), controller.takeReady("tab_1").map { it.id })
     }
 }

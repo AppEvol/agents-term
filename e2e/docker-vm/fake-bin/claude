@@ -136,7 +136,7 @@ esac
 # one, and report what was found so tests can tell the image really reached the agent.
 image_note=""
 case "$prompt" in
-  *"Open each file to view it:"*)
+  *"Open each file to view it:"*|*"Open each file to inspect it:"*)
     image_note=$(printf '%s\n' "$prompt" | sed -n 's/^- \(\/.*\)$/\1/p' | while IFS= read -r image; do
       if [ ! -r "$image" ]; then
         printf ' image-unreadable=%s' "$(basename "$image")"

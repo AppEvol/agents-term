@@ -484,7 +484,7 @@ private class RouteSurvivalAppContainer(
         AttachmentController(
             scope = scope,
             open = { _, _ -> { error("Not used") } },
-            upload = { _, _, _ -> Result.failure(UnsupportedOperationException("Not used")) },
+            upload = { _, _, _, _ -> Result.failure(UnsupportedOperationException("Not used")) },
             onError = showBanner,
             workDispatcher = ioDispatcher,
         )

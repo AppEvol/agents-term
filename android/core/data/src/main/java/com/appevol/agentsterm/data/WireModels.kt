@@ -144,6 +144,7 @@ data class AttachmentLimits(
     val maxBytes: Long = 0L,
     val maxPerMessage: Int = 0,
     val mimeTypes: List<String> = emptyList(),
+    val allowAnyFile: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)

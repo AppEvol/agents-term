@@ -184,8 +184,12 @@ class DefaultAppContainer(
         showBanner: (String) -> Unit,
         readConfig: () -> ConnectionConfig,
     ): AttachmentController =
-        attachmentControllerFor(application, scope, images, showBanner) { tabId, bytes, mimeType ->
-            runCatching { api.uploadAttachment(readConfig(), tabId, bytes, mimeType) }
+        attachmentControllerFor(application, scope, images, showBanner) {
+            tabId,
+            bytes,
+            mimeType,
+            fileName ->
+            runCatching { api.uploadAttachment(readConfig(), tabId, bytes, mimeType, fileName) }
         }
 
     override fun createArtifactController(

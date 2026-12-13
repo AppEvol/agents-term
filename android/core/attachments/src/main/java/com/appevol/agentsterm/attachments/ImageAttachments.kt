@@ -29,8 +29,19 @@ class PreparedImage(
     val thumbnail: Bitmap,
 )
 
+/** Any attachment (image or file) made ready for upload, with an optional thumbnail preview. */
+class PreparedAttachment(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val fileName: String? = null,
+    val thumbnail: Bitmap? = null,
+)
+
+/** A problem with an attachment the user tried to add; [message] is shown to the user. */
+open class AttachmentException(message: String) : IOException(message)
+
 /** A problem with an image the user tried to attach; [message] is shown to the user. */
-class ImageAttachmentException(message: String) : IOException(message)
+class ImageAttachmentException(message: String) : AttachmentException(message)
 
 /**
  * Turns an image picked on the phone into bytes worth uploading: photos are scaled down and
@@ -247,7 +258,7 @@ class AttachmentImageStore(
         withContext(ioDispatcher) { pruneDiskCacheFolder(folder, protectedFile = null) }
     }
 
-    private suspend fun bytesFor(tabId: String, attachmentId: String): ByteArray? {
+    suspend fun bytesFor(tabId: String, attachmentId: String): ByteArray? {
         val cached = cacheFile(attachmentId)
         if (cached != null) {
             val onDisk =

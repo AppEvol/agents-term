@@ -86,13 +86,14 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("Claude · projects")
         harness.waitForTag("composer_input")
 
-        // On an agent tab the composer `+` menu offers Camera, Photos and Skills, and the HTML
-        // Artifacts skill can be picked.
+        // On an agent tab the composer `+` menu offers Camera, Photos, Files and Skills, and the
+        // HTML Artifacts skill can be picked.
         harness.waitForTag("composer_plus_button")
         composeRule.onNodeWithTag("composer_plus_button").performClick()
         harness.waitForTag("composer_menu_skills")
         harness.waitForTag("attach_camera")
         harness.waitForTag("attach_photos")
+        harness.waitForTag("attach_files")
         composeRule.onNodeWithTag("composer_menu_skills").performClick()
         harness.waitForTag("skills_picker_sheet")
         composeRule

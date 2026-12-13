@@ -1529,4 +1529,147 @@ mod tests {
             auth::parse_required_json::<serde_json::Value>(&HeaderMap::new(), b"").unwrap_err();
         assert_eq!(err_400.status(), StatusCode::BAD_REQUEST);
     }
+
+    #[test]
+    fn file_attachments_stage_download_and_set_safe_headers() {
+        use axum::body::to_bytes;
+        use axum::extract::Query;
+
+        let _env_guard = crate::sys::failpoint::env_lock();
+        let tmp = TempDirGuard::new("agentsterm-file-att-http-test");
+        let prev_home = std::env::var_os("AGENTSTERM_HOME");
+        std::env::set_var("AGENTSTERM_HOME", &tmp.0);
+
+        struct RestoreHome(Option<std::ffi::OsString>);
+        impl Drop for RestoreHome {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("AGENTSTERM_HOME", v),
+                    None => std::env::remove_var("AGENTSTERM_HOME"),
+                }
+            }
+        }
+        let _restore = RestoreHome(prev_home);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let store = StateStore::open_in(tmp.0.clone());
+            let tab = store
+                .create_tab("claude", Some("Files"), None, None, None, None, None)
+                .unwrap();
+            let shell_tab = store
+                .create_tab("shell", Some("Shell"), None, None, None, None, None)
+                .unwrap();
+            let app_state = AppStateBroker::new();
+            let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+            let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+            let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+            let runner = AgentRunner::new(store.clone(), noop_broadcast);
+            let update_manager = UpdateManager::new(
+                "127.0.0.1".to_string(),
+                0,
+                None,
+                runner.clone(),
+                Arc::new(|_| {}),
+                restart_tx,
+            );
+            let state = Arc::new(AppState {
+                host: "127.0.0.1".to_string(),
+                token_hash: token_digest("test-token"),
+                store,
+                app_state,
+                runner,
+                pty: PtyManager::new(),
+                desktop: DesktopManager::new(Arc::new(|_| {})),
+                update_manager,
+                info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+                artifacts_cache: TabArtifactsCache::default(),
+                ws_shutdown: ws_shutdown_rx,
+                ws_clients: Mutex::new(HashMap::new()),
+            });
+
+            // Uploading a PDF with filename stores sanitized name and returns application/pdf.
+            let mut pdf_headers = HeaderMap::new();
+            pdf_headers.insert(
+                axum::http::header::CONTENT_TYPE,
+                "application/pdf".parse().unwrap(),
+            );
+            let pdf_bytes = b"%PDF-1.7\nhello world\n".to_vec();
+            let resp = post_tab_attachment(
+                State(state.clone()),
+                pdf_headers,
+                AxumPath(tab.id.clone()),
+                Query(routes::UploadAttachmentQuery {
+                    filename: Some("../Q4 Report.pdf".to_string()),
+                }),
+                pdf_bytes.clone().into(),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+            let uploaded: crate::protocol::UploadAttachmentResponse =
+                serde_json::from_slice(&body).unwrap();
+            assert_eq!(uploaded.attachment.name, "Q4_Report.pdf");
+            assert_eq!(uploaded.attachment.mime_type, "application/pdf");
+            assert_eq!(uploaded.attachment.bytes, pdf_bytes.len() as u64);
+            assert!(uploaded
+                .attachment
+                .path
+                .as_deref()
+                .unwrap()
+                .ends_with("_Q4_Report.pdf"));
+
+            // Downloading a non-image file sets nosniff + Content-Disposition: attachment.
+            let dl = get_tab_attachment(AxumPath((tab.id.clone(), uploaded.attachment.id.clone())))
+                .await;
+            assert_eq!(dl.status(), StatusCode::OK);
+            assert_eq!(
+                dl.headers()
+                    .get(axum::http::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok()),
+                Some("application/pdf")
+            );
+            assert_eq!(
+                dl.headers()
+                    .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+                    .and_then(|v| v.to_str().ok()),
+                Some("nosniff")
+            );
+            assert_eq!(
+                dl.headers()
+                    .get(axum::http::header::CONTENT_DISPOSITION)
+                    .and_then(|v| v.to_str().ok()),
+                Some("attachment; filename=\"Q4_Report.pdf\"")
+            );
+            let dl_bytes = to_bytes(dl.into_body(), 1024 * 1024).await.unwrap();
+            assert_eq!(dl_bytes.as_ref(), pdf_bytes.as_slice());
+
+            // Shell tabs reject attachments.
+            let shell_resp = post_tab_attachment(
+                State(state.clone()),
+                HeaderMap::new(),
+                AxumPath(shell_tab.id.clone()),
+                Query(routes::UploadAttachmentQuery { filename: None }),
+                b"hello".to_vec().into(),
+            )
+            .await;
+            assert_eq!(shell_resp.status(), StatusCode::BAD_REQUEST);
+
+            // Empty body is rejected.
+            let empty_resp = post_tab_attachment(
+                State(state),
+                HeaderMap::new(),
+                AxumPath(tab.id),
+                Query(routes::UploadAttachmentQuery {
+                    filename: Some("empty.txt".to_string()),
+                }),
+                Vec::<u8>::new().into(),
+            )
+            .await;
+            assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+        });
+    }
 }

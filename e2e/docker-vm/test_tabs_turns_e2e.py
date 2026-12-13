@@ -337,7 +337,8 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
 
         st, info = self.api("GET", "/api/info")
         self.assertEqual(st, 200)
-        self.assertEqual(info["attachments"]["maxBytes"], 8 * 1024 * 1024)
+        self.assertEqual(info["attachments"]["maxBytes"], 25 * 1024 * 1024)
+        self.assertTrue(info["attachments"]["allowAnyFile"])
         self.assertIn("image/png", info["attachments"]["mimeTypes"])
 
         # "default" permission mode is the hard case: the agent may only read what it is given.
@@ -371,13 +372,34 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         self.assertIn(f"600 {len(jpeg)} {second['path']}", listing)
 
         # Refused uploads leave nothing behind.
-        st, _, raw = self.api_bytes("POST", attachments_path, b"#!/bin/sh\necho pwned\n")
-        self.assertEqual(st, 415, raw)
+        st, _, raw = self.api_bytes("POST", attachments_path, b"")
+        self.assertEqual(st, 400, raw)
         st, _, raw = self.api_bytes("POST", attachments_path, png, token="wrong-token")
         self.assertEqual(st, 401, raw)
-        st, _, raw = self.api_bytes("POST", attachments_path, b"\x89PNG\r\n\x1a\n" + b"0" * (8 * 1024 * 1024))
+        st, _, raw = self.api_bytes(
+            "POST",
+            attachments_path,
+            b"\x89PNG\r\n\x1a\n" + b"0" * (25 * 1024 * 1024),
+        )
         self.assertEqual(st, 413, raw)
         self.assertEqual(self.docker_exec(f"ls {folder} | wc -l").stdout.strip(), "2")
+
+        # General non-image files are stored privately (mode 0600, non-executable) and reach the agent.
+        pdf = b"%PDF-1.7\nQuarterly report bytes\n"
+        st, _, raw = self.api_bytes(
+            "POST",
+            f"{attachments_path}?filename=..%2FQ4%20Report.pdf",
+            pdf,
+        )
+        self.assertEqual(st, 200, raw)
+        doc = json.loads(raw)["attachment"]
+        self.assertEqual(doc["name"], "Q4_Report.pdf")
+        self.assertEqual(doc["mimeType"], "application/pdf")
+        self.assertTrue(doc["path"].startswith(f"{folder}/{doc['id']}_Q4_Report.pdf"))
+        doc_stat = self.docker_exec(f"stat -c '%a %s' {doc['path']}").stdout.strip()
+        self.assertEqual(doc_stat, f"600 {len(pdf)}")
+        st, content_type, body = self.api_bytes("GET", f"{attachments_path}/{doc['id']}")
+        self.assertEqual((st, content_type, body), (200, "application/pdf", pdf))
 
         # The transcript can download each image back, byte for byte.
         st, content_type, body = self.api_bytes("GET", f"{attachments_path}/{first['id']}")
@@ -413,7 +435,20 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         self.assertIn(f"image={third['id']}.png:{len(png) + 5}", messages[-1]["text"])
         self.assertEqual(messages[-2]["attachments"][0]["id"], third["id"])
 
-        # An unknown image id fails the send instead of quietly dropping the image.
+        # A non-image file reaches the agent with --add-dir read access too.
+        st, sent = self.api(
+            "POST",
+            f"/api/tabs/{tab_id}/messages",
+            {"text": "Summarize this report", "attachments": [doc["id"]]},
+        )
+        self.assertEqual(st, 200, sent)
+        _, messages = self.wait_for_tab_idle(tab_id, min_messages=6)
+        file_reply = messages[-1]["text"]
+        self.assertIn(f"image={doc['id']}_Q4_Report.pdf:{len(pdf)}", file_reply)
+        self.assertNotIn("image-unreadable", file_reply)
+        self.assertNotIn("image-outside-add-dir", file_reply)
+
+        # An unknown attachment id fails the send instead of quietly dropping the attachment.
         st, err = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "x", "attachments": ["att_dead"]})
         self.assertEqual(st, 400, err)
         self.assertIn("att_dead", err["error"])

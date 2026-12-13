@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.displayName
 import com.appevol.agentsterm.data.formatAttachmentCount
+import com.appevol.agentsterm.data.isPreviewableImage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,18 +27,22 @@ enum class PendingAttachmentState {
     Failed,
 }
 
-/** An image the user attached to the message they are composing, not sent yet. */
+/** An image or file the user attached to the message they are composing, not sent yet. */
 data class PendingAttachment(
     val localId: String,
     val state: PendingAttachmentState,
     val thumbnail: Bitmap? = null,
     val uploaded: MessageAttachment? = null,
     val error: String? = null,
+    val fileName: String? = null,
+    val bytes: Long? = null,
+    val mimeType: String? = null,
+    val isImage: Boolean = true,
 )
 
 /**
- * Holds the images attached to each tab's unsent message. An image is prepared and uploaded to the
- * VM as soon as it is attached, so sending the message only has to refer to it by id.
+ * Holds the images and files attached to each tab's unsent message. Each attachment is prepared and
+ * uploaded to the VM as soon as it is added, so sending the message only has to refer to it by id.
  */
 class AttachmentController(
     private val scope: CoroutineScope,
@@ -46,8 +52,27 @@ class AttachmentController(
      * keyboard-inserted image can end as soon as the paste has been handled.
      */
     private val open: (Uri, AttachmentLimits) -> (() -> PreparedImage),
+    /** Opens an arbitrary file picked from the document picker without recompressing it. */
+    private val openFile: (Uri, AttachmentLimits) -> (() -> PreparedAttachment) = { uri, limits ->
+        val img = open(uri, limits)
+        val loader: () -> PreparedAttachment = {
+            val prepared = img()
+            PreparedAttachment(
+                bytes = prepared.bytes,
+                mimeType = prepared.mimeType,
+                fileName = uri.lastPathSegment,
+                thumbnail = prepared.thumbnail,
+            )
+        }
+        loader
+    },
     private val upload:
-        suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
+        suspend (
+            tabId: String,
+            bytes: ByteArray,
+            mimeType: String,
+            fileName: String?,
+        ) -> Result<MessageAttachment>,
     private val onError: (String) -> Unit,
     private val onUploaded: (MessageAttachment, Bitmap) -> Unit = { _, _ -> },
     private val workDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -59,46 +84,70 @@ class AttachmentController(
     private val nextLocalId = AtomicLong(0L)
 
     fun attach(tabId: String, uris: List<Uri>, limits: AttachmentLimits) {
+        attachInternal(tabId, uris, limits, isFilePicker = false)
+    }
+
+    fun attachFiles(tabId: String, uris: List<Uri>, limits: AttachmentLimits) {
+        attachInternal(tabId, uris, limits, isFilePicker = true)
+    }
+
+    private fun attachInternal(
+        tabId: String,
+        uris: List<Uri>,
+        limits: AttachmentLimits,
+        isFilePicker: Boolean,
+    ) {
         if (uris.isEmpty()) return
         val room = limits.maxPerMessage - _pendingByTab.value[tabId].orEmpty().size
         if (uris.size > room) {
             onError("A message can have at most ${formatAttachmentCount(limits.maxPerMessage)}")
         }
-        uris.take(room.coerceAtLeast(0)).forEach { uri -> startUpload(tabId, uri, limits) }
+        uris.take(room.coerceAtLeast(0)).forEach { uri ->
+            startUpload(tabId, uri, limits, isFilePicker)
+        }
     }
 
-    private fun startUpload(tabId: String, uri: Uri, limits: AttachmentLimits) {
+    private fun startUpload(
+        tabId: String,
+        uri: Uri,
+        limits: AttachmentLimits,
+        isFilePicker: Boolean,
+    ) {
         val localId = "local_${nextLocalId.incrementAndGet()}"
+        val initialFileName = if (isFilePicker) fallbackNameFor(uri) else null
         _pendingByTab.update { all ->
             all +
                 (tabId to
                     all[tabId].orEmpty() +
-                        PendingAttachment(localId, PendingAttachmentState.Uploading))
+                        PendingAttachment(
+                            localId = localId,
+                            state = PendingAttachmentState.Uploading,
+                            fileName = initialFileName,
+                            isImage = !isFilePicker,
+                        ))
         }
-        val source = open(uri, limits)
+        val source = openSource(uri, limits, isFilePicker)
         jobs[localId] = scope.launch {
             try {
-                // Reading and scaling the image is blocking work, so nothing in it can swallow
-                // this coroutine's cancellation.
+                // Reading and scaling is blocking work, so nothing in it can swallow this
+                // coroutine's cancellation.
                 val prepared =
                     withContext(workDispatcher) { runCatching { source() } }
                         .getOrElse {
-                            return@launch fail(tabId, localId, prepareFailure(it))
+                            return@launch fail(tabId, localId, prepareFailure(it, isFilePicker))
                         }
-                replace(tabId, localId) { it.copy(thumbnail = prepared.thumbnail) }
-                upload(tabId, prepared.bytes, prepared.mimeType)
+                markPrepared(tabId, localId, prepared)
+                upload(tabId, prepared.bytes, prepared.mimeType, prepared.fileName)
                     .fold(
                         onSuccess = { uploaded ->
-                            onUploaded(uploaded, prepared.thumbnail)
-                            replace(tabId, localId) {
-                                it.copy(state = PendingAttachmentState.Ready, uploaded = uploaded)
-                            }
+                            markUploaded(tabId, localId, prepared, uploaded)
                         },
                         onFailure = {
+                            val label = if (isFilePicker) "File" else "Image"
                             fail(
                                 tabId,
                                 localId,
-                                "Image upload failed: ${it.message ?: it::class.java.simpleName}",
+                                "$label upload failed: ${it.message ?: it::class.java.simpleName}",
                             )
                         },
                     )
@@ -108,10 +157,74 @@ class AttachmentController(
         }
     }
 
-    private fun prepareFailure(err: Throwable): String =
+    private fun openSource(
+        uri: Uri,
+        limits: AttachmentLimits,
+        isFilePicker: Boolean,
+    ): () -> PreparedAttachment {
+        if (isFilePicker) return openFile(uri, limits)
+        val imgSource = open(uri, limits)
+        val loader: () -> PreparedAttachment = {
+            val prepared = imgSource()
+            PreparedAttachment(
+                bytes = prepared.bytes,
+                mimeType = prepared.mimeType,
+                fileName = null,
+                thumbnail = prepared.thumbnail,
+            )
+        }
+        return loader
+    }
+
+    private fun markPrepared(tabId: String, localId: String, prepared: PreparedAttachment) {
+        replace(tabId, localId) {
+            it.copy(
+                thumbnail = prepared.thumbnail,
+                fileName = prepared.fileName ?: it.fileName,
+                bytes = prepared.bytes.size.toLong(),
+                mimeType = prepared.mimeType,
+                isImage = prepared.thumbnail != null,
+            )
+        }
+    }
+
+    private fun markUploaded(
+        tabId: String,
+        localId: String,
+        prepared: PreparedAttachment,
+        uploaded: MessageAttachment,
+    ) {
+        prepared.thumbnail?.let { thumb -> onUploaded(uploaded, thumb) }
+        replace(tabId, localId) {
+            it.copy(
+                state = PendingAttachmentState.Ready,
+                uploaded = uploaded,
+                fileName = uploaded.displayName,
+                bytes = uploaded.bytes.takeIf { b -> b > 0L } ?: it.bytes,
+                mimeType = uploaded.mimeType.ifBlank { it.mimeType },
+                isImage = uploaded.isPreviewableImage && it.thumbnail != null,
+            )
+        }
+    }
+
+    private fun fallbackNameFor(uri: Uri): String? =
+        uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.trim()?.takeIf {
+            it.isNotEmpty()
+        }
+
+    private fun prepareFailure(err: Throwable, isFilePicker: Boolean): String =
         when (err) {
-            is ImageAttachmentException -> err.message ?: "That image could not be attached"
-            else -> "That image could not be attached: ${err.message ?: err::class.java.simpleName}"
+            is AttachmentException ->
+                err.message
+                    ?: if (isFilePicker) {
+                        "That file could not be attached"
+                    } else {
+                        "That image could not be attached"
+                    }
+            else -> {
+                val noun = if (isFilePicker) "file" else "image"
+                "That $noun could not be attached: ${err.message ?: err::class.java.simpleName}"
+            }
         }
 
     private fun fail(tabId: String, localId: String, reason: String) {
@@ -139,8 +252,8 @@ class AttachmentController(
     }
 
     /**
-     * Hands over the uploaded images of [tabId] for sending and clears them from the composer.
-     * Images that failed are dropped; ones still uploading stay for the next message.
+     * Hands over the uploaded attachments of [tabId] for sending and clears them from the composer.
+     * Failed attachments are dropped; ones still uploading stay for the next message.
      */
     fun takeReady(tabId: String): List<MessageAttachment> {
         var taken = emptyList<MessageAttachment>()
@@ -156,19 +269,27 @@ class AttachmentController(
     }
 }
 
-/** The controller as the app uses it: images are read through the content resolver. */
+/** The controller as the app uses it: images and files are read through the content resolver. */
 fun attachmentControllerFor(
     context: Context,
     scope: CoroutineScope,
     images: AttachmentImageStore,
     onError: (String) -> Unit,
     upload:
-        suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
+        suspend (
+            tabId: String,
+            bytes: ByteArray,
+            mimeType: String,
+            fileName: String?,
+        ) -> Result<MessageAttachment>,
 ) =
     AttachmentController(
         scope = scope,
         open = { uri, limits ->
             ImageAttachmentPreparer.open(context.contentResolver, uri, limits.maxBytes)
+        },
+        openFile = { uri, limits ->
+            FileAttachmentPreparer.open(context.contentResolver, uri, limits.maxBytes)
         },
         upload = upload,
         onError = onError,

@@ -629,20 +629,23 @@ open class AgentsTermApiClient(
         }
     }
 
-    /** Stores an image on the VM for [tabId]; a message then refers to it by the returned id. */
+    /** Stores an image or file on the VM for [tabId]; a message then refers to it by id. */
     open suspend fun uploadAttachment(
         config: ConnectionConfig,
         tabId: String,
         bytes: ByteArray,
         mimeType: String,
+        fileName: String? = null,
     ): MessageAttachment {
         val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        val baseUrl = buildApiUrl(config, "api", "tabs", tabId, "attachments")
+        val url =
+            fileName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { baseUrl.newBuilder().addQueryParameter("filename", it).build() } ?: baseUrl
         val req =
-            Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "attachments"))
-                .withAuth(config)
-                .post(bytes.toRequestBody(mediaType))
-                .build()
+            Request.Builder().url(url).withAuth(config).post(bytes.toRequestBody(mediaType)).build()
         return executeJson<UploadAttachmentResponse>(req, logPayload = false).attachment
     }
 

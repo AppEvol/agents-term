@@ -340,7 +340,7 @@ private fun MessageInfoContentRows(
     if (message.attachments.isNotEmpty()) {
         MessageInfoRow(
             label = stringResource(R.string.message_info_attachments),
-            value = formatAttachmentCount(message.attachments.size),
+            value = formatAttachmentCount(message.attachments),
         )
     }
     if (message.toolCalls.isNotEmpty()) {

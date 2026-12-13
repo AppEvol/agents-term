@@ -33,7 +33,7 @@ fun ChatMessage.previewText(maxChars: Int = MESSAGE_PREVIEW_MAX_CHARS): String {
         return truncateMessagePreview(text, maxChars)
     }
     if (attachments.isNotEmpty()) {
-        return truncateMessagePreview("[${formatAttachmentCount(attachments.size)}]", maxChars)
+        return truncateMessagePreview("[${formatAttachmentCount(attachments)}]", maxChars)
     }
     if (artifacts.isNotEmpty()) {
         val title = artifacts.first().title.trim().ifEmpty { "HTML preview" }

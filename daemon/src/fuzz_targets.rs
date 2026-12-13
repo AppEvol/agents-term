@@ -21,7 +21,9 @@ use crate::content::artifacts::{
     artifact_filename, extract_html_title, is_safe_artifact_id, is_valid_gist_id, parse_gist_url,
     resolve_artifact_title,
 };
-use crate::content::attachments::{is_safe_attachment_id, sniff_image};
+use crate::content::attachments::{
+    attachment_id_from_filename, is_safe_attachment_id, sanitize_attachment_filename, sniff_image,
+};
 use crate::content::skills::{
     is_valid_skill_id, normalize_persisted_skills, prompt_with_skills, skill_summaries,
     validate_skills, MAX_SKILLS_PER_MESSAGE,
@@ -611,6 +613,23 @@ pub fn fuzz_artifacts_and_attachments(data: &[u8]) {
     let resolved = resolve_artifact_title(Some(&text), &text);
     assert!(!resolved.is_empty());
     assert!(resolved.chars().count() <= 120);
+
+    if let Some(clean) = sanitize_attachment_filename(Some(&text)) {
+        assert!(!clean.is_empty());
+        assert!(clean.len() <= 96);
+        assert!(clean.is_ascii());
+        assert!(
+            !clean.contains('/')
+                && !clean.contains('\\')
+                && !clean.contains("..")
+                && !clean.contains('\0')
+                && !clean.starts_with('.')
+                && !clean.bytes().any(|b| b.is_ascii_control())
+        );
+    }
+    if let Some(id) = attachment_id_from_filename(&text) {
+        assert!(is_safe_attachment_id(id));
+    }
 
     let filename = artifact_filename(&text, "art_0123abcd");
     assert!(filename.ends_with(".html"));

@@ -24,6 +24,8 @@ pub(super) use artifacts::{
 pub(super) use desktop::{
     desktop_error_response, get_desktop, post_desktop_start, post_desktop_stop,
 };
+#[cfg(test)]
+pub(super) use messages::UploadAttachmentQuery;
 pub(super) use messages::{
     get_tab_attachment, get_tab_message_tool_call, get_tab_messages, patch_tab_message,
     post_tab_attachment, post_tab_messages,
@@ -39,14 +41,14 @@ pub(super) use tabs::{
     post_tabs,
 };
 
-/// Resolves the attachment ids a message refers to into the images staged for its tab.
+/// Resolves the attachment ids a message refers to into the attachments staged for its tab.
 async fn message_attachments(
     tab: &TabRecord,
     items: Vec<String>,
 ) -> Result<Vec<MessageAttachment>, String> {
     let attachments = resolve_attachments_async(tab.id.clone(), items).await?;
     if !attachments.is_empty() && tab.is_shell() {
-        return Err("Shell tabs cannot receive images".to_string());
+        return Err("Shell tabs cannot receive attachments".to_string());
     }
     Ok(attachments)
 }

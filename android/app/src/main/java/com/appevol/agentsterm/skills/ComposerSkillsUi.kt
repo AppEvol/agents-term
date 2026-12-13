@@ -85,6 +85,7 @@ internal fun ComposerPlusButton(
 
     val context = LocalContext.current
     val onAttach by rememberUpdatedState(attachments?.onAttach)
+    val onAttachFiles by rememberUpdatedState(attachments?.onAttachFiles)
     var menuOpen by remember { mutableStateOf(false) }
     var skillsSheetOpen by remember { mutableStateOf(false) }
     var captureUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -96,6 +97,10 @@ internal fun ComposerPlusButton(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickItems),
         ) { uris ->
             if (uris.isNotEmpty()) onAttach?.invoke(uris)
+        }
+    val filePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) onAttachFiles?.invoke(uris)
         }
     val camera =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
@@ -182,6 +187,17 @@ internal fun ComposerPlusButton(
                         }
                     },
                     modifier = Modifier.testTag("attach_photos"),
+                )
+                ComposerPlusMenuRow(
+                    icon = AppIcons.Description,
+                    label = stringResource(R.string.composer_menu_files),
+                    onClick = {
+                        menuOpen = false
+                        launchOrExplain(R.string.attachment_no_file_picker) {
+                            filePicker.launch(arrayOf("*/*"))
+                        }
+                    },
+                    modifier = Modifier.testTag("attach_files"),
                 )
             }
             if (attachments != null && skills != null) {

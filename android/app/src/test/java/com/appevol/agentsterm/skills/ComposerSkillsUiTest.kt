@@ -15,7 +15,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -131,9 +130,10 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithText("Camera").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_photos").assertIsDisplayed()
         composeRule.onNodeWithText("Photos").assertIsDisplayed()
+        composeRule.onNodeWithTag("attach_files").assertIsDisplayed()
+        composeRule.onNodeWithText("Files").assertIsDisplayed()
         composeRule.onNodeWithTag("composer_menu_skills").assertIsDisplayed()
         composeRule.onNodeWithText("Skills").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Files").assertCountEquals(0)
 
         // Switching to a shell tab hides `+` completely.
         currentTab = shellTab
@@ -169,6 +169,7 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithTag("composer_menu_skills").assertIsDisplayed()
         composeRule.onAllNodesWithTag("attach_camera").assertCountEquals(0)
         composeRule.onAllNodesWithTag("attach_photos").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("attach_files").assertCountEquals(0)
     }
 
     @Test
