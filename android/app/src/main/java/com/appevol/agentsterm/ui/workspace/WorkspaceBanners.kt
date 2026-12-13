@@ -67,6 +67,50 @@ import com.appevol.agentsterm.updates.DaemonUpdateStatusBanner
 import com.appevol.agentsterm.updates.triggerBreakglassSshRevert
 import kotlinx.coroutines.flow.StateFlow
 
+private val MD_CODE_FENCE_RE = Regex("""(?:```+|~~~+)[A-Za-z0-9_+-]*""")
+private val MD_IMAGE_RE = Regex("""!\[([^\]\n]*)]\([^)\n]*\)""")
+private val MD_LINK_RE = Regex("""\[([^\]\n]+)]\([^)\n]*\)""")
+private val MD_REF_LINK_RE = Regex("""\[([^\]\n]+)]\[[^\]\n]*]""")
+private val MD_TRUNCATED_LINK_RE = Regex("""\[([^\]\n]+)]\(https?://\S*$""")
+private val MD_INLINE_CODE_RE = Regex("""`+([^`\n]+)`+""")
+private val MD_LINE_HEADING_RE = Regex("""(?m)^\s*#{1,6}\s+""")
+private val MD_INLINE_HEADING_RE = Regex("""(?<=\s)#{2,6}\s+""")
+private val MD_TRAILING_HEADING_RE = Regex("""(?m)\s+#{1,6}\s*$""")
+private val MD_BLOCKQUOTE_RE = Regex("""(?m)^\s*(?:>\s*)+""")
+private val MD_LIST_BULLET_RE = Regex("""(?m)^\s*[-*+]\s+(?:\[[ xX]]\s+)?""")
+private val MD_STRIKETHROUGH_RE = Regex("""~~([^~\n]+)~~""")
+private val MD_BOLD_STAR_RE = Regex("""\*\*((?:(?!\*\*).)+?)\*\*""")
+private val MD_BOLD_UNDERSCORE_RE = Regex("""(?<!\w)__((?:(?!__).)+?)__(?!\w)""")
+private val MD_ITALIC_STAR_RE = Regex("""\*([^\s*](?:[^*]*?[^\s*])?)\*""")
+private val MD_ITALIC_UNDERSCORE_RE = Regex("""(?<!\w)_([^\s_](?:[^_]*?[^\s_])?)_(?!\w)""")
+private val MD_UNCLOSED_BOLD_RE = Regex("""(?<!\S)\*\*(?=\S)""")
+private val MD_ESCAPED_PUNCT_RE = Regex("""\\([\\`*_{}\[\]()#+\-.!~])""")
+private val PREVIEW_WHITESPACE_RE = Regex("""\s+""")
+
+internal fun stripMarkdownForPreview(raw: String): String {
+    var text = raw.replace("\r\n", "\n")
+    text = MD_CODE_FENCE_RE.replace(text, " ")
+    text = MD_IMAGE_RE.replace(text, "$1")
+    text = MD_LINK_RE.replace(text, "$1")
+    text = MD_REF_LINK_RE.replace(text, "$1")
+    text = MD_TRUNCATED_LINK_RE.replace(text, "$1")
+    text = MD_INLINE_CODE_RE.replace(text, "$1")
+    text = text.replace("`", "")
+    text = MD_BLOCKQUOTE_RE.replace(text, "")
+    text = MD_LIST_BULLET_RE.replace(text, "")
+    text = MD_LINE_HEADING_RE.replace(text, "")
+    text = MD_INLINE_HEADING_RE.replace(text, "")
+    text = MD_TRAILING_HEADING_RE.replace(text, "")
+    text = MD_STRIKETHROUGH_RE.replace(text, "$1")
+    text = MD_BOLD_STAR_RE.replace(text, "$1")
+    text = MD_BOLD_UNDERSCORE_RE.replace(text, "$1")
+    text = MD_ITALIC_STAR_RE.replace(text, "$1")
+    text = MD_ITALIC_UNDERSCORE_RE.replace(text, "$1")
+    text = MD_UNCLOSED_BOLD_RE.replace(text, "")
+    text = MD_ESCAPED_PUNCT_RE.replace(text, "$1")
+    return PREVIEW_WHITESPACE_RE.replace(text, " ").trim()
+}
+
 @Composable
 internal fun WorkspaceStatusBanners(
     state: WorkspaceChromeState,
@@ -484,7 +528,15 @@ private fun TabTaskSummaryCard(
     var isOverflowing by remember(tab.id, taskSummary) { mutableStateOf(false) }
     val latestDetail =
         remember(tab.status, tab.statusDetail, tab.lastMessagePreview, taskSummary) {
-            resolveTabLatestDetail(tab, taskSummary)
+            val raw = resolveTabLatestDetail(tab, taskSummary) ?: return@remember null
+            if (tab.status == TabStatus.IDLE || tab.status == TabStatus.DONE) {
+                stripMarkdownForPreview(raw).takeIf { cleaned ->
+                    cleaned.isNotEmpty() &&
+                        !cleaned.equals(taskSummary?.trim().orEmpty(), ignoreCase = true)
+                }
+            } else {
+                raw
+            }
         }
     val badgeColor =
         if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)

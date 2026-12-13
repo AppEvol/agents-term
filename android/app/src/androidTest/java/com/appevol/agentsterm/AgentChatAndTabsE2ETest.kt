@@ -682,8 +682,8 @@ class AgentChatAndTabsE2ETest {
 
         // Selecting the finished tab shows Done indicator in top bar
         composeRule.onNodeWithTag("quick_tab_tab_done").performClick()
-        harness.waitForTag("topbar_done_badge")
-        composeRule.onNodeWithTag("topbar_done_badge").assertIsDisplayed()
+        harness.waitForTag("topbar_done_icon")
+        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
 
         // Open Persistent Tabs drawer, verify finished-task UI, and close finished tabs
         verifyAndCloseFinishedTabInDrawer(finishedTabId = "tab_done", activeTabId = "tab_active")
@@ -695,14 +695,14 @@ class AgentChatAndTabsE2ETest {
         harness.waitForTag("composer_input")
         harness.sendComposerMessage("finish_task ship update")
 
-        harness.waitForTag("topbar_done_badge")
+        harness.waitForTag("topbar_done_icon")
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         harness.waitForTag("menu_toggle_task_done")
         composeRule.onNodeWithTag("menu_toggle_task_done").assertTextContains("Mark as active")
         composeRule.onNodeWithTag("menu_toggle_task_done").performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithTag("topbar_done_badge").fetchSemanticsNodes().isEmpty()
+            composeRule.onAllNodesWithTag("topbar_done_icon").fetchSemanticsNodes().isEmpty()
         }
     }
 

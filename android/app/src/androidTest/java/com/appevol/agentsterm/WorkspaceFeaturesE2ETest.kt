@@ -257,27 +257,29 @@ class WorkspaceFeaturesE2ETest {
 
         // Switch permission mode from default -> plan.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (default)")
-        composeRule.onNodeWithText("Permission mode (default)").performClick()
+        waitForText("Permission mode (Ask / Safe)")
+        composeRule.onNodeWithText("Permission mode (Ask / Safe)").performClick()
         waitForText("Tool Permission Mode")
-        composeRule.onNodeWithText("Plan Only (read-only)").performClick()
+        composeRule.onNodeWithTag("permission_option_default").assertIsSelected()
+        composeRule.onNodeWithText("Plan Only").performClick()
         waitForCondition("daemon permission mode to become plan") {
             activeDaemon.tabPermissionMode("tab_perm") == PermissionMode.PLAN
         }
 
         // Switch permission mode from plan -> full-access.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (plan)")
-        composeRule.onNodeWithText("Permission mode (plan)").performClick()
+        waitForText("Permission mode (Plan Only)")
+        composeRule.onNodeWithText("Permission mode (Plan Only)").performClick()
         waitForText("Tool Permission Mode")
-        composeRule.onNodeWithText("Full Access (auto-approve tools)").performClick()
+        composeRule.onNodeWithTag("permission_option_plan").assertIsSelected()
+        composeRule.onNodeWithText("Full Access").performClick()
         waitForCondition("daemon permission mode to become full-access") {
             activeDaemon.tabPermissionMode("tab_perm") == PermissionMode.FULL_ACCESS
         }
 
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (full-access)")
-        composeRule.onNodeWithText("Permission mode (full-access)").assertIsDisplayed()
+        waitForText("Permission mode (Full Access)")
+        composeRule.onNodeWithText("Permission mode (Full Access)").assertIsDisplayed()
     }
 
     @Test

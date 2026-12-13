@@ -273,13 +273,16 @@ class TabSummaryUiTest {
     }
 
     @Test
-    fun topBarDoneBadgeRemainsVisibleWhenTitleIsClickable() {
+    fun topBarDoneIconRemainsVisibleWithoutRedundantBadgeWhenTitleIsClickable() {
         val doneTab = tabA.copy(status = TabStatus.DONE)
         composeRule.setContent {
             TestWorkspaceHost(tabs = listOf(doneTab), initialSelectedId = doneTab.id)
         }
 
-        composeRule.onNodeWithTag("topbar_done_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_done_badge").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("top_bar_tab_title").performClick()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
     }
