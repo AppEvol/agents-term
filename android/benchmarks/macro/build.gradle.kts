@@ -1,4 +1,7 @@
-plugins { id("agentsterm.android.test") }
+plugins {
+    id("agentsterm.android.test")
+    alias(libs.plugins.dependency.analysis)
+}
 
 android {
     namespace = "com.appevol.agentsterm.macrobenchmark"
@@ -28,6 +31,7 @@ android {
 dependencies {
     implementation(libs.androidx.benchmark.macro.junit4)
     implementation(libs.androidx.junit)
-    implementation(libs.androidx.runner)
     implementation(libs.androidx.uiautomator)
+    implementation(libs.junit)
+    runtimeOnly(libs.androidx.runner)
 }

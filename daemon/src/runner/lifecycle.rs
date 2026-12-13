@@ -115,7 +115,7 @@ impl AgentRunner {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // Turn startup validation, slash-command routing, and queue handoff.
     pub(super) fn start_turn_with_mutations(
         &self,
         tab: &TabRecord,
@@ -441,6 +441,7 @@ impl AgentRunner {
         self.notify_if_idle();
     }
 
+    #[allow(clippy::too_many_lines)] // Turn completion accounting, usage persistence, and queued-turn kickoff.
     pub(super) async fn finalize_turn(&self, tab_id: &str, msg_id: &str, outcome: TurnOutcome) {
         let TurnOutcome {
             interrupted,

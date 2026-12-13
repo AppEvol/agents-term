@@ -1,0 +1,8 @@
+# Clippy thresholds and test-only relaxations for agentsterm-daemon.
+# Production code enforces unwrap_used, expect_used, panic, large_futures, and
+# too_many_lines via [lints.clippy] in daemon/Cargo.toml (promoted to errors by
+# `-D warnings` in scripts/static-checks.sh).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+too-many-lines-threshold = 100

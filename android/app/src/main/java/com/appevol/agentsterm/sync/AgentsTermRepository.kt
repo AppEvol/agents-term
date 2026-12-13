@@ -501,6 +501,8 @@ private suspend fun executeSetMessagePinned(
         }
 }
 
+// Existing sync/WebSocket repository facade tracked for :app modularization (#450).
+@Suppress("LargeClass", "TooManyFunctions")
 class AgentsTermRepository(
     private val api: AgentsTermApiClient,
     private val settings: ConnectionSettings,

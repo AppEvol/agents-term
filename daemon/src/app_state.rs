@@ -9,7 +9,7 @@ use crate::protocol::{
     AppClientSummary, AppCommandSuccessResponse, AppHelloReporter, AppStatusResponse,
     WsClientMessage, WsServerEvent,
 };
-use crate::sys::util::{lock_or_recover, now_ms, rand_hex};
+use crate::sys::util::{compile_static_regex, lock_or_recover, now_ms, rand_hex};
 
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 15_000;
 pub const MAX_COMMAND_TIMEOUT_MS: u64 = 120_000;
@@ -20,7 +20,7 @@ const HELLO_GRACE_MS: u64 = 2_000;
 
 fn command_name_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^[a-z][a-z0-9_.-]{0,63}$").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"^[a-z][a-z0-9_.-]{0,63}$"))
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -401,15 +401,16 @@ impl AppStateBroker {
                 .copied()
                 .filter(|c| c.hello.as_ref().map(|h| h.enabled).unwrap_or(false))
                 .collect();
-            if enabled.is_empty() {
+            let Some((target, hello)) = enabled
+                .last()
+                .copied()
+                .and_then(|c| c.hello.as_ref().map(|h| (c, h)))
+            else {
                 return Err(AppStateError::new(
                     "inspection_disabled",
                     "Remote inspection is turned off in the app (Settings > Debug sharing > Allow VM agents to inspect the app)",
                 ));
-            }
-
-            let target = *enabled.last().unwrap();
-            let hello = target.hello.as_ref().unwrap();
+            };
             let is_control_cmd = hello.control_commands.iter().any(|c| c == command);
             if is_control_cmd && !hello.control_enabled {
                 return Err(AppStateError::new(

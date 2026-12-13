@@ -130,6 +130,7 @@ struct ClaudeTurn {
 }
 
 impl TurnParser for ClaudeTurn {
+    #[allow(clippy::too_many_lines)] // Streaming JSONL event dispatch across Claude stream-json events.
     fn handle_line(&mut self, line: &str, sink: &TurnSink) {
         let trimmed = line.trim();
         if trimmed.is_empty() {

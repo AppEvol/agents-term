@@ -204,11 +204,19 @@ private fun DrawScope.drawThinkingRobot(
     dots: Int,
     cache: ThinkingRobotDrawCache,
 ) {
+    val outline = cache.ensureStroke(size.height)
+    val stroke = cache.strokeWidth
+    drawThinkingRobotHead(color = color, stroke = stroke, outline = outline)
+    drawThinkingRobotBubble(color = color, dots = dots, stroke = stroke, outline = outline)
+}
+
+private fun DrawScope.drawThinkingRobotHead(
+    color: Color,
+    stroke: Float,
+    outline: Stroke,
+) {
     val w = size.width
     val h = size.height
-    val outline = cache.ensureStroke(h)
-    val stroke = cache.strokeWidth
-
     // Robot head, bottom left: antenna, outlined face, two eyes and a mouth.
     val headLeft = stroke / 2f
     val headRight = w * 0.40f
@@ -247,7 +255,16 @@ private fun DrawScope.drawThinkingRobot(
         strokeWidth = stroke * 0.8f,
         cap = StrokeCap.Round,
     )
+}
 
+private fun DrawScope.drawThinkingRobotBubble(
+    color: Color,
+    dots: Int,
+    stroke: Float,
+    outline: Stroke,
+) {
+    val w = size.width
+    val h = size.height
     // Thought bubble, top right, trailing two small puffs down toward the head.
     val bubbleLeft = w * 0.54f
     val bubbleRight = w - stroke / 2f

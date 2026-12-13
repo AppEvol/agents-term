@@ -4,6 +4,13 @@
 //!   cargo bench --manifest-path daemon/Cargo.toml --features bench-support --bench tab_status_broadcast
 //! Run quick CI smoke check:
 //!   cargo bench --manifest-path daemon/Cargo.toml --features bench-support --bench tab_status_broadcast -- --smoke
+// Benchmark harness; panic/unwrap and long scenario runners are expected.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::unwrap_used
+)]
 
 use agentsterm_daemon::bench_support::tab_status::{
     run_realistic_burst_7_tabs, run_steady_updates_7_tabs, BroadcastBenchStats,

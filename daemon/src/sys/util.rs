@@ -179,11 +179,13 @@ pub fn fill_random_bytes(buf: &mut [u8]) {
         if offset == buf.len() {
             return;
         }
+        #[allow(clippy::expect_used)] // Daemon cannot generate secure tokens without OS CSPRNG.
         fill_from_urandom(&mut buf[offset..])
             .expect("failed to read OS randomness from getrandom or /dev/urandom");
     }
     #[cfg(not(target_os = "linux"))]
     {
+        #[allow(clippy::expect_used)] // Daemon cannot generate secure tokens without OS CSPRNG.
         fill_from_urandom(buf).expect("failed to read OS randomness from /dev/urandom");
     }
 }
@@ -251,51 +253,57 @@ pub fn json_pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
+/// Compiles a hardcoded compile-time regex literal.
+#[allow(clippy::expect_used)] // Pattern is a static literal verified by unit tests.
+pub(crate) fn compile_static_regex(pattern: &'static str) -> Regex {
+    Regex::new(pattern).expect("static regex literal must compile")
+}
+
 fn ws_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\s+").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"\s+"))
 }
 
 fn code_fence_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?s)```[^\n]*\n?(.*?)```").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"(?s)```[^\n]*\n?(.*?)```"))
 }
 
 fn markdown_link_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"\[([^\]]+)\]\([^)]+\)"))
 }
 
 fn markdown_line_prefix_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\s*(?:#{1,6}\s+|>\s+|[-*+]\s+)").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"^\s*(?:#{1,6}\s+|>\s+|[-*+]\s+)"))
 }
 
 fn task_summary_wrapper_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)</?tab_task_summary>").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"(?i)</?tab_task_summary>"))
 }
 
 fn model_slash_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^/model(?:\s|$)").unwrap())
+    RE.get_or_init(|| compile_static_regex(r"(?i)^/model(?:\s|$)"))
 }
 
 fn leading_cd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"^\s*cd(?:\s+(?:-[LP]|--))?\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|\n])+)\s*(?:&&|;|\r?\n)\s*"#)
-            .unwrap()
+        compile_static_regex(
+            r#"^\s*cd(?:\s+(?:-[LP]|--))?\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|\n])+)\s*(?:&&|;|\r?\n)\s*"#,
+        )
     })
 }
 
 fn shell_wrapper_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
+        compile_static_regex(
             r#"(?s)^\s*(?:/(?:usr/)?bin/)?(?:ba|z)?sh\s+-[a-z]*c\s+(?:"([^"]*)"|'([^']*)')\s*$"#,
         )
-        .unwrap()
     })
 }
 
@@ -603,6 +611,7 @@ impl TaskSummaryStreamFilter {
         stripped.to_string()
     }
 
+    #[allow(clippy::too_many_lines)] // Streaming XML tag extractor state machine.
     pub fn feed(&mut self, chunk: &str) -> (String, Option<String>) {
         if chunk.is_empty() {
             return (String::new(), None);
@@ -795,6 +804,7 @@ impl WorkDoneStreamFilter {
         self.process(true)
     }
 
+    #[allow(clippy::too_many_lines)] // Streaming Markdown fence/inline-code-aware work-done token parser.
     fn process(&mut self, flush: bool) -> String {
         let data = std::mem::take(&mut self.buf);
         let bytes = data.as_bytes();
@@ -955,7 +965,9 @@ impl WorkDoneStreamFilter {
                     }
                     continue;
                 }
-                let ch = data[pos..].chars().next().unwrap();
+                let Some(ch) = data[pos..].chars().next() else {
+                    break;
+                };
                 out.push(ch);
                 pos += ch.len_utf8();
                 if ch == '\n' {
@@ -1099,7 +1111,9 @@ impl WorkDoneStreamFilter {
                 continue;
             }
 
-            let ch = data[pos..].chars().next().unwrap();
+            let Some(ch) = data[pos..].chars().next() else {
+                break;
+            };
             out.push(ch);
             pos += ch.len_utf8();
             self.at_line_start = ch == '\n';

@@ -1,4 +1,7 @@
-plugins { id("agentsterm.android.test") }
+plugins {
+    id("agentsterm.android.test")
+    alias(libs.plugins.dependency.analysis)
+}
 
 android {
     namespace = "com.appevol.agentsterm.releasee2e"
@@ -23,6 +26,8 @@ android {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.junit)
-    implementation(libs.androidx.runner)
+    implementation(libs.androidx.test.monitor)
     implementation(libs.androidx.uiautomator)
+    implementation(libs.junit)
+    runtimeOnly(libs.androidx.runner)
 }

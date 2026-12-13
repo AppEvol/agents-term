@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "report_path": "android/app/build/compose_compiler/debug/app-composables.txt",
+  "stability_config_path": "config/compose-stability.conf",
+  "min_guarded_composables": 100,
+  "guarded_package_prefixes": [
+    "com.appevol.agentsterm.ui.chat.",
+    "com.appevol.agentsterm.ui.markdown.",
+    "com.appevol.agentsterm.ui.terminal."
+  ],
+  "allow_non_skippable": {},
+  "allow_unstable_params": {
+    "com.appevol.agentsterm.ui.chat.ChatMessageInfoSheetContent": {
+      "timeZone": "java.util.TimeZone is a mutable JDK type used only in the non-hot info sheet"
+    },
+    "com.appevol.agentsterm.ui.chat.ThumbnailImage": {
+      "bitmap": "android.graphics.Bitmap is an Android framework type; strong skipping compares by reference"
+    },
+    "com.appevol.agentsterm.ui.chat.ZoomableImage": {
+      "bitmap": "android.graphics.Bitmap is an Android framework type; strong skipping compares by reference"
+    }
+  }
+}

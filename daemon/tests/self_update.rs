@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 mod common;
 
 use base64::Engine;

@@ -195,12 +195,12 @@ impl ShellOutputTracker {
 
 pub(super) fn model_cmd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^/model(?:\s+(.*))?$").unwrap())
+    RE.get_or_init(|| crate::sys::util::compile_static_regex(r"(?i)^/model(?:\s+(.*))?$"))
 }
 
 pub(super) fn model_reset_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^(?:default|reset|auto)$").unwrap())
+    RE.get_or_init(|| crate::sys::util::compile_static_regex(r"(?i)^(?:default|reset|auto)$"))
 }
 
 /// The tab's image attachment folder, once the app has uploaded something into it.

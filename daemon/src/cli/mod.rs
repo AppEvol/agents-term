@@ -59,6 +59,7 @@ fn resolve_default_port_or_exit() -> Result<u16, ExitCode> {
     }
 }
 
+#[allow(clippy::too_many_lines)] // Top-level CLI subcommand dispatcher.
 pub fn run_main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
 
@@ -400,10 +401,16 @@ pub fn run_main() -> ExitCode {
                 }
             }
 
-            let rt = tokio::runtime::Builder::new_multi_thread()
+            let rt = match tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
-                .expect("failed to build tokio runtime");
+            {
+                Ok(rt) => rt,
+                Err(err) => {
+                    eprintln!("Failed to build tokio runtime: {err}");
+                    return ExitCode::from(1);
+                }
+            };
             let run_result = rt.block_on(crate::server::run_daemon(
                 bind_host.clone(),
                 port,

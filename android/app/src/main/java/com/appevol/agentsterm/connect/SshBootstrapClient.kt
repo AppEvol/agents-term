@@ -117,18 +117,7 @@ open class SshBootstrapClient(
                     !shouldAllowSilentTofu(host, config.isTailscaleVpnActive)
 
             callbacks.onPhase(BootstrapPhase.CONNECTING_SSH)
-            debugRecorder?.record(
-                "ssh",
-                "ssh_connect_start",
-                "Connecting to $username@$host:${config.sshPort} (auth=${config.authMethod.storageKey}, action=${spec.actionLabel}, probeOnly=$probeHostKeyOnly)",
-            )
-            callbacks.onLog(
-                if (probeHostKeyOnly) {
-                    "Inspecting SSH host key for $host:${config.sshPort} before authenticating…"
-                } else {
-                    "Connecting to $username@$host:${config.sshPort} via SSH…"
-                },
-            )
+            logSshConnectStart(username, host, config, spec, probeHostKeyOnly, callbacks.onLog)
 
             val tracker = HostKeyTracker()
             val secrets = SecretBuffers()
@@ -180,6 +169,28 @@ open class SshBootstrapClient(
                 secrets.wipe()
             }
         }
+
+    private fun logSshConnectStart(
+        username: String,
+        host: String,
+        config: SshBootstrapConfig,
+        spec: RemoteCommandSpec,
+        probeHostKeyOnly: Boolean,
+        onLog: (String) -> Unit,
+    ) {
+        debugRecorder?.record(
+            "ssh",
+            "ssh_connect_start",
+            "Connecting to $username@$host:${config.sshPort} (auth=${config.authMethod.storageKey}, action=${spec.actionLabel}, probeOnly=$probeHostKeyOnly)",
+        )
+        onLog(
+            if (probeHostKeyOnly) {
+                "Inspecting SSH host key for $host:${config.sshPort} before authenticating…"
+            } else {
+                "Connecting to $username@$host:${config.sshPort} via SSH…"
+            },
+        )
+    }
 
     private fun validateConfig(host: String, username: String, config: SshBootstrapConfig) {
         require(isValidHost(host)) { "Invalid Tailscale host or IP address" }

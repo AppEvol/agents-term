@@ -99,7 +99,7 @@ internal data class PtyTerminalDisplayState(
     val altLatched: Boolean = false,
     val selectionAutoCopied: Boolean = false,
     val showContextMenu: Boolean = false,
-    val sessionKey: Any = Unit,
+    val sessionKey: String = "",
 )
 
 @Immutable

@@ -345,6 +345,8 @@ impl StateStore {
         let index = Arc::clone(&store.index);
         let messages = Arc::clone(&store.messages);
         let throughput = Arc::clone(&store.throughput);
+        #[allow(clippy::expect_used)]
+        // Daemon cannot persist state if the OS refuses to spawn its writer thread.
         let thread = std::thread::Builder::new()
             .name("store-writer".to_string())
             .spawn(move || {
@@ -441,6 +443,7 @@ impl StateStore {
         pruned.changed
     }
 
+    #[allow(clippy::too_many_lines)] // Startup recovery across workspace index, legacy snapshots, and per-tab logs.
     fn load(&self, files: &StoreFiles) -> bool {
         let index_path = files.index_path();
         let ws_path = files.workspace_path();

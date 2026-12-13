@@ -211,6 +211,7 @@ fn apply_startup_message_recovery(
 ///   unlink), `messages.jsonl` wins and the stale `messages.json` is unlinked cleanly.
 /// - When only legacy `messages.json` exists, it is parsed in memory and marked `migrating_from_v1`
 ///   so `messages.jsonl` is written atomically before `messages.json` is unlinked.
+#[allow(clippy::too_many_lines)] // Crash-safe JSONL + legacy JSON migration loader.
 pub(super) fn load_tab_messages(
     tab_dir: &Path,
     tab_id: &str,

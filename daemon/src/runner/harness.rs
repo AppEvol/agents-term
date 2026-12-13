@@ -48,6 +48,7 @@ pub(super) struct StartTurnRequest {
 }
 
 impl AgentRunner {
+    #[allow(clippy::too_many_lines)] // Process spawn, pidfd reaper, and concurrent UTF-8 stdout/stderr pump.
     pub(super) async fn run_spawned_process<FOut, FErr, FClose, Fut>(
         &self,
         req: SpawnHarnessRequest,
@@ -127,11 +128,19 @@ impl AgentRunner {
             }
         }
 
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            active_arc.lock_recovered().cancel_escalation();
+            runner.turns.remove_if_same(&tab_id, &active_arc);
+            runner.finish_turn_with_error(
+                &tab_id,
+                &msg_id,
+                &format!("Failed to attach stdio pipes for {label}"),
+            );
+            return;
+        };
 
         async fn pump_utf8<R: AsyncRead + Unpin, F: FnMut(String)>(mut reader: R, mut cb: F) {
-            let mut buf = [0u8; 65_536];
+            let mut buf = vec![0u8; 65_536];
             let mut pending = Vec::new();
             loop {
                 match reader.read(&mut buf).await {
@@ -296,6 +305,7 @@ impl AgentRunner {
 
     /// Runs one turn of a coding-agent harness: builds its command, spawns it, and feeds each
     /// output line to the harness's parser.
+    #[allow(clippy::too_many_lines)] // Turn sink callback wiring across harness preparation, streaming, and finalization.
     pub(super) fn run_harness_turn(&self, req: StartTurnRequest) {
         let StartTurnRequest {
             harness,

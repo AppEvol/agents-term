@@ -170,6 +170,7 @@ fn sum_opt_f64(iter: impl Iterator<Item = Option<f64>>) -> Option<f64> {
 }
 
 impl TurnParser for AgyTurn {
+    #[allow(clippy::too_many_lines)] // Streaming JSONL event dispatch across all AGY turn event types.
     fn handle_line(&mut self, line: &str, sink: &TurnSink) {
         let trimmed = line.trim();
         if trimmed.is_empty() {

@@ -306,6 +306,7 @@ impl UpdateManager {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // Idle-transition check, staged binary verification, and exec handoff.
     fn complete_idle_transition_blocking(self: &Arc<Self>) {
         enum IdleCandidate {
             None,
@@ -438,6 +439,7 @@ impl UpdateManager {
 
     /// Handles `POST /api/daemon/update`.
     /// Returns `(http_status, status)` on success.
+    #[allow(clippy::too_many_lines)] // Update request validation, deduplication, and worker launch.
     pub async fn start_update(
         self: &Arc<Self>,
         raw_version: Option<&str>,
@@ -652,6 +654,7 @@ impl UpdateManager {
         Ok((202, checking_status))
     }
 
+    #[allow(clippy::too_many_lines)] // Staged release download, signature verification, and activation worker.
     fn run_update_worker(
         self: &Arc<Self>,
         job_gen: u64,

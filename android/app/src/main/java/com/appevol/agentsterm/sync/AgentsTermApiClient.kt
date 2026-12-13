@@ -120,6 +120,9 @@ internal fun recordWebSocketFailure(
     }
 }
 
+// Existing REST/WS API client covering all daemon endpoints; tracked for :app modularization
+// (#450).
+@Suppress("LargeClass", "TooManyFunctions")
 open class AgentsTermApiClient(
     private val debugRecorder: DebugRecorder? = null,
     attachmentReadTimeoutMs: Long = DEFAULT_ATTACHMENT_READ_TIMEOUT_MS,

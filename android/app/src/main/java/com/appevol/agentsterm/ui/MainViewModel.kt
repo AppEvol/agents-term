@@ -52,6 +52,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// Top-level screen facade delegating to feature controllers; tracked for :app modularization
+// (#450).
+@Suppress("TooManyFunctions")
 class MainViewModel(
     private val container: AppContainer,
 ) : ViewModel() {

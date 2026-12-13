@@ -104,10 +104,12 @@ impl TempCaptureFile {
         })
     }
 
-    fn file_mut(&mut self) -> &mut fs::File {
-        self.file
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let file = self
+            .file
             .as_mut()
-            .expect("capture temp file already committed")
+            .ok_or_else(|| io::Error::other("capture temp file already committed"))?;
+        file.write_all(bytes)
     }
 
     fn commit(mut self, target: &Path) -> io::Result<()> {
@@ -132,7 +134,7 @@ impl Drop for TempCaptureFile {
 
 pub(super) fn write_capture_file_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = TempCaptureFile::create_near(target)?;
-    tmp.file_mut().write_all(bytes)?;
+    tmp.write_all(bytes)?;
     tmp.commit(target)
 }
 
@@ -228,7 +230,7 @@ pub(super) fn fetch_recording(
                     .trim(),
             )
             .map_err(|e| bad_chunk(&e.to_string()))?;
-        tmp.file_mut().write_all(&chunk).map_err(io_err)?;
+        tmp.write_all(&chunk).map_err(io_err)?;
         offset += chunk.len() as u64;
         if result.get("eof").and_then(Value::as_bool) == Some(true) {
             break;

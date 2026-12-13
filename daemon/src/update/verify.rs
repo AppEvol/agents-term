@@ -25,7 +25,11 @@ pub(super) const ED25519_SPKI_PREFIX: [u8; 12] = [
 
 fn version_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^v[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,40}(-preview)?$").unwrap())
+    RE.get_or_init(|| {
+        crate::sys::util::compile_static_regex(
+            r"^v[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,40}(-preview)?$",
+        )
+    })
 }
 
 pub fn validate_version_tag(raw: &str) -> Result<String, String> {
@@ -397,10 +401,13 @@ pub fn extract_embedded_build_hash_from_bytes(bytes: &[u8]) -> Result<String, St
         offset = start + 1;
     }
 
-    match found.len() {
-        0 => Err("Binary does not contain an embedded build hash marker".to_string()),
-        1 => Ok(found.into_iter().next().unwrap()),
-        _ => Err("Binary contains conflicting embedded build hash markers".to_string()),
+    let mut found_iter = found.into_iter();
+    match (found_iter.next(), found_iter.next()) {
+        (None, _) => Err("Binary does not contain an embedded build hash marker".to_string()),
+        (Some(hash), None) => Ok(hash),
+        (Some(_), Some(_)) => {
+            Err("Binary contains conflicting embedded build hash markers".to_string())
+        }
     }
 }
 

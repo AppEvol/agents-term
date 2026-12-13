@@ -143,6 +143,7 @@ fn read_line_bounded(
     }
 }
 
+#[allow(clippy::too_many_lines)] // Chunked and Content-Length HTTP/1.1 body reader with size caps.
 fn read_response_body(
     reader: &mut impl BufRead,
     headers: &HashMap<String, String>,

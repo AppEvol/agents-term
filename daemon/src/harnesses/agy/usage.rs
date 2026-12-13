@@ -48,6 +48,7 @@ async fn read_agy_access_token(home: &Path) -> Option<String> {
     parse_agy_access_token(&read_json_file(&path)?)
 }
 
+#[allow(clippy::too_many_lines)] // Multi-model AGY quota payload normalization.
 pub fn parse_agy_usage(data: &Value) -> Vec<AgentUsageItem> {
     let Some(models_obj) = data.get("models").and_then(Value::as_object) else {
         return Vec::new();
