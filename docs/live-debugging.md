@@ -126,8 +126,10 @@ agents_term_app_cli wait --tag new_tab_sheet --gone --wait-timeout 5 # poll tree
 
 1. Run `agents_term_app_cli status` (expect `controlReady: true`), then `ui --brief` (and `state --pretty` if checking connection/capabilities/PTY status).
 2. Walk the flow with `tap` / `type` / `scroll` / `key`, pairing actions with `--ui-diff --brief` (or `--ui --brief`) and `wait` instead of sleeping or screenshotting every step.
-3. Verify with `ui --brief`, `state`, `logs --category error`, and `crash --raw`.
-4. Take a `screenshot` only for visual/layout checks or when capturing a visible bug, followed by `dump --note "<what happened>"`.
+3. Check `ime=visible(...)` in `ui --brief` / `--ui-diff` before pressing `key back` to close the keyboard — `type` sets text via Compose semantics and may not open the IME before the next command, so a blind `key back` can dismiss a modal sheet instead (skip `key back` if your target button is already visible).
+4. Verify with `ui --brief`, `state`, `logs --category error`, and `crash --raw`.
+5. Take a `screenshot` only for visual/layout checks or when capturing a visible bug, followed by `dump --note "<what happened>"`.
+6. Clean up any temporary overlays or QA tabs you created and return the app to the user's starting tab when done.
 
 ## Recording the Screen
 
@@ -199,7 +201,7 @@ REST: `GET /api/app/status` and `POST /api/app/command` with body `{"command":"l
 ## Important Rules
 
 - **Screenshots**, `ui`, and control commands require the app to be in the foreground; screenshots show a brief toast on the phone. Other commands may time out if Android freezes a backgrounded app.
-- Only drive the app when the task calls for it: the user is holding that phone.
+- Only drive the app when the task calls for it: the user is holding that phone. Close any temporary overlays or QA tabs you opened and switch back to the user's starting tab when finished.
 - **Bearer tokens** are redacted before leaving the phone.
 - **Treat `~/.agents-term/` as read-only:** Only `agentsterm-daemon` writes to `~/.agents-term/`. Agents may read state/logs/dumps and execute binaries in `~/.agents-term/bin/`, but must never modify files in `~/.agents-term/` directly.
 - **Never restart the running daemon from an AgentsTerm tab:** Agent sessions are child processes of the VM daemon (`agentsterm-daemon.service`). Running `agentsterm-daemon install` or restarting `agentsterm-daemon.service` from inside an agent tab kills your own session. Test daemon changes on a scratch port with a temporary `AGENTSTERM_HOME` instead (`AGENTSTERM_HOME=$(mktemp -d) agentsterm-daemon serve --host 127.0.0.1 --port 7599`).
