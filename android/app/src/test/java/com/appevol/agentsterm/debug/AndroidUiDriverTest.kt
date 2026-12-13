@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.debug
 
+import android.view.KeyEvent
+import android.view.View
+import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -14,9 +17,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,12 +34,16 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -240,7 +251,11 @@ class AndroidUiDriverTest {
         // Tapping outside of an open menu closes it without clicking what is underneath.
         run("tap", mapOf("tag" to "menu_button"))
         assertTrue(menuOpen)
-        val count = node("count_button")
+        val count = runBlocking {
+            driver.snapshot(unmerged = false, includeHidden = false, allWindows = true)
+        }
+            .nodes
+            .single { it.tag == "count_button" }
         run("tap", mapOf("x" to count.centerX, "y" to count.centerY))
         assertFalse(menuOpen)
         assertEquals(0, clicks)
@@ -248,7 +263,7 @@ class AndroidUiDriverTest {
         // Back closes it too.
         run("tap", mapOf("tag" to "menu_button"))
         assertTrue(menuOpen)
-        assertEquals("handled", run("key", mapOf("key" to "back"))["outcome"])
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
         assertFalse(menuOpen)
         assertEquals(0, backPresses)
     }
@@ -267,12 +282,12 @@ class AndroidUiDriverTest {
         assertFalse(dialogOpen)
 
         run("tap", mapOf("tag" to "dialog_button"))
-        run("key", mapOf("key" to "back"))
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
         assertFalse("Back should close the dialog", dialogOpen)
         assertEquals(0, backPresses)
 
         // With nothing on top, Back reaches the screen's own handler.
-        run("key", mapOf("key" to "back"))
+        assertEquals("navigated", run("key", mapOf("key" to "back"))["outcome"])
         assertEquals(1, backPresses)
     }
 
@@ -289,6 +304,160 @@ class AndroidUiDriverTest {
         val after = firstVisibleRow
         run("scroll", mapOf("direction" to "up", "tag" to "rows"))
         assertTrue(firstVisibleRow < after)
+    }
+
+    @Test
+    fun modalDialogHidesObscuredBackgroundNodesByDefaultAndScrollExposesAxisRange() {
+        setContent()
+        val snap = runBlocking { driver.snapshot() }
+        val rows = snap.nodes.single { it.tag == "rows" }
+        assertNotNull("LazyColumn should expose scroll axis", rows.scroll?.y)
+        assertTrue("LazyColumn should preserve Row children", rows.children.isNotEmpty())
+
+        run("tap", mapOf("tag" to "dialog_button"))
+        assertTrue(dialogOpen)
+        val modalSnap = runBlocking { driver.snapshot() }
+        assertEquals(1, modalSnap.activeWindow)
+        assertEquals(listOf(0), modalSnap.obscuredWindows)
+        assertTrue(
+            "Default snapshot must omit obscured window 0 nodes",
+            modalSnap.nodes.none { it.tag == "count_button" },
+        )
+        assertTrue(modalSnap.nodes.any { it.tag == "dialog_ok" })
+
+        val allSnap = runBlocking {
+            driver.snapshot(unmerged = false, includeHidden = false, allWindows = true)
+        }
+        assertTrue(allSnap.obscuredWindows.isEmpty())
+        assertTrue(allSnap.nodes.any { it.tag == "count_button" })
+        assertTrue(allSnap.nodes.any { it.tag == "dialog_ok" })
+    }
+
+    @Test
+    fun nonComposeAndroidViewReceivesTypedTextAndKeyChords() {
+        val capturedKeys = mutableListOf<Pair<Int, Int>>()
+        var nonEditorViewRef: View? = null
+        var editTextRef: EditText? = null
+        composeRule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                AndroidView(
+                    modifier = Modifier.height(40.dp),
+                    factory = { ctx ->
+                        View(ctx).apply {
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            nonEditorViewRef = this
+                        }
+                    },
+                )
+                AndroidView(
+                    modifier =
+                        Modifier.fillMaxSize().testTag(AppUiController.PTY_TERMINAL_INPUT_TAG),
+                    factory = { ctx ->
+                        object : EditText(ctx) {
+                                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                                    if (event.action == KeyEvent.ACTION_DOWN) {
+                                        capturedKeys += event.keyCode to event.metaState
+                                    }
+                                    return super.dispatchKeyEvent(event)
+                                }
+                            }
+                            .also { view ->
+                                view.isFocusable = true
+                                view.isFocusableInTouchMode = true
+                                editTextRef = view
+                            }
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // #pty_terminal_input is marked editable and included in interactiveOnly snapshots.
+        val snap = runBlocking { driver.snapshot() }
+        val ptyNode = snap.nodes.single { it.tag == AppUiController.PTY_TERMINAL_INPUT_TAG }
+        assertTrue("pty_terminal_input must be editable", ptyNode.editable)
+        val interactiveUi = run("ui", mapOf("interactiveOnly" to true))
+        assertTrue((interactiveUi["nodeCount"] as Int) >= 1)
+
+        // When a non-editor view holds focus, sendKey falls back to the AndroidView text editor
+        // instead of skipping straight to decorView.
+        requireNotNull(nonEditorViewRef).requestFocus()
+        assertSame(nonEditorViewRef, composeRule.activity.window.decorView.findFocus())
+        assertFalse("EditText should not hold focus yet", editTextRef?.isFocused == true)
+        run("key", mapOf("key" to "ctrl+c"))
+        assertTrue(
+            "sendKey must fall back to the text-editor AndroidView when another view has focus",
+            capturedKeys.any { (code, meta) ->
+                code == KeyEvent.KEYCODE_C && (meta and KeyEvent.META_CTRL_ON) != 0
+            },
+        )
+
+        // Typing by --id routes to setFocusedViewText cleanly.
+        run("type", mapOf("text" to "echo hi", "id" to ptyNode.id, "replace" to true))
+        assertEquals("echo hi", editTextRef?.text?.toString())
+
+        run("key", mapOf("key" to "tab"))
+        assertTrue(capturedKeys.any { (code, _) -> code == KeyEvent.KEYCODE_TAB })
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun backReportsDismissedForDismissibleOverlaysAndNoEffectWhenNonDismissible() {
+        var openSheet by mutableStateOf(false)
+        var dismissibleSheet by mutableStateOf(true)
+        var openNonDismissiblePopup by mutableStateOf(false)
+        composeRule.setContent {
+            Column(Modifier.fillMaxSize()) {
+                Button(onClick = { openSheet = true }, modifier = Modifier.testTag("sheet_btn")) {
+                    Text("Open Sheet")
+                }
+                Button(
+                    onClick = { openNonDismissiblePopup = true },
+                    modifier = Modifier.testTag("locked_popup_btn"),
+                ) {
+                    Text("Locked Popup")
+                }
+            }
+            if (openSheet) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ModalBottomSheet(
+                    onDismissRequest = { openSheet = false },
+                    sheetState = sheetState,
+                    properties =
+                        ModalBottomSheetProperties(shouldDismissOnBackPress = dismissibleSheet),
+                ) {
+                    Text("Sheet Body", modifier = Modifier.testTag("sheet_body"))
+                }
+            }
+            if (openNonDismissiblePopup) {
+                Popup(
+                    onDismissRequest = { openNonDismissiblePopup = false },
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = false),
+                ) {
+                    Text("Locked Popup Body", modifier = Modifier.testTag("locked_popup_body"))
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Dismissible ModalBottomSheet reports "dismissed" and closes.
+        run("tap", mapOf("tag" to "sheet_btn"))
+        assertEquals("dismissed", run("key", mapOf("key" to "back"))["outcome"])
+        assertFalse("Dismissible ModalBottomSheet should close on back", openSheet)
+
+        // 2. Non-dismissible ModalBottomSheet reports "no_effect" and stays open.
+        dismissibleSheet = false
+        run("tap", mapOf("tag" to "sheet_btn"))
+        assertEquals("no_effect", run("key", mapOf("key" to "back"))["outcome"])
+        assertTrue("Non-dismissible ModalBottomSheet must remain open", openSheet)
+        openSheet = false
+        composeRule.waitForIdle()
+
+        // 3. Non-dismissible Popup reports "no_effect" and stays open.
+        run("tap", mapOf("tag" to "locked_popup_btn"))
+        assertEquals("no_effect", run("key", mapOf("key" to "back"))["outcome"])
+        assertTrue("Non-dismissible Popup must remain open", openNonDismissiblePopup)
     }
 
     @Test

@@ -16,8 +16,12 @@ class AppStateReporterTest {
         var crash: String? = null
         var lastLogcatLines: Int? = null
 
+        var liveUi: Map<String, Any?>? = null
+
         override fun uiState(): Map<String, Any?> =
             mapOf("screen" to "workspace", "appInForeground" to true)
+
+        override suspend fun uiStateLive(): Map<String, Any?> = liveUi ?: uiState()
 
         override fun workspaceJson(): String = """{"connectionState":"CONNECTED","port":7501}"""
 
@@ -124,6 +128,22 @@ class AppStateReporterTest {
         assertEquals(1_795_536_752_575L, result["capturedAt"])
         assertEquals("workspace", obj(result["ui"])["screen"])
         assertEquals(7501L, obj(result["workspace"])["port"])
+
+        sources.liveUi =
+            mapOf(
+                "screen" to "workspace",
+                "activeModal" to "new_tab",
+                "drawerOpen" to false,
+                "imeVisible" to true,
+                "imeHeightPx" to 640,
+                "focusedNode" to
+                    mapOf("id" to 12, "tag" to "new_tab_name_input", "kind" to "textfield"),
+            )
+        val liveUi = obj(obj(call("state")["result"])["ui"])
+        assertEquals("new_tab", liveUi["activeModal"])
+        assertEquals(true, liveUi["imeVisible"])
+        assertEquals(640L, liveUi["imeHeightPx"])
+        assertEquals(12L, obj(liveUi["focusedNode"])["id"])
     }
 
     @Test
@@ -212,6 +232,8 @@ class AppStateReporterTest {
                 sources =
                     object : AppStateSources by sources {
                         override fun uiState(): Map<String, Any?> = error("boom")
+
+                        override suspend fun uiStateLive(): Map<String, Any?> = error("boom")
                     },
                 isEnabled = { true },
                 appVersion = "1",

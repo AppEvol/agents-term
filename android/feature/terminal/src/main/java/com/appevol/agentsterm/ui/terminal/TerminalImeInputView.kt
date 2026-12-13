@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.terminal
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
@@ -12,8 +13,16 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.focused
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,12 +37,14 @@ internal fun TerminalImeInputAnchor(
     modifier: Modifier = Modifier,
     onPasteFromClipboard: () -> Unit = {},
     onPasteText: ((String) -> Unit)? = null,
+    statusDescription: String? = null,
 ) {
     val latestCommit by rememberUpdatedState(onCommitText)
     val latestSpecial by rememberUpdatedState(onSpecialKey)
     val latestPasteClipboard by rememberUpdatedState(onPasteFromClipboard)
     val latestPasteText by rememberUpdatedState(onPasteText)
     val latestOnBound by rememberUpdatedState(onBound)
+    var isViewFocused by remember { mutableStateOf(false) }
 
     AndroidView(
         factory = { ctx ->
@@ -47,6 +58,8 @@ internal fun TerminalImeInputAnchor(
                     } else {
                         null
                     }
+                view.onFocusStateChanged = { isViewFocused = it }
+                isViewFocused = view.isFocused
                 latestOnBound(view)
             }
         },
@@ -60,10 +73,23 @@ internal fun TerminalImeInputAnchor(
                 } else {
                     null
                 }
+            view.onFocusStateChanged = { isViewFocused = it }
+            isViewFocused = view.isFocused
             latestOnBound(view)
         },
-        onRelease = { latestOnBound(null) },
-        modifier = modifier,
+        onRelease = { view ->
+            view.onFocusStateChanged = null
+            isViewFocused = false
+            latestOnBound(null)
+        },
+        modifier =
+            modifier.testTag("pty_terminal_input").semantics {
+                contentDescription = "PTY terminal input"
+                if (!statusDescription.isNullOrBlank()) {
+                    stateDescription = statusDescription
+                }
+                focused = isViewFocused
+            },
     )
 }
 
@@ -79,11 +105,17 @@ class TerminalImeInputView(context: Context) : View(context) {
         }
     var onPasteFromClipboard: () -> Unit = {}
     var onPasteText: ((String) -> Unit)? = null
+    internal var onFocusStateChanged: ((Boolean) -> Unit)? = null
     private val handledKeyCodes = mutableSetOf<Int>()
 
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        onFocusStateChanged?.invoke(gainFocus)
     }
 
     override fun onCheckIsTextEditor(): Boolean = true

@@ -269,6 +269,45 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._snapshot_failure(f"timeout-{description}")
         raise AssertionError(f"Timed out after {timeout:.1f}s waiting for {description}{detail}")
 
+    @staticmethod
+    def _collect_ui_nodes(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Walk hierarchical `result['roots']` in pre-order, falling back to flat `result['nodes']`."""
+        roots = result.get("roots")
+        if isinstance(roots, list):
+            collected: List[Dict[str, Any]] = []
+            stack: List[Dict[str, Any]] = list(reversed(roots))
+            while stack:
+                node = stack.pop()
+                if not isinstance(node, dict):
+                    continue
+                collected.append(node)
+                children = node.get("children")
+                if isinstance(children, list) and children:
+                    stack.extend(reversed(children))
+            return collected
+        return list(result.get("nodes", []))
+
+    @staticmethod
+    def _matches_ui_filter(
+        node: Dict[str, Any],
+        *,
+        tag: Optional[str] = None,
+        text: Optional[str] = None,
+    ) -> bool:
+        if tag is not None and node.get("tag") != tag:
+            return False
+        if text is not None:
+            needle = text.lower()
+            candidates = (
+                node.get("text"),
+                node.get("value"),
+                node.get("description"),
+                node.get("contentDescription"),
+            )
+            if not any(isinstance(c, str) and needle in c.lower() for c in candidates):
+                return False
+        return True
+
     def _ui_nodes(self, *, tag: Optional[str] = None, text: Optional[str] = None) -> List[Dict[str, Any]]:
         args: List[str] = ["ui"]
         if tag is not None:
@@ -277,7 +316,10 @@ class ReleaseApkE2ETest(unittest.TestCase):
             args.extend(["--text", text])
         resp = self._app_cli_json(*args)
         self.assertTrue(resp.get("ok"), resp)
-        return list(resp["result"]["nodes"])
+        nodes = self._collect_ui_nodes(resp["result"])
+        if tag is not None or text is not None:
+            nodes = [n for n in nodes if self._matches_ui_filter(n, tag=tag, text=text)]
+        return nodes
 
     def _wait_for_tag(self, tag: str, *, timeout: float = 20.0) -> Dict[str, Any]:
         return self._wait_until(
@@ -343,7 +385,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
             self.assertTrue(resp.get("ok"), resp)
             result = resp["result"]
             screen_height = int(result.get("height", 0) or 0)
-            nodes = list(result.get("nodes", []))
+            nodes = [n for n in self._collect_ui_nodes(result) if self._matches_ui_filter(n, tag=tag)]
             if nodes:
                 node = nodes[0]
                 last_node = node
@@ -546,14 +588,28 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertFalse(crash["result"]["hasCrash"], crash)
 
         ui_json = self._app_cli_json("ui")
-        self.assertGreater(ui_json["result"]["nodeCount"], 0, ui_json)
-        tags = {node.get("tag") for node in ui_json["result"]["nodes"] if node.get("tag")}
+        ui_result = ui_json["result"]
+        self.assertGreater(ui_result["nodeCount"], 0, ui_json)
+        self.assertIsInstance(ui_result.get("roots"), list, ui_json)
+        tags = {node.get("tag") for node in self._collect_ui_nodes(ui_result) if node.get("tag")}
         self.assertIn("top_new_tab_button", tags)
         self.assertIn("overflow_menu_button", tags)
 
         brief_proc = self._app_cli_raw("ui", "--brief")
         self.assertEqual(brief_proc.returncode, 0, brief_proc.stderr)
-        self.assertIn("top_new_tab_button", brief_proc.stdout)
+        self.assertIn("#top_new_tab_button", brief_proc.stdout)
+        self.assertIn("window[", brief_proc.stdout)
+
+        # Verify single-RPC `--ui-diff` + reliable modal `key back` dismissal without screenshots.
+        open_diff = self._app_cli_json("tap", "--tag", "top_new_tab_button", "--ui-diff", "--settle", "0.4")
+        self.assertTrue(open_diff.get("ok"), open_diff)
+        self.assertIsInstance(open_diff["result"].get("uiDiff"), dict, open_diff)
+        self.assertTrue(open_diff["result"]["uiDiff"].get("changed"), open_diff)
+        close_diff = self._app_cli_json("key", "back", "--ui-diff", "--settle", "0.4")
+        self.assertTrue(close_diff.get("ok"), close_diff)
+        self.assertIn(close_diff["result"].get("outcome"), ("dismissed", "navigated"), close_diff)
+        self.assertIsInstance(close_diff["result"].get("uiDiff"), dict, close_diff)
+        self._wait_for_tag_gone("create_tab_button", timeout=10.0)
 
         with tempfile.TemporaryDirectory(prefix="release-e2e-shot-") as tmp_dir:
             shot_path = Path(tmp_dir) / "workspace.png"

@@ -28,8 +28,8 @@ jobs:
       matrix:
         shard:
           - id: streaming-state
-            label: Streaming State
-            class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark
+            label: Streaming State & UI Tree
+            class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark,com.appevol.agentsterm.benchmark.UiTreeMicrobenchmark
           - id: pty-terminal
             label: PTY Terminal
             class_filter: com.appevol.agentsterm.benchmark.PtyTerminalMicrobenchmark

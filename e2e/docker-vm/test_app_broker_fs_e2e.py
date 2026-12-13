@@ -160,29 +160,35 @@ class AppBrokerAndFsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
                         }
                     )
                 elif cmd == "ui":
+                    node = {
+                        "id": 1,
+                        "window": 0,
+                        "tag": "send_btn",
+                        "text": "Send",
+                        "kind": "button",
+                        "role": "Button",
+                        "clickable": True,
+                        "bounds": [10, 20, 110, 70],
+                        "center": [60, 45],
+                    }
+                    ui_payload: Dict[str, Any] = {
+                        "width": 1080,
+                        "height": 2400,
+                        "screen": "workspace",
+                        "activeWindow": 0,
+                        "windows": [{"index": 0, "type": "activity", "bounds": [0, 0, 1080, 2400], "modal": False}],
+                        "nodeCount": 1,
+                    }
+                    if (frame.get("args") or {}).get("flat") is True:
+                        ui_payload["nodes"] = [node]
+                    else:
+                        ui_payload["roots"] = [node]
                     ws.send_json(
                         {
                             "type": "app_state_response",
                             "requestId": rid,
                             "ok": True,
-                            "result": {
-                                "width": 1080,
-                                "height": 2400,
-                                "windows": [{"index": 0, "type": "activity"}],
-                                "nodeCount": 1,
-                                "nodes": [
-                                    {
-                                        "id": 1,
-                                        "window": 0,
-                                        "tag": "send_btn",
-                                        "text": "Send",
-                                        "role": "Button",
-                                        "clickable": True,
-                                        "bounds": [10, 20, 110, 70],
-                                        "center": [60, 45],
-                                    }
-                                ],
-                            },
+                            "result": ui_payload,
                         }
                     )
                 elif cmd in ("logcat", "crash"):
@@ -280,8 +286,9 @@ class AppBrokerAndFsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
                 f"$HOME/.agents-term/bin/agents_term_app_cli --port {self.daemon_port} ui --brief"
             )
             self.assertEqual(ui_res.returncode, 0)
-            self.assertIn("1080x2400 screenshot pixels", ui_res.stdout)
-            self.assertIn("tag=send_btn", ui_res.stdout)
+            self.assertIn("# viewport=1080x2400", ui_res.stdout)
+            self.assertIn("window[0] activity", ui_res.stdout)
+            self.assertIn("@1 button #send_btn", ui_res.stdout)
 
             shot_res = self.docker_exec(
                 f"$HOME/.agents-term/bin/agents_term_app_cli --port {self.daemon_port} screenshot -o /tmp/e2e-shot.png"
@@ -325,12 +332,14 @@ class AppBrokerAndFsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             time.sleep(0.15)
             for subcmd in [
                 "tap --tag send_btn",
+                "tap --id @1",
                 "tap 60 45",
                 "long-press 10 20 --duration-ms 600",
                 "swipe 10 20 30 40 --duration-ms 200 --hold-ms 50",
                 "scroll down --amount 0.3",
                 "type 'hello world' --tag composer --replace --submit",
                 "key back",
+                "key ctrl+c",
                 "wait --tag send_btn --wait-timeout 2",
             ]:
                 c_res = self.docker_exec(

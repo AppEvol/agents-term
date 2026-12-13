@@ -24,16 +24,18 @@ The static `agentsterm-daemon` binary provides the `app` subcommand and installs
 ```bash
 agents_term_app_cli status                       # Check connection & opt-in (exit 3 if not ready)
 agents_term_app_cli ping                         # Round-trip ping to the app
-agents_term_app_cli state --pretty               # Current screen, connection, tabs, messages, settings
+agents_term_app_cli ui --brief                   # Indented DOM-like UI tree (alias: --tree; no screenshot toast)
+agents_term_app_cli ui --tree --bounds           # Include [l,t..r,b] bounds on every node
+agents_term_app_cli ui --all-windows --brief     # Include background windows obscured by a modal
+agents_term_app_cli state --pretty               # Screen, activeModal, drawer, IME, focus, serverCapabilities, ptySessions
 agents_term_app_cli logs --limit 50              # In-app debug events (http/ws/ssh/ui/lifecycle/error/app_state)
 agents_term_app_cli logs --category error --category ws --since 1795536750000
 agents_term_app_cli logs --grep timeout          # Substring match across event/detail/payload
 agents_term_app_cli logs -f                      # Follow live events (one JSON object per line)
 agents_term_app_cli logcat --lines 800 --raw     # Android logcat for the app process
 agents_term_app_cli crash --raw                  # Last uncaught exception stack trace, if any
-agents_term_app_cli screenshot                   # Capture PNG of the current app window (saved to ~/.agents-term/tmp/)
+agents_term_app_cli screenshot                   # Visual/layout check PNG (saved to ~/.agents-term/tmp/; shows phone toast)
 agents_term_app_cli artifact-preview --file page.html  # Render an HTML artifact in the phone's WebView, off screen
-agents_term_app_cli ui --brief                   # List visible Compose UI nodes and centers
 agents_term_app_cli dump --note "repro context"  # Upload full bundle to ~/.agents-term/debug-dumps/latest/
 agents_term_app_cli record start                 # Ask the user to approve, then record the screen
 agents_term_app_cli record stop                  # Stop and download the video (saved to ~/.agents-term/tmp/)
@@ -42,9 +44,17 @@ agents_term_app_cli raw ping --args '{}'         # Send any command by name with
 
 *(You can also invoke `agentsterm-daemon app <subcommand>` directly.)*
 
+### Enriched `state` Snapshot
+
+`agents_term_app_cli state` returns privacy-safe runtime context without screenshotting or exposing secrets:
+
+- **`state.ui`**: `screen`, `activeModal`, `drawerOpen`, `imeVisible`, `imeHeightPx`, and `focusedNode` (`id`, `tag`, `kind`).
+- **`state.workspace.serverCapabilities`**: daemon feature flags (`pty`, `attachments`, `artifacts`, `skills`) and available agent types.
+- **`state.workspace.ptySessions`**: per-tab metadata-only PTY telemetry (`connectionState`, `cols`, `rows`, `isAlternateScreen`, `isReplaying`, `exitCode`, `exitSignal`, `isPasswordInput`, `scrollbar`, `appliedSeq` — strictly zero raw terminal bytes or input).
+
 ### Exit Codes
 
-Output is JSON on stdout (unless `--raw` or `--brief`). Failures print `{"ok":false,"code":"...","error":"..."}` on stderr:
+Output is JSON on stdout (unless `--raw`, `--brief`, or `--tree`). Failures print `{"ok":false,"code":"...","error":"..."}` on stderr:
 
 | Exit | Meaning | `code` values |
 | :--- | :--- | :--- |
@@ -56,44 +66,68 @@ Output is JSON on stdout (unless `--raw` or `--brief`). Failures print `{"ok":fa
 
 Right after the app connects or comes back from the background, the daemon waits up to 2 seconds for it to announce itself before answering, so a command sent in that moment is slower rather than failing with `unsupported_app`.
 
-## Driving the App
+## Driving the App (Tree-First Workflow)
 
-Look, act, look again. All coordinates are **screenshot pixels**: the `screenshot` PNG, the bounds/centers that `ui` reports, and the coordinates passed to `tap`, `long-press`, and `swipe` share one space.
+Prefer structural inspection (`ui --brief` / `--tree`), single-RPC post-action feedback (`--ui-diff --brief` / `--ui --brief`), and `wait` over repeated screenshots. Reserve `screenshot` for genuine visual/layout verification so you avoid spamming screenshot toasts on the user's phone.
+
+### Reading the UI State Tree
+
+`ui --brief` (alias `ui --tree`) prints a compact, indented DOM-like tree with header metadata, active-modal filtering, stable `@<id>` node IDs, `#tag` test tags, scrollability ranges, truncation indicators (`…[+N]`), and interactive states:
 
 ```bash
-agents_term_app_cli ui --brief                          # one line per element; [x,y] is its center
-# 1080x2400 screenshot pixels; windows 0:activity; [x,y] is each element's center
-[1010,150] Button description="More options" tag=overflow_menu_button clickable
-[440,2200] "Message" tag=composer_input editable
-[980,2200] Button description="Send" tag=send_button clickable disabled
-
-agents_term_app_cli tap --tag overflow_menu_button      # by test tag (most stable)
-agents_term_app_cli tap --text "Settings"               # by visible text, value, or description (substring)
-agents_term_app_cli tap 980 2200                        # by screenshot-pixel position (or --xy 980 2200)
-agents_term_app_cli long-press --text "Summarize" --duration-ms 1000
-agents_term_app_cli type "Summarize the repo" --tag composer_input --replace --submit
-agents_term_app_cli type "22" --field "Port"            # pick text field by label/content
-agents_term_app_cli scroll down                         # reveal content further down (no fling)
-agents_term_app_cli scroll up --amount 0.3 --tag messages
-agents_term_app_cli swipe 100 1200 900 1200 --hold-ms 150
-agents_term_app_cli key back                            # closes keyboard/menu/dialog, else goes back
-agents_term_app_cli key enter                           # focused field's keyboard action (Send, Done...)
-agents_term_app_cli wait --text "Repository is clean"   # poll until on screen (exit 4 after --wait-timeout)
-agents_term_app_cli wait --tag menu_app_settings --gone
+agents_term_app_cli ui --brief
+# screen=workspace modal=new_tab drawer=closed tab=tab_abc conn=CONNECTED ime=visible(740px) focus=@131
+# viewport=1080x2400 active=window[1:dialog,modal] (obscured: window[0:activity]; use --all-windows)
+window[1] dialog modal [0,420..1080,2400]:
+  @108 region #new_tab_sheet scrollY=0% (can-scroll-down) scrollable:
+    @112 heading "New Tab"
+    @124 #agent_option_shell "Shell" selected=false clickable
+    @131 textfield #new_tab_name_input val="fix-tree" editable focused
+    @140 button #create_tab_button "Create Tab" clickable
 ```
 
-- Every control action accepts `-s ~/.agents-term/tmp/after.png` (`--screenshot`) and `--settle SEC` (default `0.6`) to capture the resulting screen in the same call.
-- `ui` lists only what is currently on screen. To reach items further down a list: `scroll`, then `ui` again.
-- When several elements match, the first one in the front-most window is used; pick another with `--index N`.
-- Dialogs, bottom sheets, and popup menus are separate windows (`window` >= 1 in `ui`).
-- `ui` never returns password field contents, and `type` text is never written to the debug log.
+- **Active-modal filtering:** When a modal bottom sheet, dialog, or popup covers the background activity, `ui` and control selectors automatically scope to the active modal window and note `obscured: window[0:activity]; use --all-windows`. Pass `--all-windows` to inspect or target obscured windows.
+- **Useful `ui` flags:** `--bounds` (add `[l,t..r,b]` pixel geometry), `--flat` (legacy one-line-per-node output with `[x,y]` centers), `--max-depth N`, `--interactive`, `--unmerged`, `--include-hidden`, `--id @N`, `--tag TAG`, `--text TEXT`, `--within TAG`, `--within-id @N`.
+- **Scroll hints:** `scrollY=0% (can-scroll-down)` / `scrollX=...` tell you immediately whether off-screen content exists without taking a screenshot.
+
+### Targeting & Single-RPC Post-Action Diffs
+
+```bash
+agents_term_app_cli tap --tag agent_option_shell --ui-diff --brief   # tap by testTag and print structural diff
+# tapped @124 #agent_option_shell
+# ~ @118 #agent_option_codex: selected true -> false
+# ~ @124 #agent_option_shell: selected false -> true
+# + @145 #shell_notice "Starts an interactive shell session"
+
+agents_term_app_cli tap --id @124 --ui-diff --brief                  # unambiguous targeting by node ID (124 or @124)
+agents_term_app_cli tap --within tab_row_abc --text "Close" --ui-diff --brief  # scoped descendant selector
+agents_term_app_cli tap --text "Settings" --ui --brief               # return full settled UI tree in one RPC
+agents_term_app_cli tap 980 2200                                     # fallback screenshot-pixel coordinates (or --xy)
+agents_term_app_cli long-press --text "Summarize" --duration-ms 1000 --ui --brief
+agents_term_app_cli type "Summarize the repo" --tag composer_input --replace --submit --ui-diff --brief
+agents_term_app_cli type "ls -la" --tag pty_terminal_input --submit  # also works on focused PTY terminal input
+agents_term_app_cli scroll down --tag chat_message_list --ui --brief
+agents_term_app_cli swipe 100 1200 900 1200 --hold-ms 150 --ui-diff --brief
+agents_term_app_cli key back --ui-diff --brief                       # reports keyboard_hidden | dismissed | navigated | no_effect
+agents_term_app_cli key ctrl+c                                       # named keys & chords (ctrl/alt/shift + key)
+agents_term_app_cli key shift+tab
+agents_term_app_cli wait --tag new_tab_sheet --gone --wait-timeout 5 # poll tree until gone (also supports --id, --within)
+```
+
+- **Post-action options on all control commands (`tap`, `long-press`, `swipe`, `scroll`, `type`, `key`):**
+  - `--ui`: settles for `--settle SEC` (default `0.6`) on the phone and embeds the post-action `ui` snapshot in the same RPC response.
+  - `--ui-diff`: settles and computes a structural diff (`headerChanges`, `windowsAdded`/`windowsRemoved`, `mutated`, `added`, `removed`) in the same RPC response.
+  - `--brief` (alias `--tree`): formats `--ui` or `--ui-diff` as compact readable text instead of JSON.
+  - `-s ~/.agents-term/tmp/after.png` (`--screenshot`): still available when you specifically need a visual PNG check after an action.
+- **Expanded `key` support:** accepts `back`, `enter`, `tab`, `esc`, `backspace`, `delete`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdn`, and modifier chords (`ctrl+<k>`, `alt+<k>`, `shift+<k>`, e.g. `ctrl+c`, `ctrl+d`, `alt+b`, `shift+tab`), working in both Compose fields and focused Android Views such as the PTY terminal (`#pty_terminal_input`).
+- **Privacy invariants:** `ui` and `uiDiff` never expose password field values, `type` text is never echoed or written to debug logs, and `ptySessions` contains only structural metadata.
 
 ### QA Testing Workflow
 
-1. Run `agents_term_app_cli status` (expect `controlReady: true`), then `ui --brief` and `screenshot`.
-2. Walk the flow with `tap` / `type` / `scroll` / `key back`, using `wait` instead of sleeping and `-s step-N.png` for evidence.
-3. Verify with `ui`, `state`, `logs --category error`, and `crash --raw`.
-4. On a bug, capture it while visible: `screenshot`, then `dump --note "<what happened>"`.
+1. Run `agents_term_app_cli status` (expect `controlReady: true`), then `ui --brief` (and `state --pretty` if checking connection/capabilities/PTY status).
+2. Walk the flow with `tap` / `type` / `scroll` / `key`, pairing actions with `--ui-diff --brief` (or `--ui --brief`) and `wait` instead of sleeping or screenshotting every step.
+3. Verify with `ui --brief`, `state`, `logs --category error`, and `crash --raw`.
+4. Take a `screenshot` only for visual/layout checks or when capturing a visible bug, followed by `dump --note "<what happened>"`.
 
 ## Recording the Screen
 
@@ -154,6 +188,8 @@ When the user taps **Upload Debug Dump to VM** (or the top-bar bug icon, or `age
 | daemon → app | `{"type":"app_state_request","requestId":"…","command":"logs","args":{…}}` |
 | app → daemon | `{"type":"app_state_response","requestId":"…","ok":true,"result":{…}}` or `"ok":false,"error":"…"` (plus `"code":"recording_disabled"` when that is the reason) |
 
+UI tree & post-action feedback: `ui` returns header metadata + hierarchical `roots` (or flat `nodes` when `flat: true`). Control commands (`tap`, `long_press`, `swipe`, `scroll`, `type`, `key`) accept `after: "ui" | "diff"` and `settleMs` to embed `result.ui` or `result.uiDiff` in one round-trip.
+
 Artifact preview: `artifact_preview` (`html`, optional `waitMs`) returns `pngBase64`, `widthPx`, `heightPx`, `pageLoaded`, `viewport` (`width`, `height`, `devicePixelRatio`, `scrollHeight`), `console` and `webViewVersion`.
 
 Recording commands: `record_start` (`maxDurationSec`, `fps`), `record_stop`, `record_status`, and `record_read` (`recordingId`, `offset`, `length`), which returns one chunk of the finished video as `dataBase64` with `totalBytes` and `eof`.
@@ -162,7 +198,7 @@ REST: `GET /api/app/status` and `POST /api/app/command` with body `{"command":"l
 
 ## Important Rules
 
-- **Screenshots**, `ui`, and control commands require the app to be in the foreground and show a brief toast on the phone. Other commands may time out if Android freezes a backgrounded app.
+- **Screenshots**, `ui`, and control commands require the app to be in the foreground; screenshots show a brief toast on the phone. Other commands may time out if Android freezes a backgrounded app.
 - Only drive the app when the task calls for it: the user is holding that phone.
 - **Bearer tokens** are redacted before leaving the phone.
 - **Treat `~/.agents-term/` as read-only:** Only `agentsterm-daemon` writes to `~/.agents-term/`. Agents may read state/logs/dumps and execute binaries in `~/.agents-term/bin/`, but must never modify files in `~/.agents-term/` directly.

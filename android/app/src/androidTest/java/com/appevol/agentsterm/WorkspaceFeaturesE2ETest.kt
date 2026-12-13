@@ -129,6 +129,8 @@ class WorkspaceFeaturesE2ETest {
             assertEquals("keyboard_hidden", appCommand("key", """{"key":"back"}""")["outcome"])
             waitForSheetIme(false)
             composeRule.onNodeWithTag("new_tab_name_input").assertIsDisplayed()
+            assertEquals("dismissed", appCommand("key", """{"key":"back"}""")["outcome"])
+            waitForTagGone("new_tab_sheet")
         } finally {
             if (setting == "null") {
                 AgentsTermE2EHarness.shell("settings delete secure show_ime_with_hard_keyboard")
@@ -372,6 +374,7 @@ class WorkspaceFeaturesE2ETest {
 
         // Selecting Beta loads its transcript, sends mark-read, and clears its unread indicator.
         composeRule.waitForIdle()
+        assertEquals(true, appCommand("ui", "{}")["drawerOpen"])
         assertEquals(
             0,
             (appCommand("ui", """{"tag":"quick_tab_tab_beta"}""")["nodeCount"] as Number).toInt(),

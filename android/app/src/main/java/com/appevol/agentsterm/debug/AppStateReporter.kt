@@ -31,7 +31,8 @@ class AppStateCommandException(
      * error.
      */
     val code: String? = null,
-) : Exception(message)
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** Android-dependent data sources, injected so the reporter stays unit-testable on the JVM. */
 interface AppStateSources {
@@ -39,6 +40,12 @@ interface AppStateSources {
      * UI/navigation flags and non-secret settings. Values must be JSON-encodable by [toJsonText].
      */
     fun uiState(): Map<String, Any?>
+
+    /**
+     * Live UI state enriched with foreground IME / focus info when available. Defaults to [uiState]
+     * so synchronous fakes need no changes.
+     */
+    suspend fun uiStateLive(): Map<String, Any?> = uiState()
 
     /** Sanitized JSON text of the workspace (connection, tabs, recent messages). */
     fun workspaceJson(): String
@@ -197,7 +204,7 @@ class AppStateReporter(
                     "capturedAt" to clockMs(),
                     "appVersion" to appVersion,
                     "device" to device,
-                    "ui" to sources.uiState(),
+                    "ui" to sources.uiStateLive(),
                     "workspace" to RawJson(sources.workspaceJson()),
                 )
 

@@ -48,6 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -179,7 +182,8 @@ fun TabSidebarBody(
                 .sidebarBackdrop()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .testTag("workspace_drawer"),
     ) {
         // VM connection status card
         val drawer = AppTheme.drawer
@@ -578,7 +582,12 @@ private fun DrawerTabRow(
         selected = selected,
         finished = isFinished,
         onClick = onClick,
-        modifier = Modifier.testTag("drawer_tab_${tab.id}"),
+        modifier =
+            Modifier.semantics {
+                    this.selected = selected
+                    role = Role.Tab
+                }
+                .testTag("drawer_tab_${tab.id}"),
     ) { row ->
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),

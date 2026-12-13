@@ -16,6 +16,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -204,14 +207,21 @@ class AppInspectionAndControlE2ETest {
         harness.launchWithPairingUri(activeDaemon)
         harness.waitForText("Antigravity · app")
 
-        fun agent(command: String, argsJson: String = "{}"): Map<String, Any?> {
-            val response = activeDaemon.requestAppState(command, argsJson)
-            composeRule.waitForIdle()
-            assertEquals("'$command' $argsJson failed: ${response["error"]}", true, response["ok"])
-            return response["result"] as Map<String, Any?>
+        fun agent(command: String, argsJson: String = "{}"): Map<String, Any?> =
+            runAgentRpc(activeDaemon, command, argsJson)
+        fun flattenTree(items: List<Map<String, Any?>>): List<Map<String, Any?>> {
+            val out = mutableListOf<Map<String, Any?>>()
+            fun visit(node: Map<String, Any?>) {
+                out += node
+                val children = node["children"] as? List<Map<String, Any?>> ?: return
+                for (child in children) visit(child)
+            }
+            for (root in items) visit(root)
+            return out
         }
+        fun uiSnapshot(argsJson: String = "{}") = agent("ui", argsJson)
         fun nodes(argsJson: String = "{}") =
-            agent("ui", argsJson)["nodes"] as List<Map<String, Any?>>
+            flattenTree(uiSnapshot(argsJson)["roots"] as List<Map<String, Any?>>)
         fun screen() = (agent("state")["ui"] as Map<String, Any?>)["screen"]
         fun agentWaitsFor(what: String, condition: () -> Boolean) {
             try {
@@ -270,7 +280,7 @@ class AppInspectionAndControlE2ETest {
         }
 
         // Back leaves Settings.
-        assertEquals("handled", agent("key", """{"key":"back"}""")["outcome"])
+        assertEquals("navigated", agent("key", """{"key":"back"}""")["outcome"])
         agentWaitsFor("the workspace") { screen() == "workspace" }
 
         // Open the overflow menu. It is a separate window, and shows up in the UI tree and
@@ -285,18 +295,71 @@ class AppInspectionAndControlE2ETest {
         val shot = agent("screenshot")
         val png = Base64.decode(shot["pngBase64"] as String, Base64.DEFAULT)
         val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size)
-        val ui = agent("ui")
+        val ui = uiSnapshot()
         assertEquals(
             "ui and screenshot share one coordinate space",
             bitmap.width,
             (ui["width"] as Number).toInt(),
         )
         assertEquals(bitmap.height, (ui["height"] as Number).toInt())
+        val menuRoots = ui["roots"] as List<Map<String, Any?>>
+        assertTrue("expected hierarchical roots in ui response", menuRoots.isNotEmpty())
+        assertTrue(
+            "expected activity window 0 to be obscured while popup menu is open",
+            ((ui["obscuredWindows"] as? List<Number>)?.map { it.toInt() }.orEmpty()).contains(0),
+        )
 
         // Back closes the menu and nothing else.
-        agent("key", """{"key":"back"}""")
+        assertEquals("dismissed", agent("key", """{"key":"back"}""")["outcome"])
         agentWaitsFor("the menu to close") { nodes("""{"tag":"menu_app_settings"}""").isEmpty() }
         assertEquals("workspace", screen())
+
+        // Open NewTabSheet with post-action uiDiff (no screenshot needed), verify active-modal
+        // filtering, target by node --id, and dismiss the ModalBottomSheet cleanly with key back.
+        val openedSheet =
+            agent("tap", """{"tag":"top_new_tab_button","after":"diff","settleMs":600}""")
+        val openDiff = openedSheet["uiDiff"] as Map<String, Any?>
+        assertEquals(true, openDiff["changed"])
+        agentWaitsFor("NewTabSheet modal") { nodes("""{"tag":"new_tab_sheet"}""").isNotEmpty() }
+        val sheetUi = uiSnapshot()
+        assertEquals("new_tab", sheetUi["activeModal"])
+        assertEquals("workspace", sheetUi["screen"])
+        val sheetRoots = sheetUi["roots"] as List<Map<String, Any?>>
+        assertTrue(
+            "expected nested children inside hierarchical roots",
+            flattenTree(sheetRoots).any { (it["children"] as? List<*>)?.isNotEmpty() == true },
+        )
+        assertTrue(
+            "expected window 0 to be obscured while NewTabSheet is open",
+            ((sheetUi["obscuredWindows"] as? List<Number>)?.map { it.toInt() }.orEmpty()).contains(
+                0,
+            ),
+        )
+        assertTrue(
+            "background composer should be filtered out by default while modal is open",
+            nodes("""{"tag":"composer_input"}""").isEmpty(),
+        )
+        assertTrue(
+            "allWindows=true should still expose obscured background composer",
+            nodes("""{"tag":"composer_input","allWindows":true}""").isNotEmpty(),
+        )
+
+        // Target agent_option_shell by its numeric node id and inspect post-action uiDiff.
+        val shellOption = nodes("""{"tag":"agent_option_shell"}""").single()
+        assertEquals(false, shellOption["selected"])
+        val shellOptionId = (shellOption["id"] as Number).toInt()
+        val selectedShell = agent("tap", """{"id":$shellOptionId,"after":"diff","settleMs":300}""")
+        assertEquals(true, (selectedShell["uiDiff"] as Map<String, Any?>)["changed"])
+        agentWaitsFor("agent_option_shell selected=true") {
+            nodes("""{"tag":"agent_option_shell"}""").singleOrNull()?.get("selected") == true
+        }
+
+        // Key back reliably dismisses Compose ModalBottomSheet via OnBackPressedDispatcher.
+        val dismissedSheet = agent("key", """{"key":"back","after":"diff","settleMs":600}""")
+        assertEquals("dismissed", dismissedSheet["outcome"])
+        assertEquals(true, (dismissedSheet["uiDiff"] as Map<String, Any?>)["changed"])
+        agentWaitsFor("NewTabSheet to close") { nodes("""{"tag":"new_tab_sheet"}""").isEmpty() }
+        assertEquals(null, uiSnapshot()["activeModal"])
 
         // Tap a menu item by the position read from the UI tree, like an agent working from a
         // screenshot.
@@ -354,5 +417,35 @@ class AppInspectionAndControlE2ETest {
         }
         val recording = activeDaemon.requestAppState("record_status")
         assertEquals("idle", (recording["result"] as Map<String, Any?>)["state"])
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun runAgentRpc(
+        daemon: FakeAgentsTermDaemon,
+        command: String,
+        argsJson: String,
+    ): Map<String, Any?> {
+        // Run the blocking WebSocket RPC off the instrumentation thread while pumping Compose
+        // frames so single-RPC `after: "diff"` / `settleMs` and animated overlays recompose during
+        // the settle window under `createEmptyComposeRule()`.
+        val resultRef = AtomicReference<Result<Map<String, Any?>>?>()
+        val done = CountDownLatch(1)
+        val worker =
+            Thread(
+                    {
+                        resultRef.set(runCatching { daemon.requestAppState(command, argsJson) })
+                        done.countDown()
+                    },
+                    "e2e-agent-rpc",
+                )
+                .apply { start() }
+        while (!done.await(25L, TimeUnit.MILLISECONDS)) {
+            composeRule.waitForIdle()
+        }
+        worker.join(5_000L)
+        composeRule.waitForIdle()
+        val response = checkNotNull(resultRef.get()).getOrThrow()
+        assertEquals("'$command' $argsJson failed: ${response["error"]}", true, response["ok"])
+        return response["result"] as Map<String, Any?>
     }
 }

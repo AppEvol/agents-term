@@ -3,7 +3,7 @@ use std::io;
 
 use super::args::{CommandCtx, ParsedArgs, SelectorOpts};
 use super::client::{follow_logs, AppClient, CliErr};
-use super::format::{emit, format_ui_brief};
+use super::format::{emit, format_ui_brief_with_options, UiFormatOptions};
 use super::spec::CommandSpec;
 use super::EXIT_NOT_READY;
 
@@ -160,10 +160,32 @@ pub(super) fn cmd_ui(
     parsed.expect_no_positionals(spec.name)?;
 
     let brief = parsed.flag("--brief");
+    let bounds = parsed.flag("--bounds");
+    let flat = parsed.flag("--flat");
+    let max_depth = match parsed.opt_i64("--max-depth")? {
+        Some(d) if d < 0 => {
+            return Err(CliErr::bad_args(format!(
+                "Invalid --max-depth: {d} (must be >= 0)"
+            )));
+        }
+        other => other,
+    };
     let selector = SelectorOpts::from_parsed(&parsed)?;
     let mut args = Map::new();
     if parsed.flag("--interactive") {
         args.insert("interactiveOnly".into(), json!(true));
+    }
+    if parsed.flag("--unmerged") {
+        args.insert("unmerged".into(), json!(true));
+    }
+    if parsed.flag("--include-hidden") {
+        args.insert("includeHidden".into(), json!(true));
+    }
+    if flat {
+        args.insert("flat".into(), json!(true));
+    }
+    if let Some(depth) = max_depth {
+        args.insert("maxDepth".into(), json!(depth));
     }
     selector.insert_into_args(&mut args);
 
@@ -172,7 +194,12 @@ pub(super) fn cmd_ui(
         .command("ui", Value::Object(args), ctx.timeout_s)?;
     if brief {
         if let Some(res) = resp.get("result") {
-            println!("{}", format_ui_brief(res));
+            let opts = UiFormatOptions {
+                include_bounds: bounds,
+                flat,
+                max_depth: max_depth.and_then(|d| usize::try_from(d).ok()),
+            };
+            println!("{}", format_ui_brief_with_options(res, opts));
         }
     } else {
         emit(&resp, ctx.pretty);

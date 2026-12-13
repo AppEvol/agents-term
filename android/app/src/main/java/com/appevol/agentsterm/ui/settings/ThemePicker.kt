@@ -70,7 +70,7 @@ fun ThemePickerCard(
         shape = themedCorner(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("theme_picker_card"),
     ) {
         Column(modifier = Modifier.padding(vertical = 16.dp)) {
             Row(
@@ -139,7 +139,7 @@ internal fun PtyThemePickerCard(selected: PtyTheme, onSelect: (PtyTheme) -> Unit
         shape = themedCorner(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("pty_theme_picker_card"),
     ) {
         Column(modifier = Modifier.padding(vertical = 12.dp).selectableGroup()) {
             Text(
@@ -153,6 +153,7 @@ internal fun PtyThemePickerCard(selected: PtyTheme, onSelect: (PtyTheme) -> Unit
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
+                            .testTag("pty_theme_option_${theme.storageKey}")
                             .selectable(
                                 selected = theme == selected,
                                 role = Role.RadioButton,

@@ -704,6 +704,91 @@ class MainViewModelTest {
         assertNull(vm.activeChatFeed.value.tabId)
     }
 
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun overlayStateAndPtyTelemetryFlowIntoRemoteAppState() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val config = ConnectionConfig(host = "overlay-vm.ts.net", port = 7501, token = "secret-tok")
+        val container =
+            createContainer(
+                dispatcher = dispatcher,
+                initialConfig = config,
+                initialDebugSettings =
+                    DebugSharingSettings(
+                        enabled = true,
+                        remoteInspectionEnabled = true,
+                    ),
+            )
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        val socket = container.fakeApi.openedSockets.single()
+        socket.deliverOpen()
+        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell, shellMode = ShellMode.PTY)
+        socket.deliverEvent(
+            WsServerEvent.Snapshot(
+                tabs = listOf(ptyTab),
+                activeTabId = ptyTab.id,
+            ),
+        )
+        advanceUntilIdle()
+
+        vm.ptySessions.getOrCreate(ptyTab.id, config, TerminalThemePalette.Dark)
+        vm.updateOverlayState(activeModal = WorkspaceModal.NewTab.debugName, drawerOpen = true)
+
+        socket.deliverEvent(
+            WsServerEvent.AppStateRequest(
+                requestId = "req-overlay-1",
+                command = "state",
+            ),
+        )
+        advanceUntilIdle()
+
+        val resp1 =
+            socket.sentFrames
+                .mapNotNull {
+                    runCatching { decodeAgentsTermJson<WsClientMessage>(it) }.getOrNull()
+                }
+                .filterIsInstance<WsClientMessage.AppStateResponse>()
+                .last { it.requestId == "req-overlay-1" }
+        assertTrue(resp1.ok)
+        val result1 = resp1.result as Map<String, Any?>
+        val ui1 = result1["ui"] as Map<String, Any?>
+        assertEquals("workspace", ui1["screen"])
+        assertEquals("new_tab", ui1["activeModal"])
+        assertEquals(true, ui1["drawerOpen"])
+        val workspace1 = result1["workspace"] as Map<String, Any?>
+        val ptySessions1 = workspace1["ptySessions"] as Map<String, Any?>
+        val ptyMeta = ptySessions1["tab-pty"] as Map<String, Any?>
+        assertEquals("IDLE", ptyMeta["connectionState"])
+        assertEquals(0, (ptyMeta["cols"] as Number).toInt())
+        assertEquals(0, (ptyMeta["rows"] as Number).toInt())
+        assertEquals(0L, (ptyMeta["appliedSeq"] as Number).toLong())
+        assertTrue(socket.sentFrames.none { it.contains("secret-tok") })
+
+        vm.updateOverlayState(activeModal = null, drawerOpen = false)
+        socket.deliverEvent(
+            WsServerEvent.AppStateRequest(
+                requestId = "req-overlay-2",
+                command = "state",
+            ),
+        )
+        advanceUntilIdle()
+
+        val resp2 =
+            socket.sentFrames
+                .mapNotNull {
+                    runCatching { decodeAgentsTermJson<WsClientMessage>(it) }.getOrNull()
+                }
+                .filterIsInstance<WsClientMessage.AppStateResponse>()
+                .last { it.requestId == "req-overlay-2" }
+        val ui2 = (resp2.result as Map<String, Any?>)["ui"] as Map<String, Any?>
+        assertNull(ui2["activeModal"])
+        assertEquals(false, ui2["drawerOpen"])
+    }
+
     private fun sampleTab(
         id: String,
         status: TabStatus = TabStatus.IDLE,

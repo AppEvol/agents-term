@@ -62,6 +62,7 @@ fun ThemedAlertDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
     dismissButton: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
 ) {
@@ -73,6 +74,7 @@ fun ThemedAlertDialog(
                 title = title,
                 text = text,
                 confirmButton = confirmButton,
+                modifier = modifier,
                 dismissButton = dismissButton,
                 containerColor = AlertDialogDefaults.containerColor.solid(),
                 properties = properties,
@@ -83,6 +85,7 @@ fun ThemedAlertDialog(
                 title,
                 text,
                 confirmButton,
+                modifier,
                 dismissButton,
                 properties,
             )
@@ -97,11 +100,16 @@ private fun RetroAlertDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
+    modifier: Modifier,
     dismissButton: @Composable (() -> Unit)?,
     properties: DialogProperties,
 ) {
     val titleBar = AppTheme.chrome.titleBar
-    BasicAlertDialog(onDismissRequest = onDismissRequest, properties = properties) {
+    BasicAlertDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        properties = properties,
+    ) {
         Column(
             modifier =
                 Modifier.widthIn(min = 280.dp, max = 560.dp)

@@ -3,10 +3,12 @@ package com.appevol.agentsterm.ui
 import com.appevol.agentsterm.connect.SshAuthMethod
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.updates.buildAutoBreakglassRollbackConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppNavigationTest {
@@ -97,5 +99,29 @@ class AppNavigationTest {
                 ConnectionConfig(host = "", port = 7501),
             ),
         )
+    }
+
+    @Test
+    fun workspaceModalsExposeUniqueSnakeCaseDebugNames() {
+        val sampleArtifact = HtmlArtifact(id = "art_1", tabId = "tab_1", title = "Demo")
+        val modals =
+            listOf(
+                WorkspaceModal.NewTab to "new_tab",
+                WorkspaceModal.RecentlyClosed to "recently_closed",
+                WorkspaceModal.ModelPicker to "model_picker",
+                WorkspaceModal.RenameTab to "rename_tab",
+                WorkspaceModal.PermissionMode to "permission_mode",
+                WorkspaceModal.SystemPrompt to "system_prompt",
+                WorkspaceModal.QuickDebugDump(screenshotBase64 = null) to "quick_debug_dump",
+                WorkspaceModal.AppUpdate to "app_update",
+                WorkspaceModal.ArtifactViewer(sampleArtifact) to "artifact_viewer",
+                WorkspaceModal.ArtifactShare(sampleArtifact) to "artifact_share",
+                WorkspaceModal.DesktopViewer to "desktop_viewer",
+            )
+        for ((modal, expected) in modals) {
+            assertEquals(expected, modal.debugName)
+        }
+        assertEquals(modals.size, modals.map { it.first.debugName }.toSet().size)
+        assertTrue(modals.all { it.first.debugName.matches(Regex("[a-z][a-z0-9_]*")) })
     }
 }

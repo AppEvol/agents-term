@@ -649,7 +649,7 @@ internal fun ChatWorkspaceContent(
         }
 
         Box(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("chat_feed"),
         ) {
             CompositionLocalProvider(
                 LocalMarkdownRenderCache provides renderCache,
