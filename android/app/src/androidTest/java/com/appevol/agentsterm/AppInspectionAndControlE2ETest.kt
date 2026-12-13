@@ -16,6 +16,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -204,12 +207,8 @@ class AppInspectionAndControlE2ETest {
         harness.launchWithPairingUri(activeDaemon)
         harness.waitForText("Antigravity · app")
 
-        fun agent(command: String, argsJson: String = "{}"): Map<String, Any?> {
-            val response = activeDaemon.requestAppState(command, argsJson)
-            composeRule.waitForIdle()
-            assertEquals("'$command' $argsJson failed: ${response["error"]}", true, response["ok"])
-            return response["result"] as Map<String, Any?>
-        }
+        fun agent(command: String, argsJson: String = "{}"): Map<String, Any?> =
+            runAgentRpc(activeDaemon, command, argsJson)
         fun flattenTree(items: List<Map<String, Any?>>): List<Map<String, Any?>> {
             val out = mutableListOf<Map<String, Any?>>()
             fun visit(node: Map<String, Any?>) {
@@ -318,7 +317,7 @@ class AppInspectionAndControlE2ETest {
         // Open NewTabSheet with post-action uiDiff (no screenshot needed), verify active-modal
         // filtering, target by node --id, and dismiss the ModalBottomSheet cleanly with key back.
         val openedSheet =
-            agent("tap", """{"tag":"top_new_tab_button","after":"diff","settleMs":400}""")
+            agent("tap", """{"tag":"top_new_tab_button","after":"diff","settleMs":600}""")
         val openDiff = openedSheet["uiDiff"] as Map<String, Any?>
         assertEquals(true, openDiff["changed"])
         agentWaitsFor("NewTabSheet modal") { nodes("""{"tag":"new_tab_sheet"}""").isNotEmpty() }
@@ -356,7 +355,7 @@ class AppInspectionAndControlE2ETest {
         }
 
         // Key back reliably dismisses Compose ModalBottomSheet via OnBackPressedDispatcher.
-        val dismissedSheet = agent("key", """{"key":"back","after":"diff","settleMs":400}""")
+        val dismissedSheet = agent("key", """{"key":"back","after":"diff","settleMs":600}""")
         assertEquals("dismissed", dismissedSheet["outcome"])
         assertEquals(true, (dismissedSheet["uiDiff"] as Map<String, Any?>)["changed"])
         agentWaitsFor("NewTabSheet to close") { nodes("""{"tag":"new_tab_sheet"}""").isEmpty() }
@@ -418,5 +417,35 @@ class AppInspectionAndControlE2ETest {
         }
         val recording = activeDaemon.requestAppState("record_status")
         assertEquals("idle", (recording["result"] as Map<String, Any?>)["state"])
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun runAgentRpc(
+        daemon: FakeAgentsTermDaemon,
+        command: String,
+        argsJson: String,
+    ): Map<String, Any?> {
+        // Run the blocking WebSocket RPC off the instrumentation thread while pumping Compose
+        // frames so single-RPC `after: "diff"` / `settleMs` and animated overlays recompose during
+        // the settle window under `createEmptyComposeRule()`.
+        val resultRef = AtomicReference<Result<Map<String, Any?>>?>()
+        val done = CountDownLatch(1)
+        val worker =
+            Thread(
+                    {
+                        resultRef.set(runCatching { daemon.requestAppState(command, argsJson) })
+                        done.countDown()
+                    },
+                    "e2e-agent-rpc",
+                )
+                .apply { start() }
+        while (!done.await(25L, TimeUnit.MILLISECONDS)) {
+            composeRule.waitForIdle()
+        }
+        worker.join(5_000L)
+        composeRule.waitForIdle()
+        val response = checkNotNull(resultRef.get()).getOrThrow()
+        assertEquals("'$command' $argsJson failed: ${response["error"]}", true, response["ok"])
+        return response["result"] as Map<String, Any?>
     }
 }
