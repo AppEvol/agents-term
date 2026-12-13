@@ -2097,6 +2097,7 @@ class FakeAgentsTermDaemon(
                 is WsServerEvent.MessageDelta -> event.tabId
                 is WsServerEvent.ToolUpdate -> event.tabId
                 is WsServerEvent.MessageUpdated -> event.tabId
+                is WsServerEvent.MessagesTruncated -> event.tabId
                 is WsServerEvent.ArtifactCreated -> event.tabId
                 is WsServerEvent.ArtifactUpdated -> event.tabId
                 else -> null
@@ -2125,6 +2126,12 @@ class FakeAgentsTermDaemon(
                     is WsServerEvent.MessageUpdated ->
                         if (event.seq <= 0L) {
                             event.copy(seq = allocateNextSeqLocked(event.tabId, event.message.id))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.MessagesTruncated ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, null))
                         } else {
                             event
                         }

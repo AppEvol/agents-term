@@ -442,7 +442,14 @@ impl TurnSink {
         value: &str,
     ) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id, .. } => {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                if !runner.is_message_current_for_tab(tab_id, msg_id) {
+                    return;
+                }
                 runner.persist_session_ref(tab_id, current, kind, value);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -465,7 +472,14 @@ impl TurnSink {
 
     pub(crate) fn set_status_detail(&self, detail: &str) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id, .. } => {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                if !runner.is_message_current_for_tab(tab_id, msg_id) {
+                    return;
+                }
                 runner.set_status_detail(tab_id, detail);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
@@ -475,7 +489,14 @@ impl TurnSink {
 
     pub(crate) fn running_status(&self, name: &str, summary: &str) {
         match &self.backend {
-            TurnSinkBackend::Live { runner, tab_id, .. } => {
+            TurnSinkBackend::Live {
+                runner,
+                tab_id,
+                msg_id,
+            } => {
+                if !runner.is_message_current_for_tab(tab_id, msg_id) {
+                    return;
+                }
                 runner.running_status(tab_id, name, summary);
             }
             #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]

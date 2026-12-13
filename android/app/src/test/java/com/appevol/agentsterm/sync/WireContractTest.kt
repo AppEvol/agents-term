@@ -28,6 +28,7 @@ import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.data.EditMessageRequest
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
@@ -491,6 +492,7 @@ class WireContractTest {
                 "message_delta" to WsServerEvent.MessageDelta::class.java,
                 "tool_update" to WsServerEvent.ToolUpdate::class.java,
                 "message_updated" to WsServerEvent.MessageUpdated::class.java,
+                "messages_truncated" to WsServerEvent.MessagesTruncated::class.java,
                 "artifact_created" to WsServerEvent.ArtifactCreated::class.java,
                 "artifact_updated" to WsServerEvent.ArtifactUpdated::class.java,
                 "model_throughput" to WsServerEvent.ModelThroughput::class.java,
@@ -554,6 +556,12 @@ class WireContractTest {
 
         val messageUpdated = decoded["message_updated"] as WsServerEvent.MessageUpdated
         assertEquals("msg_a1", messageUpdated.message.id)
+
+        val messagesTruncated = decoded["messages_truncated"] as WsServerEvent.MessagesTruncated
+        assertEquals("tab_abc123", messagesTruncated.tabId)
+        assertEquals("msg_u1", messagesTruncated.fromMessageId)
+        assertEquals(2, messagesTruncated.remainingCount)
+        assertEquals("msg_a1", messagesTruncated.pinnedMessages.single().id)
 
         val artifactCreated = decoded["artifact_created"] as WsServerEvent.ArtifactCreated
         assertEquals("art_0123456789abcdef", artifactCreated.artifact.id)
@@ -663,6 +671,16 @@ class WireContractTest {
                     ),
                 ),
             "updateMessage" to encodeAgentsTermJson(UpdateMessageRequest(pinned = true)),
+            "editMessage" to
+                encodeAgentsTermJson(
+                    EditMessageRequest(
+                        text = "Updated prompt",
+                        overridePermissionMode = PermissionMode.PLAN,
+                        attachments = listOf("att_0123456789abcdef"),
+                        replyToMessageId = "msg_a0",
+                        clientMutationId = "550e8400-e29b-41d4-a716-446655440009",
+                    ),
+                ),
             "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),
             "interruptTab" to
                 encodeAgentsTermJson(

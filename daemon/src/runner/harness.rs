@@ -101,12 +101,13 @@ impl AgentRunner {
             Ok(c) => c,
             Err(err) => {
                 active_arc.lock_recovered().cancel_escalation();
-                runner.turns.remove_if_same(&tab_id, &active_arc);
-                runner.finish_turn_with_error(
-                    &tab_id,
-                    &msg_id,
-                    &format!("Failed to start {label}: {err}"),
-                );
+                if runner.turns.remove_if_same(&tab_id, &active_arc) {
+                    runner.finish_turn_with_error(
+                        &tab_id,
+                        &msg_id,
+                        &format!("Failed to start {label}: {err}"),
+                    );
+                }
                 return;
             }
         };
@@ -130,12 +131,13 @@ impl AgentRunner {
 
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             active_arc.lock_recovered().cancel_escalation();
-            runner.turns.remove_if_same(&tab_id, &active_arc);
-            runner.finish_turn_with_error(
-                &tab_id,
-                &msg_id,
-                &format!("Failed to attach stdio pipes for {label}"),
-            );
+            if runner.turns.remove_if_same(&tab_id, &active_arc) {
+                runner.finish_turn_with_error(
+                    &tab_id,
+                    &msg_id,
+                    &format!("Failed to attach stdio pipes for {label}"),
+                );
+            }
             return;
         };
 
@@ -388,22 +390,24 @@ impl AgentRunner {
             let cwd = match cwd_res {
                 Ok(valid) => valid,
                 Err(err) => {
-                    runner.turns.remove_if_same(&tab_id, &active_arc);
-                    runner.finish_turn_with_error(&tab_id, &msg_id, &err);
+                    if runner.turns.remove_if_same(&tab_id, &active_arc) {
+                        runner.finish_turn_with_error(&tab_id, &msg_id, &err);
+                    }
                     return;
                 }
             };
 
             let Some(binary) = binary_opt else {
-                runner.turns.remove_if_same(&tab_id, &active_arc);
-                runner.finish_turn_with_error(
-                    &tab_id,
-                    &msg_id,
-                    &format!(
-                        "'{}' binary not found in PATH on this VM.",
-                        harness.binary()
-                    ),
-                );
+                if runner.turns.remove_if_same(&tab_id, &active_arc) {
+                    runner.finish_turn_with_error(
+                        &tab_id,
+                        &msg_id,
+                        &format!(
+                            "'{}' binary not found in PATH on this VM.",
+                            harness.binary()
+                        ),
+                    );
+                }
                 return;
             };
 
@@ -428,7 +432,11 @@ impl AgentRunner {
             let parser_line = parser.clone();
             let runner_out = runner.clone();
             let tid_out = tab_id.clone();
+            let active_out = Arc::clone(&active_arc);
             let handle_line = move |line: &str| {
+                if !runner_out.turns.is_same_active(&tid_out, &active_out) {
+                    return;
+                }
                 if harness.is_signed_out(OutputStream::Stdout, line) {
                     runner_out.stop_for_sign_in(&tid_out);
                 }
@@ -438,7 +446,11 @@ impl AgentRunner {
             };
             let runner_err = runner.clone();
             let tid_err = tab_id.clone();
+            let active_err = Arc::clone(&active_arc);
             let handle_stderr_line = move |line: &str| {
+                if !runner_err.turns.is_same_active(&tid_err, &active_err) {
+                    return;
+                }
                 if harness.is_signed_out(OutputStream::Stderr, line) {
                     runner_err.stop_for_sign_in(&tid_err);
                 }

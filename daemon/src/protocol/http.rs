@@ -173,6 +173,25 @@ pub struct UpdateMessageRequest {
     pub pinned: Option<bool>,
 }
 
+/// Body of `POST /api/tabs/:id/messages/:message/edit`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMessageRequest {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub override_permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub attachments: Option<Vec<String>>,
+    #[serde(default)]
+    pub skills: Option<Vec<MessageSkillInput>>,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default)]
+    pub client_mutation_id: Option<String>,
+}
+
 /// Response for single-message mutations such as `PATCH /api/tabs/:id/messages/:message`.
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

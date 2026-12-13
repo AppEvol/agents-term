@@ -252,6 +252,39 @@ class AttachmentController(
     }
 
     /**
+     * Replaces [tabId]'s pending attachments with already-uploaded attachments (e.g. for editing).
+     */
+    fun seedReady(tabId: String, attachments: List<MessageAttachment>) {
+        clear(tabId)
+        if (attachments.isEmpty()) return
+        val seeded = attachments.map { att ->
+            PendingAttachment(
+                localId = "existing_${att.id}",
+                state = PendingAttachmentState.Ready,
+                uploaded = att,
+                fileName = att.displayName,
+                bytes = att.bytes.takeIf { it > 0L },
+                mimeType = att.mimeType.ifBlank { null },
+                isImage = false,
+            )
+        }
+        _pendingByTab.update { all -> all + (tabId to seeded) }
+    }
+
+    /** Returns ready uploaded attachments for [tabId] without clearing them. */
+    fun readyAttachments(tabId: String): List<MessageAttachment> =
+        _pendingByTab.value[tabId].orEmpty().mapNotNull {
+            it.uploaded.takeIf { _ -> it.state == PendingAttachmentState.Ready }
+        }
+
+    /** Cancels in-flight uploads and clears all pending attachments for [tabId]. */
+    fun clear(tabId: String) {
+        val current = _pendingByTab.value[tabId].orEmpty()
+        current.forEach { item -> jobs.remove(item.localId)?.cancel() }
+        _pendingByTab.update { all -> if (tabId in all) all - tabId else all }
+    }
+
+    /**
      * Hands over the uploaded attachments of [tabId] for sending and clears them from the composer.
      * Failed attachments are dropped; ones still uploading stay for the next message.
      */

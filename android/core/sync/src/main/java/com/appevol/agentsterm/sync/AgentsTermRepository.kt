@@ -1148,6 +1148,45 @@ class AgentsTermRepository(
     ): Result<ChatMessage> =
         executeSetMessagePinned(api, debugRecorder, store, tabId, messageId, pinned, ::showBanner)
 
+    suspend fun editMessage(
+        tabId: String,
+        messageId: String,
+        text: String,
+        overridePermissionMode: PermissionMode? = null,
+        attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
+        replyToMessageId: String? = null,
+    ): Result<SendMessageResponse> {
+        val chrome = store.chromeState.value
+        val mutationId = UUID.randomUUID().toString()
+        debugRecorder?.record(
+            "ui",
+            "edit_message",
+            "Editing message tab=$tabId msg=$messageId len=${text.length} mut=$mutationId attachments=${attachmentIds.size} skills=${skills.size} replyTo=${replyToMessageId ?: "none"}",
+            payload = sendMessageDebugPayload(chrome, tabId, text),
+        )
+        return runCatchingCancellable {
+            api.editMessage(
+                config = chrome.config,
+                tabId = tabId,
+                messageId = messageId,
+                text = text,
+                overridePermissionMode = overridePermissionMode,
+                attachmentIds = attachmentIds,
+                skills = skills,
+                clientMutationId = mutationId,
+                replyToMessageId = replyToMessageId,
+            )
+        }
+            .onFailure { err ->
+                debugRecorder?.record(
+                    "error",
+                    "edit_message_failed",
+                    "Edit message failed tab=$tabId msg=$messageId: ${err.message ?: err::class.java.simpleName}",
+                )
+            }
+    }
+
     suspend fun sendStdin(
         tabId: String,
         data: String? = null,

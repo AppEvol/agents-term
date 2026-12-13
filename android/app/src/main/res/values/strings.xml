@@ -465,6 +465,7 @@
     <string name="outgoing_sending">Sending…</string>
     <string name="outgoing_failed">Not sent</string>
     <string name="message_action_reply">Reply</string>
+    <string name="message_action_edit">Edit</string>
     <string name="message_action_forward">Forward</string>
     <string name="message_action_copy">Copy</string>
     <string name="message_action_select_text">Select text</string>
@@ -473,6 +474,11 @@
     <string name="message_action_pin">Pin</string>
     <string name="message_action_unpin">Unpin</string>
     <string name="message_action_menu_description">Message actions</string>
+    <string name="edit_message_title">Edit message</string>
+    <string name="edit_message_notice">Editing this message will restart the conversation from here.</string>
+    <string name="edit_message_placeholder">Edit message…</string>
+    <string name="edit_message_send">Send edited message</string>
+    <string name="edit_message_error_generic">Failed to edit message</string>
     <string name="snackbar_message_copied">Message copied</string>
     <plurals name="snackbar_messages_copied">
         <item quantity="one">%1$d message copied</item>

@@ -231,6 +231,13 @@ class MainViewModel(
             showBanner = repo::showBanner,
             readConfig = { chromeState.value.config },
         )
+    val editAttachments =
+        container.createAttachmentController(
+            scope = viewModelScope,
+            images = attachmentImages,
+            showBanner = repo::showBanner,
+            readConfig = { chromeState.value.config },
+        )
     val skills =
         SkillController(
             onLimitReached = { max -> repo.showBanner("A message can have at most $max skills") },
@@ -511,6 +518,47 @@ class MainViewModel(
         viewModelScope.launch {
             repo.setMessagePinned(tabId, messageId, pinned).onSuccess { onUpdated?.invoke(it) }
         }
+    }
+
+    fun prepareEditMessage(tabId: String, message: ChatMessage) {
+        editAttachments.seedReady(tabId, message.attachments)
+    }
+
+    fun clearEditAttachments(tabId: String) {
+        editAttachments.clear(tabId)
+    }
+
+    suspend fun editMessage(
+        tabId: String,
+        message: ChatMessage,
+        editedText: String,
+        replyToMessageId: String?,
+    ): Result<Unit> {
+        val currentState = chromeState.value
+        val readyAttachments = editAttachments.readyAttachments(tabId)
+        val trimmed = editedText.trim()
+        if (trimmed.isEmpty() && readyAttachments.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Message text cannot be empty"))
+        }
+        val resolvedSkills =
+            skills.resolveAvailablePayloads(
+                message.skills,
+                currentState.serverInfo,
+                currentState.desktopStatus,
+            )
+        return repo
+            .editMessage(
+                tabId = tabId,
+                messageId = message.id,
+                text = trimmed,
+                attachmentIds = readyAttachments.map { it.id },
+                skills = resolvedSkills,
+                replyToMessageId = replyToMessageId,
+            )
+            .map {
+                editAttachments.clear(tabId)
+                clearReplyTarget(tabId)
+            }
     }
 
     fun sendMessage(text: String, overridePermissionMode: PermissionMode? = null) {

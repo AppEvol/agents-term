@@ -68,8 +68,8 @@ use routes::{
     post_desktop_stop, post_dumps, post_reminder_ack, post_reminder_media_artifact,
     post_reminder_media_image, post_reminders, post_reminders_conflicts, post_revive_closed_tab,
     post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
-    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
-    put_tab_artifact,
+    post_tab_message_edit, post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in,
+    post_tab_stdin, post_tabs, put_tab_artifact,
 };
 use ws::ws_handler;
 
@@ -459,6 +459,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/tabs/{id}/messages/{message}",
             patch(patch_tab_message),
+        )
+        .route(
+            "/api/tabs/{id}/messages/{message}/edit",
+            post(post_tab_message_edit),
         )
         .route(
             "/api/tabs/{id}/messages/{message}/tools/{tool}",
@@ -1372,6 +1376,205 @@ mod tests {
         .await;
         assert_eq!(int_resp.status(), StatusCode::OK);
         assert!(store.get_tab(&tab.id).unwrap().queued_messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn post_tab_message_edit_validates_truncates_broadcasts_and_deduplicates() {
+        use axum::body::to_bytes;
+        use axum::extract::{Path as AxumPath, State};
+        use axum::http::{HeaderMap, HeaderValue, StatusCode};
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        let tmp = TempDirGuard::new("agentsterm-edit-msg-http-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+        let capture_broadcast: BroadcastFn = Arc::new(move |ev| {
+            events_sink.lock().unwrap().push(ev);
+        });
+        let runner = AgentRunner::new(store.clone(), capture_broadcast);
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            0,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: None,
+            store: store.clone(),
+            reminders: ReminderStore::load_in(tmp.0.clone(), &std::collections::HashSet::new()),
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let tab = store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        // Seed 2 turns (using `/model` commands so turns complete synchronously without spawning CLIs).
+        let send1 = post_tab_messages(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            serde_json::to_vec(&json!({ "text": "/model sonnet" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(send1.status(), StatusCode::OK);
+        let parsed1: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&to_bytes(send1.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let (u1_id, a1_id) = match parsed1 {
+            crate::protocol::SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            } => (user_message.id, assistant_message.id),
+            other => panic!("expected immediate response, got {other:?}"),
+        };
+
+        let send2 = post_tab_messages(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            serde_json::to_vec(&json!({ "text": "/model opus" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(send2.status(), StatusCode::OK);
+        let parsed2: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&to_bytes(send2.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let (u2_id, a2_id) = match parsed2 {
+            crate::protocol::SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            } => (user_message.id, assistant_message.id),
+            other => panic!("expected immediate response, got {other:?}"),
+        };
+
+        // Reject editing assistant message (400) and empty body (400).
+        let bad_role = post_tab_message_edit(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath((tab.id.clone(), a2_id.clone())),
+            serde_json::to_vec(&json!({ "text": "/model haiku" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(bad_role.status(), StatusCode::BAD_REQUEST);
+
+        let empty_resp = post_tab_message_edit(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath((tab.id.clone(), u2_id.clone())),
+            serde_json::to_vec(&json!({ "text": "   " }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+
+        // Reject replyTo pointing to a message at/after the edit point.
+        let bad_reply = post_tab_message_edit(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath((tab.id.clone(), u2_id.clone())),
+            serde_json::to_vec(&json!({
+                "text": "/model haiku",
+                "replyToMessageId": a2_id,
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await;
+        assert_eq!(bad_reply.status(), StatusCode::BAD_REQUEST);
+
+        events.lock().unwrap().clear();
+
+        // Edit u2 with a valid replyTo referencing a1 and a clientMutationId.
+        let edit_body = serde_json::to_vec(&json!({
+            "text": "/model haiku",
+            "replyToMessageId": a1_id,
+            "clientMutationId": "mut-edit-1",
+        }))
+        .unwrap();
+        let edit_resp = post_tab_message_edit(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath((tab.id.clone(), u2_id.clone())),
+            edit_body.clone().into(),
+        )
+        .await;
+        assert_eq!(edit_resp.status(), StatusCode::OK);
+        let edit_parsed: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&to_bytes(edit_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+
+        let msgs = store.get_messages(&tab.id);
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[0].id, u1_id);
+        assert_eq!(msgs[1].id, a1_id);
+        assert_ne!(msgs[2].id, u2_id);
+        assert_eq!(msgs[2].text, "/model haiku");
+        assert_eq!(
+            msgs[2].reply_to.as_ref().map(|r| r.message_id.as_str()),
+            Some(a1_id.as_str())
+        );
+
+        // Verify WS events emitted MessagesTruncated strictly before the new MessageCreated events.
+        let captured = events.lock().unwrap().clone();
+        let trunc_pos = captured
+            .iter()
+            .position(|e| matches!(e, WsServerEvent::MessagesTruncated { from_message_id, remaining_count: 2, .. } if from_message_id == &u2_id))
+            .expect("MessagesTruncated event must be emitted");
+        let created_pos = captured
+            .iter()
+            .position(|e| matches!(e, WsServerEvent::MessageCreated { message, .. } if message.id == msgs[2].id))
+            .expect("MessageCreated event for edited user message must be emitted");
+        assert!(trunc_pos < created_pos);
+
+        // Idempotent retry with the same clientMutationId returns the exact same response without re-truncating.
+        let retry_resp = post_tab_message_edit(
+            State(state.clone()),
+            None,
+            headers,
+            AxumPath((tab.id.clone(), u2_id)),
+            edit_body.into(),
+        )
+        .await;
+        assert_eq!(retry_resp.status(), StatusCode::OK);
+        let retry_parsed: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&to_bytes(retry_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(edit_parsed, retry_parsed);
     }
 
     #[tokio::test]

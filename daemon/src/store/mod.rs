@@ -14,6 +14,9 @@ mod page_plan;
 mod persistence;
 mod tab_messages;
 mod throughput;
+mod truncate;
+
+pub use truncate::TruncateMessagesError;
 
 pub use index::{
     default_agent_label, resolve_abs_path, validate_working_dir, validate_working_dir_async,

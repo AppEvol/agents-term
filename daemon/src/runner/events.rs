@@ -15,6 +15,17 @@ use crate::sys::util::{
 use super::AgentRunner;
 
 impl AgentRunner {
+    /// Returns `true` when `msg_id` still exists in `tab_id` and has not been superseded by a
+    /// newer active turn (for example after an edit-and-restart truncated this turn).
+    pub(crate) fn is_message_current_for_tab(&self, tab_id: &str, msg_id: &str) -> bool {
+        if self.store.get_message(tab_id, msg_id).is_none() {
+            return false;
+        }
+        self.turns
+            .active_message_id(tab_id)
+            .is_none_or(|active_id| active_id == msg_id)
+    }
+
     pub(crate) fn clear_pending_status_detail(&self, tab_id: &str, remove_slot: bool) {
         self.status.clear_pending(tab_id, remove_slot);
     }
