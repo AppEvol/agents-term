@@ -8,7 +8,7 @@ import org.commonmark.parser.Parser
 internal class SpatialMathTokens(
     val markerStart: Char,
     val markerBody: Char,
-    val values: List<String>,
+    val values: List<MdBlock.MathBlock>,
 )
 
 internal class ParsedMathAst(
@@ -50,7 +50,7 @@ internal fun restoreMathInAst(
 ): SpatialMathTokens? {
     val replacements = math.replacements
     if (replacements.isEmpty()) return null
-    val spatialValues = ArrayList<String>()
+    val spatialValues = ArrayList<MdBlock.MathBlock>()
     var cursor = 0
 
     document.accept(
@@ -99,7 +99,7 @@ private fun replacePlaceholdersInLiteral(
     markerBody: Char,
     replacements: List<MathReplacement>,
     startCursor: Int,
-    spatialValues: MutableList<String>,
+    spatialValues: MutableList<MdBlock.MathBlock>,
 ): LiteralRestoreResult {
     val out = StringBuilder(literal.length)
     var i = 0
@@ -111,9 +111,10 @@ private fun replacePlaceholdersInLiteral(
                 end++
             }
             val replacement = replacements[cursor++]
-            if (replacement.isSpatial) {
+            val blockNode = replacement.blockNode
+            if (blockNode != null) {
                 val spatialIdx = spatialValues.size
-                spatialValues.add(replacement.rendered)
+                spatialValues.add(MdBlock.MathBlock(node = blockNode, text = replacement.rendered))
                 out.append(markerStart).append(spatialIdx).append(markerBody)
             } else {
                 out.append(replacement.rendered)
@@ -241,7 +242,7 @@ private fun splitTextInline(
             pending.add(MdInline.Text(text.substring(i, markerIdx)))
         }
         flushParagraph(pending, out)
-        out.add(MdBlock.MathBlock(tokens.values[spatialIdx]))
+        out.add(tokens.values[spatialIdx])
         i = bodyIdx + 1
     }
 }
@@ -311,7 +312,7 @@ private fun flattenSpatialTokens(text: String, tokens: SpatialMathTokens): Strin
         val spatialIdx =
             if (bodyIdx != -1) text.substring(markerIdx + 1, bodyIdx).toIntOrNull() else null
         if (spatialIdx != null && spatialIdx in tokens.values.indices) {
-            sb.append(tokens.values[spatialIdx])
+            sb.append(tokens.values[spatialIdx].text)
             i = bodyIdx + 1
         } else {
             sb.append(tokens.markerStart)

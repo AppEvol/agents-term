@@ -47,8 +47,31 @@ sealed interface MdBlock {
 
     data class CodeBlock(val language: String, val code: String) : MdBlock
 
-    /** Multi-line spatial Unicode math layout rendered in monospace with horizontal scrolling. */
-    data class MathBlock(val text: String) : MdBlock
+    /** Structured TeX display math block rendered on a single pre-measured Canvas. */
+    @Immutable
+    data class MathBlock(val node: MathNode, val text: String) : MdBlock {
+        private var cachedHashCode: Int = 0
+
+        override fun hashCode(): Int {
+            var h = cachedHashCode
+            if (h == 0) {
+                var result = node.hashCode()
+                result = 31 * result + text.hashCode()
+                h = if (result == 0) 1 else result
+                cachedHashCode = h
+            }
+            return h
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is MathBlock) return false
+            val h1 = cachedHashCode
+            val h2 = other.cachedHashCode
+            if (h1 != 0 && h2 != 0 && h1 != h2) return false
+            return node == other.node && text == other.text
+        }
+    }
 
     data class Quote(val blocks: List<MdBlock>) : MdBlock
 

@@ -1,8 +1,6 @@
 package com.appevol.agentsterm.ui.markdown
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,11 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -50,7 +46,6 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.markdown.ui.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.themedCorner
 
 /*
  * Renders Markdown as the app shows it in chat.
@@ -331,29 +326,6 @@ private fun MarkdownBlockContent(
 @Composable
 private fun MarkdownParagraph(block: MdBlock.Paragraph, style: MarkdownStyle) {
     MarkdownInlineText(block.content, style.body, style)
-}
-
-/** Multi-line spatial Unicode math rendered in monospace with horizontal scrolling. */
-@Composable
-private fun MarkdownMathBlock(block: MdBlock.MathBlock, style: MarkdownStyle) {
-    Surface(
-        shape = themedCorner(10.dp),
-        color = style.codeBackground.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, style.outlineColor),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = block.text,
-            fontFamily = MarkdownMonoFont,
-            fontSize = 13.5.sp,
-            lineHeight = 19.sp,
-            color = style.textColor,
-            modifier =
-                Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-        )
-    }
 }
 
 /** Wrapper taking `@Immutable` [MdBlock.Heading] so unchanged headings skip recomposition. */

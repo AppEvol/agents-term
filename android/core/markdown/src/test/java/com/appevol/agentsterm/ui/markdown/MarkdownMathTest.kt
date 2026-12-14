@@ -169,14 +169,12 @@ class MarkdownMathTest {
     @Test
     fun spatialDisplayMathEmitsMathBlockAndSplitsParagraph() {
         val blocks = MarkdownParser.parse("Intro:\n$$\n\\frac{a+b}{c+d}\n$$\nOutro.")
-        assertEquals(
-            listOf(
-                Paragraph(listOf(Text("Intro:"))),
-                MathBlock("a+b\n───\nc+d"),
-                Paragraph(listOf(Text("Outro."))),
-            ),
-            blocks,
-        )
+        assertEquals(3, blocks.size)
+        assertEquals(Paragraph(listOf(Text("Intro:"))), blocks[0])
+        val math = blocks[1] as MathBlock
+        assertTrue(math.node is MathNode.Frac)
+        assertEquals("(a + b)/(c + d)", math.text)
+        assertEquals(Paragraph(listOf(Text("Outro."))), blocks[2])
     }
 
     @Test
@@ -184,32 +182,28 @@ class MarkdownMathTest {
         val quad =
             MarkdownParser.parse("$$\nx=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$").single()
                 as MathBlock
-        assertEquals(
-            "  -b±√(b²-4ac)\nx=────────────\n       2a",
-            quad.text,
-        )
+        val quadRow = quad.node as MathNode.Row
+        assertTrue(quadRow.children.any { it is MathNode.Frac })
+        assertTrue(quad.text.contains("√(b²"))
 
         val matrix =
             MarkdownParser.parse("""${"$$"}A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$$""").single()
                 as MathBlock
-        assertEquals(
-            "A=⎛ 1  2 ⎞\n  ⎝ 3  4 ⎠",
-            matrix.text,
-        )
+        val matrixNode =
+            (matrix.node as MathNode.Row).children.filterIsInstance<MathNode.Matrix>().single()
+        assertEquals(MathDelimiterKind.Paren, matrixNode.left)
+        assertEquals(MathDelimiterKind.Paren, matrixNode.right)
+        assertEquals(2, matrixNode.rows.size)
 
         val boxed = MarkdownParser.parse("""\[\boxed{x^2 + y^2 = z^2}\]""").single() as MathBlock
-        assertEquals(
-            "┌─────────────┐\n│ x² + y² = z² │\n└─────────────┘"
-                .replace("─────────────", "──────────────"),
-            boxed.text,
-        )
+        assertTrue(boxed.node is MathNode.Boxed)
+        assertEquals("x² + y² = z²", boxed.text)
 
         val underbrace =
             MarkdownParser.parse("""$$\underbrace{a+bc}_{\text{total}}$$""").single() as MathBlock
-        assertEquals(
-            " a+bc\n └┬─┘\ntotal",
-            underbrace.text,
-        )
+        val braceNode = underbrace.node as MathNode.UnderOver
+        assertEquals(MathUnderOverKind.Underbrace, braceNode.kind)
+        assertTrue(underbrace.text.contains("total"))
 
         val aligned =
             MarkdownParser.parse(
@@ -221,9 +215,78 @@ y_{gpt}&=3 &&\text{second}\\
 \]""",
                 )
                 .single() as MathBlock
+        val alignedNode = aligned.node as MathNode.Aligned
+        assertEquals(2, alignedNode.rows.size)
         assertTrue(aligned.text.contains("first"))
         assertTrue(aligned.text.contains("second"))
         assertTrue(aligned.text.contains("y_{gpt}"))
+    }
+
+    @Test
+    fun structuredAstSupportsNestedFractionsRootsMatricesCasesOverbraceAndBlockquotes() {
+        val continuedFrac =
+            MarkdownParser.parse("""$$\phi = 1 + \frac{1}{1 + \frac{1}{x}}$$""").single()
+                as MathBlock
+        assertTrue((continuedFrac.node as MathNode.Row).children.any { it is MathNode.Frac })
+
+        val cubeRoot =
+            MarkdownParser.parse("""${"$$"}r = \sqrt[3]{\frac{3V}{4\pi}}$$""").single() as MathBlock
+        val sqrtNode =
+            (cubeRoot.node as MathNode.Row).children.filterIsInstance<MathNode.Sqrt>().single()
+        assertNotNull(sqrtNode.index)
+        assertTrue(sqrtNode.radicand is MathNode.Frac)
+
+        val cases =
+            MarkdownParser.parse(
+                    """\[|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}\]""",
+                )
+                .single() as MathBlock
+        val casesMatrix =
+            (cases.node as MathNode.Row).children.filterIsInstance<MathNode.Matrix>().single()
+        assertEquals(MathDelimiterKind.Brace, casesMatrix.left)
+        assertEquals(MathDelimiterKind.None, casesMatrix.right)
+        assertEquals(2, casesMatrix.rows.size)
+
+        val overbrace =
+            MarkdownParser.parse("""$$\overbrace{x + \cdots + x}^{n \text{ times}} = nx$$""")
+                .single() as MathBlock
+        val overNode =
+            (overbrace.node as MathNode.Row)
+                .children
+                .filterIsInstance<MathNode.UnderOver>()
+                .single()
+        assertEquals(MathUnderOverKind.Overbrace, overNode.kind)
+
+        val quoted =
+            MarkdownParser.parse(
+                    "> Formula:\n>\n> $$\n> \\frac{a}{b} = 1\n> $$",
+                )
+                .single() as MdBlock.Quote
+        assertEquals(2, quoted.blocks.size)
+        assertTrue(quoted.blocks[1] is MathBlock)
+    }
+
+    @Test
+    fun astParserRejectsMalformedAndOversizedExpressions() {
+        for (bad in
+            listOf(
+                """\unknown{x}""",
+                """\frac{a}""",
+                "{x",
+                "x}",
+                "^2",
+                "x^2^3",
+                """\left( x""",
+                """\right)""",
+                """\begin{aligned}x&=1""",
+                """\begin{pmatrix}1&2\\3\end{pmatrix}""",
+                """\underbrace{x+y}""",
+                """\overbrace{x+y}""",
+                "{".repeat(30) + "x" + "}".repeat(30),
+                (1..600).joinToString("+") { "x" },
+            )) {
+            assertNull(bad, TexMathAstParser.parse(bad))
+        }
     }
 
     @Test
@@ -261,14 +324,19 @@ After the model: \(\alpha^2\)."""
     @Test
     fun displayLimitsAndIntegralSymmetry() {
         assertEquals(
-            TexMathRenderer.render("""\sum_i^N x_i""", MathMode.Display),
-            TexMathRenderer.render("""\sum^N_i x_i""", MathMode.Display),
+            TexMathAstParser.parse("""\sum_i^N x_i"""),
+            TexMathAstParser.parse("""\sum^N_i x_i"""),
         )
         val integral =
             MarkdownParser.parse("""$$\int_{0}^{\infty} e^{-x}\,dx = 1$$""").single() as MathBlock
-        assertEquals("∞\n∫ e⁻ˣ dx = 1\n0", integral.text)
+        val op =
+            (integral.node as MathNode.Row).children.filterIsInstance<MathNode.LargeOp>().single()
+        assertEquals("∫", op.symbol)
+        assertNotNull(op.lower)
+        assertNotNull(op.upper)
+        assertTrue(integral.text.contains("∫"))
 
-        // Nested display inside a list keeps integral limits inline.
+        // Standalone display inside a list emits a MathBlock with clean plain text.
         val nested = MarkdownParser.parse("- Integral:\n\n  $$\\int_0^1 x\\,dx$$")
         assertEquals("Integral:\n∫₀¹ x dx", nested.joinToString("\n") { blockPlain(it) })
     }

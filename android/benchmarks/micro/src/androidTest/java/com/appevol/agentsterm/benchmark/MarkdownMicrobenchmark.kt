@@ -104,6 +104,30 @@ class MarkdownMicrobenchmark {
         }
     }
 
+    /**
+     * Tracks full-document parsing performance for replies containing display math AST constructs
+     * (fractions, boxed aligned equations, matrices, integrals, and inline math).
+     */
+    @Test
+    fun parseMathHeavyReply() {
+        benchmarkRule.measureRepeated {
+            MarkdownParser.parse(MATH_HEAVY_REPLY)
+        }
+    }
+
+    /** Tracks incremental streaming updates while a math-heavy reply streams in. */
+    @Test
+    fun streamMathHeavyReply() {
+        val chunks = MATH_STREAMING_CHUNKS
+        benchmarkRule.measureRepeated {
+            val state = StreamingMarkdownState()
+            for (prefix in chunks) {
+                state.update(prefix, isStreaming = true)
+            }
+            state.update(chunks.last(), isStreaming = false)
+        }
+    }
+
     private companion object {
         val RICH_CHAT_REPLY: String = buildString {
             appendLine("## Architecture Summary")
@@ -172,6 +196,52 @@ class MarkdownMicrobenchmark {
                 )
                 add(sb.toString())
             }
+        }
+
+        val MATH_HEAVY_REPLY: String = buildString {
+            appendLine("## Physics & Optimization Summary")
+            appendLine()
+            appendLine(
+                "Inline expressions like \$\\alpha^2 + \\beta_{10}\$ on \$\\mathbb{R}^n\$ stay fast.",
+            )
+            appendLine()
+            appendLine("\\[")
+            appendLine("\\boxed{")
+            appendLine("\\begin{aligned}")
+            appendLine("i\\hbar \\frac{\\partial \\psi}{\\partial t} &= \\hat{H}\\psi \\\\")
+            appendLine("\\nabla \\cdot \\vec{E} &= \\frac{\\rho}{\\varepsilon_0} \\\\")
+            appendLine("E &= mc^2")
+            appendLine("\\end{aligned}")
+            appendLine("}")
+            appendLine("\\]")
+            appendLine()
+            appendLine("\$\$")
+            appendLine(
+                "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}, \\qquad \\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6}",
+            )
+            appendLine("\$\$")
+            appendLine()
+            appendLine("\\[")
+            appendLine(
+                "R(\\theta) = \\begin{pmatrix} \\cos\\theta & -\\sin\\theta \\\\ \\sin\\theta & \\cos\\theta \\end{pmatrix}",
+            )
+            appendLine("\\]")
+            appendLine()
+            appendLine("\$\$")
+            appendLine(
+                "\\underbrace{a^2 + b^2}_{\\text{legs}} = \\underbrace{c^2}_{\\text{hypotenuse}}",
+            )
+            appendLine("\$\$")
+        }
+
+        val MATH_STREAMING_CHUNKS: List<String> = buildList {
+            val step = 48
+            var end = step
+            while (end < MATH_HEAVY_REPLY.length) {
+                add(MATH_HEAVY_REPLY.substring(0, end))
+                end += step
+            }
+            add(MATH_HEAVY_REPLY)
         }
     }
 }
