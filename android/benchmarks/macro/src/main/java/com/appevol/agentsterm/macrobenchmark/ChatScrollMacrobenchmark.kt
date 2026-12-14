@@ -34,10 +34,10 @@ internal fun MacrobenchmarkScope.findQuickTab(
     val tabSelector = By.res("quick_tab_$tabId")
     val strip = device.wait(Until.findObject(By.res("quick_tab_strip")), timeoutMs) ?: return null
     val stripBounds = strip.visibleBounds
-    val notesRight = device.findObject(By.res("quick_tab_notes"))?.visibleBounds?.right
-    val newBtnLeft = device.findObject(By.res("quick_tab_new_button"))?.visibleBounds?.left
-    val minClickableX = (notesRight ?: stripBounds.left) + QUICK_TAB_INSET_PX
-    val maxClickableX = (newBtnLeft ?: stripBounds.right) - QUICK_TAB_INSET_PX
+    val notesBounds = device.findObject(By.res("quick_tab_notes"))?.visibleBounds
+    val newBtnBounds = device.findObject(By.res("quick_tab_new_button"))?.visibleBounds
+    val minClickableX = (notesBounds?.right ?: stripBounds.left) + QUICK_TAB_INSET_PX
+    val maxClickableX = (newBtnBounds?.left ?: stripBounds.right) - QUICK_TAB_INSET_PX
 
     fun findVisibleInStrip(): UiObject2? {
         val candidate = device.findObject(tabSelector) ?: return null
@@ -49,9 +49,13 @@ internal fun MacrobenchmarkScope.findQuickTab(
         return it
     }
 
-    val swipeY = stripBounds.centerY()
-    val swipeLeftX = (minClickableX + QUICK_TAB_INSET_PX).coerceAtMost(maxClickableX)
-    val swipeRightX = (maxClickableX - QUICK_TAB_INSET_PX).coerceAtLeast(minClickableX)
+    // Use the Notes / New Tab pill vertical center rather than stripBounds.centerY() because
+    // quick_tab_strip includes navigationBarsPadding() at the bottom of the screen.
+    val swipeY = notesBounds?.centerY() ?: newBtnBounds?.centerY() ?: stripBounds.centerY()
+    val spanX = (maxClickableX - minClickableX).coerceAtLeast(0)
+    val swipeMarginX = (spanX / 6).coerceAtLeast(QUICK_TAB_INSET_PX)
+    val swipeLeftX = (minClickableX + swipeMarginX).coerceAtMost(maxClickableX)
+    val swipeRightX = (maxClickableX - swipeMarginX).coerceAtLeast(minClickableX)
     if (swipeRightX <= swipeLeftX) {
         return device.wait(Until.findObject(tabSelector), timeoutMs)
     }
@@ -197,7 +201,13 @@ class ChatScrollMacrobenchmark {
                 )) {
                 val tabButton =
                     checkNotNull(findQuickTab(tabId, UI_WAIT_TIMEOUT_MS)) {
-                        "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+                        val stripB = device.findObject(By.res("quick_tab_strip"))?.visibleBounds
+                        val notesB = device.findObject(By.res("quick_tab_notes"))?.visibleBounds
+                        val newBtnB =
+                            device.findObject(By.res("quick_tab_new_button"))?.visibleBounds
+                        val candB = device.findObject(By.res("quick_tab_$tabId"))?.visibleBounds
+                        "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms " +
+                            "(strip=$stripB, notes=$notesB, newBtn=$newBtnB, cand=$candB)"
                     }
                 tabButton.click()
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
