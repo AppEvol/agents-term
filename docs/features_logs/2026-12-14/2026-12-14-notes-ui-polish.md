@@ -1,0 +1,6 @@
+- **Notes UI, Markdown List Markers, Tab Strip & Sidebar Polish** ([PR #484](https://github.com/AppEvol/agents-term/pull/484)):
+  - Fixed proportional-font ordered-list marker wrapping in Markdown (`MarkdownText`) by measuring widest marker width across items/digits and disabling soft-wrap.
+  - Decluttered the Notes screen with a collapsible search toggle, per-filter chip counts, compact due/attachment/pin cues on collapsed rows, relative countdowns without duplicate timestamps on one-shot reminders, single-row card actions with a `⋮` overflow menu (Pin/Unpin, Copy, Archive) and Undo snackbars, and a floating `+ New note` button.
+  - Added Material 3 DatePicker/TimePicker dialogs and one-tap quick presets (`Later today`, `Tomorrow 9 AM`, `Next Mon 9 AM`) in Full View schedule editing.
+  - Compacted the unselected `Notes` pill in `QuickTabStrip` to icon-only + badge, added horizontal scroll edge fades, and replaced the Notes top bar hostname with active/upcoming note counts.
+  - Decluttered the top of the tab sidebar (`TabDrawer`) by placing `Notes` and a search toggle on one row with expandable search, tightening spacing, and merging the `PERSISTENT TABS` count and finished badge onto one line when `Close finished` is absent.
