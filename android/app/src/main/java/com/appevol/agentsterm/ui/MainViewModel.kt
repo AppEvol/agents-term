@@ -32,6 +32,7 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.data.normalizeFsPath
 import com.appevol.agentsterm.debug.DebugController
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugUiSnapshot
@@ -864,6 +865,15 @@ class NewTabController(
     private val _isCreating = MutableStateFlow(false)
     val isCreating: StateFlow<Boolean> = _isCreating.asStateFlow()
 
+    private val directoryCacheLock = Any()
+    private var directoryCacheEndpoint: Pair<String, Int>? = null
+    private val directoryCache =
+        object : LinkedHashMap<String, FsListResponse>(DIRECTORY_CACHE_MAX_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, FsListResponse>?,
+            ): Boolean = size > DIRECTORY_CACHE_MAX_ENTRIES
+        }
+
     /** Opens a terminal tab that signs in to [tabId]'s agent. */
     fun openSignInTab(tabId: String) {
         scope.launch { repo.openSignInTab(tabId) }
@@ -873,14 +883,83 @@ class NewTabController(
         _error.value = null
     }
 
-    suspend fun loadInitialDirectories(preferredPath: String?): Result<FsListResponse> =
-        repo.loadInitialDirectories(preferredPath)
+    fun cachedDirectories(path: String?): FsListResponse? {
+        val key = path?.let(::normalizeFsPath)?.takeIf { it.isNotEmpty() } ?: return null
+        val endpoint = currentEndpoint()
+        synchronized(directoryCacheLock) {
+            if (directoryCacheEndpoint != endpoint) {
+                directoryCache.clear()
+                directoryCacheEndpoint = endpoint
+                return null
+            }
+            return directoryCache[key]
+        }
+    }
+
+    suspend fun loadInitialDirectories(preferredPath: String?): Result<FsListResponse> {
+        val endpoint = currentEndpoint()
+        return repo.loadInitialDirectories(preferredPath).onSuccess { listing ->
+            recordDirectoryListing(
+                endpoint = endpoint,
+                requestedPath = preferredPath,
+                listing = listing,
+            )
+        }
+    }
 
     suspend fun loadDirectories(
         path: String?,
         query: String? = null,
         limit: Int? = null,
-    ): Result<FsListResponse> = repo.listDirectories(path, query = query, limit = limit)
+    ): Result<FsListResponse> {
+        val endpoint = currentEndpoint()
+        return repo.listDirectories(path, query = query, limit = limit).onSuccess { listing ->
+            if (query.isNullOrBlank() && limit == null) {
+                recordDirectoryListing(
+                    endpoint = endpoint,
+                    requestedPath = path,
+                    listing = listing,
+                )
+            }
+        }
+    }
+
+    private fun currentEndpoint(): Pair<String, Int> {
+        val cfg = repo.chromeState.value.config
+        return cfg.host.trim() to cfg.port
+    }
+
+    private fun recordDirectoryListing(
+        endpoint: Pair<String, Int>,
+        requestedPath: String?,
+        listing: FsListResponse,
+    ) {
+        val requestedKey = requestedPath?.let(::normalizeFsPath)?.takeIf { it.isNotEmpty() }
+        val resolvedKey = normalizeFsPath(listing.path).takeIf { it.isNotEmpty() }
+        synchronized(directoryCacheLock) {
+            if (currentEndpoint() != endpoint) return
+            if (directoryCacheEndpoint != endpoint) {
+                directoryCache.clear()
+                directoryCacheEndpoint = endpoint
+            }
+            if (requestedKey != null && requestedKey != resolvedKey) {
+                directoryCache.remove(requestedKey)
+            }
+            if (listing.exists == false) {
+                if (resolvedKey != null) {
+                    directoryCache.remove(resolvedKey)
+                }
+                return
+            }
+            if (resolvedKey != null) {
+                directoryCache[resolvedKey] = listing
+            }
+        }
+    }
+
+    private companion object {
+        const val DIRECTORY_CACHE_MAX_ENTRIES = 16
+    }
 
     fun createTab(
         agent: AgentKind,

@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -75,6 +77,7 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.data.normalizeFsPath
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.reminders.ui.NewTabAttachedNotesSection
 import com.appevol.agentsterm.reminders.ui.NotePickerSheet
@@ -131,8 +134,10 @@ fun NewTabSheet(
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
         null,
+    initialFsListing: FsListResponse? = null,
     createError: String? = null,
     isCreating: Boolean = false,
+    dismissRequested: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
     availableNotes: List<ReminderNote> = emptyList(),
     tabTitlesById: Map<String, String> = emptyMap(),
@@ -151,10 +156,31 @@ fun NewTabSheet(
         null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    var didDismiss by remember { mutableStateOf(false) }
+    val finishDismiss = remember {
+        {
+            if (!didDismiss) {
+                didDismiss = true
+                currentOnDismiss()
+            }
+        }
+    }
+
+    LaunchedEffect(dismissRequested) {
+        if (dismissRequested && !didDismiss) {
+            try {
+                sheetState.hide()
+            } finally {
+                finishDismiss()
+            }
+        }
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = finishDismiss,
         sheetState = sheetState,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         NewTabSheetContent(
@@ -167,8 +193,9 @@ fun NewTabSheet(
             onCreate = onCreate,
             onLoadInitialDirectories = onLoadInitialDirectories,
             onFilterDirectories = onFilterDirectories,
+            initialFsListing = initialFsListing,
             createError = createError,
-            isCreating = isCreating,
+            isCreating = isCreating || dismissRequested,
             availableNotes = availableNotes,
             tabTitlesById = tabTitlesById,
             preselectedNoteIds = preselectedNoteIds,
@@ -198,6 +225,7 @@ internal fun NewTabSheetContent(
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
         null,
+    initialFsListing: FsListResponse? = null,
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
@@ -218,6 +246,7 @@ internal fun NewTabSheetContent(
         null,
 ) {
     val initialCwd = remember { defaultCwd }
+    val initialListing = remember { initialFsListing }
     var selectedAgent by remember {
         mutableStateOf(agents.firstOrNull { it.available }?.type ?: agents.firstOrNull()?.type)
     }
@@ -241,15 +270,21 @@ internal fun NewTabSheetContent(
     var selectedNoteIds by
         remember(preselectedNoteIds) { mutableStateOf(preselectedNoteIds.toSet()) }
     var showNotePicker by remember { mutableStateOf(false) }
-    var fsListing by remember { mutableStateOf<FsListResponse?>(null) }
+    var fsListing by remember { mutableStateOf(initialListing) }
     var fsError by remember { mutableStateOf<String?>(null) }
     var dirFilterQuery by remember { mutableStateOf("") }
     var showDirFilter by remember { mutableStateOf(false) }
     var isFilteringDirs by remember { mutableStateOf(false) }
-    var lastServerFilterKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var lastServerFilterKey by remember {
+        mutableStateOf(initialListing?.path?.let { it to "" })
+    }
     var browseGeneration by remember { mutableIntStateOf(0) }
     val dirRowState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val currentOnLoadInitialDirectories by rememberUpdatedState(onLoadInitialDirectories)
+    val currentOnLoadDirectories by rememberUpdatedState(onLoadDirectories)
+    val currentOnFilterDirectories by rememberUpdatedState(onFilterDirectories)
+    val hasFilterLoader = onFilterDirectories != null
 
     LaunchedEffect(agents) {
         if (selectedAgent == null || agents.none { it.type == selectedAgent }) {
@@ -269,13 +304,15 @@ internal fun NewTabSheetContent(
     LaunchedEffect(initialCwd) {
         val generation = browseGeneration
         fsError = null
-        val loader = onLoadInitialDirectories ?: onLoadDirectories
+        val loader = currentOnLoadInitialDirectories ?: currentOnLoadDirectories
         loader(initialCwd)
             .onSuccess {
                 if (browseGeneration != generation) return@onSuccess
                 fsListing = it
                 lastServerFilterKey = it.path to ""
-                setCwdWithEndSelection(it.path)
+                if (cwdField.text == initialCwd && it.path != cwdField.text) {
+                    setCwdWithEndSelection(it.path)
+                }
                 fsError = null
             }
             .onFailure { err ->
@@ -284,8 +321,8 @@ internal fun NewTabSheetContent(
             }
     }
 
-    LaunchedEffect(fsListing?.path, dirFilterQuery, onFilterDirectories, browseGeneration) {
-        val filterLoader = onFilterDirectories ?: return@LaunchedEffect
+    LaunchedEffect(fsListing?.path, dirFilterQuery, hasFilterLoader, browseGeneration) {
+        val filterLoader = currentOnFilterDirectories ?: return@LaunchedEffect
         val activePath = fsListing?.path ?: return@LaunchedEffect
         val trimmed = dirFilterQuery.trim()
         val key = activePath to trimmed
@@ -321,7 +358,7 @@ internal fun NewTabSheetContent(
         setCwdWithEndSelection(targetPath)
         fsError = null
         scope.launch {
-            onLoadDirectories(targetPath)
+            currentOnLoadDirectories(targetPath)
                 .onSuccess {
                     if (browseGeneration != generation) return@onSuccess
                     fsListing = it
@@ -646,6 +683,7 @@ internal fun NewTabSheetContent(
                         }
                     }
                     val listing = fsListing
+                    val isLoadingDirectories = listing == null && fsError == null
                     val isTruncated = listing?.truncated == true
                     val effectiveTotal =
                         listing?.let { maxOf(it.totalCount, it.directories.size) } ?: 0
@@ -653,6 +691,9 @@ internal fun NewTabSheetContent(
                         !isTruncated &&
                             dirFilterQuery.isEmpty() &&
                             (effectiveTotal > DIR_META_THRESHOLD || showDirFilter)
+                    val reserveParentSlot =
+                        isLoadingDirectories &&
+                            normalizeFsPath(cwdField.text).let { it.isNotEmpty() && it != "/" }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -692,9 +733,10 @@ internal fun NewTabSheetContent(
                                 )
                             }
                         }
-                        if (fsListing?.parent != null) {
+                        val parentPath = listing?.parent
+                        if (parentPath != null) {
                             IconButton(
-                                onClick = { browseTo(fsListing!!.parent!!) },
+                                onClick = { browseTo(parentPath) },
                                 modifier = Modifier.testTag("parent_folder_button"),
                             ) {
                                 Icon(
@@ -703,6 +745,8 @@ internal fun NewTabSheetContent(
                                         stringResource(R.string.action_parent_folder),
                                 )
                             }
+                        } else if (reserveParentSlot) {
+                            Spacer(modifier = Modifier.size(DIR_ACTION_BUTTON_SIZE))
                         }
                     }
                     if (!fsError.isNullOrBlank()) {
@@ -714,6 +758,7 @@ internal fun NewTabSheetContent(
                     }
                     DirectorySubfoldersSection(
                         listing = listing,
+                        isLoading = isLoadingDirectories,
                         currentCwd = cwdField.text,
                         dirFilterQuery = dirFilterQuery,
                         showDirFilter = showDirFilter,
@@ -1072,10 +1117,33 @@ internal fun NewTabSheetContent(
 
 private const val DIR_FILTER_DEBOUNCE_MS = 150L
 private const val DIR_META_THRESHOLD = 4
+private val DIR_CHIPS_ROW_HEIGHT = 48.dp
+private val DIR_ACTION_BUTTON_SIZE = 48.dp
+private val DIR_PLACEHOLDER_CHIP_WIDTHS = listOf(84.dp, 108.dp, 92.dp)
+
+@Composable
+private fun DirectoryChipsLoadingPlaceholder() {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth().height(DIR_CHIPS_ROW_HEIGHT).testTag("new_tab_dir_loading"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)
+        for (chipWidth in DIR_PLACEHOLDER_CHIP_WIDTHS) {
+            Surface(
+                shape = themedCorner(8.dp),
+                color = placeholderColor,
+                modifier = Modifier.width(chipWidth).height(32.dp),
+            ) {}
+        }
+    }
+}
 
 @Composable
 private fun DirectorySubfoldersSection(
     listing: FsListResponse?,
+    isLoading: Boolean,
     currentCwd: String,
     dirFilterQuery: String,
     showDirFilter: Boolean,
@@ -1084,6 +1152,10 @@ private fun DirectorySubfoldersSection(
     onFilterQueryChange: (String) -> Unit,
     onSelectDirectory: (String) -> Unit,
 ) {
+    if (isLoading) {
+        DirectoryChipsLoadingPlaceholder()
+        return
+    }
     val rawDirs = listing?.directories.orEmpty()
     val isTruncated = listing?.truncated == true
     val effectiveTotal = listing?.let { maxOf(it.totalCount, it.directories.size) } ?: 0

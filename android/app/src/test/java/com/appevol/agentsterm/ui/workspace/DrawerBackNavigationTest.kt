@@ -228,4 +228,64 @@ class DrawerBackNavigationTest {
         composeRule.onNodeWithTag("drawer_test_input", useUnmergedTree = true).assertIsNotFocused()
         assertTrue("Opening drawer must hide the soft keyboard", hideCalls >= 1)
     }
+
+    @Test
+    fun compactDrawerNewTabWaitsForDrawerToCloseBeforeInvokingOnNewTab() {
+        var isExpanded by mutableStateOf(false)
+        var newTabClicks = 0
+        var drawerClosedWhenNewTabInvoked: Boolean? = null
+        lateinit var capturedDrawerState: DrawerState
+
+        composeRule.setContent {
+            val drawerState = rememberDrawerState(DrawerValue.Closed)
+            capturedDrawerState = drawerState
+            val scope = rememberCoroutineScope()
+
+            AgentsTermTheme {
+                WorkspaceNavigationShell(
+                    isExpanded = isExpanded,
+                    drawerState = drawerState,
+                    state = sampleState,
+                    debugSharingEnabled = false,
+                    actions =
+                        WorkspaceActions(
+                            onNewTab = {
+                                newTabClicks += 1
+                                drawerClosedWhenNewTabInvoked = drawerState.isClosed
+                            },
+                        ),
+                ) {
+                    Button(
+                        onClick = { scope.launch { drawerState.open() } },
+                        modifier = Modifier.testTag("open_drawer_button"),
+                    ) {
+                        Text("Open drawer")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("open_drawer_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(capturedDrawerState.isOpen)
+
+        composeRule.onNodeWithTag("drawer_new_tab_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, newTabClicks)
+        assertEquals(
+            "Compact drawer must finish closing before opening NewTabSheet",
+            true,
+            drawerClosedWhenNewTabInvoked,
+        )
+        assertTrue(capturedDrawerState.isClosed)
+
+        // Expanded persistent sidebar invokes onNewTab directly.
+        isExpanded = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_new_tab_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, newTabClicks)
+    }
 }
