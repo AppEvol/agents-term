@@ -134,6 +134,7 @@ class BenchmarkActivity : ComponentActivity() {
         // Connect through the real repository WebSocket lifecycle backed by
         // OfflineBenchmarkApiClient
         // so the initial snapshot and active tab_sync populate synchronously before first frame.
+        sessionHolder.container.resetOfflineState()
         viewModel.repo.connect(BENCHMARK_CONNECTION_CONFIG)
         sessionHolder.container.offlineApi.deliverInitialSnapshot()
         viewModel.chatFeedStore.syncNow()

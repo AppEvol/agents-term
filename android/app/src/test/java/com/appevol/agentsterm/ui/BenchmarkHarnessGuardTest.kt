@@ -34,6 +34,8 @@ class BenchmarkHarnessGuardTest {
             listOf(
                 "com.appevol.agentsterm.benchmark.BenchmarkActivity",
                 "com.appevol.agentsterm.benchmark.BenchmarkAppContainer",
+                "com.appevol.agentsterm.benchmark.OfflineBenchmarkApiClient",
+                "com.appevol.agentsterm.benchmark.BenchmarkWorkloads",
                 "com.appevol.agentsterm.ui.BenchmarkHarnessKt",
                 "com.appevol.agentsterm.sync.RepositoryBenchmarkBridge",
             )

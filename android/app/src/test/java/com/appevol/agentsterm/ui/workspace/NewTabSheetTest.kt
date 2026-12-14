@@ -8,7 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertiesAndroid
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -30,8 +33,10 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -845,5 +850,254 @@ class NewTabSheetTest {
         assertEquals("~", resolveCwdBasename("~"))
         assertEquals("~", resolveCwdBasename("~/"))
         assertEquals("", resolveCwdBasename("   "))
+    }
+
+    @Test
+    fun coldOpenReservesStableDirectoryRowHeightAndParentSlotUntilListingArrives() {
+        val listingGate = CompletableDeferred<Result<FsListResponse>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                Box(modifier = Modifier.width(360.dp).height(800.dp)) {
+                    NewTabSheetContent(
+                        agents = defaultAgents,
+                        defaultCwd = "/home/ned/project",
+                        canCreateTab = true,
+                        onLoadDirectories = { listingGate.await() },
+                        onCreate = { _, _, _, _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // While /api/fs is in flight, a 48dp placeholder slot is reserved and chips are absent.
+        val loadingBounds =
+            composeRule.onNodeWithTag("new_tab_dir_loading").assertIsDisplayed().getBoundsInRoot()
+        assertEquals(48f, (loadingBounds.bottom - loadingBounds.top).value, 1f)
+        composeRule.onNodeWithTag("new_tab_dir_chips").assertDoesNotExist()
+        composeRule.onNodeWithTag("parent_folder_button").assertDoesNotExist()
+
+        val modelTopBefore =
+            composeRule.onNodeWithTag("new_tab_model_default").getBoundsInRoot().top
+        val cwdBoundsBefore = composeRule.onNodeWithTag("new_tab_cwd_input").getBoundsInRoot()
+        val cwdWidthBefore = cwdBoundsBefore.right - cwdBoundsBefore.left
+
+        listingGate.complete(
+            Result.success(
+                FsListResponse(
+                    exists = true,
+                    path = "/home/ned/project",
+                    parent = "/home/ned",
+                    directories =
+                        listOf(
+                            FsDirectoryEntry("android", "/home/ned/project/android"),
+                            FsDirectoryEntry("daemon", "/home/ned/project/daemon"),
+                        ),
+                    totalCount = 2,
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_dir_chips").assertIsDisplayed()
+        composeRule.onNodeWithTag("parent_folder_button").assertIsDisplayed()
+
+        val modelTopAfter = composeRule.onNodeWithTag("new_tab_model_default").getBoundsInRoot().top
+        val cwdBoundsAfter = composeRule.onNodeWithTag("new_tab_cwd_input").getBoundsInRoot()
+        val cwdWidthAfter = cwdBoundsAfter.right - cwdBoundsAfter.left
+
+        assertEquals(
+            "Expected no vertical shift below directory chips when listing arrives",
+            modelTopBefore.value,
+            modelTopAfter.value,
+            1f,
+        )
+        assertEquals(
+            "Expected no horizontal shrink of CWD input when parent folder button arrives",
+            cwdWidthBefore.value,
+            cwdWidthAfter.value,
+            1f,
+        )
+    }
+
+    @Test
+    fun coldOpenCollapsesLoadingPlaceholderWhenDirectoryIsEmptyOrFails() {
+        val emptyGate = CompletableDeferred<Result<FsListResponse>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/home/ned/empty",
+                    canCreateTab = true,
+                    onLoadDirectories = { emptyGate.await() },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertIsDisplayed()
+
+        emptyGate.complete(
+            Result.success(
+                FsListResponse(
+                    exists = true,
+                    path = "/home/ned/empty",
+                    parent = "/home/ned",
+                    directories = emptyList(),
+                    totalCount = 0,
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_dir_chips").assertDoesNotExist()
+    }
+
+    @Test
+    fun coldOpenCollapsesLoadingPlaceholderOnListingError() {
+        val errorGate = CompletableDeferred<Result<FsListResponse>>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/home/ned/offline",
+                    canCreateTab = true,
+                    onLoadDirectories = { errorGate.await() },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertIsDisplayed()
+
+        errorGate.complete(Result.failure(IOException("daemon unreachable")))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertDoesNotExist()
+        composeRule
+            .onNodeWithText("Directory listing error: daemon unreachable")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun warmOpenRendersInitialFsListingImmediatelyAndRefreshesWithoutClobberingEditedCwd() {
+        val cachedListing =
+            FsListResponse(
+                exists = true,
+                path = "/home/ned/project",
+                parent = "/home/ned",
+                directories =
+                    listOf(FsDirectoryEntry("cached-dir", "/home/ned/project/cached-dir")),
+                totalCount = 1,
+            )
+        val refreshGate = CompletableDeferred<Result<FsListResponse>>()
+        var filterCalls = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/home/ned/project",
+                    canCreateTab = true,
+                    initialFsListing = cachedListing,
+                    onLoadInitialDirectories = { refreshGate.await() },
+                    onLoadDirectories = { Result.success(cachedListing) },
+                    onFilterDirectories = { _, _ ->
+                        filterCalls += 1
+                        Result.success(cachedListing)
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Cached chips & parent button appear immediately before background refresh resolves.
+        composeRule.onNodeWithTag("new_tab_dir_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_dir_chips").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_dir_chip_cached-dir").assertIsDisplayed()
+        composeRule.onNodeWithTag("parent_folder_button").assertIsDisplayed()
+        assertEquals("Warm open must not trigger a redundant filter request", 0, filterCalls)
+
+        // User edits CWD while stale-while-revalidate refresh is still in flight.
+        composeRule.onNodeWithTag("new_tab_cwd_input").performTextReplacement("/home/ned/custom")
+        composeRule.waitForIdle()
+
+        refreshGate.complete(
+            Result.success(
+                cachedListing.copy(
+                    directories =
+                        listOf(FsDirectoryEntry("fresh-dir", "/home/ned/project/fresh-dir")),
+                ),
+            ),
+        )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_dir_chip_fresh-dir").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_cwd_input").assertTextEquals("/home/ned/custom")
+        assertEquals(0, filterCalls)
+    }
+
+    @Test
+    fun newTabSheetDismissRequestedAnimatesHideAndInvokesOnDismissOnce() {
+        var sheetOpen by mutableStateOf(true)
+        var dismissRequested by mutableStateOf(false)
+        var dismissCount = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                if (sheetOpen) {
+                    NewTabSheet(
+                        agents = defaultAgents,
+                        defaultCwd = "/home/ned",
+                        canCreateTab = true,
+                        dismissRequested = dismissRequested,
+                        onLoadDirectories = {
+                            Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                        },
+                        onDismiss = {
+                            dismissCount += 1
+                            sheetOpen = false
+                        },
+                        onCreate = { _, _, _, _, _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("create_tab_button").assertIsEnabled()
+
+        // Verify ModalBottomSheet propagates testTagsAsResourceId for UIAutomator / benchmarks.
+        val sheetNode = composeRule.onNodeWithTag("new_tab_sheet").fetchSemanticsNode()
+        var ancestor = sheetNode.parent
+        var hasTestTagsAsResourceId = false
+        while (ancestor != null) {
+            if (
+                ancestor.config.contains(SemanticsPropertiesAndroid.TestTagsAsResourceId) &&
+                    ancestor.config[SemanticsPropertiesAndroid.TestTagsAsResourceId]
+            ) {
+                hasTestTagsAsResourceId = true
+                break
+            }
+            ancestor = ancestor.parent
+        }
+        assertTrue(
+            "Expected NewTabSheet dialog window to set testTagsAsResourceId = true",
+            hasTestTagsAsResourceId,
+        )
+
+        dismissRequested = true
+        composeRule.waitForIdle()
+
+        assertEquals(1, dismissCount)
+        assertFalse(sheetOpen)
+        composeRule.onNodeWithTag("new_tab_sheet").assertDoesNotExist()
     }
 }

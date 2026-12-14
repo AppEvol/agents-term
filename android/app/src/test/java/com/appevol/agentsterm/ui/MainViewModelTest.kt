@@ -17,14 +17,18 @@ import com.appevol.agentsterm.data.ClosedTabSummary
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.data.FsDirectoryEntry
+import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.ShellMode
@@ -75,6 +79,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -789,6 +794,149 @@ class MainViewModelTest {
         assertEquals(false, ui2["drawerOpen"])
     }
 
+    @Test
+    fun newTabControllerCachesUnfilteredDirectoriesAndInvalidatesOnFallbackAndHostChange() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            val configA = ConnectionConfig(host = "vm-a.ts.net", port = 7501, token = "tok-a")
+            val container = createContainer(dispatcher = dispatcher, initialConfig = configA)
+            val (vm, _) = createManagedViewModel(container)
+            advanceUntilIdle()
+            val socketA = container.fakeApi.openedSockets.single()
+            socketA.deliverOpen()
+            socketA.deliverEvent(
+                WsServerEvent.Snapshot(
+                    server = ServerInfo(version = "1.0.0", defaultCwd = "/home/ned"),
+                ),
+            )
+            advanceUntilIdle()
+
+            val controller = vm.newTabController
+            assertNull(controller.cachedDirectories("/home/ned"))
+            assertNull(controller.cachedDirectories(null))
+            assertNull(controller.cachedDirectories("   "))
+
+            val homeListingV1 =
+                FsListResponse(
+                    exists = true,
+                    path = "/home/ned",
+                    parent = "/home",
+                    directories = listOf(FsDirectoryEntry("alpha", "/home/ned/alpha")),
+                    totalCount = 1,
+                )
+            val homeListingV2 =
+                homeListingV1.copy(
+                    directories =
+                        listOf(
+                            FsDirectoryEntry("alpha", "/home/ned/alpha"),
+                            FsDirectoryEntry("beta", "/home/ned/beta"),
+                        ),
+                    totalCount = 2,
+                )
+            val worktreeListing =
+                FsListResponse(
+                    exists = true,
+                    path = "/home/ned/worktree-old",
+                    parent = "/home/ned",
+                    directories = listOf(FsDirectoryEntry("src", "/home/ned/worktree-old/src")),
+                    totalCount = 1,
+                )
+
+            var worktreeDeleted = false
+            var homeVersion = 1
+            val hostSwitchGate = CompletableDeferred<FsListResponse>()
+            var gatePath: String? = null
+            container.fakeApi.onListDirectories = { _, path, query, _ ->
+                when {
+                    path == gatePath -> hostSwitchGate.await()
+                    !query.isNullOrBlank() ->
+                        FsListResponse(
+                            exists = true,
+                            path = path ?: "/home/ned",
+                            parent = "/home",
+                            directories =
+                                listOf(FsDirectoryEntry("filtered", "/home/ned/filtered")),
+                            totalCount = 1,
+                        )
+                    path == "/home/ned/worktree-old" && worktreeDeleted ->
+                        FsListResponse(exists = false, path = "/home/ned/worktree-old")
+                    path == "/home/ned/worktree-old" -> worktreeListing
+                    path == "/home/ned" || path == "/home/ned/" || path == null ->
+                        if (homeVersion == 1) homeListingV1 else homeListingV2
+                    else ->
+                        FsListResponse(
+                            exists = true,
+                            path = path,
+                            parent = "/home/ned",
+                            directories = emptyList(),
+                            totalCount = 0,
+                        )
+                }
+            }
+
+            // 1. Initial load populates normalized cache key.
+            assertEquals(
+                homeListingV1,
+                controller.loadInitialDirectories("/home/ned/").getOrThrow(),
+            )
+            assertEquals(homeListingV1, controller.cachedDirectories("/home/ned"))
+            assertEquals(homeListingV1, controller.cachedDirectories("/home/ned/"))
+
+            // 2. Filtered or custom-limited requests do not overwrite the unfiltered cache.
+            controller.loadDirectories("/home/ned", query = "fil").getOrThrow()
+            assertEquals(homeListingV1, controller.cachedDirectories("/home/ned"))
+            controller.loadDirectories("/home/ned", limit = 5).getOrThrow()
+            assertEquals(homeListingV1, controller.cachedDirectories("/home/ned"))
+
+            // 3. Stale-while-revalidate refresh updates cached directories in place.
+            homeVersion = 2
+            assertEquals(
+                homeListingV2,
+                controller.loadInitialDirectories("/home/ned").getOrThrow(),
+            )
+            assertEquals(homeListingV2, controller.cachedDirectories("/home/ned"))
+
+            // 4. Fallback to home when a previously cached path is deleted evicts the stale key.
+            controller.loadDirectories("/home/ned/worktree-old").getOrThrow()
+            assertEquals(worktreeListing, controller.cachedDirectories("/home/ned/worktree-old"))
+            worktreeDeleted = true
+            val fallbackResult =
+                controller.loadInitialDirectories("/home/ned/worktree-old").getOrThrow()
+            assertEquals("/home/ned", fallbackResult.path)
+            assertNull(controller.cachedDirectories("/home/ned/worktree-old"))
+            assertEquals(homeListingV2, controller.cachedDirectories("/home/ned"))
+
+            // 5. Bounded LRU evicts least-recently-used entries beyond 16 cached paths.
+            for (idx in 1..18) {
+                controller.loadDirectories("/home/ned/dir-$idx").getOrThrow()
+            }
+            assertNull(controller.cachedDirectories("/home/ned/dir-1"))
+            assertNull(controller.cachedDirectories("/home/ned/dir-2"))
+            assertNotNull(controller.cachedDirectories("/home/ned/dir-18"))
+
+            // 6. Host change invalidates cache and ignores in-flight responses from the old host.
+            gatePath = "/home/ned/in-flight"
+            val inFlightJob = launch { controller.loadDirectories("/home/ned/in-flight") }
+            advanceUntilIdle()
+
+            val configB = ConnectionConfig(host = "vm-b.ts.net", port = 7501, token = "tok-b")
+            vm.connectToVm(configB)
+            advanceUntilIdle()
+            assertNull(controller.cachedDirectories("/home/ned/dir-18"))
+
+            hostSwitchGate.complete(
+                FsListResponse(
+                    exists = true,
+                    path = "/home/ned/in-flight",
+                    parent = "/home/ned",
+                    directories = listOf(FsDirectoryEntry("stale", "/home/ned/in-flight/stale")),
+                ),
+            )
+            inFlightJob.join()
+            assertNull(controller.cachedDirectories("/home/ned/in-flight"))
+        }
+
     private fun sampleTab(
         id: String,
         status: TabStatus = TabStatus.IDLE,
@@ -807,7 +955,7 @@ class MainViewModelTest {
         )
 }
 
-private class TestAppContainer(
+internal class TestAppContainer(
     private val dispatcher: CoroutineDispatcher,
     private val artifactCacheDir: File,
     initialConfig: ConnectionConfig = ConnectionConfig(),
@@ -905,7 +1053,7 @@ private class TestAppContainer(
         )
 }
 
-private class InMemoryAppSettings(
+internal class InMemoryAppSettings(
     private var connection: ConnectionConfig = ConnectionConfig(),
     private var debugSettings: DebugSharingSettings = DebugSharingSettings(),
 ) : AppSettings {
@@ -1009,7 +1157,7 @@ private class InMemoryAppSettings(
     }
 }
 
-private class FakeDebugPlatform : DebugPlatform {
+internal class FakeDebugPlatform : DebugPlatform {
     var discardFinishedCount = 0
 
     override val crashLog: CrashLogPlatform =
@@ -1097,7 +1245,7 @@ private class FakeDebugPlatform : DebugPlatform {
         }
 }
 
-private class FakePtySocketClient : PtySocketClient {
+internal class FakePtySocketClient : PtySocketClient {
     val openedRequests = CopyOnWriteArrayList<PtyConnectRequest>()
 
     override fun openPtySocket(request: PtyConnectRequest, listener: WebSocketListener): WebSocket {
@@ -1106,7 +1254,7 @@ private class FakePtySocketClient : PtySocketClient {
     }
 }
 
-private class FakeViewModelApiClient(
+internal class FakeViewModelApiClient(
     debugRecorder: DebugRecorder,
 ) : AgentsTermApiClient(debugRecorder) {
     val openedSockets = CopyOnWriteArrayList<FakeSocketHandle>()
@@ -1118,9 +1266,41 @@ private class FakeViewModelApiClient(
     var onGetTabMessages: (suspend () -> TabMessagesResponse)? = null
     var onGetToolCallDetails: (suspend () -> ToolCallItem)? = null
     var onReviveClosedTab: (suspend (String) -> ReviveTabResponse)? = null
+    var onListDirectories: (suspend (ConnectionConfig, String?, String?, Int?) -> FsListResponse)? =
+        null
+    var onCreateTab: (suspend (ConnectionConfig, CreateTabRequest) -> TabRecord)? = null
 
     val desktopRequests = CopyOnWriteArrayList<String>()
     var onDesktopRequest: () -> DesktopStatus = { DesktopStatus() }
+
+    override suspend fun listDirectories(
+        config: ConnectionConfig,
+        path: String?,
+        query: String?,
+        limit: Int?,
+    ): FsListResponse {
+        onListDirectories?.let {
+            return it(config, path, query, limit)
+        }
+        return FsListResponse(exists = true, path = path ?: "/home", directories = emptyList())
+    }
+
+    override suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord {
+        onCreateTab?.let {
+            return it(config, body)
+        }
+        return TabRecord(
+            id = "tab-created",
+            title = body.title ?: "Created",
+            agent = body.agent ?: AgentKind.Claude,
+            cwd = body.cwd ?: "/home",
+            permissionMode = body.permissionMode ?: PermissionMode.FULL_ACCESS,
+            model = body.model,
+            systemPrompt = body.systemPrompt,
+            shellMode = body.shellMode,
+            status = TabStatus.IDLE,
+        )
+    }
 
     override suspend fun startDesktop(config: ConnectionConfig): DesktopStatus {
         desktopRequests += "start"
@@ -1240,7 +1420,7 @@ private class FakeViewModelApiClient(
     }
 }
 
-private class FakeSocketHandle(
+internal class FakeSocketHandle(
     val config: ConnectionConfig,
     private val onOpen: () -> Unit,
     private val onEvent: (WsServerEvent) -> Unit,

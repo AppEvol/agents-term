@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,10 +44,13 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactShareSheet
 import com.appevol.agentsterm.artifacts.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.core.ui.R as CoreUiR
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
@@ -77,7 +81,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun WorkspaceModalHost(
-    activeModal: WorkspaceModal?,
+    activeModalState: State<WorkspaceModal?>,
     state: WorkspaceChromeState,
     viewModel: MainViewModel,
     debugSettings: DebugSharingSettings,
@@ -85,6 +89,7 @@ internal fun WorkspaceModalHost(
     snackbarHostState: SnackbarHostState,
     onDismiss: () -> Unit,
 ) {
+    val activeModal = activeModalState.value
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -135,76 +140,131 @@ internal fun WorkspaceModalHost(
             val isCreatingTab by viewModel.isCreatingTab.collectAsStateWithLifecycle()
             val notes by viewModel.reminders.notes.collectAsStateWithLifecycle()
             val tabTitlesById = remember(state.tabs) { state.tabs.associate { it.id to it.title } }
+            val defaultCwd =
+                resolvePreferredNewTabCwd(
+                    lastCwd = state.lastCwd,
+                    activeTabCwd = state.activeTab?.cwd,
+                    homeCwd = state.serverInfo?.defaultCwd,
+                )
+            val initialFsListing =
+                remember(viewModel, defaultCwd) {
+                    viewModel.newTabController.cachedDirectories(defaultCwd)
+                }
+            val dismissRequestedState = remember(modal) { mutableStateOf(false) }
+            val serverInfo = state.serverInfo
+            val defaultSystemPromptForMode =
+                remember(serverInfo) {
+                    { mode: PermissionMode ->
+                        resolveDefaultSystemPrompt(serverInfo, permissionMode = mode)
+                    }
+                }
+            val onLoadInitialDirectories =
+                remember(viewModel) {
+                    val controller = viewModel.newTabController
+                    val loader: suspend (String?) -> Result<FsListResponse> = { path ->
+                        controller.loadInitialDirectories(path)
+                    }
+                    loader
+                }
+            val onLoadDirectories =
+                remember(viewModel) {
+                    val controller = viewModel.newTabController
+                    val loader: suspend (String?) -> Result<FsListResponse> = { path ->
+                        controller.loadDirectories(path)
+                    }
+                    loader
+                }
+            val onFilterDirectories =
+                remember(viewModel) {
+                    val controller = viewModel.newTabController
+                    val loader: suspend (String?, String?) -> Result<FsListResponse> =
+                        { path, query ->
+                            controller.loadDirectories(path, query = query)
+                        }
+                    loader
+                }
+            val onDismissNewTab =
+                remember(viewModel, onDismiss, activeModalState, modal) {
+                    {
+                        viewModel.newTabController.clearError()
+                        if (activeModalState.value == modal) {
+                            onDismiss()
+                        }
+                    }
+                }
+            val onCreate =
+                remember(viewModel, dismissRequestedState) {
+                    {
+                        agent: AgentKind,
+                        cwd: String,
+                        permMode: PermissionMode,
+                        title: String,
+                        model: String?,
+                        systemPrompt: String?,
+                        shellMode: ShellMode? ->
+                        viewModel.newTabController.createTab(
+                            agent = agent,
+                            cwd = cwd,
+                            permissionMode = permMode,
+                            title = title,
+                            model = model,
+                            systemPrompt = systemPrompt,
+                            shellMode = shellMode,
+                            onCreated = {
+                                viewModel.notesNav.exitNotes()
+                                viewModel.newTabController.clearError()
+                                dismissRequestedState.value = true
+                            },
+                        )
+                    }
+                }
+            val onCreateWithNotes =
+                remember(viewModel, dismissRequestedState) {
+                    {
+                        agent: AgentKind,
+                        cwd: String,
+                        permMode: PermissionMode,
+                        title: String,
+                        model: String?,
+                        systemPrompt: String?,
+                        shellMode: ShellMode?,
+                        attachedNoteIds: List<String> ->
+                        viewModel.newTabController.createTab(
+                            agent = agent,
+                            cwd = cwd,
+                            permissionMode = permMode,
+                            title = title,
+                            model = model,
+                            systemPrompt = systemPrompt,
+                            shellMode = shellMode,
+                            attachedNoteIds = attachedNoteIds,
+                            onCreated = {
+                                viewModel.notesNav.exitNotes()
+                                viewModel.newTabController.clearError()
+                                dismissRequestedState.value = true
+                            },
+                        )
+                    }
+                }
             NewTabSheet(
                 throughput = state.throughput,
                 agents = state.serverInfo?.agents.orEmpty(),
                 canCreateTab = state.canCreateTab,
+                initialFsListing = initialFsListing,
                 createError = createTabError,
                 isCreating = isCreatingTab,
+                dismissRequested = dismissRequestedState.value,
                 availableNotes = notes,
                 tabTitlesById = tabTitlesById,
                 preselectedNoteIds = preselectedNoteIds,
-                defaultCwd =
-                    resolvePreferredNewTabCwd(
-                        lastCwd = state.lastCwd,
-                        activeTabCwd = state.activeTab?.cwd,
-                        homeCwd = state.serverInfo?.defaultCwd,
-                    ),
-                defaultSystemPromptForMode = { mode ->
-                    resolveDefaultSystemPrompt(state.serverInfo, permissionMode = mode)
-                },
-                onLoadInitialDirectories = { path ->
-                    viewModel.newTabController.loadInitialDirectories(path)
-                },
-                onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
-                onFilterDirectories = { path, query ->
-                    viewModel.newTabController.loadDirectories(path, query = query)
-                },
-                onDismiss = {
-                    viewModel.newTabController.clearError()
-                    onDismiss()
-                },
-                onCreate = { agent, cwd, permMode, title, model, systemPrompt, shellMode ->
-                    viewModel.newTabController.createTab(
-                        agent = agent,
-                        cwd = cwd,
-                        permissionMode = permMode,
-                        title = title,
-                        model = model,
-                        systemPrompt = systemPrompt,
-                        shellMode = shellMode,
-                        onCreated = {
-                            viewModel.notesNav.exitNotes()
-                            viewModel.newTabController.clearError()
-                            onDismiss()
-                        },
-                    )
-                },
-                onCreateWithNotes = {
-                    agent,
-                    cwd,
-                    permMode,
-                    title,
-                    model,
-                    systemPrompt,
-                    shellMode,
-                    attachedNoteIds ->
-                    viewModel.newTabController.createTab(
-                        agent = agent,
-                        cwd = cwd,
-                        permissionMode = permMode,
-                        title = title,
-                        model = model,
-                        systemPrompt = systemPrompt,
-                        shellMode = shellMode,
-                        attachedNoteIds = attachedNoteIds,
-                        onCreated = {
-                            viewModel.notesNav.exitNotes()
-                            viewModel.newTabController.clearError()
-                            onDismiss()
-                        },
-                    )
-                },
+                defaultCwd = defaultCwd,
+                defaultSystemPromptForMode = defaultSystemPromptForMode,
+                onLoadInitialDirectories = onLoadInitialDirectories,
+                onLoadDirectories = onLoadDirectories,
+                onFilterDirectories = onFilterDirectories,
+                onDismiss = onDismissNewTab,
+                onCreate = onCreate,
+                onCreateWithNotes = onCreateWithNotes,
             )
         }
 

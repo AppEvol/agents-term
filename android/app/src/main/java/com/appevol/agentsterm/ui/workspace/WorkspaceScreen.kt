@@ -284,14 +284,15 @@ internal fun WorkspaceScreen(
         }
     }
 
+    val dismissModal = remember(transientUi) { { transientUi.activeModal.value = null } }
     WorkspaceModalHost(
-        activeModal = transientUi.activeModal.value,
+        activeModalState = transientUi.activeModal,
         state = state,
         viewModel = viewModel,
         debugSettings = debugSettings,
         appUpdateState = appUpdateState,
         snackbarHostState = snackbarHostState,
-        onDismiss = { transientUi.activeModal.value = null },
+        onDismiss = dismissModal,
     )
 }
 

@@ -167,8 +167,10 @@ internal fun WorkspaceNavigationShell(
                         scope.launch { drawerState.close() }
                     },
                     onNewTab = {
-                        scope.launch { drawerState.close() }
-                        actions.onNewTab()
+                        scope.launch {
+                            drawerState.close()
+                            actions.onNewTab()
+                        }
                     },
                     onDeleteTab = actions.onDeleteTab,
                     onTogglePinTab = actions.onTogglePinTab,

@@ -2,13 +2,18 @@ package com.appevol.agentsterm.benchmark
 
 import android.app.Application
 import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.MAX_OPEN_TABS
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PtyServerControl
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WorkspaceState
@@ -32,6 +37,7 @@ import com.appevol.agentsterm.ui.theme.PtyTheme
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.delay
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -45,6 +51,11 @@ internal val BENCHMARK_CONNECTION_CONFIG =
 
 private const val BENCHMARK_STREAM_EPOCH = "benchmark-epoch"
 private const val PTY_SEQ_HEADER_BYTES = 8
+private const val DEFAULT_LIST_DIRECTORIES_DELAY_MS = 120L
+private const val DEFAULT_CREATE_TAB_DELAY_MS = 20L
+private const val DEFAULT_BENCHMARK_FS_LIST_LIMIT = 50
+private const val MAX_BENCHMARK_FS_LIST_LIMIT = 200
+private const val BASE_CREATED_TAB_TIMESTAMP_MS = 1_764_375_000_000L
 
 /**
  * Benchmark-only [AppContainer] (compiled exclusively into `benchmark` / `benchmarkProfile` builds)
@@ -61,11 +72,18 @@ internal class BenchmarkAppContainer(
 
     override val autoStartSideEffects: Boolean = false
 
-    override val settings: AppSettings =
+    private val benchmarkSettings: InMemoryBenchmarkSettings =
         InMemoryBenchmarkSettings(
             initialConfig = BENCHMARK_CONNECTION_CONFIG,
             initialSelectedTabId = initialWorkspace.selectedTabId,
+            initialLastCwd =
+                initialWorkspace.lastCwd
+                    ?: initialWorkspace.serverInfo?.defaultCwd
+                    ?: BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD,
         )
+
+    override val settings: AppSettings
+        get() = benchmarkSettings
 
     val offlineApi: OfflineBenchmarkApiClient = OfflineBenchmarkApiClient(initialWorkspace)
 
@@ -77,6 +95,11 @@ internal class BenchmarkAppContainer(
 
     override val ptySocketClient: PtySocketClient
         get() = offlinePtyClient
+
+    fun resetOfflineState() {
+        offlineApi.resetToInitialWorkspace()
+        benchmarkSettings.reset()
+    }
 
     override fun createRepository(onOperationalError: (String) -> Unit): AgentsTermRepository =
         AgentsTermRepository(
@@ -98,8 +121,11 @@ internal class BenchmarkAppContainer(
 
 internal class OfflineBenchmarkApiClient(
     private val initialWorkspace: WorkspaceState,
+    private val listDirectoriesDelayMs: Long = DEFAULT_LIST_DIRECTORIES_DELAY_MS,
+    private val createTabDelayMs: Long = DEFAULT_CREATE_TAB_DELAY_MS,
 ) : AgentsTermApiClient() {
     private val lock = Any()
+    private val initialTabIds = initialWorkspace.tabs.mapTo(LinkedHashSet()) { it.id }
     private val tabsById = initialWorkspace.tabs.associateByTo(LinkedHashMap()) { it.id }
     private val messagesByTab =
         initialWorkspace.messagesByTab.mapValuesTo(LinkedHashMap()) { (_, msgs) ->
@@ -114,9 +140,34 @@ internal class OfflineBenchmarkApiClient(
             val msgCount = initialWorkspace.messagesByTab[tab.id]?.size?.toLong() ?: 0L
             tab.id to maxOf(tab.seq, msgCount, 1L)
         }
+    private var createdTabCounter = 0
 
     @Volatile private var activeOnOpen: (() -> Unit)? = null
     @Volatile private var activeOnEvent: ((WsServerEvent) -> Unit)? = null
+
+    /**
+     * Restores seeded tabs, transcripts, and counters so repeated benchmark iterations start clean.
+     */
+    fun resetToInitialWorkspace() {
+        synchronized(lock) {
+            tabsById.clear()
+            initialWorkspace.tabs.associateByTo(tabsById) { it.id }
+            messagesByTab.clear()
+            initialWorkspace.messagesByTab.mapValuesTo(messagesByTab) { (_, msgs) ->
+                msgs.toMutableList()
+            }
+            artifactsByTab.clear()
+            initialWorkspace.artifactsByTab.mapValuesTo(artifactsByTab) { (_, arts) ->
+                arts.toMutableList()
+            }
+            seqByTab.clear()
+            initialWorkspace.tabs.associateTo(seqByTab) { tab ->
+                val msgCount = initialWorkspace.messagesByTab[tab.id]?.size?.toLong() ?: 0L
+                tab.id to maxOf(tab.seq, msgCount, 1L)
+            }
+            createdTabCounter = 0
+        }
+    }
 
     override fun openWebSocket(
         config: ConnectionConfig,
@@ -168,8 +219,103 @@ internal class OfflineBenchmarkApiClient(
         path: String?,
         query: String?,
         limit: Int?,
-    ): FsListResponse =
-        FsListResponse(path = path ?: "/workspace", directories = emptyList(), exists = true)
+    ): FsListResponse {
+        if (listDirectoriesDelayMs > 0L) {
+            delay(listDirectoriesDelayMs)
+        }
+        val defaultPath =
+            initialWorkspace.serverInfo?.defaultCwd?.takeIf { it.isNotBlank() }
+                ?: BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD
+        val rawPath = path?.trim()?.takeIf { it.isNotEmpty() } ?: defaultPath
+        val resolvedPath = if (rawPath == "/") "/" else rawPath.trimEnd('/')
+        val parent =
+            if (resolvedPath == "/") {
+                null
+            } else {
+                resolvedPath.substringBeforeLast('/', missingDelimiterValue = "").ifEmpty { "/" }
+            }
+        val allEntries = BenchmarkWorkloads.workspaceDirectoryEntries(resolvedPath)
+        val filterQuery = query?.trim()?.takeIf { it.isNotEmpty() }
+        val filtered =
+            if (filterQuery == null) {
+                allEntries
+            } else {
+                allEntries.filter { it.name.contains(filterQuery, ignoreCase = true) }
+            }
+        val totalCount = filtered.size
+        val effectiveLimit =
+            (limit ?: DEFAULT_BENCHMARK_FS_LIST_LIMIT).coerceIn(1, MAX_BENCHMARK_FS_LIST_LIMIT)
+        val truncated = totalCount > effectiveLimit
+        val directories = if (truncated) filtered.take(effectiveLimit) else filtered
+        return FsListResponse(
+            path = resolvedPath,
+            parent = parent,
+            directories = directories,
+            exists = true,
+            truncated = truncated,
+            totalCount = totalCount,
+        )
+    }
+
+    override suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord {
+        if (createTabDelayMs > 0L) {
+            delay(createTabDelayMs)
+        }
+        val (created, evictedTabId) =
+            synchronized(lock) {
+                val index = ++createdTabCounter
+                val id = "bench-tab-created-$index"
+                val agent = body.agent ?: AgentKind.Agy
+                val cwd =
+                    body.cwd?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: initialWorkspace.serverInfo?.defaultCwd?.takeIf { it.isNotBlank() }
+                        ?: BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD
+                val title =
+                    body.title?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: cwd.trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() }
+                        ?: agent.wireValue
+                val nowMs = BASE_CREATED_TAB_TIMESTAMP_MS + index * 1_000L
+                val tab =
+                    TabRecord(
+                        id = id,
+                        title = title,
+                        agent = agent,
+                        cwd = cwd,
+                        permissionMode = body.permissionMode ?: PermissionMode.FULL_ACCESS,
+                        model = body.model,
+                        systemPrompt = body.systemPrompt,
+                        shellMode = body.shellMode,
+                        status = TabStatus.IDLE,
+                        createdAt = nowMs,
+                        updatedAt = nowMs,
+                        seq = 0L,
+                        attachedNoteIds = body.attachedNoteIds.orEmpty(),
+                    )
+                // Keep at most MAX_OPEN_TABS - 1 open tabs after insertion so UI/repository
+                // `canCreateTab` (`tabs.size < MAX_OPEN_TABS`) stays true across unbounded creates.
+                var evicted: String? = null
+                if (tabsById.size >= MAX_OPEN_TABS - 1) {
+                    evicted = tabsById.keys.firstOrNull { it !in initialTabIds }
+                    if (evicted != null) {
+                        tabsById.remove(evicted)
+                        messagesByTab.remove(evicted)
+                        artifactsByTab.remove(evicted)
+                        seqByTab.remove(evicted)
+                    }
+                }
+                tabsById[tab.id] = tab
+                messagesByTab[tab.id] = mutableListOf()
+                artifactsByTab[tab.id] = mutableListOf()
+                seqByTab[tab.id] = 0L
+                tab to evicted
+            }
+        val onEvent = activeOnEvent
+        if (evictedTabId != null) {
+            onEvent?.invoke(WsServerEvent.TabDeleted(tabId = evictedTabId))
+        }
+        onEvent?.invoke(WsServerEvent.TabCreated(tab = created))
+        return created
+    }
 
     override suspend fun getTabMessages(
         config: ConnectionConfig,
@@ -402,14 +548,21 @@ private class OfflineLoopbackWebSocket(
 }
 
 private class InMemoryBenchmarkSettings(
-    initialConfig: ConnectionConfig,
-    initialSelectedTabId: String?,
+    private val initialConfig: ConnectionConfig,
+    private val initialSelectedTabId: String?,
+    private val initialLastCwd: String? = BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD,
 ) : AppSettings {
     @Volatile private var config: ConnectionConfig = initialConfig
     @Volatile private var lastTabId: String? = initialSelectedTabId
-    @Volatile private var lastCwd: String? = "/workspace"
+    @Volatile private var lastCwd: String? = initialLastCwd
     @Volatile private var ptyTheme: PtyTheme = PtyTheme.DARK
     @Volatile private var appTheme: AppThemeId = AppThemeId.MIDNIGHT
+
+    fun reset() {
+        config = initialConfig
+        lastTabId = initialSelectedTabId
+        lastCwd = initialLastCwd
+    }
 
     override fun loadConnection(): ConnectionConfig = config
 
