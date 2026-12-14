@@ -247,7 +247,12 @@ fun VirtualizedMarkdownListItem(
     val markerStyle =
         remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
     val markerWidth =
-        rememberListMarkerWidth(ordered = ordered, maxNumber = maxNumber, style = style)
+        rememberListMarkerWidth(
+            ordered = ordered,
+            start = 1,
+            count = maxNumber,
+            style = style,
+        )
     val spacing = if (tight) TightSpacing else BlockSpacing
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val task = item.task
@@ -258,6 +263,8 @@ fun VirtualizedMarkdownListItem(
                 text = if (ordered) "$number." else bullets[0],
                 style = markerStyle,
                 textAlign = if (ordered) TextAlign.End else TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.width(markerWidth),
             )
         }
@@ -365,14 +372,27 @@ private val bullets = listOf("•", "◦", "▪")
 @Composable
 private fun rememberListMarkerWidth(
     ordered: Boolean,
-    maxNumber: Int,
+    start: Int,
+    count: Int,
     style: MarkdownStyle,
 ): Dp {
-    if (!ordered) return style.bulletMarkerWidth
+    if (!ordered || count <= 0) return style.bulletMarkerWidth
     val density = LocalDensity.current
     val measurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
-    return remember(maxNumber, style.body, density, measurer) {
-        with(density) { measurer.measure("$maxNumber.", style.body).size.width.toDp() }
+    return remember(start, count, style.body, density, measurer) {
+        val maxPx =
+            if (count <= 32) {
+                (start until start + count).maxOf { n ->
+                    measurer.measure("$n.", style.body).size.width
+                }
+            } else {
+                val maxDigits = (start + count - 1).toString().length
+                val widestDigitPx =
+                    ('0'..'9').maxOf { ch -> measurer.measure("$ch", style.body).size.width }
+                val dotPx = measurer.measure(".", style.body).size.width
+                maxDigits * widestDigitPx + dotPx
+            }
+        with(density) { (maxPx + 1).toDp() }
     }
 }
 
@@ -382,12 +402,13 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
     val lineHeight = with(density) { style.body.lineHeight.toDp() }
     val markerStyle =
         remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
-    // Every number gets the width of the widest, so the item texts line up and "9." and "10."
-    // end at the same place.
+    // Every number gets the width of the widest marker, so proportional digits like "2." never wrap
+    // and "9." / "10." right-align cleanly.
     val markerWidth =
         rememberListMarkerWidth(
             ordered = list.ordered,
-            maxNumber = list.start + list.items.size - 1,
+            start = list.start,
+            count = list.items.size,
             style = style,
         )
     val spacing = if (list.tight) TightSpacing else BlockSpacing
@@ -407,6 +428,8 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
                             else bullets[listDepth.coerceAtMost(bullets.lastIndex)],
                         style = markerStyle,
                         textAlign = if (list.ordered) TextAlign.End else TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.width(markerWidth),
                     )
                 }

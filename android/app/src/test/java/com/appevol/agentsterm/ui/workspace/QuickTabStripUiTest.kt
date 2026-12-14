@@ -16,6 +16,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
@@ -407,5 +408,37 @@ class QuickTabStripUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("menu_toggle_pin_tab").assertIsDisplayed().performClick()
         assertEquals(listOf("tab_2" to false), toggledPins)
+    }
+
+    @Test
+    fun notesTabPillIsIconOnlyWhenUnselectedAndShowsLabelWhenSelected() {
+        val tabs = makeTabs(2)
+        var notesSelected by mutableStateOf(false)
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.COMIC) {
+                QuickTabStrip(
+                    tabs = tabs,
+                    activeTabId = "tab_1",
+                    isNotesSelected = notesSelected,
+                    notesBadgeCount = 2,
+                    onSelectNotes = { notesSelected = true },
+                    onSelect = { notesSelected = false },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("quick_tab_notes").assertIsNotSelected().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_notes_badge", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Notes", useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("quick_tab_notes").performClick()
+        composeRule.onNodeWithTag("quick_tab_notes").assertIsSelected()
+        composeRule.onNodeWithText("Notes", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_notes", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }

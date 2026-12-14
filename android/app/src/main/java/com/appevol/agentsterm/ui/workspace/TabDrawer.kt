@@ -1,8 +1,10 @@
 package com.appevol.agentsterm.ui.workspace
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -167,8 +171,16 @@ fun TabSidebarBody(
     onSelectNotes: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
     LaunchedEffect(resetSearchKey) {
-        if (resetSearchKey > 0) searchQuery = ""
+        if (resetSearchKey > 0) {
+            searchQuery = ""
+            searchExpanded = false
+        }
+    }
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) searchFocusRequester.requestFocus()
     }
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
@@ -282,12 +294,12 @@ fun TabSidebarBody(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         PrimaryActionButton(
             onClick = onNewTab,
             enabled = state.canCreateTab,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drawer_new_tab_button"),
+            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("drawer_new_tab_button"),
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
@@ -297,50 +309,96 @@ fun TabSidebarBody(
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        DrawerTabSearchField(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it },
-        )
-
-        Spacer(Modifier.height(10.dp))
-
-        if (!isSearching) {
+        val showSearchBar = searchExpanded || isSearching
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             DrawerNotesTabRow(
                 selected = isNotesSelected,
                 badgeCount = notesBadgeCount,
                 onClick = onSelectNotes,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(10.dp))
+            DrawerSearchToggleButton(
+                expanded = showSearchBar,
+                onClick = {
+                    if (showSearchBar) {
+                        searchExpanded = false
+                        searchQuery = ""
+                    } else {
+                        searchExpanded = true
+                    }
+                },
+            )
         }
+
+        AnimatedVisibility(visible = showSearchBar) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                DrawerTabSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    modifier = Modifier.focusRequester(searchFocusRequester),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         val showOpenTabsHeader = !isSearching || matchingOpenTabs.isNotEmpty()
         if (showOpenTabsHeader) {
             val finishedTabIds = state.finishedTabIds
             val closableFinishedTabIds = state.closableFinishedTabIds
+            val showFinishedRow = !isSearching && finishedTabIds.isNotEmpty()
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.drawer_persistent_tabs, matchingOpenTabs.size),
-                    style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().testTag("drawer_open_tabs_header"),
-                )
-                if (!isSearching && finishedTabIds.isNotEmpty()) {
+                if (showFinishedRow && closableFinishedTabIds.isEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.drawer_persistent_tabs,
+                                    matchingOpenTabs.size,
+                                ),
+                            style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).testTag("drawer_open_tabs_header"),
+                        )
                         DrawerFinishedCountBadge(
                             count = finishedTabIds.size,
                             badge = drawer.finishedCountBadge,
                         )
-                        if (closableFinishedTabIds.isNotEmpty()) {
+                    }
+                } else {
+                    Text(
+                        text =
+                            stringResource(R.string.drawer_persistent_tabs, matchingOpenTabs.size),
+                        style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().testTag("drawer_open_tabs_header"),
+                    )
+                    if (showFinishedRow) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            DrawerFinishedCountBadge(
+                                count = finishedTabIds.size,
+                                badge = drawer.finishedCountBadge,
+                            )
                             Spacer(Modifier.weight(1f))
                             ThemedCompactActionChip(
                                 label = stringResource(R.string.drawer_close_finished),
@@ -352,7 +410,7 @@ fun TabSidebarBody(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         when {
@@ -569,20 +627,22 @@ private fun DrawerNotesTabRow(
     selected: Boolean,
     badgeCount: Int,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ThemedDrawerTabCard(
         selected = selected,
         finished = false,
         onClick = onClick,
         modifier =
-            Modifier.semantics {
+            modifier
+                .semantics {
                     this.selected = selected
                     role = Role.Tab
                 }
                 .testTag("drawer_tab_notes"),
     ) { row ->
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -860,9 +920,49 @@ private fun DrawerTabRow(
 }
 
 @Composable
+private fun DrawerSearchToggleButton(
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = themedCorner(10.dp)
+    Surface(
+        shape = shape,
+        color =
+            if (expanded) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainer,
+        border =
+            BorderStroke(
+                1.dp,
+                if (expanded) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        modifier =
+            Modifier.size(38.dp)
+                .clip(shape)
+                .clickable(onClick = onClick)
+                .testTag("drawer_tab_search_toggle"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                contentDescription =
+                    stringResource(
+                        if (expanded) R.string.drawer_close_search else R.string.drawer_open_search,
+                    ),
+                tint =
+                    if (expanded) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun DrawerTabSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ThemedTextField(
         value = query,
@@ -900,7 +1000,7 @@ private fun DrawerTabSearchField(
             },
         singleLine = true,
         shape = themedCorner(12.dp),
-        modifier = Modifier.fillMaxWidth().testTag("drawer_tab_search_input"),
+        modifier = modifier.fillMaxWidth().testTag("drawer_tab_search_input"),
     )
 }
 

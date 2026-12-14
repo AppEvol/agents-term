@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">AgentsTerm</string>
     <string name="connect_title">Connect to your VM</string>
     <string name="connect_subtitle">Control persistent coding agents over Tailscale</string>
@@ -568,4 +568,14 @@
     <string name="message_status_complete">Complete</string>
     <string name="message_status_error">Error</string>
     <string name="message_status_interrupted">Interrupted</string>
+    <string name="notes_topbar_empty">No active notes</string>
+    <!-- "active" and "upcoming" are invariable adjectives in English ("1 active · 2 upcoming"). -->
+    <string name="notes_topbar_active_only" tools:ignore="PluralsCandidate">%1$d active</string>
+    <string name="notes_topbar_active_upcoming" tools:ignore="PluralsCandidate">%1$d active · %2$d upcoming</string>
+    <string name="notes_snackbar_marked_done">Marked done</string>
+    <string name="notes_snackbar_archived">Archived</string>
+    <string name="notes_snackbar_undo">Undo</string>
+    <string name="notes_snackbar_copied">Copied note</string>
+    <string name="drawer_open_search">Search tabs</string>
+    <string name="drawer_close_search">Close search</string>
 </resources>

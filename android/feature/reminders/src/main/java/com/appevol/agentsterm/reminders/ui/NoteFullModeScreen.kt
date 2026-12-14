@@ -31,14 +31,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -68,7 +75,6 @@ import com.appevol.agentsterm.feature.reminders.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
@@ -77,7 +83,9 @@ import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
+import java.text.DateFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -775,6 +783,7 @@ private fun NoteScheduleSection(
                 SimpleScheduleEditor(
                     state = simpleSchedule,
                     enabled = canEdit,
+                    nowMs = nowMs,
                     onChange = onSimpleScheduleChange,
                 )
             }
@@ -846,13 +855,59 @@ private fun ComplexOrReadOnlyScheduleCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SimpleScheduleEditor(
     state: SimpleScheduleEditorState,
     enabled: Boolean,
+    nowMs: Long,
     onChange: (SimpleScheduleEditorState) -> Unit,
 ) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    if (enabled) {
+        val laterToday = remember(nowMs) { computeLaterTodayPreset(nowMs) }
+        val tomorrowMorning = remember(nowMs) { computeTomorrowMorningPreset(nowMs) }
+        val nextMonday = remember(nowMs) { computeNextMondayPreset(nowMs) }
+        val presets =
+            listOf(
+                Triple("later_today", R.string.notes_schedule_preset_later_today, laterToday),
+                Triple(
+                    "tomorrow_morning",
+                    R.string.notes_schedule_preset_tomorrow_morning,
+                    tomorrowMorning,
+                ),
+                Triple("next_monday", R.string.notes_schedule_preset_next_monday, nextMonday),
+            )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for ((tagSuffix, labelRes, dateAndTime) in presets) {
+                val (presetDate, presetTime) = dateAndTime
+                val isSelected =
+                    state.kind == SimpleScheduleKind.ONCE &&
+                        state.date == presetDate &&
+                        state.time == presetTime
+                ThemedFilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onChange(
+                            state.copy(
+                                kind = SimpleScheduleKind.ONCE,
+                                date = presetDate,
+                                time = presetTime,
+                            ),
+                        )
+                    },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier.testTag("schedule_preset_$tagSuffix"),
+                )
+            }
+        }
+    }
+
     val kindOptions =
         listOf(
             SimpleScheduleKind.NONE to R.string.notes_schedule_none,
@@ -880,30 +935,43 @@ private fun SimpleScheduleEditor(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (state.kind == SimpleScheduleKind.ONCE) {
-                ThemedTextField(
-                    value = state.date,
-                    onValueChange = { onChange(state.copy(date = it)) },
+                ThemedOutlinedButton(
+                    onClick = { showDatePicker = true },
                     enabled = enabled,
-                    singleLine = true,
-                    isError = !DATE_REGEX.matches(state.date.trim()),
-                    label = { Text(stringResource(R.string.notes_schedule_date_label)) },
-                    textStyle =
-                        MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                    shape = themedCorner(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).testTag("schedule_date_input"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DateRange,
+                        contentDescription = stringResource(R.string.notes_schedule_pick_date),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = formatDisplayDate(state.date),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            ThemedOutlinedButton(
+                onClick = { showTimePicker = true },
+                enabled = enabled,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1f).testTag("schedule_time_input"),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Schedule,
+                    contentDescription = stringResource(R.string.notes_schedule_pick_time),
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = formatDisplayTime(state.time),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            ThemedTextField(
-                value = state.time,
-                onValueChange = { onChange(state.copy(time = it)) },
-                enabled = enabled,
-                singleLine = true,
-                isError = !TIME_REGEX.matches(state.time.trim()),
-                label = { Text(stringResource(R.string.notes_schedule_time_label)) },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                shape = themedCorner(10.dp),
-                modifier = Modifier.weight(1f).testTag("schedule_time_input"),
-            )
         }
 
         if (state.kind == SimpleScheduleKind.WEEKLY) {
@@ -979,6 +1047,160 @@ private fun SimpleScheduleEditor(
             )
         }
     }
+
+    if (showDatePicker) {
+        val initialMillis = remember(state.date) { parseYmdUtcMillis(state.date) }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                ThemedTextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            onChange(state.copy(date = formatUtcMillisToYmd(millis)))
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("schedule_date_picker_confirm"),
+                ) {
+                    Text(stringResource(R.string.notes_picker_ok))
+                }
+            },
+            dismissButton = {
+                ThemedTextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(CoreUiR.string.action_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val (initHour, initMinute) = remember(state.time) { parseTimeHourMinute(state.time) }
+        val timePickerState =
+            rememberTimePickerState(
+                initialHour = initHour,
+                initialMinute = initMinute,
+            )
+        ThemedAlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text(stringResource(R.string.notes_schedule_pick_time)) },
+            text = { TimePicker(state = timePickerState) },
+            confirmButton = {
+                ThemedTextButton(
+                    onClick = {
+                        val formatted =
+                            String.format(
+                                Locale.US,
+                                "%02d:%02d",
+                                timePickerState.hour,
+                                timePickerState.minute,
+                            )
+                        onChange(state.copy(time = formatted))
+                        showTimePicker = false
+                    },
+                    modifier = Modifier.testTag("schedule_time_picker_confirm"),
+                ) {
+                    Text(stringResource(R.string.notes_picker_ok))
+                }
+            },
+            dismissButton = {
+                ThemedTextButton(onClick = { showTimePicker = false }) {
+                    Text(stringResource(CoreUiR.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+private fun parseYmdUtcMillis(dateStr: String): Long? = runCatching {
+    SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        .apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }
+        .parse(dateStr.trim())
+        ?.time
+}
+    .getOrNull()
+
+private fun formatUtcMillisToYmd(utcMillis: Long): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        .apply { timeZone = TimeZone.getTimeZone("UTC") }
+        .format(Date(utcMillis))
+
+private fun formatDisplayDate(dateStr: String): String {
+    val millis = parseYmdUtcMillis(dateStr) ?: return dateStr
+    return SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
+        .apply { timeZone = TimeZone.getTimeZone("UTC") }
+        .format(Date(millis))
+}
+
+private fun parseTimeHourMinute(timeStr: String): Pair<Int, Int> {
+    val parts = timeStr.trim().split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+    val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    return hour to minute
+}
+
+private fun formatDisplayTime(timeStr: String): String {
+    val (hour, minute) = parseTimeHourMinute(timeStr)
+    val cal =
+        Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+        }
+    return DateFormat.getTimeInstance(DateFormat.SHORT).format(cal.time)
+}
+
+private fun formatCalYmd(cal: Calendar): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = cal.timeZone }.format(cal.time)
+
+private fun formatCalHm(cal: Calendar): String =
+    String.format(
+        Locale.US,
+        "%02d:%02d",
+        cal.get(Calendar.HOUR_OF_DAY),
+        cal.get(Calendar.MINUTE),
+    )
+
+private fun computeLaterTodayPreset(nowMs: Long): Pair<String, String> {
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val later = (nowCal.clone() as Calendar).apply { add(Calendar.HOUR_OF_DAY, 2) }
+    val rem = later.get(Calendar.MINUTE) % 15
+    if (rem != 0) later.add(Calendar.MINUTE, 15 - rem)
+    later.set(Calendar.SECOND, 0)
+    later.set(Calendar.MILLISECOND, 0)
+    val crossedDay =
+        later.get(Calendar.YEAR) != nowCal.get(Calendar.YEAR) ||
+            later.get(Calendar.DAY_OF_YEAR) != nowCal.get(Calendar.DAY_OF_YEAR)
+    return if (crossedDay || later.get(Calendar.HOUR_OF_DAY) >= 23) {
+        computeTomorrowMorningPreset(nowMs)
+    } else {
+        formatCalYmd(later) to formatCalHm(later)
+    }
+}
+
+private fun computeTomorrowMorningPreset(nowMs: Long): Pair<String, String> {
+    val cal =
+        Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+    return formatCalYmd(cal) to "09:00"
+}
+
+private fun computeNextMondayPreset(nowMs: Long): Pair<String, String> {
+    val cal =
+        Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, 1)
+            while (get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+    return formatCalYmd(cal) to "09:00"
 }
 
 @OptIn(ExperimentalLayoutApi::class)
