@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
+use std::os::unix::io::FromRawFd;
 use std::time::{Duration, Instant};
 
 pub struct TestWsClient {
@@ -85,7 +86,59 @@ impl TestWsClient {
         token: Option<&str>,
         extra_headers: &[(&str, &str)],
     ) -> Result<Self, u16> {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
+        let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
+        Self::handshake_stream(stream, port, path_and_query, token, extra_headers)
+    }
+
+    pub fn connect_with_rcvbuf(
+        port: u16,
+        path_and_query: &str,
+        token: Option<&str>,
+        rcvbuf_bytes: i32,
+    ) -> Result<Self, u16> {
+        let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        // SAFETY: standard POSIX socket creation, SO_RCVBUF option before connect, and ownership transfer.
+        let stream = unsafe {
+            let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+            assert!(fd >= 0, "socket() failed");
+            let val: libc::c_int = rcvbuf_bytes;
+            let rc = libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_RCVBUF,
+                (&raw const val).cast::<libc::c_void>(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            );
+            assert_eq!(rc, 0, "setsockopt(SO_RCVBUF) failed");
+            let sa = match addr {
+                SocketAddr::V4(v4) => libc::sockaddr_in {
+                    sin_family: libc::AF_INET as libc::sa_family_t,
+                    sin_port: v4.port().to_be(),
+                    sin_addr: libc::in_addr {
+                        s_addr: u32::from_ne_bytes(v4.ip().octets()),
+                    },
+                    sin_zero: [0; 8],
+                },
+                SocketAddr::V6(_) => unreachable!(),
+            };
+            let rc = libc::connect(
+                fd,
+                (&raw const sa).cast::<libc::sockaddr>(),
+                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+            );
+            assert_eq!(rc, 0, "connect() failed");
+            TcpStream::from_raw_fd(fd)
+        };
+        Self::handshake_stream(stream, port, path_and_query, token, &[])
+    }
+
+    fn handshake_stream(
+        mut stream: TcpStream,
+        port: u16,
+        path_and_query: &str,
+        token: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<Self, u16> {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();

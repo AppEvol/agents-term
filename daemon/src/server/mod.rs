@@ -74,6 +74,16 @@ use routes::{
 use ws::ws_handler;
 
 pub(super) const PING_INTERVAL: Duration = Duration::from_secs(25);
+const MIN_WS_PING_INTERVAL_MS: u64 = 50;
+const MAX_WS_PING_INTERVAL_MS: u64 = 300_000;
+
+pub(super) fn ws_ping_interval() -> Duration {
+    std::env::var("AGENTSTERM_WS_PING_INTERVAL_MS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(MIN_WS_PING_INTERVAL_MS, MAX_WS_PING_INTERVAL_MS)))
+        .unwrap_or(PING_INTERVAL)
+}
 /// How often the counters are sampled while a trace is being recorded.
 const TRACE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) const WS_CLIENT_QUEUE_CAPACITY: usize = 256;

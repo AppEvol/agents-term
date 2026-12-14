@@ -17,7 +17,7 @@ use crate::sys::util::{lock_or_recover, now_ms};
 
 use super::auth::error_status;
 use super::{
-    AppState, RequestId, WsClientHandle, PING_INTERVAL, PTY_WS_WRITE_TIMEOUT,
+    ws_ping_interval, AppState, RequestId, WsClientHandle, PTY_WS_WRITE_TIMEOUT,
     WS_CLIENT_QUEUE_CAPACITY, WS_MAX_MESSAGE_BYTES,
 };
 
@@ -126,6 +126,23 @@ async fn register_ws_client(
     Some(client_id)
 }
 
+async fn handle_inbound_ws_frame(st: &Arc<AppState>, client_id: u64, frame: Frame) -> Option<bool> {
+    match frame.opcode() {
+        OpCode::Text => {
+            if let Ok(text) = std::str::from_utf8(frame.payload()) {
+                if let Ok(msg) = serde_json::from_str::<WsClientMessage>(text) {
+                    if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
+                        handle_ws_client_message(st, client_id, unhandled).await;
+                    }
+                }
+            }
+            None
+        }
+        OpCode::Close => Some(true),
+        _ => None,
+    }
+}
+
 async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String) {
     let (tx, mut rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
     let evicted = Arc::new(AtomicBool::new(false));
@@ -142,10 +159,13 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
         ],
     );
 
-    let mut ping_interval = tokio::time::interval(PING_INTERVAL);
+    let mut ping_interval = tokio::time::interval(ws_ping_interval());
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.tick().await; // skip immediate tick
     let mut ws_shutdown = st.ws_shutdown.clone();
     let mut flush_obligated_close = false;
+    let mut awaiting_pong = false;
+    let mut peer_unresponsive = false;
     loop {
         if *ws_shutdown.borrow() || evicted.load(Ordering::Acquire) {
             break;
@@ -163,6 +183,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
                 match maybe_out {
                     Some(text) => {
                         if ws_send_with_timeout(&mut socket, Frame::text(text)).await.is_err() {
+                            peer_unresponsive = true;
                             break;
                         }
                     }
@@ -170,28 +191,28 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
                 }
             }
             _ = ping_interval.tick() => {
+                if awaiting_pong {
+                    log_warn(&format!(
+                        "Disconnecting unresponsive /ws client c{client_id} (missed websocket pong)"
+                    ));
+                    peer_unresponsive = true;
+                    break;
+                }
+                awaiting_pong = true;
                 if ws_send_with_timeout(&mut socket, Frame::ping(Vec::new())).await.is_err() {
+                    peer_unresponsive = true;
                     break;
                 }
             }
             maybe_msg = socket.next_frame() => {
                 match maybe_msg {
-                    Ok(frame) => match frame.opcode() {
-                        OpCode::Text => {
-                            if let Ok(text) = std::str::from_utf8(frame.payload()) {
-                                if let Ok(msg) = serde_json::from_str::<WsClientMessage>(text) {
-                                    if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
-                                        handle_ws_client_message(&st, client_id, unhandled).await;
-                                    }
-                                }
-                            }
-                        }
-                        OpCode::Close => {
-                            flush_obligated_close = true;
+                    Ok(frame) => {
+                        awaiting_pong = false;
+                        if let Some(flush) = handle_inbound_ws_frame(&st, client_id, frame).await {
+                            flush_obligated_close = flush;
                             break;
                         }
-                        _ => {}
-                    },
+                    }
                     Err(_) => {
                         flush_obligated_close = true;
                         break;
@@ -201,7 +222,9 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
         }
     }
 
-    finish_ws_close(&mut socket, flush_obligated_close).await;
+    if !peer_unresponsive {
+        finish_ws_close(&mut socket, flush_obligated_close).await;
+    }
     lock_or_recover(&st.ws_clients).remove(&client_id);
     st.app_state.remove_socket(client_id);
     log_debug_fields(

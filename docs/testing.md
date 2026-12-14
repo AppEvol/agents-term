@@ -27,6 +27,7 @@ Our testing strategy is built around three core principles:
 | Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --features fuzzing --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `android-build-and-unit` |
+| Network chaos proxy integration tests | In-process TCP/WS fault proxies (`daemon/tests/network_chaos.rs`, `android/app/src/test/.../chaos/`) injecting blackholes, 2 KB/s throttling, RSTs, and jitter | `cargo test --manifest-path daemon/Cargo.toml --test network_chaos` & `gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.chaos.*'` | `rust-daemon-build-and-test`, `android-build-and-unit` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon/src/`, `daemon/tests/`) and POSIX `install.sh` tests (`daemon/installer/test_install.py`) | `cargo test --manifest-path daemon/Cargo.toml` & `python3 -m unittest discover -s daemon/installer` | `rust-daemon-build-and-test`, `installer-tests` |
 | Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros, including the [virtual desktop](virtual-desktop.md#testing) against each distro's real `Xvnc` (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `linux-vm-e2e` |
 | Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`android/app/src/androidTest/`) | Rely on CI; target single tests locally only when debugging | `android-e2e` |
@@ -293,6 +294,20 @@ Long-lived daemons and mobile sessions must not leak file descriptors, child/zom
 ```bash
 cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak
 gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'
+```
+
+---
+
+## Network Chaos Proxy Tests
+
+Real mobile failures occur across Wi-Fi ↔ 5G handoffs and degraded cellular links where loopback tests never see half-open sockets or mid-frame resets. Both sides include programmable in-process TCP fault proxies (`daemon/tests/common/chaos_proxy.rs` and `android/app/src/test/java/com/appevol/agentsterm/chaos/TcpChaosProxy.kt`) injecting silent blackholes (no FIN/RST), 2 KB/s upload throttling, mid-frame/mid-body/pre-response TCP RSTs (`SO_LINGER = 0`), small-chunk fragmentation, and seeded jitter:
+
+- **Daemon chaos (`daemon/tests/network_chaos.rs`):** Exercises the real `agentsterm-daemon` binary on `/ws` (including `permessage-deflate`), `/api/tabs/:id/pty`, attachment uploads, and idempotent `clientMutationId` retries (`send`, `edit`, `interrupt`), verifying missed-Pong half-open client reaping, slow-reader eviction under broadcast bursts, orphan-free upload aborts, and `afterSeq` catch-up.
+- **Android chaos (`android/app/src/test/java/com/appevol/agentsterm/chaos/`):** Exercises the real OkHttp TCP/WS stack across `AgentsTermRepository`, `AgentsTermApiClient`, `AttachmentController`, `PtyTabSession` (with `libghostty-vt` JNI), and `DesktopStreamSession`, verifying ping-timeout detection, exponential backoff, incremental WS catch-up, idempotent retries, download retries, throttled/aborted uploads, and desktop frame preservation.
+
+```bash
+cargo test --manifest-path daemon/Cargo.toml --test network_chaos
+gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.chaos.*'
 ```
 
 ---
