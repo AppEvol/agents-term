@@ -21,8 +21,11 @@ internal data class MathReplacement(
     val start: Int,
     val end: Int,
     val rendered: String,
-    val isSpatial: Boolean,
-)
+    val blockNode: MathNode? = null,
+) {
+    val isSpatial: Boolean
+        get() = blockNode != null
+}
 
 internal class MathPreprocessResult(
     val masked: String,
@@ -238,6 +241,7 @@ internal object MathPreprocessor {
                     token.close,
                     state.protectedRanges,
                     state.protectedIdx,
+                    state.lineBlockquoteDepth,
                 )
             } else {
                 findInlineClose(source, bodyStart, token.close)
@@ -299,7 +303,7 @@ internal object MathPreprocessor {
                     start = start,
                     end = source.length,
                     rendered = raw,
-                    isSpatial = false,
+                    blockNode = null,
                 ),
             pendingStart = pending,
             stopScanning = true,
@@ -313,31 +317,60 @@ internal object MathPreprocessor {
         spanEnd: Int,
         formula: String,
     ): MathReplacement {
-        val rendered =
-            if (formula.length < MAX_MATH_CHARS) {
-                val mode =
-                    when {
-                        !token.isDisplay -> MathMode.Inline
-                        state.isInsideContainer(start) -> MathMode.NestedDisplay
-                        else -> MathMode.Display
-                    }
-                TexMathRenderer.render(formula, mode)
+        if (!token.isDisplay) {
+            val rendered =
+                if (formula.length < MAX_MATH_CHARS) {
+                    TexMathRenderer.render(formula, MathMode.Inline)
+                } else {
+                    null
+                }
+            return if (rendered != null) {
+                MathReplacement(start = start, end = spanEnd, rendered = rendered.text)
             } else {
-                null
+                MathReplacement(
+                    start = start,
+                    end = spanEnd,
+                    rendered = state.source.substring(start, spanEnd),
+                )
             }
-        return if (rendered != null) {
+        }
+        val cleanFormula =
+            if (state.lineBlockquoteDepth > 0) {
+                stripBlockquotePrefixes(formula, state.lineBlockquoteDepth)
+            } else {
+                formula
+            }
+        if (cleanFormula.length >= MAX_MATH_CHARS) {
+            return MathReplacement(
+                start = start,
+                end = spanEnd,
+                rendered = state.source.substring(start, spanEnd),
+            )
+        }
+        val insideContainer = state.isInsideContainer(start)
+        if (insideContainer && !state.precededByBlankLineOrStart()) {
+            val inlineFallback = TexMathRenderer.render(cleanFormula, MathMode.NestedDisplay)
+            if (inlineFallback != null && !inlineFallback.isSpatial) {
+                return MathReplacement(
+                    start = start,
+                    end = spanEnd,
+                    rendered = inlineFallback.text,
+                )
+            }
+        }
+        val ast = TexMathAstParser.parse(cleanFormula)
+        return if (ast != null) {
             MathReplacement(
                 start = start,
                 end = spanEnd,
-                rendered = rendered.text,
-                isSpatial = rendered.isSpatial,
+                rendered = mathNodeToPlainText(ast),
+                blockNode = ast,
             )
         } else {
             MathReplacement(
                 start = start,
                 end = spanEnd,
                 rendered = state.source.substring(start, spanEnd),
-                isSpatial = false,
             )
         }
     }
@@ -407,39 +440,107 @@ internal object MathPreprocessor {
         close: String,
         protectedRanges: List<SpanRange>,
         startProtectedIdx: Int,
+        blockquoteDepth: Int,
     ): CloseMatch? {
+        val searchLimit =
+            if (blockquoteDepth > 0) {
+                findBlockquoteRangeEnd(source, bodyStart, blockquoteDepth)
+            } else {
+                source.length
+            }
         var pos = bodyStart
         var protIdx = startProtectedIdx
         var multilineClose = false
-        while (pos <= source.length - close.length) {
+        while (pos <= searchLimit - close.length) {
             val found = source.indexOf(close, pos)
-            if (found == -1) return null
-            if (isEscaped(source, found)) {
+            if (found == -1 || found > searchLimit - close.length) return null
+            protIdx = advanceProtectedCursor(protectedRanges, protIdx, found)
+            if (
+                isEscaped(source, found) ||
+                    overlapsProtectedRange(protectedRanges, protIdx, found + close.length)
+            ) {
                 pos = found + 1
                 continue
             }
-            while (protIdx < protectedRanges.size && protectedRanges[protIdx].end <= found) {
-                protIdx++
+            if (!hasTrailingNonWhitespaceOnLine(source, found + close.length)) {
+                return CloseMatch(end = found, rejectedClose = false)
             }
-            val overlapsProtected =
-                protIdx < protectedRanges.size &&
-                    protectedRanges[protIdx].start < found + close.length
-            if (overlapsProtected) {
+            if (multilineClose || hasNewlineBetween(source, bodyStart, found)) {
+                multilineClose = true
                 pos = found + 1
-                continue
-            }
-            if (hasTrailingNonWhitespaceOnLine(source, found + close.length)) {
-                if (multilineClose || hasNewlineBetween(source, bodyStart, found)) {
-                    multilineClose = true
-                    pos = found + 1
-                    continue
-                }
+            } else {
                 return CloseMatch(end = found, rejectedClose = true)
             }
-            return CloseMatch(end = found, rejectedClose = false)
         }
         return null
     }
+
+    private fun advanceProtectedCursor(
+        protectedRanges: List<SpanRange>,
+        startIdx: Int,
+        offset: Int,
+    ): Int {
+        var idx = startIdx
+        while (idx < protectedRanges.size && protectedRanges[idx].end <= offset) {
+            idx++
+        }
+        return idx
+    }
+
+    private fun overlapsProtectedRange(
+        protectedRanges: List<SpanRange>,
+        idx: Int,
+        spanEnd: Int,
+    ): Boolean = idx < protectedRanges.size && protectedRanges[idx].start < spanEnd
+
+    private fun findBlockquoteRangeEnd(source: String, start: Int, requiredDepth: Int): Int {
+        var i = start
+        while (i < source.length) {
+            val nl = source.indexOf('\n', i)
+            if (nl == -1) return source.length
+            val nextLineStart = nl + 1
+            if (nextLineStart >= source.length) return source.length
+            if (countBlockquoteDepth(source, nextLineStart) < requiredDepth) {
+                return nl
+            }
+            i = nextLineStart
+        }
+        return source.length
+    }
+
+    private fun countBlockquoteDepth(source: String, lineStart: Int): Int {
+        var i = lineStart
+        var depth = 0
+        while (i < source.length && source[i] != '\n') {
+            when {
+                source[i] == '>' -> {
+                    depth++
+                    i++
+                }
+                source[i] == ' ' || source[i] == '\t' -> i++
+                else -> break
+            }
+        }
+        return depth
+    }
+
+    private fun stripBlockquotePrefixes(formula: String, maxDepth: Int): String =
+        formula.split('\n').joinToString("\n") { line ->
+            var idx = 0
+            var stripped = 0
+            while (idx < line.length && stripped < maxDepth) {
+                var j = idx
+                while (j < line.length && (line[j] == ' ' || line[j] == '\t')) j++
+                if (j < line.length && line[j] == '>') {
+                    stripped++
+                    idx = j + 1
+                    if (idx < line.length && line[idx] == ' ') idx++
+                } else {
+                    break
+                }
+            }
+            line.substring(idx)
+        }
 
     private fun hasTrailingNonWhitespaceOnLine(source: String, start: Int): Boolean {
         var i = start
@@ -493,6 +594,7 @@ internal object MathPreprocessor {
         var scanned: Int = 0
         var lineStart: Int = 0
         var lineHasText: Boolean = false
+        var lineBlockquoteDepth: Int = 0
         var protectedIdx: Int = 0
         var containerIdx: Int = 0
 
@@ -501,12 +603,34 @@ internal object MathPreprocessor {
             if (nlIdx != -1) {
                 lineStart = nlIdx + 1
                 lineHasText = false
+                lineBlockquoteDepth = 0
             }
             val checkFrom = maxOf(scanned, lineStart)
-            if (!lineHasText && hasNonWhitespaceInRange(source, checkFrom, offset)) {
-                lineHasText = true
+            if (!lineHasText) {
+                for (i in checkFrom until offset) {
+                    val ch = source[i]
+                    when {
+                        ch == '>' -> lineBlockquoteDepth++
+                        !ch.isWhitespace() -> {
+                            lineHasText = true
+                            break
+                        }
+                    }
+                }
             }
             scanned = offset
+        }
+
+        fun precededByBlankLineOrStart(): Boolean {
+            if (lineStart <= 0) return true
+            val prevLineEnd = lineStart - 1
+            var i = prevLineEnd - 1
+            while (i >= 0 && source[i] != '\n') {
+                val ch = source[i]
+                if (ch != '>' && !ch.isWhitespace()) return false
+                i--
+            }
+            return true
         }
 
         fun advanceCursors() {
@@ -540,12 +664,5 @@ internal object MathPreprocessor {
             if (text[i] == '\n') return i
         }
         return -1
-    }
-
-    private fun hasNonWhitespaceInRange(text: String, start: Int, end: Int): Boolean {
-        for (i in start until end) {
-            if (!text[i].isWhitespace()) return true
-        }
-        return false
     }
 }

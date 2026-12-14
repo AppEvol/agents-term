@@ -475,10 +475,13 @@ class StreamingMarkdownPbtTest {
     }
 
     private fun generateMathBlock(rng: PbtRng, eol: String): String =
-        when (rng.nextInt(4)) {
+        when (rng.nextInt(6)) {
             0 -> "$$$eol\\frac{${rng.nextAsciiWord(1, 4)}}{${rng.nextAsciiWord(1, 4)}}$eol$$"
             1 -> "\\[$eol\\alpha^2 + \\beta_1 = \\gamma$eol\\]"
             2 -> "echo \$\$$eol${generateInlineText(rng)}"
+            3 ->
+                "\\[$eol\\boxed{\\begin{aligned}x &= \\frac{1}{2} \\\\ y &= z^2\\end{aligned}}$eol\\]"
+            4 -> "> $$ $eol> \\int_0^1 x^2\\,dx = \\frac{1}{3}$eol> $$"
             else -> "$$$eol\\text{Target} = \\$15,995 + \\$3,000$eol$$"
         }
 

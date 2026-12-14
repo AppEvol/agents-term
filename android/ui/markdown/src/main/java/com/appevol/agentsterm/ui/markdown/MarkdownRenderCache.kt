@@ -20,11 +20,14 @@ class MarkdownRenderCache(
     val tableColumnWidthCache: MarkdownTableColumnWidthCache = MarkdownTableColumnWidthCache(),
     val horizontalScrollStore: SharedHorizontalScrollStore = SharedHorizontalScrollStore(),
 ) {
+    internal val mathLayoutCache: MathLayoutCache = MathLayoutCache()
+
     fun clear() {
         linkRouter.clear()
         inlineTextCache.clear()
         tableColumnWidthCache.clear()
         horizontalScrollStore.clear()
+        mathLayoutCache.clear()
     }
 }
 
