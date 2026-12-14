@@ -236,7 +236,7 @@ class AgentChatAndTabsE2ETest {
         val uri = activeDaemon.pairingUri()
         harness.launchWithPairingUri(activeDaemon)
         harness.waitForText("Tab 1")
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForTag("create_tab_button")
 
         val otherClient = AgentsTermApiClient()
@@ -253,7 +253,7 @@ class AgentChatAndTabsE2ETest {
         }
         composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().assertIsNotEnabled()
         harness.pressBack()
-        composeRule.onNodeWithTag("top_new_tab_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_tab_new_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("open_drawer_button").performClick()
         harness.waitForText("PERSISTENT TABS (10)")
         composeRule
@@ -271,7 +271,7 @@ class AgentChatAndTabsE2ETest {
             .performClick()
         harness.waitForTagGone("create_tab_button")
         harness.waitForTag("quick_tab_tab_11")
-        composeRule.onNodeWithTag("top_new_tab_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("quick_tab_new_button").assertIsNotEnabled()
     }
 
     @Test
@@ -302,8 +302,8 @@ class AgentChatAndTabsE2ETest {
 
         harness.waitForText("Hello from Primary Agent")
 
-        // Create a second tab (Shell) via the top bar + button
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        // Create a second tab (Shell) via the bottom tab strip + button
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Build Shell")
@@ -451,7 +451,9 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("model_picker_chip").assertTextContains("claude-custom-exp")
 
         // 5) Shell tabs should NOT display the model picker chip
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_new_button")
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Plain Shell")
@@ -616,7 +618,7 @@ class AgentChatAndTabsE2ETest {
         }
 
         // 3) Create a Plan Only tab and verify default prompt omits the full-access close-tab line
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
         harness.scrollNewTabTo("permission_mode", "new_tab_permission_plan").performClick()
@@ -627,7 +629,7 @@ class AgentChatAndTabsE2ETest {
         assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_SYSTEM_PROMPT, planSaved)
 
         // 4) Create a coding-agent tab with system prompt toggled OFF (empty)
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
         harness.scrollNewTabTo("system_prompt", "new_tab_system_prompt_switch").performClick()
@@ -639,7 +641,7 @@ class AgentChatAndTabsE2ETest {
         assertNull(activeDaemon.tabSystemPrompt("tab_3"))
 
         // 5) Shell tab does not show system prompt controls
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         assertTrue(

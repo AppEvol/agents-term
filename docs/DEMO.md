@@ -65,7 +65,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
 1) **Launch Claude Code (`Opus 5.5`) for security bug triage:**
    Starting from the `demo` tab in the `agents-term` repo
    (`/home/ned/projects/agents-term`):
-   - Tap `top_new_tab_button` and run `wait --tag agent_option_claude`.
+   - Tap `quick_tab_new_button` and run `wait --tag agent_option_claude`.
    - Tap **Claude Code** (`agent_option_claude`) and pause ~1 s so viewers see
      the working directory picker (`agents-term`), live model throughput chips
      (`Opus 5.5 · ... tokens/s`), and Tool Permission Mode (`Full Access`).
@@ -82,7 +82,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
      group), then immediately move to Step 2 while it runs in the background.
 
 2) **Launch Codex (`GPT-6-Sol`) for live cross-tab awareness:**
-   - Tap `top_new_tab_button` and `wait --tag agent_option_codex`.
+   - Tap `quick_tab_new_button` and `wait --tag agent_option_codex`.
    - Tap **Codex** (`agent_option_codex`), confirm `agents-term` cwd and the
      default **GPT-6-Sol** model, scroll down (`scroll down --amount 0.8`),
      `wait --tag create_tab_button`, and tap `create_tab_button`.
@@ -116,7 +116,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
        `Include Android logcat`, `Auto-upload on errors`, `Allow VM agents to
        inspect the app`, `Allow VM agents to control the app`, and `Allow VM
        agents to record the screen`).
-   - Tap `settings_back_button` and `wait --tag top_new_tab_button` to return
+   - Tap `settings_back_button` and `wait --tag quick_tab_new_button` to return
      cleanly to the workspace.
 
 4) **Review Claude Code's security findings and request a design plan for `#204`:**
@@ -153,7 +153,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
 
 6) **Interactive Shell PTY mode demo (opening `/tmp`):**
    While Claude Code and Codex finish their deeper background turns:
-   - Tap `top_new_tab_button` and `wait --tag agent_option_shell`.
+   - Tap `quick_tab_new_button` and `wait --tag agent_option_shell`.
    - Tap **Shell (`bash`)** (`agent_option_shell`) and
      `wait --tag new_tab_shell_mode_pty`.
    - Tap **Interactive terminal (PTY)** (`new_tab_shell_mode_pty`) and pause
@@ -268,7 +268,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
 
 ## Quick Reference — Verified UI Test Tags
 
-- **Workspace & navigation:** `open_drawer_button`, `top_new_tab_button`,
+- **Workspace & navigation:** `open_drawer_button`, `quick_tab_new_button`,
   `top_debug_dump_button`, `overflow_menu_button`, `menu_app_settings`,
   `menu_recently_closed_tabs`, `quick_tab_<tab_id>`, `tab_task_summary_card`
 - **Tabs drawer:** `drawer_new_tab_button`, `drawer_close_finished_button`,

@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -440,5 +443,62 @@ class QuickTabStripUiTest {
         composeRule
             .onNodeWithTag("quick_tab_indicator_notes", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun workspaceScaffoldDocksQuickTabStripWithNewTabButtonAtBottomAndOmitsTopPlusButton() {
+        var tabs by mutableStateOf(makeTabs(2))
+        var newTabClicks = 0
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                WorkspaceScaffold(
+                    state =
+                        WorkspaceChromeState(
+                            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+                            connectionState = ConnectionState.CONNECTED,
+                            tabs = tabs,
+                            selectedTabId = "tab_1",
+                        ),
+                    isExpanded = false,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    actions = WorkspaceActions(onNewTab = { newTabClicks++ }),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule.onAllNodesWithTag("top_new_tab_button").fetchSemanticsNodes().isEmpty(),
+        )
+        val topBarBounds = composeRule.onNodeWithTag("workspace_top_bar").getBoundsInRoot()
+        val stripBounds = composeRule.onNodeWithTag("quick_tab_strip").getBoundsInRoot()
+        val newBtnBounds = composeRule.onNodeWithTag("quick_tab_new_button").getBoundsInRoot()
+        val notesBounds = composeRule.onNodeWithTag("quick_tab_notes").getBoundsInRoot()
+        val indicatorBounds =
+            composeRule
+                .onNodeWithTag("quick_tab_indicator_tab_1", useUnmergedTree = true)
+                .getBoundsInRoot()
+        val tabBounds = composeRule.onNodeWithTag("quick_tab_tab_1").getBoundsInRoot()
+
+        assertTrue(
+            "Expected quick_tab_strip ($stripBounds) docked below workspace_top_bar ($topBarBounds)",
+            stripBounds.top > topBarBounds.bottom,
+        )
+        assertTrue(
+            "Expected quick_tab_new_button ($newBtnBounds) at trailing edge right of notes ($notesBounds)",
+            newBtnBounds.left > notesBounds.right,
+        )
+        assertTrue(
+            "Expected active tab indicator ($indicatorBounds) at top edge of bottom tab pill ($tabBounds)",
+            indicatorBounds.top <= tabBounds.top + 1.dp,
+        )
+
+        composeRule.onNodeWithTag("quick_tab_new_button").assertIsEnabled().performClick()
+        assertEquals(1, newTabClicks)
+
+        composeRule.runOnIdle { tabs = makeTabs(MAX_OPEN_TABS) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_tab_new_button").assertIsNotEnabled()
     }
 }

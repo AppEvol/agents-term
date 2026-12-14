@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -101,8 +103,10 @@ internal fun QuickTabStrip(
     finishedTabIds: Set<String> = emptySet(),
     isNotesSelected: Boolean = false,
     notesBadgeCount: Int = 0,
+    canCreateTab: Boolean = true,
     onSelectNotes: () -> Unit = {},
     onSelect: (String) -> Unit,
+    onNewTab: () -> Unit = {},
 ) {
     val strip = AppTheme.tabStrip
     val scrollState = rememberScrollState()
@@ -150,18 +154,18 @@ internal fun QuickTabStrip(
         color = strip.background,
         modifier = Modifier.fillMaxWidth().testTag("quick_tab_strip"),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
             HorizontalDivider(
                 thickness = 1.dp,
                 color = strip.baselineColor,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.TopCenter),
             )
             Row(
-                modifier = Modifier.fillMaxWidth().selectableGroup().padding(top = 6.dp),
-                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.fillMaxWidth().selectableGroup().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.Top,
             ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.Top,
                     modifier =
                         Modifier.scrollable(
                                 state = scrollState,
@@ -180,7 +184,7 @@ internal fun QuickTabStrip(
                         Spacer(Modifier.width(8.dp))
                         Box(
                             modifier =
-                                Modifier.padding(bottom = 11.dp)
+                                Modifier.padding(top = 13.dp)
                                     .width(1.dp)
                                     .height(18.dp)
                                     .background(strip.baselineColor)
@@ -195,9 +199,9 @@ internal fun QuickTabStrip(
                             Modifier.weight(1f)
                                 .horizontalEdgeFade(scrollState)
                                 .horizontalScroll(scrollState)
-                                .padding(start = 2.dp, end = 12.dp),
+                                .padding(horizontal = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Bottom,
+                        verticalAlignment = Alignment.Top,
                     ) {
                         val firstUnpinnedIndex = tabs.indexOfFirst { !it.pinned }
                         val showPinnedDivider = firstUnpinnedIndex > 0
@@ -205,7 +209,7 @@ internal fun QuickTabStrip(
                             if (showPinnedDivider && index == firstUnpinnedIndex) {
                                 Box(
                                     modifier =
-                                        Modifier.padding(bottom = 11.dp)
+                                        Modifier.padding(top = 13.dp)
                                             .width(1.dp)
                                             .height(18.dp)
                                             .background(strip.baselineColor)
@@ -234,6 +238,36 @@ internal fun QuickTabStrip(
                             )
                         }
                     }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier =
+                        Modifier.scrollable(
+                                state = scrollState,
+                                orientation = Orientation.Horizontal,
+                                reverseDirection = true,
+                            )
+                            .padding(end = 12.dp),
+                ) {
+                    if (tabs.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier =
+                                Modifier.padding(top = 13.dp)
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(strip.baselineColor)
+                                    .testTag("quick_tab_new_divider"),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    QuickNewTabButton(
+                        enabled = canCreateTab,
+                        strip = strip,
+                        onClick = onNewTab,
+                    )
                 }
             }
         }
@@ -282,6 +316,21 @@ private fun QuickTabItem(
                 .clickable(onClick = onSelect)
                 .testTag("quick_tab_${tab.id}"),
     ) {
+        Box(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .height(3.5.dp)
+                    .clip(indicatorShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    )
+                    .then(
+                        if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}")
+                        else Modifier,
+                    ),
+        )
+        Spacer(Modifier.height(4.dp))
         Surface(
             shape = tabShape,
             color = containerColor,
@@ -337,21 +386,6 @@ private fun QuickTabItem(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 2.dp)
-                    .height(3.5.dp)
-                    .clip(indicatorShape)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    )
-                    .then(
-                        if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}")
-                        else Modifier,
-                    ),
-        )
     }
 }
 
@@ -395,6 +429,20 @@ private fun QuickNotesTabItem(
                 .clickable(onClick = onSelect)
                 .testTag("quick_tab_notes"),
     ) {
+        Box(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .height(3.5.dp)
+                    .clip(strip.indicatorShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    )
+                    .then(
+                        if (selected) Modifier.testTag("quick_tab_indicator_notes") else Modifier,
+                    ),
+        )
+        Spacer(Modifier.height(4.dp))
         Surface(
             shape = tabShape,
             color = containerColor,
@@ -442,20 +490,59 @@ private fun QuickNotesTabItem(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 2.dp)
-                    .height(3.5.dp)
-                    .clip(strip.indicatorShape)
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    )
-                    .then(
-                        if (selected) Modifier.testTag("quick_tab_indicator_notes") else Modifier,
-                    ),
-        )
+    }
+}
+
+@Composable
+private fun QuickNewTabButton(
+    enabled: Boolean,
+    strip: QuickTabStripChrome,
+    onClick: () -> Unit,
+) {
+    val label = newTabButtonLabel(enabled)
+    val tabShape = themedCorner(10.dp)
+    val containerColor =
+        if (enabled) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+        }
+    val iconTint =
+        if (enabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier =
+            Modifier.width(IntrinsicSize.Max)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .clickable(enabled = enabled, onClick = onClick)
+                .testTag("quick_tab_new_button"),
+    ) {
+        Spacer(Modifier.height(7.5.dp))
+        Surface(
+            shape = tabShape,
+            color = containerColor,
+            border = strip.unselectedTabBorder,
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }
 

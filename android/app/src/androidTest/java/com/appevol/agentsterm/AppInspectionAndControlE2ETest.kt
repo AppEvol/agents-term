@@ -317,7 +317,7 @@ class AppInspectionAndControlE2ETest {
         // Open NewTabSheet with post-action uiDiff (no screenshot needed), verify active-modal
         // filtering, target by node --id, and dismiss the ModalBottomSheet cleanly with key back.
         val openedSheet =
-            agent("tap", """{"tag":"top_new_tab_button","after":"diff","settleMs":600}""")
+            agent("tap", """{"tag":"quick_tab_new_button","after":"diff","settleMs":600}""")
         val openDiff = openedSheet["uiDiff"] as Map<String, Any?>
         assertEquals(true, openDiff["changed"])
         agentWaitsFor("NewTabSheet modal") { nodes("""{"tag":"new_tab_sheet"}""").isNotEmpty() }

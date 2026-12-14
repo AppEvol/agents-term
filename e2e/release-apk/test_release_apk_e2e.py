@@ -444,7 +444,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
                             or self._ui_nodes(tag="menu_app_settings")
                         ):
                             self._app_cli_json("key", "back")
-                        elif self._ui_nodes(tag="top_new_tab_button") or self._ui_nodes(tag="empty_new_tab_button"):
+                        elif self._ui_nodes(tag="quick_tab_new_button") or self._ui_nodes(tag="empty_new_tab_button"):
                             return data
                         else:
                             self._app_cli_json("key", "back")
@@ -454,7 +454,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
                         lambda: (
                             not self._ui_nodes(tag="create_tab_button")
                             and bool(
-                                self._ui_nodes(tag="top_new_tab_button") or self._ui_nodes(tag="empty_new_tab_button")
+                                self._ui_nodes(tag="quick_tab_new_button") or self._ui_nodes(tag="empty_new_tab_button")
                             )
                         ),
                         timeout=10.0,
@@ -466,7 +466,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         if self._ui_nodes(tag="empty_new_tab_button"):
             self._app_cli_json("tap", "--tag", "empty_new_tab_button")
         else:
-            self._app_cli_json("tap", "--tag", "top_new_tab_button")
+            self._app_cli_json("tap", "--tag", "quick_tab_new_button")
         self._wait_for_tag(f"agent_option_{agent}")
         self._app_cli_json("tap", "--tag", f"agent_option_{agent}")
         if agent == "shell":
@@ -592,16 +592,16 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertGreater(ui_result["nodeCount"], 0, ui_json)
         self.assertIsInstance(ui_result.get("roots"), list, ui_json)
         tags = {node.get("tag") for node in self._collect_ui_nodes(ui_result) if node.get("tag")}
-        self.assertIn("top_new_tab_button", tags)
+        self.assertIn("quick_tab_new_button", tags)
         self.assertIn("overflow_menu_button", tags)
 
         brief_proc = self._app_cli_raw("ui", "--brief")
         self.assertEqual(brief_proc.returncode, 0, brief_proc.stderr)
-        self.assertIn("#top_new_tab_button", brief_proc.stdout)
+        self.assertIn("#quick_tab_new_button", brief_proc.stdout)
         self.assertIn("window[", brief_proc.stdout)
 
         # Verify single-RPC `--ui-diff` + reliable modal `key back` dismissal without screenshots.
-        open_diff = self._app_cli_json("tap", "--tag", "top_new_tab_button", "--ui-diff", "--settle", "0.4")
+        open_diff = self._app_cli_json("tap", "--tag", "quick_tab_new_button", "--ui-diff", "--settle", "0.4")
         self.assertTrue(open_diff.get("ok"), open_diff)
         self.assertIsInstance(open_diff["result"].get("uiDiff"), dict, open_diff)
         self.assertTrue(open_diff["result"]["uiDiff"].get("changed"), open_diff)
@@ -881,7 +881,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
 
         # Return to Workspace and verify zero crashes or R8 reflection/JNI errors in logcat.
         self._app_cli_json("tap", "--tag", "settings_back_button")
-        self._wait_for_tag("top_new_tab_button")
+        self._wait_for_tag("quick_tab_new_button")
 
         crash = self._app_cli_json("crash")
         self.assertFalse(crash["result"]["hasCrash"], crash)

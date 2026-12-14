@@ -1,0 +1,3 @@
+- **Bottom-docked tab strip and thumb-first side drawer** ([PR #487](https://github.com/AppEvol/agents-term/pull/487)):
+  - Moved the mobile quick tab strip (with pinned Notes tab) and `+` New Tab button to the bottom of the main workspace screen, keeping the drawer menu and overflow menu at the top and hiding the bottom strip while the soft keyboard is open.
+  - Reordered the side drawer to a thumb-first bottom layout placing Recently closed, Settings & Debug, Notes/Search, and `+ New Tab` at the bottom below the persistent tabs list.

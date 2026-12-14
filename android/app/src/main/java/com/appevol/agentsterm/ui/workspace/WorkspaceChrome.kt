@@ -255,6 +255,7 @@ internal fun WorkspaceScaffold(
         previousActiveTabId = currentId
     }
     val isImeVisible = WindowInsets.isImeVisible
+    val showBottomTabStrip = !isExpanded && !isImeVisible
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -285,17 +286,6 @@ internal fun WorkspaceScaffold(
                     actions = actions,
                     daemonUpdateActions = daemonUpdateActions,
                 )
-                if (!isExpanded) {
-                    QuickTabStrip(
-                        tabs = state.orderedTabs,
-                        activeTabId = activeTab?.id,
-                        finishedTabIds = finishedTabIds,
-                        isNotesSelected = uiState.isNotesSelected,
-                        notesBadgeCount = uiState.notesBadgeCount,
-                        onSelectNotes = actions.onSelectNotes,
-                        onSelect = actions.onSelectTab,
-                    )
-                }
                 if (!uiState.isNotesSelected) {
                     ActiveTabSummaryBanner(
                         activeTab = activeTab,
@@ -325,9 +315,26 @@ internal fun WorkspaceScaffold(
                 }
             }
         },
+        bottomBar = {
+            if (showBottomTabStrip) {
+                QuickTabStrip(
+                    tabs = state.orderedTabs,
+                    activeTabId = activeTab?.id,
+                    finishedTabIds = finishedTabIds,
+                    isNotesSelected = uiState.isNotesSelected,
+                    notesBadgeCount = uiState.notesBadgeCount,
+                    canCreateTab = state.canCreateTab,
+                    onSelectNotes = actions.onSelectNotes,
+                    onSelect = actions.onSelectTab,
+                    onNewTab = actions.onNewTab,
+                )
+            }
+        },
     ) { innerPadding ->
+        val contentPaddingModifier =
+            Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
         if (uiState.isNotesSelected && notesContent != null) {
-            notesContent(Modifier.padding(innerPadding))
+            notesContent(contentPaddingModifier)
         } else if (activeTab == null) {
             NoTabsPlaceholder(
                 connectionState = state.connectionState,
@@ -337,7 +344,7 @@ internal fun WorkspaceScaffold(
                 onCreateTab = actions.onNewTab,
                 onOpenRecentlyClosed = actions.onOpenRecentlyClosed,
                 onOpenSettings = actions.onOpenSettings,
-                modifier = Modifier.padding(innerPadding),
+                modifier = contentPaddingModifier,
             )
         } else if (activeTab.isPtyShell && chatActions.ptySessionProvider != null) {
             val sessionProvider = chatActions.ptySessionProvider
@@ -351,11 +358,11 @@ internal fun WorkspaceScaffold(
                     session = ptySession,
                     palette = resolvedPtyPalette,
                     onShowMessage = actions.onShowMessage,
-                    modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+                    modifier = contentPaddingModifier,
                 )
             }
         } else {
-            Column(modifier = Modifier.padding(innerPadding)) {
+            Column(modifier = contentPaddingModifier) {
                 val desktop = chatActions.desktop
                 if (desktop != null && !activeTab.agent.isShell) {
                     DesktopPane(status = state.desktopStatus, source = desktop)

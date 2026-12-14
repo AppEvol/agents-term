@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -116,16 +115,6 @@ internal fun WorkspaceTopBar(
                             tint = titleBar.semantic.success,
                         )
                     }
-                }
-                TitleBarIconButton(
-                    onClick = actions.onNewTab,
-                    enabled = state.canCreateTab,
-                    modifier = Modifier.testTag("top_new_tab_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = newTabButtonLabel(state.canCreateTab),
-                    )
                 }
                 WorkspaceOverflowMenuButton(
                     state = state,

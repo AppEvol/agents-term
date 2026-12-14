@@ -144,7 +144,7 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("ssh_confirm_host_key_button").performClick()
         // Wait until ConnectScreen closes and the workspace top bar appears (works with 0 or >0
         // tabs).
-        waitForTag("top_new_tab_button", timeoutMs = 60_000L)
+        waitForTag("quick_tab_new_button", timeoutMs = 60_000L)
     }
 
     private fun createTab(agentType: String, name: String) {
@@ -156,7 +156,7 @@ class RealVmDockerE2ETest {
         if (hasEmptyButton) {
             composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         } else {
-            composeRule.onNodeWithTag("top_new_tab_button").performClick()
+            composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         }
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
@@ -205,7 +205,7 @@ class RealVmDockerE2ETest {
         scrollSettingsTo("debug_sharing", "debug_sharing_switch").performClick()
         scrollSettingsTo("debug_sharing", "debug_remote_inspection_switch").performClick()
         composeRule.onNodeWithTag("settings_back_button").performClick()
-        waitForTag("top_new_tab_button")
+        waitForTag("quick_tab_new_button")
 
         // Invoke native agents_term_app_cli symlink from inside the zero-dependency Docker VM via a
         // real Shell tab.
@@ -349,7 +349,7 @@ class RealVmDockerE2ETest {
         if (hasEmptyButton) {
             composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         } else {
-            composeRule.onNodeWithTag("top_new_tab_button").performClick()
+            composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         }
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
