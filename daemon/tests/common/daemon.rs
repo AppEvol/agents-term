@@ -16,6 +16,7 @@ pub struct DaemonBuilder {
     extra_bin: Option<PathBuf>,
     isolate_path: bool,
     extra_args: Vec<OsString>,
+    extra_envs: Vec<(OsString, OsString)>,
     include_trace_args: bool,
     remove_home_on_drop: bool,
     assert_timestamp: bool,
@@ -29,6 +30,7 @@ impl DaemonBuilder {
             extra_bin: None,
             isolate_path: false,
             extra_args: Vec::new(),
+            extra_envs: Vec::new(),
             include_trace_args: true,
             remove_home_on_drop: false,
             assert_timestamp: true,
@@ -69,6 +71,11 @@ impl DaemonBuilder {
         self
     }
 
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.extra_envs.push((key.into(), value.into()));
+        self
+    }
+
     pub fn with_trace_args(mut self, include: bool) -> Self {
         self.include_trace_args = include;
         self
@@ -96,6 +103,9 @@ impl DaemonBuilder {
             .env("HOME", &self.home)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (k, v) in &self.extra_envs {
+            cmd.env(k, v);
+        }
 
         if let Some(ref app_home) = self.app_home {
             cmd.env("AGENTSTERM_HOME", app_home);

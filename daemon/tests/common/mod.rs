@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+pub mod chaos_proxy;
 pub mod daemon;
 pub mod http;
 pub mod ws;

@@ -13,7 +13,7 @@ use crate::sys::log::{log_debug_fields, log_info_fields, LogValue};
 
 use super::auth::error_status;
 use super::ws::{finish_ws_close, ws_send_with_timeout};
-use super::{AppState, RequestId, PING_INTERVAL, PTY_WS_MAX_MESSAGE_BYTES};
+use super::{ws_ping_interval, AppState, RequestId, PTY_WS_MAX_MESSAGE_BYTES};
 
 struct PtyConnectParams {
     tab_id: String,
@@ -184,10 +184,13 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
         return;
     }
 
-    let mut ping_interval = tokio::time::interval(PING_INTERVAL);
+    let mut ping_interval = tokio::time::interval(ws_ping_interval());
+    ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.tick().await;
     let mut ws_shutdown = st.ws_shutdown.clone();
     let mut flush_obligated_close = false;
+    let mut awaiting_pong = false;
+    let mut peer_unresponsive = false;
 
     loop {
         if *ws_shutdown.borrow() {
@@ -204,6 +207,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
                     Some(PtyServerEvent::Output { start_seq, data }) => {
                         let frame = encode_output_frame(start_seq, &data);
                         if ws_send_with_timeout(&mut socket, Frame::binary(frame)).await.is_err() {
+                            peer_unresponsive = true;
                             break;
                         }
                     }
@@ -215,6 +219,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
                         .await
                         .is_err()
                         {
+                            peer_unresponsive = true;
                             break;
                         }
                     }
@@ -222,83 +227,93 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
                 }
             }
             _ = ping_interval.tick() => {
+                if awaiting_pong {
+                    peer_unresponsive = true;
+                    break;
+                }
+                awaiting_pong = true;
                 if ws_send_with_timeout(&mut socket, Frame::ping(Vec::new())).await.is_err() {
+                    peer_unresponsive = true;
                     break;
                 }
             }
             maybe_in = socket.next_frame() => {
                 match maybe_in {
-                    Ok(frame) => match frame.opcode() {
-                        OpCode::Binary => {
-                            // Raw PTY input is never logged or persisted.
-                            let _ = session.write_input(frame.payload().to_vec());
-                        }
-                        OpCode::Text => {
-                            let Ok(text) = std::str::from_utf8(frame.payload()) else {
-                                continue;
-                            };
-                            let Ok(cmd) = serde_json::from_str::<PtyClientCommand>(text) else {
-                                continue;
-                            };
-                            match cmd {
-                                PtyClientCommand::Resize { cols: c, rows: r } => {
-                                    let _ = session.resize(c, r);
-                                }
-                                PtyClientCommand::Restart { cols, rows } => {
-                                    let (cur_cols, cur_rows) = session.dimensions();
-                                    let new_cols = cols.unwrap_or(cur_cols);
-                                    let new_rows = rows.unwrap_or(cur_rows);
-                                    session.detach(snap.subscriber_id);
-                                    let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
-                                        let _ = send_pty_control(
-                                            &mut socket,
-                                            &PtyServerControl::Error {
-                                                error: "Tab not found".to_string(),
-                                            },
-                                        )
-                                        .await;
-                                        break;
-                                    };
-                                    let restart_cwd = if tab.cwd.trim().is_empty() {
-                                        home_dir().to_string_lossy().to_string()
-                                    } else {
-                                        tab.cwd
-                                    };
-                                    match st
-                                        .pty
-                                        .restart(&tab_id, &restart_cwd, new_cols, new_rows)
-                                        .await
-                                    {
-                                        Ok(new_sess) => {
-                                            if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
-                                                st.pty.kill_and_remove(&tab_id).await;
-                                                break;
-                                            }
-                                            session = new_sess;
-                                            snap = session.attach(None, 0);
-                                            if send_pty_attach_replay(&mut socket, &mut snap).await.is_err()
-                                            {
-                                                break;
-                                            }
-                                        }
-                                        Err(err) => {
+                    Ok(frame) => {
+                        awaiting_pong = false;
+                        match frame.opcode() {
+                            OpCode::Binary => {
+                                // Raw PTY input is never logged or persisted.
+                                let _ = session.write_input(frame.payload().to_vec());
+                            }
+                            OpCode::Text => {
+                                let Ok(text) = std::str::from_utf8(frame.payload()) else {
+                                    continue;
+                                };
+                                let Ok(cmd) = serde_json::from_str::<PtyClientCommand>(text) else {
+                                    continue;
+                                };
+                                match cmd {
+                                    PtyClientCommand::Resize { cols: c, rows: r } => {
+                                        let _ = session.resize(c, r);
+                                    }
+                                    PtyClientCommand::Restart { cols, rows } => {
+                                        let (cur_cols, cur_rows) = session.dimensions();
+                                        let new_cols = cols.unwrap_or(cur_cols);
+                                        let new_rows = rows.unwrap_or(cur_rows);
+                                        session.detach(snap.subscriber_id);
+                                        let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
                                             let _ = send_pty_control(
                                                 &mut socket,
-                                                &PtyServerControl::Error { error: err },
+                                                &PtyServerControl::Error {
+                                                    error: "Tab not found".to_string(),
+                                                },
                                             )
                                             .await;
                                             break;
+                                        };
+                                        let restart_cwd = if tab.cwd.trim().is_empty() {
+                                            home_dir().to_string_lossy().to_string()
+                                        } else {
+                                            tab.cwd
+                                        };
+                                        match st
+                                            .pty
+                                            .restart(&tab_id, &restart_cwd, new_cols, new_rows)
+                                            .await
+                                        {
+                                            Ok(new_sess) => {
+                                                if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
+                                                    st.pty.kill_and_remove(&tab_id).await;
+                                                    break;
+                                                }
+                                                session = new_sess;
+                                                snap = session.attach(None, 0);
+                                                if send_pty_attach_replay(&mut socket, &mut snap).await.is_err()
+                                                {
+                                                    peer_unresponsive = true;
+                                                    break;
+                                                }
+                                            }
+                                            Err(err) => {
+                                                let _ = send_pty_control(
+                                                    &mut socket,
+                                                    &PtyServerControl::Error { error: err },
+                                                )
+                                                .await;
+                                                break;
+                                            }
                                         }
                                     }
                                 }
                             }
+                            OpCode::Close => {
+                                flush_obligated_close = true;
+                                break;
+                            }
+                            _ => {}
                         }
-                        OpCode::Close => {
-                            flush_obligated_close = true;
-                            break;
-                        }
-                        _ => {}
-                    },
+                    }
                     Err(_) => {
                         flush_obligated_close = true;
                         break;
@@ -308,7 +323,9 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
         }
     }
 
-    finish_ws_close(&mut socket, flush_obligated_close).await;
+    if !peer_unresponsive {
+        finish_ws_close(&mut socket, flush_obligated_close).await;
+    }
     session.detach(snap.subscriber_id);
 }
 

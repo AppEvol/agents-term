@@ -98,6 +98,10 @@ const val HTTP_UNAUTHORIZED = 401
 const val HTTP_FORBIDDEN = 403
 const val HTTP_NOT_FOUND = 404
 private const val DEFAULT_ATTACHMENT_READ_TIMEOUT_MS = 10_000L
+private const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
+private const val DEFAULT_READ_TIMEOUT_MS = 30_000L
+private const val DEFAULT_WRITE_TIMEOUT_MS = 30_000L
+private const val DEFAULT_PING_INTERVAL_MS = 20_000L
 private const val ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS = 2
 
 fun isAuthStatusCode(statusCode: Int?): Boolean =
@@ -159,16 +163,20 @@ open class AgentsTermApiClient(
     attachmentReadTimeoutMs: Long = DEFAULT_ATTACHMENT_READ_TIMEOUT_MS,
     baseClient: OkHttpClient? = null,
     private val jsonDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
+    readTimeoutMs: Long = DEFAULT_READ_TIMEOUT_MS,
+    writeTimeoutMs: Long = DEFAULT_WRITE_TIMEOUT_MS,
+    pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
 ) {
     @Volatile var isAppInForeground: () -> Boolean = { true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     val httpClient: OkHttpClient =
         (baseClient?.newBuilder() ?: OkHttpClient.Builder())
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .writeTimeout(writeTimeoutMs, TimeUnit.MILLISECONDS)
+            .pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS)
             .build()
 
     private val attachmentDownloadClient =
