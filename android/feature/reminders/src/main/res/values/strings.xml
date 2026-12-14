@@ -2,6 +2,8 @@
     <string name="notes_tab_label">Notes</string>
     <string name="notes_untitled">Untitled note</string>
     <string name="notes_search_placeholder">Search notes &amp; reminders…</string>
+    <string name="notes_open_search">Search notes</string>
+    <string name="notes_close_search">Close search</string>
     <string name="notes_clear_search">Clear search</string>
     <string name="notes_filter_all">All</string>
     <string name="notes_filter_upcoming">Upcoming</string>
@@ -24,6 +26,10 @@
     <string name="notes_action_done">Done</string>
     <string name="notes_action_archive">Archive</string>
     <string name="notes_action_reopen">Reopen</string>
+    <string name="notes_action_pin">Pin</string>
+    <string name="notes_action_unpin">Unpin</string>
+    <string name="notes_action_copy">Copy</string>
+    <string name="notes_action_more">More actions</string>
     <string name="notes_action_delete">Delete</string>
     <string name="notes_action_detach">Detach</string>
     <string name="notes_action_open_html">Open</string>
@@ -40,7 +46,24 @@
     <string name="notes_indicator_alarm">Alarm scheduled</string>
     <string name="notes_indicator_reminder">Reminder scheduled</string>
     <string name="notes_indicator_locked">Locked by an agent tab</string>
+    <string name="notes_indicator_pinned">Pinned note</string>
     <string name="notes_indicator_snoozed">Due or snoozed</string>
+    <plurals name="notes_attachment_count">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
+    <string name="notes_due_overdue">Overdue</string>
+    <string name="notes_due_today_time">Today · %1$s</string>
+    <string name="notes_due_tomorrow_time">Tomorrow · %1$s</string>
+    <string name="notes_due_date_time">%1$s · %2$s</string>
+    <string name="notes_countdown_soon">In &lt;1 min</string>
+    <string name="notes_countdown_minutes">In %1$d min</string>
+    <string name="notes_countdown_hours">In %1$d hr</string>
+    <string name="notes_countdown_tomorrow">Tomorrow</string>
+    <plurals name="notes_countdown_days">
+        <item quantity="one">In %1$d day</item>
+        <item quantity="other">In %1$d days</item>
+    </plurals>
     <string name="notes_full_new_title">New Note</string>
     <string name="notes_full_edit_title">Note</string>
     <string name="notes_full_back">Back to notes</string>
@@ -62,8 +85,14 @@
     <string name="notes_schedule_once">One-time</string>
     <string name="notes_schedule_daily">Daily</string>
     <string name="notes_schedule_weekly">Weekly</string>
-    <string name="notes_schedule_date_label">Date (YYYY-MM-DD)</string>
-    <string name="notes_schedule_time_label">Time (HH:MM, 24h)</string>
+    <string name="notes_schedule_date_label">Date</string>
+    <string name="notes_schedule_time_label">Time</string>
+    <string name="notes_schedule_pick_date">Pick date</string>
+    <string name="notes_schedule_pick_time">Pick time</string>
+    <string name="notes_schedule_preset_later_today">Later today</string>
+    <string name="notes_schedule_preset_tomorrow_morning">Tomorrow 9 AM</string>
+    <string name="notes_schedule_preset_next_monday">Next Mon 9 AM</string>
+    <string name="notes_picker_ok">OK</string>
     <string name="notes_schedule_days_label">Repeat on</string>
     <string name="notes_schedule_alert_type">Alert style</string>
     <string name="notes_alert_notification">Notification</string>

@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.workspace
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -38,18 +39,27 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
@@ -183,6 +193,7 @@ internal fun QuickTabStrip(
                     Row(
                         modifier =
                             Modifier.weight(1f)
+                                .horizontalEdgeFade(scrollState)
                                 .horizontalScroll(scrollState)
                                 .padding(start = 2.dp, end = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -371,6 +382,7 @@ private fun QuickNotesTabItem(
             MaterialTheme.colorScheme.onSurface
         }
 
+    val notesLabel = stringResource(RemindersR.string.notes_tab_label)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier =
@@ -378,6 +390,7 @@ private fun QuickNotesTabItem(
                 .semantics {
                     this.selected = selected
                     role = Role.Tab
+                    contentDescription = notesLabel
                 }
                 .clickable(onClick = onSelect)
                 .testTag("quick_tab_notes"),
@@ -401,15 +414,17 @@ private fun QuickNotesTabItem(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(16.dp),
                 )
-                Text(
-                    text = stringResource(RemindersR.string.notes_tab_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = textColor,
-                    maxLines = 1,
-                )
+                if (selected) {
+                    Text(
+                        text = notesLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                }
                 if (badgeCount > 0) {
                     Surface(
                         shape = themedCorner(8.dp),
@@ -443,3 +458,40 @@ private fun QuickNotesTabItem(
         )
     }
 }
+
+private fun Modifier.horizontalEdgeFade(
+    scrollState: ScrollState,
+    fadeWidth: Dp = 20.dp,
+): Modifier =
+    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+        drawContent()
+        val fadePx = fadeWidth.toPx()
+        if (fadePx <= 0f) return@drawWithContent
+        if (scrollState.value > 0) {
+            drawRect(
+                brush =
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Color.Black),
+                        startX = 0f,
+                        endX = fadePx,
+                    ),
+                topLeft = Offset.Zero,
+                size = Size(fadePx, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        if (scrollState.value < scrollState.maxValue) {
+            val startX = (size.width - fadePx).coerceAtLeast(0f)
+            drawRect(
+                brush =
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = startX,
+                        endX = size.width,
+                    ),
+                topLeft = Offset(startX, 0f),
+                size = Size(size.width - startX, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }

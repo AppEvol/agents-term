@@ -25,12 +25,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -960,6 +962,7 @@ private fun WorkspaceNotesHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val isConnected = state.connectionState == ConnectionState.CONNECTED
@@ -1133,6 +1136,11 @@ private fun WorkspaceNotesHost(
             modifier = modifier,
         )
     } else {
+        @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+        val markedDoneMsg = resources.getString(R.string.notes_snackbar_marked_done)
+        val archivedMsg = resources.getString(R.string.notes_snackbar_archived)
+        val undoLabel = resources.getString(R.string.notes_snackbar_undo)
+        val copiedMsg = resources.getString(R.string.notes_snackbar_copied)
         NotesTabScreen(
             state =
                 NotesTabState(
@@ -1155,6 +1163,20 @@ private fun WorkspaceNotesHost(
                         scope.launch {
                             viewModel.reminders
                                 .ackNote(note.id, AckReminderRequest(ReminderAckAction.COMPLETE))
+                                .onSuccess {
+                                    val result =
+                                        snackbarHostState.showSnackbar(
+                                            message = markedDoneMsg,
+                                            actionLabel = undoLabel,
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.reminders.updateNote(
+                                            note.id,
+                                            UpdateReminderRequest(status = note.status),
+                                        )
+                                    }
+                                }
                                 .onFailure { err ->
                                     snackbarHostState.showSnackbar(
                                         err.message ?: "Failed to complete note",
@@ -1169,6 +1191,20 @@ private fun WorkspaceNotesHost(
                                     note.id,
                                     UpdateReminderRequest(status = NoteStatus.ARCHIVED),
                                 )
+                                .onSuccess {
+                                    val result =
+                                        snackbarHostState.showSnackbar(
+                                            message = archivedMsg,
+                                            actionLabel = undoLabel,
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.reminders.updateNote(
+                                            note.id,
+                                            UpdateReminderRequest(status = note.status),
+                                        )
+                                    }
+                                }
                                 .onFailure { err ->
                                     snackbarHostState.showSnackbar(
                                         err.message ?: "Failed to archive note",
@@ -1188,6 +1224,33 @@ private fun WorkspaceNotesHost(
                                         err.message ?: "Failed to reopen note",
                                     )
                                 }
+                        }
+                    },
+                    onTogglePinNote = { note, pinned ->
+                        scope.launch {
+                            viewModel.reminders
+                                .updateNote(
+                                    note.id,
+                                    UpdateReminderRequest(pinned = pinned),
+                                )
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Failed to update pin",
+                                    )
+                                }
+                        }
+                    },
+                    onCopyNote = { note ->
+                        val text =
+                            listOf(note.title.trim(), note.body.trim())
+                                .filter { it.isNotEmpty() }
+                                .joinToString("\n\n")
+                        clipboard.setText(AnnotatedString(text))
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                message = copiedMsg,
+                                duration = SnackbarDuration.Short,
+                            )
                         }
                     },
                     onOpenHtmlMedia = { note, media ->

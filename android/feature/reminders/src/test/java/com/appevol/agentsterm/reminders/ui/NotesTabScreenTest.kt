@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -399,5 +400,166 @@ class NotesTabScreenTest {
         val draft = savedDraft
         assertNotNull(draft)
         assertEquals("Dentist appointment", draft?.title)
+    }
+
+    @Test
+    fun collapsedRowShowsDueAttachmentsAndPinAndOneShotOmitsDuplicateNext() {
+        val fiveHoursLaterMs = nowMs + 5L * 3_600_000L
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = fiveHoursLaterMs }
+        val ymd =
+            java.text
+                .SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .apply { timeZone = cal.timeZone }
+                .format(cal.time)
+        val hm =
+            String.format(
+                java.util.Locale.US,
+                "%02d:%02d",
+                cal.get(java.util.Calendar.HOUR_OF_DAY),
+                cal.get(java.util.Calendar.MINUTE),
+            )
+        val oneShotNote =
+            ReminderNote(
+                id = "n_once",
+                title = "Pay rent",
+                pinned = true,
+                status = NoteStatus.ACTIVE,
+                schedule =
+                    ReminderSchedule(
+                        timezone = cal.timeZone.id,
+                        rules = listOf(ScheduleRule.Once(date = ymd, time = hm)),
+                    ),
+                scheduleSummary = "Reminder · $ymd $hm",
+                updatedAt = 400L,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.COMIC) {
+                NotesTabScreen(
+                    state =
+                        NotesTabState(notes = listOf(oneShotNote) + sampleNotes(), nowMs = nowMs),
+                    callbacks = NotesTabCallbacks(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("note_pin_icon_n_once", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("note_row_due_n_once", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("note_row_attachments_n_camp", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("note_row_n_once").performClick()
+        composeRule
+            .onNodeWithTag("note_schedule_secondary_n_once", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("In 5 hr")
+    }
+
+    @Test
+    fun collapsibleSearchAndFilterChipCountsWork() {
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                NotesTabScreen(
+                    state = NotesTabState(notes = sampleNotes(), nowMs = nowMs),
+                    callbacks = NotesTabCallbacks(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("notes_filter_all").assertTextContains("All · 3")
+        composeRule.onNodeWithTag("notes_filter_upcoming").assertTextContains("Upcoming · 1")
+        composeRule.onNodeWithTag("notes_filter_alarms").assertTextContains("Alarms · 1")
+        composeRule.onNodeWithTag("notes_filter_done").assertTextContains("Done · 1")
+        composeRule.onNodeWithTag("notes_search_input").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("notes_search_toggle").performClick()
+        composeRule
+            .onNodeWithTag("notes_search_input")
+            .assertIsDisplayed()
+            .performTextInput("Grocery")
+        composeRule.onNodeWithTag("note_row_n_plain").assertIsDisplayed()
+        composeRule.onNodeWithTag("note_row_n_camp").assertDoesNotExist()
+
+        // Tapping toggle again clears query and collapses search bar.
+        composeRule.onNodeWithTag("notes_search_toggle").performClick()
+        composeRule.onNodeWithTag("note_row_n_camp").assertIsDisplayed()
+        composeRule.onNodeWithTag("notes_search_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun overflowMenuPinsCopiesAndArchivesNote() {
+        var pinnedState: Pair<String, Boolean>? = null
+        var copiedId: String? = null
+        var archivedId: String? = null
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.DAYLIGHT) {
+                NotesTabScreen(
+                    state = NotesTabState(notes = sampleNotes(), nowMs = nowMs),
+                    callbacks =
+                        NotesTabCallbacks(
+                            onTogglePinNote = { note, pinned -> pinnedState = note.id to pinned },
+                            onCopyNote = { note -> copiedId = note.id },
+                            onArchiveNote = { note -> archivedId = note.id },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("note_row_n_plain").performClick()
+        composeRule.onNodeWithTag("note_action_more_n_plain").performClick()
+        composeRule.onNodeWithTag("note_action_pin_n_plain").performClick()
+        assertEquals("n_plain" to true, pinnedState)
+
+        composeRule.onNodeWithTag("note_action_more_n_plain").performClick()
+        composeRule.onNodeWithTag("note_action_copy_n_plain").performClick()
+        assertEquals("n_plain", copiedId)
+
+        composeRule.onNodeWithTag("note_action_more_n_plain").performClick()
+        composeRule.onNodeWithTag("note_action_archive_n_plain").performClick()
+        assertEquals("n_plain", archivedId)
+    }
+
+    @Test
+    fun fullModeQuickPresetAndPickersConfigureOnceSchedule() {
+        var savedDraft: NoteDraftEdit? = null
+        val tomorrowCal =
+            java.util.Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+            }
+        val expectedTomorrow =
+            java.text
+                .SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .apply { timeZone = tomorrowCal.timeZone }
+                .format(tomorrowCal.time)
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                NoteFullModeScreen(
+                    state = NoteFullModeState(note = null, isNewNote = true, nowMs = nowMs),
+                    callbacks = NoteFullModeCallbacks(onSave = { savedDraft = it }),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("note_full_title_input").performTextInput("Call bank")
+        composeRule
+            .onNodeWithTag("schedule_preset_tomorrow_morning")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("schedule_date_input").performScrollTo().performClick()
+        composeRule.onNodeWithTag("schedule_date_picker_confirm").performClick()
+        composeRule.onNodeWithTag("schedule_time_input").performScrollTo().performClick()
+        composeRule.onNodeWithTag("schedule_time_picker_confirm").performClick()
+        composeRule.onNodeWithTag("note_full_save_button").performClick()
+
+        val once = savedDraft?.schedule?.rules?.singleOrNull() as? ScheduleRule.Once
+        assertNotNull(once)
+        assertEquals(expectedTomorrow, once?.date)
+        assertEquals("09:00", once?.time)
     }
 }

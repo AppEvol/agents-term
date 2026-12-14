@@ -8,13 +8,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -507,6 +511,24 @@ class MarkdownInlineTest {
         compose.onNodeWithText("guide", substring = true).performFirstLinkClick()
         assertEquals(listOf("https://example.com/guide"), firstOpened)
         assertEquals(listOf("https://example.com/guide"), secondOpened)
+    }
+
+    @Test
+    fun orderedListMarkersStaySingleLineInProportionalComicFont() {
+        compose.setContent {
+            AgentsTermTheme(theme = AppThemeId.COMIC) {
+                MarkdownText(
+                    markdown = "1. First item\n" + "2. Second item\n" + "3. Third item",
+                )
+            }
+        }
+        compose.waitForIdle()
+        for (marker in listOf("1.", "2.", "3.")) {
+            val node = compose.onNodeWithText(marker).fetchSemanticsNode()
+            val results = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            assertEquals("Expected marker $marker to fit on 1 line", 1, results.single().lineCount)
+        }
     }
 
     private class CountingInlineList(private val delegate: List<MdInline>) :

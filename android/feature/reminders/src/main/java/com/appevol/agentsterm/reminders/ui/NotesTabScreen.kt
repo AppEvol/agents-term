@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,9 +36,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -78,14 +86,17 @@ import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedCompactActionChip
+import com.appevol.agentsterm.ui.theme.ThemedDropdownMenu
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
-import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
 import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -123,6 +134,8 @@ data class NotesTabCallbacks(
     val onCompleteNote: (ReminderNote) -> Unit = {},
     val onArchiveNote: (ReminderNote) -> Unit = {},
     val onReopenNote: (ReminderNote) -> Unit = {},
+    val onTogglePinNote: (ReminderNote, Boolean) -> Unit = { _, _ -> },
+    val onCopyNote: (ReminderNote) -> Unit = {},
     val onOpenHtmlMedia: (ReminderNote, NoteMediaItem) -> Unit = { _, _ -> },
     val onLoadMediaBytes: (suspend (noteId: String, mediaId: String) -> ByteArray?)? = null,
     val onResolveMediaFile: (String) -> File? = { null },
@@ -216,10 +229,16 @@ fun NotesTabScreen(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var activeFilter by rememberSaveable { mutableStateOf(NotesFilter.ALL) }
     var expandedNoteId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var permissionBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) searchFocusRequester.requestFocus()
+    }
 
     val unlockedNoteIds =
         remember(state.notes) {
@@ -228,6 +247,13 @@ fun NotesTabScreen(
     val effectiveSelectedIds =
         remember(selectedIds, unlockedNoteIds) { selectedIds.intersect(unlockedNoteIds) }
     val isMultiSelect = effectiveSelectedIds.isNotEmpty()
+
+    val filterCounts =
+        remember(state.notes) {
+            NotesFilter.entries.associateWith { filter ->
+                state.notes.count { matchesFilter(it, filter) }
+            }
+        }
 
     val visibleNotes =
         remember(state.notes, activeFilter, searchQuery, state.nowMs) {
@@ -262,91 +288,121 @@ fun NotesTabScreen(
         }
 
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            NotesSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-            )
-            NotesFilterRow(
-                activeFilter = activeFilter,
-                onSelectFilter = { activeFilter = it },
-            )
-        }
-
-        if (visibleNotes.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                contentAlignment = Alignment.Center,
+            val showSearchBar = searchExpanded || searchQuery.isNotEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text =
-                        if (searchQuery.isBlank() && activeFilter == NotesFilter.ALL) {
-                            stringResource(R.string.notes_empty_all)
+                NotesSearchToggleButton(
+                    expanded = showSearchBar,
+                    onClick = {
+                        if (showSearchBar) {
+                            searchExpanded = false
+                            searchQuery = ""
                         } else {
-                            stringResource(R.string.notes_empty_filtered)
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("notes_empty_state"),
+                            searchExpanded = true
+                        }
+                    },
+                )
+                NotesFilterRow(
+                    activeFilter = activeFilter,
+                    counts = filterCounts,
+                    onSelectFilter = { activeFilter = it },
+                    modifier = Modifier.weight(1f),
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().testTag("notes_list"),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(visibleNotes, key = { it.id }) { note ->
-                    val isLocked = note.lockedByTabId != null
-                    val isExpanded = !isMultiSelect && expandedNoteId == note.id
-                    val isChecked = note.id in effectiveSelectedIds
-                    val lockTabTitle =
-                        note.lockedByTabId?.let { tabId -> state.tabTitlesById[tabId] ?: tabId }
-
-                    NoteListRowCard(
-                        note = note,
-                        rowState =
-                            NoteRowDisplayState(
-                                isExpanded = isExpanded,
-                                isMultiSelect = isMultiSelect,
-                                isChecked = isChecked,
-                                isDueOrSnoozed = isNoteDueOrSnoozed(note, state.nowMs),
-                                lockedByTabTitle = lockTabTitle,
-                                nowMs = state.nowMs,
-                            ),
-                        onTap = {
-                            if (isMultiSelect) {
-                                if (!isLocked) {
-                                    selectedIds =
-                                        if (isChecked) {
-                                            effectiveSelectedIds - note.id
-                                        } else {
-                                            effectiveSelectedIds + note.id
-                                        }
-                                }
-                            } else {
-                                expandedNoteId = if (expandedNoteId == note.id) null else note.id
-                            }
-                        },
-                        onLongPress = {
-                            if (!isLocked) {
-                                expandedNoteId = null
-                                selectedIds = effectiveSelectedIds + note.id
-                            }
-                        },
-                        callbacks = callbacks,
-                    )
-                }
+            AnimatedVisibility(visible = showSearchBar) {
+                NotesSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    modifier = Modifier.focusRequester(searchFocusRequester),
+                )
             }
         }
 
-        if (!isMultiSelect) {
-            NotesBottomBar(
-                isConnected = state.isConnected,
-                onCreateNote = callbacks.onCreateNote,
-            )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (visibleNotes.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text =
+                            if (searchQuery.isBlank() && activeFilter == NotesFilter.ALL) {
+                                stringResource(R.string.notes_empty_all)
+                            } else {
+                                stringResource(R.string.notes_empty_filtered)
+                            },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("notes_empty_state"),
+                    )
+                }
+            } else {
+                val navBottom =
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("notes_list"),
+                    contentPadding =
+                        PaddingValues(start = 14.dp, end = 14.dp, bottom = navBottom + 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(visibleNotes, key = { it.id }) { note ->
+                        val isLocked = note.lockedByTabId != null
+                        val isExpanded = !isMultiSelect && expandedNoteId == note.id
+                        val isChecked = note.id in effectiveSelectedIds
+                        val lockTabTitle =
+                            note.lockedByTabId?.let { tabId -> state.tabTitlesById[tabId] ?: tabId }
+
+                        NoteListRowCard(
+                            note = note,
+                            rowState =
+                                NoteRowDisplayState(
+                                    isExpanded = isExpanded,
+                                    isMultiSelect = isMultiSelect,
+                                    isChecked = isChecked,
+                                    isDueOrSnoozed = isNoteDueOrSnoozed(note, state.nowMs),
+                                    lockedByTabTitle = lockTabTitle,
+                                    nowMs = state.nowMs,
+                                ),
+                            onTap = {
+                                if (isMultiSelect) {
+                                    if (!isLocked) {
+                                        selectedIds =
+                                            if (isChecked) {
+                                                effectiveSelectedIds - note.id
+                                            } else {
+                                                effectiveSelectedIds + note.id
+                                            }
+                                    }
+                                } else {
+                                    expandedNoteId =
+                                        if (expandedNoteId == note.id) null else note.id
+                                }
+                            },
+                            onLongPress = {
+                                if (!isLocked) {
+                                    expandedNoteId = null
+                                    selectedIds = effectiveSelectedIds + note.id
+                                }
+                            },
+                            callbacks = callbacks,
+                        )
+                    }
+                }
+            }
+
+            if (!isMultiSelect) {
+                NotesNewNoteFab(
+                    isConnected = state.isConnected,
+                    onCreateNote = callbacks.onCreateNote,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
         }
     }
 }
@@ -505,9 +561,49 @@ private fun NotesPermissionBanner(
 }
 
 @Composable
+private fun NotesSearchToggleButton(
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = themedCorner(10.dp)
+    Surface(
+        shape = shape,
+        color =
+            if (expanded) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainer,
+        border =
+            BorderStroke(
+                1.dp,
+                if (expanded) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+        modifier =
+            Modifier.size(34.dp)
+                .clip(shape)
+                .clickable(onClick = onClick)
+                .testTag("notes_search_toggle"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                contentDescription =
+                    stringResource(
+                        if (expanded) R.string.notes_close_search else R.string.notes_open_search,
+                    ),
+                tint =
+                    if (expanded) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun NotesSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ThemedTextField(
         value = query,
@@ -545,14 +641,16 @@ private fun NotesSearchBar(
             },
         singleLine = true,
         shape = themedCorner(12.dp),
-        modifier = Modifier.fillMaxWidth().testTag("notes_search_input"),
+        modifier = modifier.fillMaxWidth().testTag("notes_search_input"),
     )
 }
 
 @Composable
 private fun NotesFilterRow(
     activeFilter: NotesFilter,
+    counts: Map<NotesFilter, Int>,
     onSelectFilter: (NotesFilter) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val filters =
         listOf(
@@ -563,14 +661,17 @@ private fun NotesFilterRow(
             NotesFilter.DONE to R.string.notes_filter_done,
         )
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for ((filter, labelRes) in filters) {
+            val baseLabel = stringResource(labelRes)
+            val count = counts[filter] ?: 0
+            val chipLabel = if (count > 0) "$baseLabel · $count" else baseLabel
             ThemedFilterChip(
                 selected = activeFilter == filter,
                 onClick = { onSelectFilter(filter) },
-                label = { Text(stringResource(labelRes)) },
+                label = { Text(chipLabel) },
                 modifier = Modifier.testTag("notes_filter_${filter.name.lowercase()}"),
             )
         }
@@ -619,10 +720,8 @@ private fun NoteListRowCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             NoteCollapsedHeaderRow(
                 note = note,
-                isMultiSelect = rowState.isMultiSelect,
-                isChecked = rowState.isChecked,
-                isLocked = isLocked,
-                isDueOrSnoozed = rowState.isDueOrSnoozed,
+                rowState = rowState,
+                onOpenFullMode = { callbacks.onOpenFullMode(note.id) },
                 modifier =
                     Modifier.fillMaxWidth()
                         .combinedClickable(
@@ -646,51 +745,117 @@ private fun NoteListRowCard(
 }
 
 /**
- * Default collapsed row: displays title ONLY plus minimal trailing cues (due/snooze dot, alarm/bell
- * icon, lock icon).
+ * Default collapsed row: displays title + compact due/attachment cues plus trailing indicators, and
+ * promotes title wrapping and the Full View button when expanded.
  */
 @Composable
 private fun NoteCollapsedHeaderRow(
     note: ReminderNote,
-    isMultiSelect: Boolean,
-    isChecked: Boolean,
-    isLocked: Boolean,
-    isDueOrSnoozed: Boolean,
+    rowState: NoteRowDisplayState,
+    onOpenFullMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isLocked = note.lockedByTabId != null
+    val nextTriggerMs =
+        remember(note, rowState.nowMs) { effectiveNextTriggerMs(note, rowState.nowMs) }
+    val compactDue = nextTriggerMs?.let { formatCompactDueLabel(it, rowState.nowMs) }
+    val attachmentCount = note.media.size
+    val showCollapsedMeta = !rowState.isExpanded && (compactDue != null || attachmentCount > 0)
+
     Row(
-        modifier = modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (isMultiSelect) {
+        if (rowState.isMultiSelect) {
             Icon(
                 imageVector =
                     when {
                         isLocked -> Icons.Rounded.Lock
-                        isChecked -> AppIcons.CheckBox
+                        rowState.isChecked -> AppIcons.CheckBox
                         else -> AppIcons.CheckBoxOutlineBlank
                     },
                 contentDescription = null,
                 tint =
                     when {
                         isLocked -> MaterialTheme.colorScheme.onSurfaceVariant
-                        isChecked -> MaterialTheme.colorScheme.primary
+                        rowState.isChecked -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 modifier = Modifier.size(19.dp),
             )
         }
-        Text(
-            text = note.title.ifBlank { stringResource(R.string.notes_untitled) },
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).testTag("note_row_title_${note.id}"),
-        )
-        if (isDueOrSnoozed) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (note.pinned) {
+                    Icon(
+                        imageVector = AppIcons.PushPin,
+                        contentDescription = stringResource(R.string.notes_indicator_pinned),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp).testTag("note_pin_icon_${note.id}"),
+                    )
+                }
+                Text(
+                    text = note.title.ifBlank { stringResource(R.string.notes_untitled) },
+                    style =
+                        if (rowState.isExpanded) MaterialTheme.typography.titleMedium
+                        else MaterialTheme.typography.bodyLarge,
+                    fontWeight =
+                        if (rowState.isExpanded) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (rowState.isExpanded) 3 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("note_row_title_${note.id}"),
+                )
+            }
+            if (showCollapsedMeta) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (compactDue != null) {
+                        Text(
+                            text = compactDue,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (rowState.isDueOrSnoozed) AppTheme.colors.warning
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("note_row_due_${note.id}"),
+                        )
+                    }
+                    if (attachmentCount > 0) {
+                        val hasImage = note.media.any { it.kind == NoteMediaKind.IMAGE }
+                        Icon(
+                            imageVector = if (hasImage) AppIcons.Image else AppIcons.Code,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text =
+                                pluralStringResource(
+                                    R.plurals.notes_attachment_count,
+                                    attachmentCount,
+                                    attachmentCount,
+                                ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("note_row_attachments_${note.id}"),
+                        )
+                    }
+                }
+            }
+        }
+        if (rowState.isDueOrSnoozed) {
             val dueDesc = stringResource(R.string.notes_indicator_snoozed)
             Box(
                 modifier =
@@ -724,6 +889,27 @@ private fun NoteCollapsedHeaderRow(
                 modifier = Modifier.size(15.dp).testTag("note_lock_icon_${note.id}"),
             )
         }
+        if (rowState.isExpanded && !rowState.isMultiSelect) {
+            IconButton(
+                onClick = onOpenFullMode,
+                modifier = Modifier.size(32.dp).testTag("note_action_full_view_${note.id}"),
+            ) {
+                Icon(
+                    imageVector = AppIcons.OpenInFull,
+                    contentDescription = stringResource(R.string.notes_action_full_view),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        if (!rowState.isMultiSelect) {
+            Icon(
+                imageVector = if (rowState.isExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -736,10 +922,13 @@ private fun NoteInlineExpandedBody(
     callbacks: NotesTabCallbacks,
 ) {
     val scheduleSummary = remember(note) { resolveScheduleSummary(note) }
-    val nextTriggerText =
-        remember(note, nowMs) {
-            effectiveNextTriggerMs(note, nowMs)?.let { formatTriggerTimestamp(it) }
+    val nextTriggerMs = remember(note, nowMs) { effectiveNextTriggerMs(note, nowMs) }
+    val isOneShot =
+        remember(note.schedule) {
+            note.schedule?.let { ReminderScheduleEngine.isOneShot(it) } == true
         }
+    val nextTriggerText = nextTriggerMs?.let { formatTriggerTimestamp(it) }
+    val countdownText = nextTriggerMs?.let { formatRelativeCountdown(it, nowMs) }
     val imageMedia = remember(note.media) { note.media.filter { it.kind == NoteMediaKind.IMAGE } }
     val htmlMedia =
         remember(note.media) { note.media.filter { it.kind == NoteMediaKind.HTML_ARTIFACT } }
@@ -861,15 +1050,22 @@ private fun NoteInlineExpandedBody(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (nextTriggerText != null) {
-                            Text(
-                                text =
+                        val secondaryLine =
+                            when {
+                                isOneShot -> countdownText
+                                nextTriggerText != null ->
                                     stringResource(
                                         R.string.notes_schedule_next_trigger,
                                         nextTriggerText,
-                                    ),
+                                    )
+                                else -> null
+                            }
+                        if (secondaryLine != null) {
+                            Text(
+                                text = secondaryLine,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("note_schedule_secondary_${note.id}"),
                             )
                         }
                     }
@@ -885,7 +1081,6 @@ private fun NoteInlineExpandedBody(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteInlineActionRow(
     note: ReminderNote,
@@ -893,28 +1088,13 @@ private fun NoteInlineActionRow(
     callbacks: NotesTabCallbacks,
 ) {
     val lockTabId = note.lockedByTabId
-    FlowRow(
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        ThemedOutlinedButton(
-            onClick = { callbacks.onOpenFullMode(note.id) },
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.testTag("note_action_full_view_${note.id}"),
-        ) {
-            Icon(
-                imageVector = AppIcons.OpenInFull,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = stringResource(R.string.notes_action_full_view),
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-
         if (lockTabId != null) {
             val tabLabel = lockedByTabTitle ?: lockTabId
             ThemedButton(
@@ -933,7 +1113,7 @@ private fun NoteInlineActionRow(
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp),
+                    modifier = Modifier.widthIn(max = 180.dp),
                 )
             }
         } else {
@@ -955,8 +1135,9 @@ private fun NoteInlineActionRow(
             }
 
             if (note.status == NoteStatus.ACTIVE) {
-                ThemedTextButton(
+                ThemedOutlinedButton(
                     onClick = { callbacks.onCompleteNote(note) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("note_action_done_${note.id}"),
                 ) {
                     Icon(
@@ -970,24 +1151,85 @@ private fun NoteInlineActionRow(
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
-                ThemedTextButton(
-                    onClick = { callbacks.onArchiveNote(note) },
-                    modifier = Modifier.testTag("note_action_archive_${note.id}"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.notes_action_archive),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
             } else {
-                ThemedTextButton(
+                ThemedOutlinedButton(
                     onClick = { callbacks.onReopenNote(note) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.testTag("note_action_reopen_${note.id}"),
                 ) {
                     Text(
                         text = stringResource(R.string.notes_action_reopen),
                         style = MaterialTheme.typography.labelMedium,
                     )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(36.dp).testTag("note_action_more_${note.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.notes_action_more),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                ThemedDropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (note.pinned) R.string.notes_action_unpin
+                                    else R.string.notes_action_pin,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector =
+                                    if (note.pinned) AppIcons.PushPinOutlined else AppIcons.PushPin,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            callbacks.onTogglePinNote(note, !note.pinned)
+                        },
+                        modifier = Modifier.testTag("note_action_pin_${note.id}"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.notes_action_copy)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = AppIcons.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            callbacks.onCopyNote(note)
+                        },
+                        modifier = Modifier.testTag("note_action_copy_${note.id}"),
+                    )
+                    if (note.status == NoteStatus.ACTIVE) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.notes_action_archive)) },
+                            onClick = {
+                                menuExpanded = false
+                                callbacks.onArchiveNote(note)
+                            },
+                            modifier = Modifier.testTag("note_action_archive_${note.id}"),
+                        )
+                    }
                 }
             }
         }
@@ -1086,38 +1328,97 @@ internal fun NoteHtmlArtifactChip(
 }
 
 @Composable
-private fun NotesBottomBar(
+private fun NotesNewNoteFab(
     isConnected: Boolean,
     onCreateNote: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+    ThemedButton(
+        onClick = onCreateNote,
+        enabled = isConnected,
+        shape = themedCorner(16.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 14.dp)
+                .height(48.dp)
+                .testTag("notes_new_note_button"),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ThemedButton(
-                onClick = onCreateNote,
-                enabled = isConnected,
-                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("notes_new_note_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.notes_new_note),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = stringResource(R.string.notes_new_note),
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun formatCompactDueLabel(epochMs: Long, nowMs: Long): String {
+    if (epochMs < nowMs) return stringResource(R.string.notes_due_overdue)
+    val timeText =
+        remember(epochMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMs)) }
+    val dayOffset = remember(epochMs, nowMs) { localDayOffset(epochMs, nowMs) }
+    return when (dayOffset) {
+        0 -> stringResource(R.string.notes_due_today_time, timeText)
+        1 -> stringResource(R.string.notes_due_tomorrow_time, timeText)
+        else -> {
+            val dateText =
+                remember(epochMs) {
+                    SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(epochMs))
+                }
+            stringResource(R.string.notes_due_date_time, dateText, timeText)
         }
     }
+}
+
+@Composable
+private fun formatRelativeCountdown(epochMs: Long, nowMs: Long): String {
+    val diffMs = epochMs - nowMs
+    if (diffMs <= 0L) return stringResource(R.string.notes_due_overdue)
+    val mins = diffMs / 60_000L
+    if (mins < 1L) return stringResource(R.string.notes_countdown_soon)
+    if (mins < 60L) return stringResource(R.string.notes_countdown_minutes, mins.toInt())
+    if (mins < 24L * 60L) {
+        val hours = ((mins + 30L) / 60L).toInt().coerceAtLeast(1)
+        return stringResource(R.string.notes_countdown_hours, hours)
+    }
+    val dayOffset = remember(epochMs, nowMs) { localDayOffset(epochMs, nowMs) }
+    return if (dayOffset <= 1) {
+        stringResource(R.string.notes_countdown_tomorrow)
+    } else {
+        pluralStringResource(R.plurals.notes_countdown_days, dayOffset, dayOffset)
+    }
+}
+
+private fun localDayOffset(targetMs: Long, nowMs: Long): Int {
+    val targetCal = Calendar.getInstance().apply { timeInMillis = targetMs }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    if (targetCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR)) {
+        return targetCal.get(Calendar.DAY_OF_YEAR) - nowCal.get(Calendar.DAY_OF_YEAR)
+    }
+    val nowMidnight =
+        (nowCal.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    val targetMidnight =
+        (targetCal.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    return kotlin.math
+        .round((targetMidnight.timeInMillis - nowMidnight.timeInMillis) / 86_400_000.0)
+        .toInt()
 }
 
 internal fun formatTriggerTimestamp(epochMs: Long): String =

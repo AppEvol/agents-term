@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.NoteStatus
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -97,6 +99,7 @@ internal fun WorkspaceTopBar(
                     state = state,
                     activeTab = if (uiState.isNotesSelected) null else activeTab,
                     isNotesSelected = uiState.isNotesSelected,
+                    notes = uiState.notes,
                     activeTabFinished = activeTabFinished,
                     onToggleTaskSummary = actions.onToggleTaskSummary,
                 )
@@ -188,6 +191,7 @@ private fun WorkspaceTopBarTitle(
     state: WorkspaceChromeState,
     activeTab: TabRecord?,
     isNotesSelected: Boolean,
+    notes: List<ReminderNote>,
     activeTabFinished: Boolean,
     onToggleTaskSummary: () -> Unit,
 ) {
@@ -237,16 +241,29 @@ private fun WorkspaceTopBarTitle(
         }
         if (isNotesSelected) {
             val subtitle =
-                if (state.connectionState == ConnectionState.CONNECTED) {
-                    state.serverInfo?.hostname?.ifBlank { state.config.host } ?: ""
-                } else {
+                if (state.connectionState != ConnectionState.CONNECTED) {
                     stringResource(R.string.drawer_not_connected)
+                } else {
+                    val activeCount = notes.count { it.status == NoteStatus.ACTIVE }
+                    val upcomingCount = notes.count {
+                        it.status == NoteStatus.ACTIVE &&
+                            (it.schedule != null || it.snoozedUntilMs != null)
+                    }
+                    when {
+                        activeCount == 0 -> stringResource(R.string.notes_topbar_empty)
+                        upcomingCount > 0 ->
+                            stringResource(
+                                R.string.notes_topbar_active_upcoming,
+                                activeCount,
+                                upcomingCount,
+                            )
+                        else -> stringResource(R.string.notes_topbar_active_only, activeCount)
+                    }
                 }
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = MonoFontFamily,
                     color = titleBar.mutedContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

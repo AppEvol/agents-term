@@ -97,7 +97,7 @@ class TabDrawerSearchUiTest {
         )
 
     @Test
-    fun searchInputIsAlwaysShownEvenWhenNoTabsExist() {
+    fun searchToggleExpandsSearchInputEvenWhenNoTabsExist() {
         composeRule.setContent {
             AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
                 TabSidebarBody(
@@ -111,6 +111,14 @@ class TabDrawerSearchUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_tab_search_input")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").performClick()
         composeRule.onNodeWithTag("drawer_tab_search_input").assertIsDisplayed()
     }
 
@@ -141,8 +149,14 @@ class TabDrawerSearchUiTest {
             }
         }
 
-        // Before searching: open tabs are visible, closed tabs are not shown inline.
-        composeRule.onNodeWithTag("drawer_tab_search_input").assertIsDisplayed()
+        // Before searching: open tabs are visible, search input and closed tabs are hidden.
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_tab_search_input")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
         composeRule.onNodeWithTag("drawer_tab_open_auth").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer_tab_open_shell").assertIsDisplayed()
         assertTrue(
@@ -152,7 +166,9 @@ class TabDrawerSearchUiTest {
                 .isEmpty(),
         )
 
-        // Query matching folder shared by one open tab and one closed tab shows both sections.
+        // Tap search toggle to reveal search input; query matching folder shared by one open tab
+        // and one closed tab shows both sections.
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").performClick()
         composeRule.onNodeWithTag("drawer_tab_search_input").performTextInput("payments")
         composeRule.onNodeWithTag("drawer_tab_open_auth").assertIsDisplayed()
         assertTrue(
@@ -194,12 +210,18 @@ class TabDrawerSearchUiTest {
                 .isEmpty(),
         )
 
-        // Incrementing resetSearchKey (triggered on drawer close) also clears the query.
+        // Incrementing resetSearchKey (triggered on drawer close) clears query and collapses bar.
         composeRule.onNodeWithTag("drawer_tab_search_input").performTextInput("webhook")
         composeRule.onNodeWithTag("drawer_closed_tab_closed_billing").assertIsDisplayed()
         composeRule.runOnIdle { resetKey += 1 }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_tab_open_shell").assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_tab_search_input")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
         assertTrue(
             composeRule
                 .onAllNodesWithTag("drawer_closed_tab_closed_billing")
@@ -241,6 +263,7 @@ class TabDrawerSearchUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").performClick()
         composeRule.onNodeWithTag("drawer_tab_search_input").performTextInput("Billing")
         composeRule.onNodeWithTag("drawer_search_closed_limit_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer_revive_tab_closed_billing").assertIsNotEnabled()
@@ -281,6 +304,7 @@ class TabDrawerSearchUiTest {
             }
         }
 
+        composeRule.onNodeWithTag("drawer_tab_search_toggle").performClick()
         composeRule.onNodeWithTag("drawer_tab_search_input").performTextInput("Opus 4.6")
         composeRule.onNodeWithTag("drawer_tab_open_auth").assertIsDisplayed()
         assertTrue(
