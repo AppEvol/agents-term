@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -12,6 +13,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
@@ -98,6 +101,7 @@ internal class ChatAutoScrollState(
     initialHasMessages: Boolean,
     initialIsStreaming: Boolean,
     density: Float = 1f,
+    private val autoScrollPinnedState: MutableState<Boolean> = mutableStateOf(true),
 ) {
     private val scrollToBottomThresholdPx = (SCROLL_TO_BOTTOM_THRESHOLD_DP * density).roundToInt()
     private val sentinelEstimatePx = (BOTTOM_SENTINEL_ESTIMATE_DP * density).roundToInt()
@@ -105,7 +109,7 @@ internal class ChatAutoScrollState(
     private val measuredItemSizesPx = HashMap<Int, Int>()
     private var trackedFirstMessageId: String? = null
 
-    var autoScrollPinned by mutableStateOf(true)
+    var autoScrollPinned by autoScrollPinnedState
     var isProgrammaticScroll: Boolean = false
     var isAnimatingScrollToBottom by mutableStateOf(false)
     var sendGeneration: Int = 0
@@ -347,6 +351,20 @@ internal class ChatAutoScrollState(
     }
 }
 
+private fun tabScopedAutoScrollPinnedSaver(tabId: String) =
+    listSaver<MutableState<Boolean>, Any>(
+        save = { state -> listOf(tabId, state.value) },
+        restore = { saved ->
+            val restored =
+                if (saved.getOrNull(0) == tabId) {
+                    (saved.getOrNull(1) as? Boolean) ?: true
+                } else {
+                    true
+                }
+            mutableStateOf(restored)
+        },
+    )
+
 @Composable
 internal fun rememberChatAutoScrollState(
     tabId: String,
@@ -358,9 +376,13 @@ internal fun rememberChatAutoScrollState(
 ): ChatAutoScrollState {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
+    val autoScrollPinnedState =
+        rememberSaveable(tabId, saver = tabScopedAutoScrollPinnedSaver(tabId)) {
+            mutableStateOf(true)
+        }
 
     val scrollState =
-        remember(tabId, listState, scope, density) {
+        remember(tabId, listState, scope, density, autoScrollPinnedState) {
             ChatAutoScrollState(
                 listState = listState,
                 scope = scope,
@@ -368,6 +390,7 @@ internal fun rememberChatAutoScrollState(
                 initialHasMessages = messages.isNotEmpty(),
                 initialIsStreaming = messages.lastOrNull()?.status == MessageStatus.STREAMING,
                 density = density,
+                autoScrollPinnedState = autoScrollPinnedState,
             )
         }
 
@@ -376,15 +399,21 @@ internal fun rememberChatAutoScrollState(
         var prevIndex = listState.firstVisibleItemIndex
         var prevOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
-            scrollState.recordVisibleItemSizes(listState.layoutInfo)
-            packScrollSnapshot(
-                firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                canScrollForward = listState.canScrollForward,
-                isScrollInProgress = listState.isScrollInProgress,
-            )
+            val layoutInfo = listState.layoutInfo
+            scrollState.recordVisibleItemSizes(layoutInfo)
+            if (layoutInfo.visibleItemsInfo.isEmpty()) {
+                -1L
+            } else {
+                packScrollSnapshot(
+                    firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                    firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                    canScrollForward = listState.canScrollForward,
+                    isScrollInProgress = listState.isScrollInProgress,
+                )
+            }
         }
             .collect { packed ->
+                if (packed < 0L) return@collect
                 val index = unpackScrollIndex(packed)
                 val offset = unpackScrollOffset(packed)
                 val canScrollForward = unpackCanScrollForward(packed)

@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -40,10 +39,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -144,14 +146,22 @@ internal fun EditMessageOverlayContent(
     val hasRecordAudioPermission = LocalHasRecordAudioPermission.current
     val genericError = stringResource(R.string.edit_message_error_generic)
 
-    val draft: TextFieldState = rememberTextFieldState(initialText = message.text)
-    var replyTarget by remember(message.id) { mutableStateOf(message.replyTo) }
+    val draft: TextFieldState =
+        key(message.id) {
+            rememberSaveable(message.id, saver = TextFieldState.Saver) {
+                TextFieldState(
+                    initialText = message.text,
+                    initialSelection = TextRange(message.text.length),
+                )
+            }
+        }
+    var replyCleared by key(message.id) { rememberSaveable(message.id) { mutableStateOf(false) } }
+    val replyTarget = if (replyCleared) null else message.replyTo
     var isSubmitting by remember(message.id) { mutableStateOf(false) }
     var errorMessage by remember(message.id) { mutableStateOf<String?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(message.id) {
-        draft.setTextAndPlaceCursorAtEnd(message.text)
         focusRequester.requestFocus()
         keyboardController?.show()
     }
@@ -293,7 +303,7 @@ internal fun EditMessageOverlayContent(
                     reply = target,
                     agentLabel = agentLabel,
                     enabled = !isSubmitting,
-                    onClear = { replyTarget = null },
+                    onClear = { replyCleared = true },
                 )
             }
 
