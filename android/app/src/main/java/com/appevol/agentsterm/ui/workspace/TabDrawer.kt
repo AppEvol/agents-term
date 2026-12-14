@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -212,6 +213,7 @@ fun TabSidebarBody(
                 .sidebarBackdrop()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
                 .testTag("workspace_drawer"),
     ) {
@@ -290,59 +292,6 @@ fun TabSidebarBody(
                     imageVector = Icons.Rounded.Settings,
                     contentDescription = stringResource(R.string.action_vm_settings),
                     modifier = Modifier.size(19.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        PrimaryActionButton(
-            onClick = onNewTab,
-            enabled = state.canCreateTab,
-            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("drawer_new_tab_button"),
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = newTabButtonLabel(state.canCreateTab),
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        val showSearchBar = searchExpanded || isSearching
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DrawerNotesTabRow(
-                selected = isNotesSelected,
-                badgeCount = notesBadgeCount,
-                onClick = onSelectNotes,
-                modifier = Modifier.weight(1f),
-            )
-            DrawerSearchToggleButton(
-                expanded = showSearchBar,
-                onClick = {
-                    if (showSearchBar) {
-                        searchExpanded = false
-                        searchQuery = ""
-                    } else {
-                        searchExpanded = true
-                    }
-                },
-            )
-        }
-
-        AnimatedVisibility(visible = showSearchBar) {
-            Column {
-                Spacer(Modifier.height(8.dp))
-                DrawerTabSearchField(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    modifier = Modifier.focusRequester(searchFocusRequester),
                 )
             }
         }
@@ -531,92 +480,150 @@ fun TabSidebarBody(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(8.dp))
 
-        ThemedDrawerActionCard(
-            role = DrawerActionRole.HISTORY,
-            onClick = onOpenRecentlyClosed,
-            modifier = Modifier.fillMaxWidth().testTag("drawer_recently_closed_button"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+        val showSearchBar = searchExpanded || isSearching
+        if (!showSearchBar) {
+            ThemedDrawerActionCard(
+                role = DrawerActionRole.HISTORY,
+                onClick = onOpenRecentlyClosed,
+                modifier = Modifier.fillMaxWidth().testTag("drawer_recently_closed_button"),
             ) {
-                Icon(
-                    imageVector = AppIcons.History,
-                    contentDescription = null,
-                    tint =
-                        if (state.closedTabs.isNotEmpty()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    modifier = Modifier.size(19.dp),
-                )
-                Text(
-                    text = stringResource(R.string.action_recently_closed_tabs),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (state.closedTabs.isNotEmpty()) {
-                    val closedBadge = drawer.closedCountBadge
-                    Surface(
-                        shape = themedCorner(8.dp),
-                        color = closedBadge.containerColor,
-                        border = closedBadge.border,
-                    ) {
-                        Text(
-                            text = state.closedTabs.size.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            color = closedBadge.contentColor,
-                            modifier =
-                                Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    .testTag("drawer_recently_closed_count"),
-                        )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.History,
+                        contentDescription = null,
+                        tint =
+                            if (state.closedTabs.isNotEmpty()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.action_recently_closed_tabs),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.closedTabs.isNotEmpty()) {
+                        val closedBadge = drawer.closedCountBadge
+                        Surface(
+                            shape = themedCorner(8.dp),
+                            color = closedBadge.containerColor,
+                            border = closedBadge.border,
+                        ) {
+                            Text(
+                                text = state.closedTabs.size.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = closedBadge.contentColor,
+                                modifier =
+                                    Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        .testTag("drawer_recently_closed_count"),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
 
-        ThemedDrawerActionCard(
-            role = DrawerActionRole.SETTINGS,
-            onClick = onOpenAppSettings,
-            modifier = Modifier.fillMaxWidth().testTag("drawer_app_settings_button"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ThemedDrawerActionCard(
+                role = DrawerActionRole.SETTINGS,
+                onClick = onOpenAppSettings,
+                modifier = Modifier.fillMaxWidth().testTag("drawer_app_settings_button"),
             ) {
-                Icon(
-                    imageVector = if (debugSharingEnabled) AppIcons.BugReport else AppIcons.Tune,
-                    contentDescription = null,
-                    tint =
-                        drawer.settingsIconTint(
-                            debugSharingEnabled = debugSharingEnabled,
-                            debugTint = AppTheme.colors.success,
-                            defaultTint = MaterialTheme.colorScheme.primary,
-                        ),
-                    modifier = Modifier.size(19.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.action_app_settings),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector =
+                            if (debugSharingEnabled) AppIcons.BugReport else AppIcons.Tune,
+                        contentDescription = null,
+                        tint =
+                            drawer.settingsIconTint(
+                                debugSharingEnabled = debugSharingEnabled,
+                                debugTint = AppTheme.colors.success,
+                                defaultTint = MaterialTheme.colorScheme.primary,
+                            ),
+                        modifier = Modifier.size(19.dp),
                     )
-                    if (debugSharingEnabled) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "VM debug sharing enabled",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AppTheme.colors.success,
+                            text = stringResource(R.string.action_app_settings),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
                         )
+                        if (debugSharingEnabled) {
+                            Text(
+                                text = "VM debug sharing enabled",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AppTheme.colors.success,
+                            )
+                        }
                     }
                 }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DrawerNotesTabRow(
+                selected = isNotesSelected,
+                badgeCount = notesBadgeCount,
+                onClick = onSelectNotes,
+                modifier = Modifier.weight(1f),
+            )
+            DrawerSearchToggleButton(
+                expanded = showSearchBar,
+                onClick = {
+                    if (showSearchBar) {
+                        searchExpanded = false
+                        searchQuery = ""
+                    } else {
+                        searchExpanded = true
+                    }
+                },
+            )
+        }
+
+        AnimatedVisibility(visible = showSearchBar) {
+            Column {
+                Spacer(Modifier.height(8.dp))
+                DrawerTabSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    modifier = Modifier.focusRequester(searchFocusRequester),
+                )
+            }
+        }
+
+        if (!showSearchBar) {
+            Spacer(Modifier.height(8.dp))
+
+            PrimaryActionButton(
+                onClick = onNewTab,
+                enabled = state.canCreateTab,
+                modifier = Modifier.fillMaxWidth().height(44.dp).testTag("drawer_new_tab_button"),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = newTabButtonLabel(state.canCreateTab),
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

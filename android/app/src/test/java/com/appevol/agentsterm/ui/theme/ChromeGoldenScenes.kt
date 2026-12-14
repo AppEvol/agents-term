@@ -158,11 +158,22 @@ internal fun DrawerScene() {
     )
 }
 
-/** The top bar, the quick tab strip and the task summary banner, as the workspace stacks them. */
+/**
+ * The top bar, the task summary banner, and the bottom quick tab strip, as the workspace stacks
+ * them.
+ */
 @Composable
-internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
+internal fun WorkspaceBarScene(
+    showOverflowMenu: Boolean = false,
+    fillHeight: Boolean = false,
+) {
     val state = chromeGoldenWorkspace
-    Column(Modifier.fillMaxWidth().screenBackdrop()) {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxSize() else Modifier)
+                .screenBackdrop(),
+    ) {
         WorkspaceTopBar(
             state = state,
             activeTab = state.activeTab,
@@ -172,12 +183,6 @@ internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
             uiState = WorkspaceChromeUiState(showOverflowMenu = showOverflowMenu),
             actions = WorkspaceActions(),
         )
-        QuickTabStrip(
-            tabs = state.orderedTabs,
-            activeTabId = state.activeTab?.id,
-            finishedTabIds = state.finishedTabIds,
-            onSelect = {},
-        )
         ActiveTabSummaryBanner(
             activeTab = state.activeTab,
             showTaskSummary = true,
@@ -186,15 +191,27 @@ internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
             activeTabFinished = false,
             onDismiss = {},
         )
-        // Some of the page under the bars, where the see-through themes show it.
-        Spacer(Modifier.height(48.dp))
+        // Some of the page between the top and bottom bars, where the see-through themes show it.
+        if (fillHeight) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Spacer(Modifier.height(48.dp))
+        }
+        QuickTabStrip(
+            tabs = state.orderedTabs,
+            activeTabId = state.activeTab?.id,
+            finishedTabIds = state.finishedTabIds,
+            onSelect = {},
+        )
     }
 }
 
 /** The overflow menu open under the top bar, over enough of the page to hold it. */
 @Composable
 internal fun OverflowMenuScene() {
-    Box(Modifier.fillMaxSize().screenBackdrop()) { WorkspaceBarScene(showOverflowMenu = true) }
+    Box(Modifier.fillMaxSize().screenBackdrop()) {
+        WorkspaceBarScene(showOverflowMenu = true, fillHeight = true)
+    }
 }
 
 /** A picture that is the same on every run: bands of colour with a block where a page would be. */
@@ -324,7 +341,7 @@ internal fun MessageActionOverlayScene(scene: MessageActionScene) {
     val utcTime =
         remember(context) { MessageTimeFormatter.fromContext(context, TimeZone.getTimeZone("UTC")) }
     Box(Modifier.fillMaxSize().screenBackdrop()) {
-        WorkspaceBarScene()
+        WorkspaceBarScene(fillHeight = true)
         CompositionLocalProvider(LocalMessageTimeFormatter provides utcTime) {
             ChatMessageActionOverlay(
                 message = scene.message,

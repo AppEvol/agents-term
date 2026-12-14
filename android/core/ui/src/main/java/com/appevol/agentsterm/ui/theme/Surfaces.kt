@@ -178,11 +178,11 @@ internal fun currentComposerChrome(): ComposerChrome {
     }
 }
 
-private val RetroTabIndicatorShape = RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
-private val DefaultTabIndicatorShape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
+private val RetroTabIndicatorShape = RoundedCornerShape(bottomStart = 1.dp, bottomEnd = 1.dp)
+private val DefaultTabIndicatorShape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
 private val RetroTabBorderStroke = BorderStroke(1.dp, RetroTabBorder)
 
-/** Semantic styling tokens for the horizontal quick-tab strip above workspace content. */
+/** Semantic styling tokens for the horizontal quick-tab strip docked below workspace content. */
 @Immutable
 data class QuickTabStripChrome(
     val background: Color,

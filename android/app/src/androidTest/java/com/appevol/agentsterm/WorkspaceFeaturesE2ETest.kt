@@ -640,7 +640,7 @@ class WorkspaceFeaturesE2ETest {
         )
 
         // Create a second tab and switch back to the first tab while GET /messages stays gated.
-        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         waitForTag("create_tab_button")
         closeSoftKeyboard()
         composeRule

@@ -207,7 +207,7 @@ class ReleaseE2eUiHelperTest {
         // so locate the host-key fingerprint and confirmation button by visible text.
         // Also handle already-trusted retries cleanly when the app jumps directly to Workspace.
         val confirmSelector = By.text("Trust & Connect")
-        val workspaceSelector = By.res("top_new_tab_button")
+        val workspaceSelector = By.res("quick_tab_new_button")
         val deadline = SystemClock.uptimeMillis() + BOOTSTRAP_WAIT_MS
         while (SystemClock.uptimeMillis() < deadline) {
             if (device.findObject(confirmSelector) != null) {
@@ -247,7 +247,7 @@ class ReleaseE2eUiHelperTest {
         ensureSwitchChecked("debug_remote_control_switch")
 
         clickSafely(By.res("settings_back_button"), maxSwipes = 0, waitMs = SHORT_WAIT_MS)
-        waitForObject(By.res("top_new_tab_button"), SHORT_WAIT_MS)
+        waitForObject(By.res("quick_tab_new_button"), SHORT_WAIT_MS)
     }
 
     private fun ensureSwitchChecked(resId: String) {

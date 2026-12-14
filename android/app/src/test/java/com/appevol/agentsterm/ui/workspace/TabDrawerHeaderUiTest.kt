@@ -307,4 +307,60 @@ class TabDrawerHeaderUiTest {
                 .isEmpty(),
         )
     }
+
+    @Test
+    fun thumbFirstDrawerPlacesNewTabAndNotesSearchAtBottomBelowTabs() {
+        val state =
+            WorkspaceChromeState(
+                tabs =
+                    listOf(
+                        TabRecord(
+                            id = "tab_1",
+                            title = "Primary",
+                            agent = AgentKind.Claude,
+                            cwd = "/home",
+                        ),
+                    ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                TabDrawerContent(
+                    state = state,
+                    onSelectTab = {},
+                    onNewTab = {},
+                    onDeleteTab = {},
+                    onOpenSettings = {},
+                    onReconnect = {},
+                )
+            }
+        }
+
+        val tabsHeaderBounds =
+            composeRule.onNodeWithTag("drawer_open_tabs_header").getBoundsInRoot()
+        val recentBounds =
+            composeRule.onNodeWithTag("drawer_recently_closed_button").getBoundsInRoot()
+        val settingsBounds =
+            composeRule.onNodeWithTag("drawer_app_settings_button").getBoundsInRoot()
+        val notesBounds = composeRule.onNodeWithTag("drawer_tab_notes").getBoundsInRoot()
+        val searchBounds = composeRule.onNodeWithTag("drawer_tab_search_toggle").getBoundsInRoot()
+        val newTabBounds = composeRule.onNodeWithTag("drawer_new_tab_button").getBoundsInRoot()
+
+        assertTrue(
+            "Expected tabs header above Recently closed ($tabsHeaderBounds vs $recentBounds)",
+            tabsHeaderBounds.bottom < recentBounds.top,
+        )
+        assertTrue(
+            "Expected Recently closed above Settings ($recentBounds vs $settingsBounds)",
+            recentBounds.bottom <= settingsBounds.top,
+        )
+        assertTrue(
+            "Expected Settings above Notes ($settingsBounds vs $notesBounds)",
+            settingsBounds.bottom <= notesBounds.top,
+        )
+        assertTrue(
+            "Expected Notes and Search above New Tab ($notesBounds / $searchBounds vs $newTabBounds)",
+            notesBounds.bottom <= newTabBounds.top && searchBounds.bottom <= newTabBounds.top,
+        )
+    }
 }
