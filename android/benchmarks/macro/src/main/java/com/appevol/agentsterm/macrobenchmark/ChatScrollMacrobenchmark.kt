@@ -23,6 +23,55 @@ internal const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK
 internal const val UI_WAIT_TIMEOUT_MS = 15_000L
 internal const val FLING_SETTLE_TIMEOUT_MS = 1_500L
 private const val GESTURE_MARGIN_DIVISOR = 5
+private const val QUICK_TAB_SWIPE_STEPS = 12
+private const val QUICK_TAB_MAX_SWIPES_PER_DIR = 4
+private const val QUICK_TAB_INSET_PX = 8
+
+internal fun MacrobenchmarkScope.findQuickTab(
+    tabId: String,
+    timeoutMs: Long = UI_WAIT_TIMEOUT_MS,
+): UiObject2? {
+    val tabSelector = By.res("quick_tab_$tabId")
+    val strip = device.wait(Until.findObject(By.res("quick_tab_strip")), timeoutMs) ?: return null
+    val stripBounds = strip.visibleBounds
+    val notesRight = device.findObject(By.res("quick_tab_notes"))?.visibleBounds?.right
+    val newBtnLeft = device.findObject(By.res("quick_tab_new_button"))?.visibleBounds?.left
+    val minClickableX = (notesRight ?: stripBounds.left) + QUICK_TAB_INSET_PX
+    val maxClickableX = (newBtnLeft ?: stripBounds.right) - QUICK_TAB_INSET_PX
+
+    fun findVisibleInStrip(): UiObject2? {
+        val candidate = device.findObject(tabSelector) ?: return null
+        val b = candidate.visibleBounds
+        return candidate.takeIf { b.width() > 0 && b.centerX() in minClickableX..maxClickableX }
+    }
+
+    findVisibleInStrip()?.let {
+        return it
+    }
+
+    val swipeY = stripBounds.centerY()
+    val swipeLeftX = (minClickableX + QUICK_TAB_INSET_PX).coerceAtMost(maxClickableX)
+    val swipeRightX = (maxClickableX - QUICK_TAB_INSET_PX).coerceAtLeast(minClickableX)
+    if (swipeRightX <= swipeLeftX) {
+        return device.wait(Until.findObject(tabSelector), timeoutMs)
+    }
+
+    repeat(QUICK_TAB_MAX_SWIPES_PER_DIR) {
+        device.swipe(swipeRightX, swipeY, swipeLeftX, swipeY, QUICK_TAB_SWIPE_STEPS)
+        device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        findVisibleInStrip()?.let {
+            return it
+        }
+    }
+    repeat(QUICK_TAB_MAX_SWIPES_PER_DIR * 2) {
+        device.swipe(swipeLeftX, swipeY, swipeRightX, swipeY, QUICK_TAB_SWIPE_STEPS)
+        device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        findVisibleInStrip()?.let {
+            return it
+        }
+    }
+    return findVisibleInStrip()
+}
 
 @OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -147,12 +196,7 @@ class ChatScrollMacrobenchmark {
                     "bench-tab-1",
                 )) {
                 val tabButton =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("quick_tab_$tabId")),
-                            UI_WAIT_TIMEOUT_MS,
-                        ),
-                    ) {
+                    checkNotNull(findQuickTab(tabId, UI_WAIT_TIMEOUT_MS)) {
                         "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
                     }
                 tabButton.click()
