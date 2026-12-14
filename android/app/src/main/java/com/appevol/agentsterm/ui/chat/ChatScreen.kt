@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
@@ -37,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -286,7 +287,10 @@ fun ChatWorkspace(
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
-    draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
+    draft: TextFieldState =
+        rememberSaveable(tab.id, saver = tabScopedTextFieldStateSaver(tab.id)) {
+            TextFieldState()
+        },
     throughput: Map<String, String> = emptyMap(),
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
     pinnedMessages: List<PinnedMessageSummary> =
@@ -329,6 +333,39 @@ fun ChatWorkspace(
         forwardableTabs = forwardableTabs,
     )
 }
+
+private fun tabScopedLazyListStateSaver(tabId: String) =
+    listSaver<LazyListState, Any>(
+        save = { state ->
+            listOf(tabId, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+        },
+        restore = { saved ->
+            if (saved.getOrNull(0) == tabId) {
+                val index = ((saved.getOrNull(1) as? Int) ?: 0).coerceAtLeast(0)
+                val offset = ((saved.getOrNull(2) as? Int) ?: 0).coerceAtLeast(0)
+                LazyListState(firstVisibleItemIndex = index, firstVisibleItemScrollOffset = offset)
+            } else {
+                LazyListState()
+            }
+        },
+    )
+
+private fun tabScopedTextFieldStateSaver(tabId: String) =
+    listSaver<TextFieldState, Any>(
+        save = { state ->
+            listOf(tabId, state.text.toString(), state.selection.start, state.selection.end)
+        },
+        restore = { saved ->
+            if (saved.getOrNull(0) == tabId) {
+                val text = (saved.getOrNull(1) as? String).orEmpty()
+                val start = ((saved.getOrNull(2) as? Int) ?: 0).coerceIn(0, text.length)
+                val end = ((saved.getOrNull(3) as? Int) ?: 0).coerceIn(0, text.length)
+                TextFieldState(initialText = text, initialSelection = TextRange(start, end))
+            } else {
+                TextFieldState()
+            }
+        },
+    )
 
 @Composable
 private fun rememberStandaloneChatFeed(
@@ -412,7 +449,10 @@ internal fun ChatWorkspaceContent(
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
-    draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
+    draft: TextFieldState =
+        rememberSaveable(tab.id, saver = tabScopedTextFieldStateSaver(tab.id)) {
+            TextFieldState()
+        },
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
     selectionBlocksLookup: ChatSelectionBlocksLookup? = null,
     pinnedMessages: List<PinnedMessageSummary> = emptyList(),
@@ -421,7 +461,7 @@ internal fun ChatWorkspaceContent(
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
 ) {
     val listState =
-        rememberSaveable(tab.id, saver = LazyListState.Saver) {
+        rememberSaveable(tab.id, saver = tabScopedLazyListStateSaver(tab.id)) {
             LazyListState()
         }
     AttachMarkdownLinkHandler(renderCache.linkRouter)

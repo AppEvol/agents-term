@@ -4,16 +4,18 @@ import android.content.Context
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.PendingOutgoingMessage
@@ -241,15 +243,60 @@ internal data class TabDraftRegistry(
     }
 }
 
+private val TabDraftMapSaver =
+    listSaver<MutableMap<String, TextFieldState>, Any>(
+        save = { store ->
+            buildList {
+                for ((key, state) in store) {
+                    if (state.text.isEmpty()) continue
+                    add(key)
+                    add(state.text.toString())
+                    add(state.selection.start)
+                    add(state.selection.end)
+                }
+            }
+        },
+        restore = { saved ->
+            val map = LinkedHashMap<String, TextFieldState>()
+            var i = 0
+            while (i + 3 < saved.size) {
+                val key = saved[i] as? String
+                val text = saved[i + 1] as? String
+                val rawStart = (saved[i + 2] as? Int) ?: 0
+                val rawEnd = (saved[i + 3] as? Int) ?: 0
+                if (key != null && text != null) {
+                    val start = rawStart.coerceIn(0, text.length)
+                    val end = rawEnd.coerceIn(0, text.length)
+                    map[key] =
+                        TextFieldState(
+                            initialText = text,
+                            initialSelection = TextRange(start, end),
+                        )
+                }
+                i += 4
+            }
+            map
+        },
+    )
+
 // Keep the editors composed while their tabs are open, including while Settings covers the
 // workspace.
 @Composable
 internal fun rememberTabDrafts(state: WorkspaceChromeState): TabDraftRegistry {
+    val draftStore = rememberSaveable(saver = TabDraftMapSaver) { LinkedHashMap() }
+    val hostPrefix = "${state.config.host}:${state.config.port}:"
+    if (state.connectionState == ConnectionState.CONNECTED && state.tabs.isNotEmpty()) {
+        val activeIds = HashSet<String>(state.tabs.size)
+        for (tab in state.tabs) activeIds.add(tab.id)
+        draftStore.keys.removeAll { key ->
+            key.startsWith(hostPrefix) && key.removePrefix(hostPrefix) !in activeIds
+        }
+    }
     var activeDraft: TextFieldState? = null
     val selectedId = state.activeTab?.id
     val draftsByTabId = LinkedHashMap<String, TextFieldState>(state.tabs.size)
     for (tab in state.tabs) {
-        val draft = key(state.config.host, state.config.port, tab.id) { rememberTextFieldState() }
+        val draft = draftStore.getOrPut(hostPrefix + tab.id) { TextFieldState() }
         draftsByTabId[tab.id] = draft
         if (tab.id == selectedId) activeDraft = draft
     }

@@ -353,6 +353,7 @@ class MarkdownTableColumnWidthCache(
         density: Float,
         fontScale: Float,
         tableStyle: MarkdownTableStyle,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
         compute: () -> IntArray,
     ): IntArray =
         getOrCompute(
@@ -361,6 +362,7 @@ class MarkdownTableColumnWidthCache(
             density = density,
             fontScale = fontScale,
             metricsKey = TableMetricsKey.from(tableStyle),
+            layoutDirection = layoutDirection,
             compute = compute,
         )
 
@@ -370,6 +372,7 @@ class MarkdownTableColumnWidthCache(
         density: Float,
         fontScale: Float,
         metricsKey: TableMetricsKey,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
         compute: () -> IntArray,
     ): IntArray {
         val key =
@@ -379,6 +382,7 @@ class MarkdownTableColumnWidthCache(
                 density = density,
                 fontScale = fontScale,
                 metricsKey = metricsKey,
+                layoutDirection = layoutDirection,
             )
         synchronized(this) {
             map[key]?.let { cached ->
@@ -441,6 +445,7 @@ class MarkdownTableColumnWidthCache(
         private val density: Float,
         private val fontScale: Float,
         private val metricsKey: TableMetricsKey,
+        private val layoutDirection: LayoutDirection,
     ) {
         private val cachedHashCode: Int = computeHashCode()
 
@@ -450,6 +455,7 @@ class MarkdownTableColumnWidthCache(
             result = 31 * result + density.hashCode()
             result = 31 * result + fontScale.hashCode()
             result = 31 * result + metricsKey.hashCode()
+            result = 31 * result + layoutDirection.hashCode()
             return result
         }
 
@@ -460,6 +466,7 @@ class MarkdownTableColumnWidthCache(
             return availableWidthPx == other.availableWidthPx &&
                 density == other.density &&
                 fontScale == other.fontScale &&
+                layoutDirection == other.layoutDirection &&
                 metricsKey == other.metricsKey &&
                 (table === other.table || table == other.table)
         }
@@ -685,6 +692,7 @@ private fun DefaultMarkdownTable(
                         density = density,
                         fontScale = fontScale,
                         metricsKey = metricsKey,
+                        layoutDirection = layoutDirection,
                     ) {
                         computeTableColumnWidths(
                             table = table,

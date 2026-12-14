@@ -1,8 +1,14 @@
 package com.appevol.agentsterm.ui
 
+import android.os.Bundle
+import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
 import com.appevol.agentsterm.connect.BootstrapUiState
 import com.appevol.agentsterm.connect.SshBootstrapController
 import com.appevol.agentsterm.connect.SshProfile
@@ -61,6 +67,7 @@ import kotlinx.coroutines.launch
 @Suppress("TooManyFunctions")
 class MainViewModel(
     private val container: AppContainer,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val settings = container.settings
     val debugRecorder: DebugRecorder = container.debugRecorder
@@ -96,15 +103,18 @@ class MainViewModel(
     /** Pinned message summaries for the currently selected tab only (newest pinned first). */
     val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> = repo.activePinnedMessages
 
-    private val _replyTargetsByTab = MutableStateFlow<Map<String, MessageReplyRef>>(emptyMap())
+    private val _replyTargetsByTab = MutableStateFlow(restoreReplyTargets(savedStateHandle))
 
     /** Per-tab active reply quote target shown above the composer before sending. */
     val replyTargetsByTab: StateFlow<Map<String, MessageReplyRef>> =
         _replyTargetsByTab.asStateFlow()
 
     private val _route =
-        MutableStateFlow<AppRoute>(
-            if (settings.loadConnection().isValid) AppRoute.Workspace else AppRoute.Connect(),
+        MutableStateFlow(
+            restoreInitialRoute(
+                savedStateHandle = savedStateHandle,
+                hasValidConnection = settings.loadConnection().isValid,
+            ),
         )
 
     val route: StateFlow<AppRoute> = _route.asStateFlow()
@@ -126,7 +136,7 @@ class MainViewModel(
             debugRecorder = debugRecorder,
             scope = viewModelScope,
             onBeforeConnect = { debugController.revokeRemoteDebugAccessIfVmChanged(it) },
-            onBootstrapConnected = { _route.update { it.closeConnect() } },
+            onBootstrapConnected = { updateRoute { it.closeConnect() } },
         )
 
     val sshProfile: StateFlow<SshProfile>
@@ -208,7 +218,10 @@ class MainViewModel(
     val desktop = container.createDesktopController(repo = repo, scope = viewModelScope)
     val reminders: ReminderController =
         container.createReminderController(repo = repo, scope = viewModelScope)
-    val notesNav = NotesTabNavController { _route.value = AppRoute.Workspace }
+    val notesNav =
+        NotesTabNavController(savedStateHandle = savedStateHandle) {
+            setRoute(AppRoute.Workspace)
+        }
     internal val chatFeedStore: ChatFeedStore = container.createChatFeedStore(viewModelScope)
     internal val activeChatFeed: StateFlow<ActiveChatFeedState> = chatFeedStore.activeFeed
     val createTabError: StateFlow<String?> = newTabController.error
@@ -302,7 +315,7 @@ class MainViewModel(
             )
             _pendingSshAutofill.value = sshAutofill
             debugController.clearCachedScreenshot()
-            _route.update { it.openConnect(preferSsh = true) }
+            updateRoute { it.openConnect(preferSsh = true) }
             return
         }
         val parsed = ConnectionConfig.parsePairingUri(uri) ?: return
@@ -315,7 +328,7 @@ class MainViewModel(
         // nothing is saved and no connection is made until the user taps Connect.
         _pendingPairingConfig.value = parsed
         debugController.clearCachedScreenshot()
-        _route.update { it.openConnect(preferSsh = false) }
+        updateRoute { it.openConnect(preferSsh = false) }
     }
 
     fun clearPendingPairingConfig() {
@@ -329,7 +342,7 @@ class MainViewModel(
     fun openConnectionSettings(preferSsh: Boolean = false) {
         debugController.clearCachedScreenshot()
         sshBootstrapController.refreshProfile()
-        _route.update { it.openConnect(preferSsh = preferSsh) }
+        updateRoute { it.openConnect(preferSsh = preferSsh) }
     }
 
     fun openDaemonUpdate() = daemonUpdateController.startUpdateForCurrentDaemon()
@@ -337,7 +350,7 @@ class MainViewModel(
     fun closeConnectionSettingsIfConfigured() {
         if (chromeState.value.config.isValid) {
             sshBootstrapController.resetIfIdle()
-            _route.update { it.closeConnect() }
+            updateRoute { it.closeConnect() }
         }
     }
 
@@ -346,12 +359,12 @@ class MainViewModel(
             screenshotBase64 = cachedWorkspaceScreenshotBase64,
             alreadyOnSettings = _route.value is AppRoute.Settings,
         )
-        _route.update { it.openSettings() }
+        updateRoute { it.openSettings() }
     }
 
     fun closeAppSettings() {
         debugController.clearCachedScreenshot()
-        _route.update { it.closeSettings() }
+        updateRoute { it.closeSettings() }
     }
 
     fun setPtyTheme(theme: PtyTheme) {
@@ -381,7 +394,7 @@ class MainViewModel(
             val result = repo.testAndConnect(config)
             _isTestingConnection.value = false
             if (result.isSuccess) {
-                _route.update { it.closeConnect() }
+                updateRoute { it.closeConnect() }
             }
         }
     }
@@ -502,11 +515,19 @@ class MainViewModel(
     }
 
     fun setReplyTarget(tabId: String, replyTo: MessageReplyRef) {
-        _replyTargetsByTab.update { it + (tabId to replyTo) }
+        _replyTargetsByTab.update { current ->
+            (current + (tabId to replyTo)).also { persistReplyTargets(savedStateHandle, it) }
+        }
     }
 
     fun clearReplyTarget(tabId: String) {
-        _replyTargetsByTab.update { if (tabId in it) it - tabId else it }
+        _replyTargetsByTab.update { current ->
+            if (tabId in current) {
+                (current - tabId).also { persistReplyTargets(savedStateHandle, it) }
+            } else {
+                current
+            }
+        }
     }
 
     fun setMessagePinned(
@@ -672,6 +693,17 @@ class MainViewModel(
         isDrawerOpen = drawerOpen
     }
 
+    private fun setRoute(route: AppRoute) {
+        _route.value = route
+        persistRoute(savedStateHandle, route)
+    }
+
+    private inline fun updateRoute(transform: (AppRoute) -> AppRoute) {
+        _route.update { current ->
+            transform(current).also { next -> persistRoute(savedStateHandle, next) }
+        }
+    }
+
     class Factory(
         private val container: AppContainer,
     ) : ViewModelProvider.Factory {
@@ -682,7 +714,141 @@ class MainViewModel(
             }
             return MainViewModel(container) as T
         }
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+            require(modelClass.isAssignableFrom(MainViewModel::class.java)) {
+                "Unsupported ViewModel class: ${modelClass.name}"
+            }
+            val handle =
+                if (
+                    extras[SAVED_STATE_REGISTRY_OWNER_KEY] != null &&
+                        extras[VIEW_MODEL_STORE_OWNER_KEY] != null
+                ) {
+                    extras.createSavedStateHandle()
+                } else {
+                    SavedStateHandle()
+                }
+            return MainViewModel(container, handle) as T
+        }
     }
+}
+
+private const val KEY_ROUTE_KIND = "nav_route_kind"
+private const val KEY_ROUTE_PREFER_SSH = "nav_route_prefer_ssh"
+private const val KEY_ROUTE_RETURN_KIND = "nav_route_return_kind"
+private const val KEY_ROUTE_RETURN_PREFER_SSH = "nav_route_return_prefer_ssh"
+private const val ROUTE_WORKSPACE = "workspace"
+private const val ROUTE_CONNECT = "connect"
+private const val ROUTE_SETTINGS = "settings"
+
+private const val KEY_REPLY_TARGETS = "reply_targets_by_tab"
+private const val KEY_REPLY_MESSAGE_ID = "message_id"
+private const val KEY_REPLY_ROLE = "role"
+private const val KEY_REPLY_PREVIEW = "preview"
+
+private const val KEY_NOTES_SELECTED = "notes_nav_selected"
+private const val KEY_NOTES_FULL_KIND = "notes_nav_full_kind"
+private const val KEY_NOTES_FULL_ID = "notes_nav_full_id"
+private const val NOTES_FULL_NEW = "new"
+private const val NOTES_FULL_EXISTING = "existing"
+
+private fun persistRoute(savedStateHandle: SavedStateHandle, route: AppRoute) {
+    when (route) {
+        AppRoute.Workspace -> {
+            savedStateHandle[KEY_ROUTE_KIND] = ROUTE_WORKSPACE
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_PREFER_SSH)
+            savedStateHandle.remove<String>(KEY_ROUTE_RETURN_KIND)
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH)
+        }
+        is AppRoute.Connect -> {
+            savedStateHandle[KEY_ROUTE_KIND] = ROUTE_CONNECT
+            savedStateHandle[KEY_ROUTE_PREFER_SSH] = route.preferSsh
+            savedStateHandle.remove<String>(KEY_ROUTE_RETURN_KIND)
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH)
+        }
+        is AppRoute.Settings -> {
+            savedStateHandle[KEY_ROUTE_KIND] = ROUTE_SETTINGS
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_PREFER_SSH)
+            when (val ret = route.returnTo) {
+                is AppRoute.Connect -> {
+                    savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_CONNECT
+                    savedStateHandle[KEY_ROUTE_RETURN_PREFER_SSH] = ret.preferSsh
+                }
+                else -> {
+                    savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_WORKSPACE
+                    savedStateHandle.remove<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH)
+                }
+            }
+        }
+    }
+}
+
+private fun restoreInitialRoute(
+    savedStateHandle: SavedStateHandle,
+    hasValidConnection: Boolean,
+): AppRoute {
+    val defaultRoute = if (hasValidConnection) AppRoute.Workspace else AppRoute.Connect()
+    val kind = savedStateHandle.get<String>(KEY_ROUTE_KIND) ?: return defaultRoute
+    return when (kind) {
+        ROUTE_WORKSPACE -> defaultRoute
+        ROUTE_CONNECT ->
+            AppRoute.Connect(
+                preferSsh = savedStateHandle.get<Boolean>(KEY_ROUTE_PREFER_SSH) == true,
+            )
+        ROUTE_SETTINGS -> {
+            val returnKind = savedStateHandle.get<String>(KEY_ROUTE_RETURN_KIND)
+            val returnTo =
+                if (returnKind == ROUTE_CONNECT) {
+                    AppRoute.Connect(
+                        preferSsh =
+                            savedStateHandle.get<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH) == true,
+                    )
+                } else {
+                    defaultRoute
+                }
+            AppRoute.Settings(returnTo = returnTo)
+        }
+        else -> defaultRoute
+    }
+}
+
+private fun persistReplyTargets(
+    savedStateHandle: SavedStateHandle,
+    targets: Map<String, MessageReplyRef>,
+) {
+    if (targets.isEmpty()) {
+        savedStateHandle.remove<Bundle>(KEY_REPLY_TARGETS)
+        return
+    }
+    val root = Bundle()
+    for ((tabId, ref) in targets) {
+        val entry =
+            Bundle().apply {
+                putString(KEY_REPLY_MESSAGE_ID, ref.messageId)
+                putString(KEY_REPLY_ROLE, ref.role.wireValue)
+                putString(KEY_REPLY_PREVIEW, ref.preview)
+            }
+        root.putBundle(tabId, entry)
+    }
+    savedStateHandle[KEY_REPLY_TARGETS] = root
+}
+
+private fun restoreReplyTargets(savedStateHandle: SavedStateHandle): Map<String, MessageReplyRef> {
+    val root = savedStateHandle.get<Bundle>(KEY_REPLY_TARGETS) ?: return emptyMap()
+    if (root.isEmpty) return emptyMap()
+    val out = LinkedHashMap<String, MessageReplyRef>(root.size())
+    for (tabId in root.keySet()) {
+        val entry = root.getBundle(tabId) ?: continue
+        val messageId =
+            entry.getString(KEY_REPLY_MESSAGE_ID)?.takeIf { it.isNotEmpty() } ?: continue
+        val role =
+            entry.getString(KEY_REPLY_ROLE)?.let(MessageRole::fromWireValue)
+                ?: MessageRole.ASSISTANT
+        val preview = entry.getString(KEY_REPLY_PREVIEW).orEmpty()
+        out[tabId] = MessageReplyRef(messageId = messageId, role = role, preview = preview)
+    }
+    return out
 }
 
 /**
@@ -764,37 +930,80 @@ class NewTabController(
 
 /** Coordinates navigation state for the persistent Notes tab and Full Mode editor. */
 class NotesTabNavController(
+    private val savedStateHandle: SavedStateHandle? = null,
     private val showWorkspace: () -> Unit,
 ) {
-    private val _isNotesSelected = MutableStateFlow(false)
+    private val _isNotesSelected =
+        MutableStateFlow(savedStateHandle?.get<Boolean>(KEY_NOTES_SELECTED) == true)
     val isNotesSelected: StateFlow<Boolean> = _isNotesSelected.asStateFlow()
 
-    private val _fullModeTarget = MutableStateFlow<NoteFullModeTarget?>(null)
+    private val _fullModeTarget = MutableStateFlow(restoreFullModeTarget(savedStateHandle))
     val fullModeTarget: StateFlow<NoteFullModeTarget?> = _fullModeTarget.asStateFlow()
 
     fun selectNotesTab() {
         _isNotesSelected.value = true
+        savedStateHandle?.set(KEY_NOTES_SELECTED, true)
         showWorkspace()
     }
 
     fun openNoteInFullMode(noteId: String) {
         _isNotesSelected.value = true
-        _fullModeTarget.value = NoteFullModeTarget.Existing(noteId)
+        val target = NoteFullModeTarget.Existing(noteId)
+        _fullModeTarget.value = target
+        persistTarget(isSelected = true, target = target)
         showWorkspace()
     }
 
     fun openNewNoteEditor() {
         _isNotesSelected.value = true
-        _fullModeTarget.value = NoteFullModeTarget.New
+        val target = NoteFullModeTarget.New
+        _fullModeTarget.value = target
+        persistTarget(isSelected = true, target = target)
         showWorkspace()
     }
 
     fun closeFullMode() {
         _fullModeTarget.value = null
+        persistTarget(isSelected = _isNotesSelected.value, target = null)
     }
 
     fun exitNotes() {
         _isNotesSelected.value = false
         _fullModeTarget.value = null
+        persistTarget(isSelected = false, target = null)
+    }
+
+    private fun persistTarget(isSelected: Boolean, target: NoteFullModeTarget?) {
+        val handle = savedStateHandle ?: return
+        handle[KEY_NOTES_SELECTED] = isSelected
+        when (target) {
+            null -> {
+                handle.remove<String>(KEY_NOTES_FULL_KIND)
+                handle.remove<String>(KEY_NOTES_FULL_ID)
+            }
+            NoteFullModeTarget.New -> {
+                handle[KEY_NOTES_FULL_KIND] = NOTES_FULL_NEW
+                handle.remove<String>(KEY_NOTES_FULL_ID)
+            }
+            is NoteFullModeTarget.Existing -> {
+                handle[KEY_NOTES_FULL_KIND] = NOTES_FULL_EXISTING
+                handle[KEY_NOTES_FULL_ID] = target.noteId
+            }
+        }
+    }
+
+    private companion object {
+        fun restoreFullModeTarget(savedStateHandle: SavedStateHandle?): NoteFullModeTarget? {
+            if (savedStateHandle == null) return null
+            return when (savedStateHandle.get<String>(KEY_NOTES_FULL_KIND)) {
+                NOTES_FULL_NEW -> NoteFullModeTarget.New
+                NOTES_FULL_EXISTING ->
+                    savedStateHandle
+                        .get<String>(KEY_NOTES_FULL_ID)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let(NoteFullModeTarget::Existing)
+                else -> null
+            }
+        }
     }
 }

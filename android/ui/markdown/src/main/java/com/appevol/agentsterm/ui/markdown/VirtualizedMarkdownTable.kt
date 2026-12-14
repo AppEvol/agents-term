@@ -237,6 +237,7 @@ fun VirtualizedMarkdownTableRow(
                         density = density,
                         fontScale = fontScale,
                         metricsKey = metricsKey,
+                        layoutDirection = layoutDirection,
                     ) {
                         computeTableColumnWidths(
                             table = spec.table,

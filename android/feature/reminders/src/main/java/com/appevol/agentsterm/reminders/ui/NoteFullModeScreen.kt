@@ -49,8 +49,11 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -250,6 +253,39 @@ internal fun deriveEffectiveNoteTitle(title: String, body: String): String {
 
 private const val MAX_FALLBACK_TITLE_CHARS = 120
 
+private val SimpleScheduleEditorStateSaver =
+    listSaver<SimpleScheduleEditorState, String>(
+        save = { state ->
+            listOf(
+                state.kind.name,
+                state.date,
+                state.time,
+                state.days.joinToString(",") { it.name },
+                state.alertType.name,
+                state.timezone,
+            )
+        },
+        restore = { raw ->
+            val days =
+                raw[3]
+                    .split(',')
+                    .mapNotNull { token ->
+                        token
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { runCatching { Weekday.valueOf(it) }.getOrNull() }
+                    }
+                    .toSet()
+            SimpleScheduleEditorState(
+                kind = SimpleScheduleKind.valueOf(raw[0]),
+                date = raw[1],
+                time = raw[2],
+                days = days,
+                alertType = AlertType.valueOf(raw[4]),
+                timezone = raw[5],
+            )
+        },
+    )
+
 /**
  * Full-screen reading & simple human editing view for a single note/reminder.
  *
@@ -269,22 +305,33 @@ fun NoteFullModeScreen(
     val noteKey = note?.id ?: "__new__"
     val noteRevision = note?.updatedAt ?: 0L
 
-    var title by remember(noteKey, noteRevision) { mutableStateOf(note?.title.orEmpty()) }
-    var body by remember(noteKey, noteRevision) { mutableStateOf(note?.body.orEmpty()) }
-    var previewMarkdown by remember(noteKey) { mutableStateOf(!state.isNewNote && isLocked) }
+    var title by
+        key(noteKey) {
+            rememberSaveable(noteKey, noteRevision) { mutableStateOf(note?.title.orEmpty()) }
+        }
+    var body by
+        key(noteKey) {
+            rememberSaveable(noteKey, noteRevision) { mutableStateOf(note?.body.orEmpty()) }
+        }
+    var previewMarkdown by
+        key(noteKey) { rememberSaveable(noteKey) { mutableStateOf(!state.isNewNote && isLocked) } }
     var keepComplexSchedule by
-        remember(noteKey, noteRevision) {
-            mutableStateOf(note?.schedule != null && !isSimpleSchedule(note.schedule))
+        key(noteKey) {
+            rememberSaveable(noteKey, noteRevision) {
+                mutableStateOf(note?.schedule != null && !isSimpleSchedule(note.schedule))
+            }
         }
     var simpleSchedule by
-        remember(noteKey, noteRevision) {
-            mutableStateOf(
-                extractSimpleScheduleState(
-                    schedule = note?.schedule,
-                    alert = note?.alert ?: AlertConfig(),
-                    nowMs = state.nowMs,
-                ),
-            )
+        key(noteKey) {
+            rememberSaveable(noteKey, noteRevision, stateSaver = SimpleScheduleEditorStateSaver) {
+                mutableStateOf(
+                    extractSimpleScheduleState(
+                        schedule = note?.schedule,
+                        alert = note?.alert ?: AlertConfig(),
+                        nowMs = state.nowMs,
+                    ),
+                )
+            }
         }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 

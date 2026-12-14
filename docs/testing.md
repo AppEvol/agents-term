@@ -17,10 +17,11 @@ Our testing strategy is built around three core principles:
 | Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `android-build-and-unit` |
 | Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI across `:app`, `:core-*`, `:ui-markdown`, `:feature-*` | `gradle testDebugUnitTest` | `android-build-and-unit` |
 | Compose accessibility semantics audit | TalkBack accessible-label, `touchBoundsInRoot >= 48dp`, and icon-control size checks across app chrome, sheets, composer, settings, desktop, and PTY (`AccessibilityAuditTest`) | `gradle :app:testDebugUnitTest --tests '*AccessibilityAuditTest*'` | `android-build-and-unit` |
+| Android process death & state restoration | Compose `StateRestorationTester` and `Parcel`-round-tripped `Bundle` process-death restoration across tabs, drafts, scroll, edit overlay, PTY, routes, and Notes (`ComposeStateRestorationTest`, `ProcessDeathRestorationTest`, `NoteStateRestorationTest`) | `gradle :app:testDebugUnitTest --tests '*StateRestorationTest*' --tests '*ProcessDeathRestorationTest*'` & `:feature-reminders:testDebugUnitTest` | `android-build-and-unit` |
 | Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :core-data:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest` in `:ui-markdown`) | `gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `android-build-and-unit` |
 | Chrome visual goldens | Pixel-diff Roborazzi snapshots of the theme-dependent app chrome in every theme (`ChromeGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*'` | `android-build-and-unit` |
-| Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
+| Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, metamorphic cache/virtualization oracles, daemon store & turn queues (`android/app/src/test/.../pbt/`, `android/ui/markdown/src/test/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `:ui-markdown:testDebugUnitTest --tests '*MarkdownCacheMetamorphicPbtTest*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`TabHistorySync.tla`, `OptimisticSendQueue.tla`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`, `OptimisticSendVerificationTest` in `:core-sync`) | `scripts/run-tla-checks.sh` & `gradle :core-sync:testDebugUnitTest --tests '*VerificationTest*'` | `tla-verification`, `android-build-and-unit` |
 | Rust mutation testing (`daemon`, scheduled/manual) | Targeted `cargo-mutants` profiles (`security`, `parsers`, `queue-sync`, `all`) over high-risk daemon modules (`daemon/.config/mutants.toml`, `scripts/run-mutation-tests.sh`) | `scripts/run-mutation-tests.sh --profile security` | `rust-mutants.yml` (weekly + manual) |
 | Anneal formal verification (`daemon`) | Lean 4 proofs over Rust MIR (`specs/anneal/`) for `pty/ring_math.rs`, `store/page_plan.rs`, `sys/security_checks.rs` under `-Coverflow-checks=yes` | `scripts/run-anneal-checks.sh` | `rust-daemon-anneal` |
@@ -124,6 +125,19 @@ gradle testDebugUnitTest                 # runs :app and all :core-* unit test s
 - **Compose accessibility semantics audit:** `AccessibilityAuditTest` (`android/app/src/test/java/com/appevol/agentsterm/ui/AccessibilityAuditTest.kt`) walks the merged Compose semantics tree across chrome scenes, dialogs, menus, composer states, settings, new-tab sheet, desktop views, and PTY bars, asserting accessible labels (`Text` / `EditableText` / `ContentDescription` / `StateDescription`), `touchBoundsInRoot >= 48dp`, and non-cramped icon-only control sizes (`>= 32dp`) with stale-exemption ratcheting.
 - **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*`, `:ui-*`, and `:feature-*` modules via `python3 -m infra android-retries android-unit`.
 
+### Android Process Death & State Restoration
+
+Process-death and Compose state restoration are verified at both the composable and `Activity`/`ViewModel` boundaries without requiring an emulator:
+
+- **`ComposeStateRestorationTest.kt` (`:app`):** Uses Compose `StateRestorationTester` to verify per-tab composer drafts across post-restore empty frames and tab reordering, `EditMessageOverlayContent` unsaved edits and cleared reply strips, `PtyTerminalWorkspace` font-size preservation and fresh session reattachment, and tab-scoped `ChatWorkspace` scroll / `autoScrollPinned` isolation.
+- **`ProcessDeathRestorationTest.kt` (`:app`):** Marshals saved `Bundle` instances through an Android `Parcel` before destroying and recreating `MainActivity` and `MainViewModel` (`SavedStateHandle`), covering active streaming/queued tabs via `MockWebServer`, `AppRoute` settings/connect history, offline Notes mirror fallback, and one-shot consumption of deep links and `EXTRA_OPEN_NOTE_ID` intents.
+- **`NoteStateRestorationTest.kt` (`:feature-reminders`):** Verifies `NoteFullModeScreen` restores unsaved title, body, Markdown preview toggle, complex-schedule flag, and simple schedule fields across `StateRestorationTester` recreation.
+
+```bash
+gradle :app:testDebugUnitTest --tests '*ComposeStateRestorationTest*' --tests '*ProcessDeathRestorationTest*'
+gradle :feature-reminders:testDebugUnitTest --tests '*NoteStateRestorationTest*'
+```
+
 ---
 
 ## Markdown Visual Golden Tests (Roborazzi)
@@ -167,11 +181,14 @@ Built on a zero-dependency deterministic PRNG and ddmin sequence/chunk shrinker 
 
 - **`TabHistorySyncPbtTest.kt`:** Drives `AgentsTermRepository`, `TabMessageSyncTracker`, `PendingDeltaBuffer`, and `WorkspaceState` against a canonical in-memory server oracle across arbitrary interleavings of tab creation/deletion/revival, streaming deltas, tool-call updates, out-of-order HTTP responses, backward pagination, reconnects, and failures. Asserts no lost/duplicated messages, server order preservation, convergence after quiescence, no deleted-tab resurrection, and immutable prefix preservation.
 - **`StreamingMarkdownPbtTest.kt`:** Splits generated Markdown documents (headings, nested/task/`• ` lists, fences, tables, quotes, inline styles, CRLF) at random chunk boundaries and asserts `StreamingMarkdownState.update(...) == MarkdownParser.parse(...)` at every step, frozen-prefix reference identity, and `AsyncMarkdownSession` coalescing invariants.
+- **`ChatFeedMetamorphicPbtTest.kt`:** Drives `ChatTabFeedPipeline` and `ChatFeedStore` through seeded sequences of streaming deltas, segment slot swaps/shrinks, message edits with tail truncation, `PendingOutgoingMessage` reconciliations, LRU tab evictions, and throughput expiry, asserting exact structural equality against fresh cold rebuilds with caches bypassed.
+- **`MarkdownCacheMetamorphicPbtTest.kt` (`:ui-markdown`):** Drives `InlineTextCache`, `CodeChip` render cache, `MarkdownTableColumnWidthCache`, `VirtualizedMarkdownTableRow` vs `MarkdownTable` width parity, `MathLayoutCache`, and chunked code-block splitting/horizontal scroll state under seeded mutations and theme/font/layout-direction switches, verifying exact parity against uncached cold builds.
 
 Run locally (optionally overriding seed or iteration count for deeper local exploration):
 
 ```bash
 gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.pbt.*'
+gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownCacheMetamorphicPbtTest*'
 gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.pbt.*' -Dpbt.seed=12345 -Dpbt.iterations=500
 ```
 
