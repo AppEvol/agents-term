@@ -104,12 +104,12 @@ jobs:
             label: Baseline Profile & Profiled
             skip_profile_gen: 'false'
             upload_baseline_profile: 'true'
-            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile
+            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile
           - id: tab-switching
-            label: Tab Switching & Scroll
+            label: Tab Switching, New Tab & Scroll
             skip_profile_gen: 'true'
             upload_baseline_profile: 'false'
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab
           - id: scroll-stream-pty-startup
             label: Scroll, Stream, PTY & Cold Startup
             skip_profile_gen: 'true'

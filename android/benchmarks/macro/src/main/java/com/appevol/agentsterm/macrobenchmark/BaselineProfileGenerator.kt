@@ -22,7 +22,7 @@ private fun excludeBenchmarkHarnessRules(rule: String): Boolean =
 /**
  * Generates unobfuscated ART Baseline & Startup Profiles against the unminified
  * `:app:benchmarkProfile` variant, covering cold startup, heavy Markdown chat scrolling, tab
- * switching (including PTY), and live streaming replies.
+ * switching (including PTY), New Tab sheet creation, and live streaming replies.
  *
  * CI runs this generator first, merges and validates the unobfuscated `baseline-prof.txt` and
  * `startup-prof.txt` outputs (with benchmark-only harness classes excluded), verifies them in the
@@ -83,7 +83,10 @@ class BaselineProfileGenerator {
                 }
             }
 
-            // 2. Streaming reply path.
+            // 2. New Tab sheet open, async directory loading, tab creation, and animated dismissal.
+            openNewTabSheetAndCreateTabStep()
+
+            // 3. Streaming reply path.
             pressHome()
             startActivityAndWait(
                 Intent(BENCHMARK_ACTIVITY_ACTION).apply {

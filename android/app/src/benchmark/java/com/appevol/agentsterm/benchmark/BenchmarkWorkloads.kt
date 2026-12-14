@@ -5,6 +5,7 @@ import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.MessageSegmentType
@@ -88,7 +89,36 @@ internal object BenchmarkWorkloads {
     const val STREAMING_STATUS_CHURN_MESSAGE_ID = "bench-tab-1-status-churn-reply"
     const val STREAMING_DELTA_INTERVAL_MS = 60L
     const val PTY_CHUNK_INTERVAL_MS = 20L
+    const val BENCHMARK_DEFAULT_CWD = "/workspace/agents-term"
     private const val PTY_BURST_COUNT = 60
+
+    val BENCHMARK_WORKSPACE_SUBDIRECTORIES: List<String> =
+        listOf(
+            "android",
+            "benchmarks",
+            "build-logic",
+            "config",
+            "contracts",
+            "daemon",
+            "docs",
+            "e2e",
+            "fixtures",
+            "gradle",
+            "infra",
+            "scripts",
+            "specs",
+            "tools",
+        )
+
+    fun workspaceDirectoryEntries(basePath: String): List<FsDirectoryEntry> {
+        val normalized = if (basePath == "/") "/" else basePath.trimEnd('/')
+        return BENCHMARK_WORKSPACE_SUBDIRECTORIES.map { name ->
+            FsDirectoryEntry(
+                name = name,
+                path = if (normalized == "/") "/$name" else "$normalized/$name",
+            )
+        }
+    }
 
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
     private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
