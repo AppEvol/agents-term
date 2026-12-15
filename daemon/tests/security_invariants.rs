@@ -30,6 +30,7 @@ enum RouteKind {
     JsonNoBody,
     BinaryAttachmentUpload,
     BinaryImageUpload,
+    BinaryMediaStage,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -313,6 +314,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         method: "POST",
+        pattern: "/api/reminders/{id}/ack-handoff",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
+        method: "POST",
         pattern: "/api/reminders/{id}/media/image",
         kind: RouteKind::BinaryImageUpload,
     },
@@ -325,6 +331,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
         method: "GET",
         pattern: "/api/reminders/{id}/media/{media}",
         kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "PUT",
+        pattern: "/api/reminders/{id}/media/{media}",
+        kind: RouteKind::BinaryMediaStage,
     },
     RouteSpec {
         method: "DELETE",
@@ -742,6 +753,22 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
                 assert_eq!(
                     code, 415,
                     "non-image payload on {} {} must return 415, got {} body={:?}",
+                    spec.method, path, code, body
+                );
+            }
+            RouteKind::BinaryMediaStage => {
+                let (code, body) = daemon.raw_request(
+                    spec.method,
+                    &path,
+                    &[
+                        ("Authorization", bearer.as_str()),
+                        ("Content-Type", "application/octet-stream"),
+                    ],
+                    b"",
+                );
+                assert_eq!(
+                    code, 400,
+                    "empty staged media payload on {} {} must return 400, got {} body={:?}",
                     spec.method, path, code, body
                 );
             }

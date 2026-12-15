@@ -798,6 +798,12 @@ pub(in crate::server) async fn put_reminder_media(
     AxumPath((note_id, media_id)): AxumPath<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
+    if body.is_empty() {
+        return error_status(StatusCode::BAD_REQUEST, "Media payload cannot be empty");
+    }
+    if body.len() > MAX_NOTE_IMAGE_BYTES {
+        return media_error_response(MediaError::TooLarge, false);
+    }
     let Some(note) = st.reminders.get(&note_id) else {
         return error_status(StatusCode::NOT_FOUND, "Reminder note not found");
     };

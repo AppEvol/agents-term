@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.runtime.saveable)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     api(project(":core-data"))
     api(project(":core-sync"))
     implementation(project(":core-ui"))
