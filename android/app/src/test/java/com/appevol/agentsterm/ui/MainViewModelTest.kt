@@ -9,6 +9,7 @@ import com.appevol.agentsterm.artifacts.ArtifactPreviewRenderer
 import com.appevol.agentsterm.artifacts.HtmlArtifactController
 import com.appevol.agentsterm.attachments.AttachmentController
 import com.appevol.agentsterm.attachments.AttachmentImageStore
+import com.appevol.agentsterm.connect.SshAuthMethod
 import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.AgentKind
@@ -26,10 +27,12 @@ import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MAX_SAVED_VM_HOSTS
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.SavedVmHost
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabMessagesResponse
@@ -40,6 +43,7 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.savedVmHostKey
 import com.appevol.agentsterm.debug.AppUiDriver
 import com.appevol.agentsterm.debug.BackOutcome
 import com.appevol.agentsterm.debug.CrashLogPlatform
@@ -937,6 +941,120 @@ class MainViewModelTest {
             assertNull(controller.cachedDirectories("/home/ned/in-flight"))
         }
 
+    @Test
+    fun switchToSavedVmRevokesDebugAccessAndPreservesActiveVmOnFailure() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val towerConfig = ConnectionConfig(host = "100.89.152.76", port = 7501, token = "tok-a")
+        val piVm =
+            SavedVmHost(
+                host = "100.96.232.23",
+                port = 7501,
+                token = "tok-pi",
+                hostname = "raspberrypi",
+                sshHost = "raspberrypi.tail1234.ts.net",
+                sshUsername = "pi",
+                sshPort = 22,
+                sshAuthMethodKey = SshAuthMethod.TAILSCALE_SSH.storageKey,
+                lastConnectedAtMs = 5_000L,
+            )
+        val container =
+            createContainer(
+                dispatcher = dispatcher,
+                initialConfig = towerConfig,
+                initialDebugSettings =
+                    DebugSharingSettings(
+                        enabled = true,
+                        remoteInspectionEnabled = true,
+                        remoteControlEnabled = true,
+                    ),
+            )
+        container.fakeSettings.saveVmHost(
+            SavedVmHost(
+                host = towerConfig.host,
+                port = towerConfig.port,
+                token = towerConfig.token,
+                hostname = "thinktower",
+                lastConnectedAtMs = 10_000L,
+            ),
+        )
+        container.fakeSettings.saveVmHost(piVm)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        // Establish active connection to ThinkTower.
+        val towerSocket = container.fakeApi.openedSockets.last()
+        towerSocket.deliverOpen()
+        advanceUntilIdle()
+        assertEquals(ConnectionState.CONNECTED, vm.chromeState.value.connectionState)
+
+        // 1. Failing to reach Raspberry Pi surfaces a switch error WITHOUT breaking ThinkTower
+        //    or revoking its active debug-sharing permissions.
+        container.fakeApi.nextGetInfoError = IllegalStateException("Connection refused")
+        var switchedCallbackCount = 0
+        vm.vmSwitcherController.switchTo(piVm) { switchedCallbackCount++ }
+        advanceUntilIdle()
+
+        assertEquals(0, switchedCallbackCount)
+        assertEquals(piVm.key, vm.vmSwitcherController.switchState.value.failedHostKey)
+        assertTrue(
+            vm.vmSwitcherController.switchState.value.errorMessage
+                .orEmpty()
+                .contains("Connection refused"),
+        )
+        assertEquals(ConnectionState.CONNECTED, vm.chromeState.value.connectionState)
+        assertEquals(towerConfig.host, vm.chromeState.value.config.host)
+        assertTrue(vm.debugController.debugSettings.value.remoteInspectionEnabled)
+
+        // 2. Once Raspberry Pi is reachable, 1-tap switch succeeds, revokes remote debug
+        //    access for the previous VM before persisting, updates SSH profile, and exits Notes.
+        container.fakeApi.nextGetInfoError = null
+        vm.notesNav.selectNotesTab()
+        assertTrue(vm.notesNav.isNotesSelected.value)
+        container.nowMs = 20_000L
+        vm.vmSwitcherController.switchTo(piVm) { switchedCallbackCount++ }
+        advanceUntilIdle()
+
+        assertEquals(1, switchedCallbackCount)
+        assertNull(vm.vmSwitcherController.switchState.value.errorMessage)
+        assertEquals(piVm.host, vm.chromeState.value.config.host)
+        assertFalse(vm.notesNav.isNotesSelected.value)
+        assertFalse(vm.debugController.debugSettings.value.remoteInspectionEnabled)
+        assertFalse(vm.debugController.debugSettings.value.remoteControlEnabled)
+        assertEquals("raspberrypi.tail1234.ts.net", vm.sshProfile.value.host)
+        assertEquals("pi", vm.sshProfile.value.username)
+        assertEquals(piVm.key, vm.vmSwitcherController.savedVmHosts.value.first().key)
+    }
+
+    @Test
+    fun switchToSavedVmWithoutTokenOpensPrefilledConnectScreen() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val towerConfig = ConnectionConfig(host = "100.89.152.76", port = 7501, token = "tok-a")
+        val piNoToken =
+            SavedVmHost(
+                host = "100.96.232.23",
+                port = 7501,
+                token = "",
+                hostname = "raspberrypi",
+                sshHost = "raspberrypi.tail1234.ts.net",
+                sshUsername = "pi",
+                lastConnectedAtMs = 5_000L,
+            )
+        val container = createContainer(dispatcher = dispatcher, initialConfig = towerConfig)
+        container.fakeSettings.saveVmHost(piNoToken)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        var dismissed = false
+        vm.vmSwitcherController.switchTo(piNoToken) { dismissed = true }
+        advanceUntilIdle()
+
+        assertTrue(dismissed)
+        assertEquals(piNoToken, vm.vmSwitcherController.pendingSavedVm.value)
+        assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
+    }
+
     private fun sampleTab(
         id: String,
         status: TabStatus = TabStatus.IDLE,
@@ -1058,7 +1176,9 @@ internal class InMemoryAppSettings(
     private var debugSettings: DebugSharingSettings = DebugSharingSettings(),
 ) : AppSettings {
     private var lastTabId: String? = null
+    private val lastTabIdsByHost = mutableMapOf<String, String>()
     private val lastCwds = mutableMapOf<String, String>()
+    private val savedVms = mutableListOf<SavedVmHost>()
     private var appUpdateState = CachedAppUpdateState()
     private var sshProfile = SshProfile()
     private val hostFingerprints = mutableMapOf<String, String>()
@@ -1078,6 +1198,47 @@ internal class InMemoryAppSettings(
 
     override fun saveLastTabId(tabId: String?) {
         lastTabId = tabId
+    }
+
+    override fun loadLastTabId(host: String, port: Int): String? =
+        lastTabIdsByHost[savedVmHostKey(host, port)] ?: lastTabId
+
+    override fun saveLastTabId(host: String, port: Int, tabId: String?) {
+        lastTabId = tabId
+        val key = savedVmHostKey(host, port)
+        if (tabId == null) lastTabIdsByHost.remove(key) else lastTabIdsByHost[key] = tabId
+    }
+
+    override fun loadSavedVmHosts(): List<SavedVmHost> = savedVms.toList()
+
+    override fun saveVmHost(entry: SavedVmHost): Boolean {
+        val existing = savedVms.firstOrNull { it.key == entry.key }
+        val merged =
+            entry.copy(
+                token = entry.token.ifBlank { existing?.token.orEmpty() },
+                hostname = entry.hostname.ifBlank { existing?.hostname.orEmpty() },
+                sshHost = entry.sshHost.ifBlank { existing?.sshHost.orEmpty() },
+                sshUsername = entry.sshUsername.ifBlank { existing?.sshUsername.orEmpty() },
+                sshPort =
+                    if (entry.sshUsername.isNotBlank() || entry.sshHost.isNotBlank()) entry.sshPort
+                    else existing?.sshPort ?: entry.sshPort,
+                sshAuthMethodKey = entry.sshAuthMethodKey ?: existing?.sshAuthMethodKey,
+                lastConnectedAtMs =
+                    if (entry.lastConnectedAtMs > 0L) entry.lastConnectedAtMs
+                    else existing?.lastConnectedAtMs ?: 0L,
+            )
+        savedVms.removeAll { it.key == entry.key }
+        savedVms.add(merged)
+        savedVms.sortByDescending { it.lastConnectedAtMs }
+        while (savedVms.size > MAX_SAVED_VM_HOSTS) {
+            savedVms.removeAt(savedVms.lastIndex)
+        }
+        return true
+    }
+
+    override fun removeSavedVmHost(host: String, port: Int) {
+        val targetKey = savedVmHostKey(host, port)
+        savedVms.removeAll { it.key == targetKey }
     }
 
     override fun loadLastCwd(host: String): String? = lastCwds[host]

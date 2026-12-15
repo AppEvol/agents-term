@@ -114,6 +114,11 @@ sealed interface WorkspaceModal {
         override val debugName: String = "tab_notes_picker"
     }
 
+    /** Saved VM quick-switcher sheet opened from the workspace drawer header. */
+    data object VmSwitcher : WorkspaceModal {
+        override val debugName: String = "vm_switcher"
+    }
+
     /** Sandboxed HTML preview for an HTML artifact attached to a note. */
     data class NoteHtmlViewer(val noteId: String, val media: NoteMediaItem) : WorkspaceModal {
         override val debugName: String = "note_html_viewer"

@@ -13,6 +13,7 @@ import com.appevol.agentsterm.connect.BootstrapUiState
 import com.appevol.agentsterm.connect.SshBootstrapController
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.SshSetupAutofill
+import com.appevol.agentsterm.connect.VmSwitcherController
 import com.appevol.agentsterm.connect.parseSshSetupUri
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -126,7 +128,19 @@ class MainViewModel(
     private val _pendingSshAutofill = MutableStateFlow<SshSetupAutofill?>(null)
     val pendingSshAutofill: StateFlow<SshSetupAutofill?> = _pendingSshAutofill.asStateFlow()
 
-    val sshBootstrapController =
+    val vmSwitcherController: VmSwitcherController =
+        VmSwitcherController(
+            settings = settings,
+            repo = repo,
+            scope = viewModelScope,
+            clockMs = container.clockMs,
+            onBeforePersistNewVm = { debugController.revokeRemoteDebugAccessIfVmChanged(it) },
+            onSshProfileSynced = { sshBootstrapController.refreshProfile() },
+            onSwitchedWorkspace = { notesNav.exitNotes() },
+            onOpenConnect = { preferSsh -> openConnectionSettings(preferSsh = preferSsh) },
+        )
+
+    val sshBootstrapController: SshBootstrapController =
         SshBootstrapController(
             settings = settings,
             repo = repo,
@@ -134,7 +148,12 @@ class MainViewModel(
             debugRecorder = debugRecorder,
             scope = viewModelScope,
             onBeforeConnect = { debugController.revokeRemoteDebugAccessIfVmChanged(it) },
-            onBootstrapConnected = { updateRoute { it.closeConnect() } },
+            onBootstrapConnected = {
+                vmSwitcherController.refresh()
+                notesNav.exitNotes()
+                updateRoute { it.closeConnect() }
+            },
+            onVmBootstrapped = vmSwitcherController::recordBootstrappedVm,
         )
 
     val sshProfile: StateFlow<SshProfile>
@@ -265,6 +284,12 @@ class MainViewModel(
             chromeState = repo.chromeState,
             tabStoreFor = repo::tabStore,
         )
+        viewModelScope.launch {
+            repo.chromeState
+                .map { it.config.host to it.serverInfo?.hostname }
+                .distinctUntilChanged()
+                .collect { vmSwitcherController.refresh() }
+        }
         if (container.autoStartSideEffects) {
             appUpdateController.checkIfDue()
             viewModelScope.launch(container.ioDispatcher) {
@@ -336,6 +361,7 @@ class MainViewModel(
 
     fun openConnectionSettings(preferSsh: Boolean = false) {
         debugController.clearCachedScreenshot()
+        vmSwitcherController.refresh()
         sshBootstrapController.refreshProfile()
         updateRoute { it.openConnect(preferSsh = preferSsh) }
     }
@@ -383,12 +409,18 @@ class MainViewModel(
     }
 
     fun connectToVm(config: ConnectionConfig) {
+        val hostChanged =
+            chromeState.value.config.host.isNotBlank() &&
+                (chromeState.value.config.host != config.host ||
+                    chromeState.value.config.port != config.port)
         debugController.revokeRemoteDebugAccessIfVmChanged(config)
         viewModelScope.launch {
             _isTestingConnection.value = true
             val result = repo.testAndConnect(config)
             _isTestingConnection.value = false
             if (result.isSuccess) {
+                vmSwitcherController.refresh()
+                if (hostChanged) notesNav.exitNotes()
                 updateRoute { it.closeConnect() }
             }
         }

@@ -515,6 +515,44 @@ internal fun WorkspaceModalHost(
             }
         }
 
+        WorkspaceModal.VmSwitcher -> {
+            val savedVms by
+                viewModel.vmSwitcherController.savedVmHosts.collectAsStateWithLifecycle()
+            val switchState by
+                viewModel.vmSwitcherController.switchState.collectAsStateWithLifecycle()
+            VmSwitcherSheet(
+                uiState =
+                    VmSwitcherUiState(
+                        savedVms = savedVms,
+                        activeConfig = state.config,
+                        connectionState = state.connectionState,
+                        switchingHostKey = switchState.switchingHostKey,
+                        failedHostKey = switchState.failedHostKey,
+                        errorMessage = switchState.errorMessage,
+                    ),
+                actions =
+                    VmSwitcherActions(
+                        onSelectVm = { vm ->
+                            viewModel.vmSwitcherController.switchTo(vm, onSwitched = onDismiss)
+                        },
+                        onEditVm = { vm ->
+                            onDismiss()
+                            viewModel.vmSwitcherController.openConnectionFor(vm)
+                        },
+                        onRemoveVm = { vm -> viewModel.vmSwitcherController.remove(vm) },
+                        onConnectAnotherVm = {
+                            viewModel.vmSwitcherController.clearError()
+                            onDismiss()
+                            viewModel.openConnectionSettings()
+                        },
+                        onDismiss = {
+                            viewModel.vmSwitcherController.clearError()
+                            onDismiss()
+                        },
+                    ),
+            )
+        }
+
         is WorkspaceModal.NoteHtmlViewer -> {
             val artifact =
                 remember(modal.media) {

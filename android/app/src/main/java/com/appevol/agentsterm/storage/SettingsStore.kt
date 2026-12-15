@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.storage
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
 import com.appevol.agentsterm.connect.SshAuthMethod
@@ -8,6 +9,8 @@ import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.cleanHost
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.normalizeVmHost
+import com.appevol.agentsterm.data.savedVmHostKey
 import com.appevol.agentsterm.debug.DebugDumpUploadState
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.ui.theme.AppThemeId
@@ -78,18 +81,70 @@ interface AppSettings :
     DebugPreferences,
     InterruptedTabsPreferences
 
-class SettingsStore(
-    context: Context,
-    private val tokenCipher: TokenCipher = AesGcmTokenCipher.default(),
-) : AppSettings {
+class SettingsStore
+private constructor(
     /** Non-secret preferences eligible for Android Auto Backup across reinstalls. */
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
+    private val prefs: SharedPreferences,
     /**
      * Device-local pairing credentials and debug-sharing permissions excluded from Android Auto
      * Backup and device transfers.
      */
-    private val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+    private val localPrefs: SharedPreferences,
+    private val tokenCipher: TokenCipher,
+    private val savedVmStore: SavedVmStore,
+) : AppSettings, SavedVmSettings by savedVmStore {
+    constructor(
+        context: Context,
+        tokenCipher: TokenCipher = AesGcmTokenCipher.default(),
+    ) : this(
+        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE),
+        tokenCipher = tokenCipher,
+    )
+
+    private constructor(
+        prefs: SharedPreferences,
+        localPrefs: SharedPreferences,
+        tokenCipher: TokenCipher,
+    ) : this(
+        prefs = prefs,
+        localPrefs = localPrefs,
+        tokenCipher = tokenCipher,
+        savedVmStore =
+            SavedVmStore(
+                prefs = prefs,
+                localPrefs = localPrefs,
+                tokenCipher = tokenCipher,
+                loadLegacySeed = {
+                    val active =
+                        ConnectionConfig(
+                            host = localPrefs.getString(KEY_HOST, "").orEmpty(),
+                            port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),
+                            token =
+                                decryptTokenFromLocalPrefs(
+                                    localPrefs = localPrefs,
+                                    tokenCipher = tokenCipher,
+                                    prefKey = KEY_TOKEN,
+                                    allowLegacyPlaintextMigration = true,
+                                ),
+                        )
+                    val sshHost =
+                        prefs.getString(KEY_SSH_HOST, null)?.takeIf { it.isNotBlank() }
+                            ?: localPrefs.getString(KEY_HOST, "").orEmpty()
+                    SavedVmStore.seedFromLegacy(
+                        active = active,
+                        sshHost = sshHost,
+                        sshUsername = prefs.getString(KEY_SSH_USERNAME, "").orEmpty(),
+                        sshPort = prefs.getInt(KEY_SSH_PORT, DEFAULT_SSH_PORT),
+                        sshAuthMethodKey =
+                            SshAuthMethod.fromStorageKey(
+                                    prefs.getString(KEY_SSH_AUTH_METHOD, null),
+                                )
+                                .storageKey,
+                    )
+                },
+            ),
+    )
 
     /**
      * True when the most recent [saveConnection] / [saveConnectionChecked] call had a non-empty
@@ -103,7 +158,13 @@ class SettingsStore(
         ConnectionConfig(
             host = localPrefs.getString(KEY_HOST, "").orEmpty(),
             port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),
-            token = loadDecryptedToken(),
+            token =
+                decryptTokenFromLocalPrefs(
+                    localPrefs = localPrefs,
+                    tokenCipher = tokenCipher,
+                    prefKey = KEY_TOKEN,
+                    allowLegacyPlaintextMigration = true,
+                ),
         )
 
     override fun saveConnection(config: ConnectionConfig) {
@@ -133,57 +194,42 @@ class SettingsStore(
         return !encryptFailed
     }
 
-    private fun loadDecryptedToken(): String {
-        val raw = localPrefs.getString(KEY_TOKEN, null) ?: return ""
-        if (raw.isEmpty()) {
-            localPrefs.edit { remove(KEY_TOKEN) }
-            return ""
-        }
-        if (tokenCipher.isEncrypted(raw)) {
-            return when (val result = tokenCipher.decryptResult(raw)) {
-                is TokenDecryptResult.Success -> result.plaintext
-
-                TokenDecryptResult.PermanentlyInvalid -> {
-                    // Keystore was invalidated or the ciphertext is corrupted: clear unreadable
-                    // token so the app prompts to re-pair instead of crashing.
-                    Log.w(TAG, "Stored VM token is permanently unreadable; clearing stored token.")
-                    localPrefs.edit { remove(KEY_TOKEN) }
-                    ""
-                }
-
-                TokenDecryptResult.TransientFailure -> {
-                    // Transient Keystore failure (e.g. ProviderException / IPC hiccup): fail closed
-                    // for this load without permanently wiping the encrypted token.
-                    Log.w(
-                        TAG,
-                        "Transient AndroidKeyStore error decrypting VM token; preserving stored ciphertext.",
-                    )
-                    ""
-                }
-            }
-        }
-        // Legacy plaintext token from an older build: migrate to encrypted storage on load.
-        val plain = raw.trim()
-        if (plain.isEmpty()) {
-            localPrefs.edit { remove(KEY_TOKEN) }
-            return ""
-        }
-        val migrated = tokenCipher.encrypt(plain)
-        if (migrated != null) {
-            localPrefs.edit { putString(KEY_TOKEN, migrated) }
-        } else {
-            Log.w(
-                TAG,
-                "Failed to migrate legacy plaintext VM token to encrypted storage; retrying on next load.",
-            )
-        }
-        return plain
-    }
-
     override fun loadLastTabId(): String? = prefs.getString(KEY_LAST_TAB, null)
 
     override fun saveLastTabId(tabId: String?) {
         prefs.edit { putString(KEY_LAST_TAB, tabId) }
+    }
+
+    override fun loadLastTabId(host: String, port: Int): String? {
+        if (normalizeVmHost(host).isBlank()) return loadLastTabId()
+        val scoped = prefs.getString(lastTabIdPrefKey(host, port), null)
+        if (scoped != null) return scoped
+        val activeHost = localPrefs.getString(KEY_HOST, "").orEmpty()
+        val activePort = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT)
+        return if (
+            activeHost.isNotBlank() &&
+                savedVmHostKey(activeHost, activePort) == savedVmHostKey(host, port)
+        ) {
+            loadLastTabId()
+        } else {
+            null
+        }
+    }
+
+    override fun saveLastTabId(host: String, port: Int, tabId: String?) {
+        if (normalizeVmHost(host).isBlank()) {
+            saveLastTabId(tabId)
+            return
+        }
+        val scopedKey = lastTabIdPrefKey(host, port)
+        prefs.edit {
+            putString(KEY_LAST_TAB, tabId)
+            if (tabId == null) {
+                remove(scopedKey)
+            } else {
+                putString(scopedKey, tabId)
+            }
+        }
     }
 
     override fun loadLastCwd(host: String): String? {
@@ -436,12 +482,6 @@ class SettingsStore(
         }
     }
 
-    private fun hostKeyPrefKey(host: String, port: Int): String =
-        "${KEY_HOST_KEY_PREFIX}${cleanHost(host).lowercase(Locale.ROOT)}:$port"
-
-    private fun rawHostKeyPrefKey(host: String, port: Int): String =
-        "${KEY_HOST_KEY_PREFIX}${cleanHost(host)}:$port"
-
     private fun findLegacyHostKeys(canonicalKey: String): List<String> =
         prefs.all.keys.filter { key ->
             key.startsWith(KEY_HOST_KEY_PREFIX) &&
@@ -449,19 +489,16 @@ class SettingsStore(
                 key.lowercase(Locale.ROOT) == canonicalKey
         }
 
-    private fun lastCwdPrefKey(normalizedHost: String): String =
-        "${KEY_LAST_CWD_PREFIX}$normalizedHost"
-
     companion object {
         private const val TAG = "SettingsStore"
         const val PREFS_NAME = "agentsterm_prefs"
         const val LOCAL_PREFS_NAME = "agentsterm_local_prefs"
         private const val DEFAULT_DAEMON_PORT = 7501
+        private const val DEFAULT_SSH_PORT = 22
         private const val KEY_HOST = "vm_host"
         private const val KEY_PORT = "vm_port"
         private const val KEY_TOKEN = "vm_token"
         private const val KEY_LAST_TAB = "last_tab_id"
-        private const val KEY_LAST_CWD_PREFIX = "last_cwd_"
         private const val KEY_SSH_HOST = "ssh_host"
         private const val KEY_SSH_PORT = "ssh_port"
         private const val KEY_SSH_USERNAME = "ssh_username"
@@ -504,4 +541,75 @@ class SettingsStore(
         private const val KEY_APP_UPDATE_LAST_CHECK_MS = "app_update_last_check_ms"
         private const val KEY_APP_UPDATE_DISMISSED_TAG = "app_update_dismissed_tag"
     }
+}
+
+private fun hostKeyPrefKey(host: String, port: Int): String =
+    "ssh_host_fp_${cleanHost(host).lowercase(Locale.ROOT)}:$port"
+
+private fun rawHostKeyPrefKey(host: String, port: Int): String =
+    "ssh_host_fp_${cleanHost(host)}:$port"
+
+private fun lastCwdPrefKey(normalizedHost: String): String = "last_cwd_$normalizedHost"
+
+private fun lastTabIdPrefKey(host: String, port: Int): String =
+    "last_tab_id_${savedVmHostKey(host, port)}"
+
+internal fun decryptTokenFromLocalPrefs(
+    localPrefs: SharedPreferences,
+    tokenCipher: TokenCipher,
+    prefKey: String,
+    allowLegacyPlaintextMigration: Boolean,
+): String {
+    val raw = localPrefs.getString(prefKey, null) ?: return ""
+    if (raw.isEmpty()) {
+        localPrefs.edit { remove(prefKey) }
+        return ""
+    }
+    if (tokenCipher.isEncrypted(raw)) {
+        return when (val result = tokenCipher.decryptResult(raw)) {
+            is TokenDecryptResult.Success -> result.plaintext
+
+            TokenDecryptResult.PermanentlyInvalid -> {
+                // Keystore was invalidated or the ciphertext is corrupted: clear unreadable
+                // token so the app prompts to re-pair instead of crashing.
+                Log.w(
+                    "SettingsStore",
+                    "Stored VM token ($prefKey) is permanently unreadable; clearing.",
+                )
+                localPrefs.edit { remove(prefKey) }
+                ""
+            }
+
+            TokenDecryptResult.TransientFailure -> {
+                // Transient Keystore failure (e.g. ProviderException / IPC hiccup): fail closed
+                // for this load without permanently wiping the encrypted token.
+                Log.w(
+                    "SettingsStore",
+                    "Transient AndroidKeyStore error decrypting VM token ($prefKey); preserving ciphertext.",
+                )
+                ""
+            }
+        }
+    }
+    if (!allowLegacyPlaintextMigration) {
+        Log.w("SettingsStore", "Unexpected unencrypted token under $prefKey; clearing.")
+        localPrefs.edit { remove(prefKey) }
+        return ""
+    }
+    // Legacy plaintext token from an older build: migrate to encrypted storage on load.
+    val plain = raw.trim()
+    if (plain.isEmpty()) {
+        localPrefs.edit { remove(prefKey) }
+        return ""
+    }
+    val migrated = tokenCipher.encrypt(plain)
+    if (migrated != null) {
+        localPrefs.edit { putString(prefKey, migrated) }
+    } else {
+        Log.w(
+            "SettingsStore",
+            "Failed to migrate legacy plaintext VM token to encrypted storage; retrying on next load.",
+        )
+    }
+    return plain
 }

@@ -578,4 +578,14 @@
     <string name="notes_snackbar_copied">Copied note</string>
     <string name="drawer_open_search">Search tabs</string>
     <string name="drawer_close_search">Close search</string>
+    <string name="action_switch_vm">Switch VM</string>
+    <string name="vm_switcher_title">Switch VM</string>
+    <string name="vm_switcher_subtitle">Tap a saved machine to switch right away</string>
+    <string name="vm_switcher_active_badge">Active</string>
+    <string name="vm_switcher_setup_needed">Setup needed</string>
+    <string name="vm_switcher_remove_cd">Forget %1$s</string>
+    <string name="vm_switcher_add_vm">Connect another VM…</string>
+    <string name="vm_switcher_edit_connection">Edit connection</string>
+    <string name="vm_switcher_empty">No saved VMs yet. Connect to a machine to remember it here.</string>
+    <string name="connect_recent_vms_label">Recent VMs</string>
 </resources>

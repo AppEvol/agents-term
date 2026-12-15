@@ -30,6 +30,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val isTesting by viewModel.isTestingConnection.collectAsStateWithLifecycle()
     val pendingPairing by viewModel.pendingPairingConfig.collectAsStateWithLifecycle()
     val pendingSshAutofill by viewModel.pendingSshAutofill.collectAsStateWithLifecycle()
+    val pendingSavedVm by
+        viewModel.vmSwitcherController.pendingSavedVm.collectAsStateWithLifecycle()
+    val savedVms by viewModel.vmSwitcherController.savedVmHosts.collectAsStateWithLifecycle()
     val sshProfile by viewModel.sshProfile.collectAsStateWithLifecycle()
     val bootstrapState by viewModel.bootstrapState.collectAsStateWithLifecycle()
     val debugSettings by viewModel.debugController.debugSettings.collectAsStateWithLifecycle()
@@ -80,6 +83,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 },
                 onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
                 onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
+                onConsumedPendingSavedVm = { viewModel.vmSwitcherController.clearPendingSavedVm() },
                 onOpenAppSettings = { viewModel.openAppSettings() },
             )
         }
@@ -158,6 +162,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                         bootstrapState = bootstrapState,
                         pendingPairing = pendingPairing,
                         pendingSshAutofill = pendingSshAutofill,
+                        pendingSavedVm = pendingSavedVm,
+                        savedVms = savedVms,
                         isTesting = isTesting,
                         errorMessage = state.connectionError,
                         canCancel = state.config.isValid,

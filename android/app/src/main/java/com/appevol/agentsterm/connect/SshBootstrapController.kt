@@ -27,6 +27,7 @@ class SshBootstrapController(
     private val scope: CoroutineScope,
     private val onBeforeConnect: (ConnectionConfig) -> Unit,
     private val onBootstrapConnected: () -> Unit,
+    private val onVmBootstrapped: (SshBootstrapConfig, ConnectionConfig) -> Unit = { _, _ -> },
 ) {
     private val _sshProfile = MutableStateFlow(settings.loadSshProfile())
     val sshProfile: StateFlow<SshProfile> = _sshProfile.asStateFlow()
@@ -117,7 +118,7 @@ class SshBootstrapController(
                     },
                     onLog = { line -> appendLog(line) },
                 )
-            verifyAndConnectDaemon(config.host, sshResult)
+            verifyAndConnectDaemon(config, sshResult)
         }
         result.onFailure { err -> handleBootstrapFailure(err) }
     }
@@ -188,7 +189,11 @@ class SshBootstrapController(
         }
     }
 
-    private suspend fun verifyAndConnectDaemon(host: String, result: SshBootstrapResult) {
+    private suspend fun verifyAndConnectDaemon(
+        sshConfig: SshBootstrapConfig,
+        result: SshBootstrapResult,
+    ) {
+        val host = sshConfig.host
         _bootstrapState.update {
             it.copy(
                 phase = BootstrapPhase.VERIFYING_DAEMON,
@@ -228,6 +233,7 @@ class SshBootstrapController(
                     pendingHostKeyConfirmation = null,
                 )
             }
+            onVmBootstrapped(sshConfig, result.connectionConfig)
             onBootstrapConnected()
         } else {
             _bootstrapState.update {
