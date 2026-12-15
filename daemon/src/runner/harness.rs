@@ -1,13 +1,14 @@
 use std::future::Future;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncReadExt, Interest};
 use tokio::process::Command;
 
 use crate::harnesses::turn::{
-    validate_model_name, validate_session_id, TurnOutcome as HarnessTurnOutcome, TurnParser,
-    TurnRequest, TurnSink,
+    read_idle_file_poll_chunk, validate_model_name, validate_session_id,
+    TurnOutcome as HarnessTurnOutcome, TurnParser, TurnRequest, TurnSink,
 };
 use crate::harnesses::{Harness, OutputStream};
 use crate::protocol::{PermissionMode, TabRecord};
@@ -47,8 +48,52 @@ pub(super) struct StartTurnRequest {
     pub(super) filters: TurnStreamFilters,
 }
 
+/// Interval of stdout silence before invoking a parser's auxiliary file poll fallback.
+const STDOUT_IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Periodic callback invoked when a spawned child's stdout has produced no bytes for `interval`.
+pub(super) struct StdoutIdlePoll<FIdle> {
+    pub(super) interval: Duration,
+    pub(super) on_idle: FIdle,
+}
+
+/// Runs one idle-poll cycle for a live [`TurnParser`]: queries its optional auxiliary file
+/// target under lock, performs the bounded file read in `spawn_blocking`, and feeds any
+/// newly appended lines back to the parser if the turn is still active and uninterrupted.
+pub(super) async fn poll_parser_idle_file(
+    runner: &AgentRunner,
+    tab_id: &str,
+    active: &Arc<Mutex<ActiveTurn>>,
+    parser: &Arc<Mutex<Option<Box<dyn TurnParser>>>>,
+    sink: &TurnSink,
+) {
+    let target = {
+        if !runner.turns.is_same_active(tab_id, active) || active.lock_recovered().interrupted {
+            return;
+        }
+        let guard = parser.lock_recovered();
+        guard.as_ref().and_then(|p| p.idle_file_poll_target())
+    };
+    let Some(target) = target else {
+        return;
+    };
+    let poll_res = tokio::task::spawn_blocking(move || read_idle_file_poll_chunk(&target))
+        .await
+        .ok()
+        .flatten();
+    let Some(poll_res) = poll_res else {
+        return;
+    };
+    if !runner.turns.is_same_active(tab_id, active) || active.lock_recovered().interrupted {
+        return;
+    }
+    if let Some(p) = parser.lock_recovered().as_mut() {
+        p.handle_idle_file_poll(poll_res, sink);
+    }
+}
+
 impl AgentRunner {
-    #[allow(clippy::too_many_lines)] // Process spawn, pidfd reaper, and concurrent UTF-8 stdout/stderr pump.
+    #[cfg(test)]
     pub(super) async fn run_spawned_process<FOut, FErr, FClose, Fut>(
         &self,
         req: SpawnHarnessRequest,
@@ -58,6 +103,32 @@ impl AgentRunner {
     ) where
         FOut: FnMut(String) + Send + 'static,
         FErr: FnMut(String) + Send + 'static,
+        FClose: FnOnce(Option<i32>, bool) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.run_spawned_process_with_idle(
+            req,
+            on_stdout,
+            on_stderr,
+            None::<StdoutIdlePoll<fn() -> std::future::Ready<()>>>,
+            on_close,
+        )
+        .await;
+    }
+
+    #[allow(clippy::too_many_lines)] // Process spawn, pidfd reaper, and concurrent UTF-8 stdout/stderr pump.
+    pub(super) async fn run_spawned_process_with_idle<FOut, FErr, FIdle, FutIdle, FClose, Fut>(
+        &self,
+        req: SpawnHarnessRequest,
+        on_stdout: FOut,
+        on_stderr: FErr,
+        stdout_idle: Option<StdoutIdlePoll<FIdle>>,
+        on_close: FClose,
+    ) where
+        FOut: FnMut(String) + Send + 'static,
+        FErr: FnMut(String) + Send + 'static,
+        FIdle: FnMut() -> FutIdle + Send + 'static,
+        FutIdle: Future<Output = ()> + Send,
         FClose: FnOnce(Option<i32>, bool) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
@@ -141,11 +212,31 @@ impl AgentRunner {
             return;
         };
 
-        async fn pump_utf8<R: AsyncRead + Unpin, F: FnMut(String)>(mut reader: R, mut cb: F) {
+        async fn pump_utf8<R, F, FIdle, FutIdle>(
+            mut reader: R,
+            mut cb: F,
+            mut idle: Option<StdoutIdlePoll<FIdle>>,
+        ) where
+            R: AsyncRead + Unpin,
+            F: FnMut(String),
+            FIdle: FnMut() -> FutIdle,
+            FutIdle: Future<Output = ()>,
+        {
             let mut buf = vec![0u8; 65_536];
             let mut pending = Vec::new();
             loop {
-                match reader.read(&mut buf).await {
+                let read_res = if let Some(ref mut poll) = idle {
+                    match tokio::time::timeout(poll.interval, reader.read(&mut buf)).await {
+                        Ok(res) => res,
+                        Err(_) => {
+                            (poll.on_idle)().await;
+                            continue;
+                        }
+                    }
+                } else {
+                    reader.read(&mut buf).await
+                };
+                match read_res {
                     Ok(0) => break,
                     Ok(n) => {
                         let mut span = trace::span("turn.output_chunk");
@@ -214,8 +305,12 @@ impl AgentRunner {
         };
 
         let (_, _, status) = tokio::join!(
-            pump_utf8(stdout, on_stdout),
-            pump_utf8(stderr, on_stderr),
+            pump_utf8(stdout, on_stdout, stdout_idle),
+            pump_utf8(
+                stderr,
+                on_stderr,
+                None::<StdoutIdlePoll<fn() -> std::future::Ready<()>>>,
+            ),
             wait_child
         );
 
@@ -231,15 +326,18 @@ impl AgentRunner {
         on_close(code, interrupted).await;
     }
 
-    async fn run_json_lines<FLine, FErrLine, FFinish, Fut>(
+    pub(super) async fn run_json_lines<FLine, FErrLine, FIdle, FutIdle, FFinish, Fut>(
         &self,
         req: SpawnHarnessRequest,
         handle_line: FLine,
         mut handle_stderr_line: FErrLine,
+        stdout_idle: Option<StdoutIdlePoll<FIdle>>,
         finish: FFinish,
     ) where
         FLine: FnMut(&str) + Send + 'static,
         FErrLine: FnMut(&str) + Send + 'static,
+        FIdle: FnMut() -> FutIdle + Send + 'static,
+        FutIdle: Future<Output = ()> + Send,
         FFinish: FnOnce(Option<i32>, bool, String, i64) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
@@ -301,7 +399,7 @@ impl AgentRunner {
             finish(code, interrupted, stderr, now_ms() - start)
         };
 
-        self.run_spawned_process(req, on_stdout, on_stderr, on_close)
+        self.run_spawned_process_with_idle(req, on_stdout, on_stderr, stdout_idle, on_close)
             .await;
     }
 
@@ -428,8 +526,13 @@ impl AgentRunner {
             runner.set_status_detail(&tab_id, prepared.status);
 
             let parser = Arc::new(Mutex::new(Some(prepared.parser)));
-            let sink = TurnSink::new(runner.clone(), tab_id.clone(), msg_id.clone());
+            let sink = Arc::new(TurnSink::new(
+                runner.clone(),
+                tab_id.clone(),
+                msg_id.clone(),
+            ));
             let parser_line = parser.clone();
+            let sink_line = Arc::clone(&sink);
             let runner_out = runner.clone();
             let tid_out = tab_id.clone();
             let active_out = Arc::clone(&active_arc);
@@ -441,9 +544,34 @@ impl AgentRunner {
                     runner_out.stop_for_sign_in(&tid_out);
                 }
                 if let Some(p) = parser_line.lock_recovered().as_mut() {
-                    p.handle_line(line, &sink);
+                    p.handle_line(line, &sink_line);
                 }
             };
+            let parser_idle = parser.clone();
+            let sink_idle = Arc::clone(&sink);
+            let runner_idle = runner.clone();
+            let tid_idle = tab_id.clone();
+            let active_idle = Arc::clone(&active_arc);
+            let stdout_idle = Some(StdoutIdlePoll {
+                interval: STDOUT_IDLE_POLL_INTERVAL,
+                on_idle: move || {
+                    let runner_idle = runner_idle.clone();
+                    let tid_idle = tid_idle.clone();
+                    let active_idle = Arc::clone(&active_idle);
+                    let parser_idle = Arc::clone(&parser_idle);
+                    let sink_idle = Arc::clone(&sink_idle);
+                    async move {
+                        poll_parser_idle_file(
+                            &runner_idle,
+                            &tid_idle,
+                            &active_idle,
+                            &parser_idle,
+                            &sink_idle,
+                        )
+                        .await;
+                    }
+                },
+            });
             let runner_err = runner.clone();
             let tid_err = tab_id.clone();
             let active_err = Arc::clone(&active_arc);
@@ -492,6 +620,7 @@ impl AgentRunner {
                     },
                     handle_line,
                     handle_stderr_line,
+                    stdout_idle,
                     finish,
                 )
                 .await;

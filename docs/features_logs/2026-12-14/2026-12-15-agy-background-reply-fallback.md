@@ -1,0 +1,3 @@
+- **Antigravity background-task reply fallback and guardrail** ([#491](https://github.com/AppEvol/agents-term/issues/491)):
+  - Added an idle-time `transcript_full.jsonl` fallback to the Antigravity (`agy`) daemon harness so replies written while an earlier background tool call head-of-line blocks `agy --output-format stream-json` still appear in chat immediately, with step-index deduplication when `stream-json` later flushes.
+  - Added an Antigravity-only standing instruction telling `agy` tabs not to leave background commands waiting on interactive user actions (login links, 2FA, approvals) instead of detaching and ending the turn.

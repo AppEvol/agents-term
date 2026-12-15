@@ -9,6 +9,9 @@ use crate::protocol::AgentUsageResponse;
 mod dbus;
 pub(crate) mod models;
 mod sign_in;
+#[cfg(test)]
+pub(crate) mod turn;
+#[cfg(not(test))]
 mod turn;
 pub(crate) mod usage;
 
