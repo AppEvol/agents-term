@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::harness::{SpawnHarnessRequest, StartTurnRequest};
+use super::harness::{
+    poll_parser_idle_file, SpawnHarnessRequest, StartTurnRequest, StdoutIdlePoll,
+};
 use super::lifecycle::TurnOutcome;
 use super::status::StatusCoalescer;
 use super::turns::{ActiveTurn, TakeTurnResult, TurnRegistry, TurnStreamFilters};
@@ -2144,4 +2146,224 @@ async fn interrupted_turn_marks_post_interrupt_errors_and_running_tools_as_stopp
     assert_eq!(by_id("t_real_err"), ToolCallStatus::Error);
     assert_eq!(by_id("t_killed_err"), ToolCallStatus::Stopped);
     assert_eq!(by_id("t_still_running"), ToolCallStatus::Stopped);
+}
+
+#[tokio::test]
+async fn run_json_lines_idle_poll_surfaces_agy_reply_while_background_tool_blocks_stdout() {
+    use crate::harnesses::agy::turn::prepare_turn_with_agy_home;
+    use crate::harnesses::turn::TurnParser;
+    use std::time::Instant;
+
+    let env = ScratchRunner::new();
+    fs::create_dir_all(&env.root).unwrap();
+    let agy_home = TempDirGuard::uncreated("agy-runner-hol-e2e");
+    let conv_id = "conv-hol-e2e";
+    let logs_dir = agy_home
+        .0
+        .join("brain")
+        .join(conv_id)
+        .join(".system_generated")
+        .join("logs");
+    fs::create_dir_all(&logs_dir).unwrap();
+    let transcript_path = logs_dir.join("transcript_full.jsonl");
+    let unblock_sentinel = agy_home.0.join("unblock");
+
+    let tab = env
+        .store
+        .create_tab("agy", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
+
+    let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        msg_id.clone(),
+        "agy".to_string(),
+    )));
+    env.runner.turns.insert(tab_id.clone(), active_arc.clone());
+
+    let prepared = prepare_turn_with_agy_home(
+        TurnRequest {
+            tab: tab.clone(),
+            fallback_model: None,
+            prompt: "install tailscale".to_string(),
+            cwd: env.root.to_string_lossy().into_owned(),
+            permission_mode: PermissionMode::FullAccess,
+            system_prompt: "SYS".to_string(),
+            system_prompt_dirty: false,
+            attachments_dir: None,
+            prior_session_usage: None,
+        },
+        agy_home.0.clone(),
+    );
+
+    let parser = Arc::new(Mutex::new(Some(prepared.parser)));
+    let sink = Arc::new(TurnSink::new(
+        env.runner.clone(),
+        tab_id.clone(),
+        msg_id.clone(),
+    ));
+
+    let sh_bin =
+        crate::sys::config::resolve_system_binary("sh").unwrap_or_else(|| "/bin/sh".to_string());
+    let script = r#"
+transcript="$1"
+sentinel="$2"
+printf '%s\n' '{"event":"init","init":{"conversation_id":"conv-hol-e2e"}}'
+printf '%s\n' '{"event":"step_update","conversation_id":"conv-hol-e2e","step_update":{"step_index":10,"step_type":"tool","state":"RUNNING","tool_name":"run_command","tool_info":{"args":{"CommandLine":"sudo tailscale up --ssh"}}}}'
+printf '%s\n' '{"step_index":11,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Tap https://example.test/auth"}' >> "$transcript"
+i=0
+while [ ! -f "$sentinel" ] && [ "$i" -lt 100 ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+printf '%s\n' '{"event":"step_update","conversation_id":"conv-hol-e2e","step_update":{"step_index":10,"step_type":"tool","state":"DONE","tool_name":"run_command","tool_info":{"output":"ok"}}}'
+printf '%s\n' '{"event":"step_update","conversation_id":"conv-hol-e2e","step_update":{"step_index":11,"step_type":"agent_response","state":"DONE","text_delta":"Tap https://example.test/auth","duration_seconds":1.0,"usage":{"input_tokens":100,"output_tokens":12}}}'
+printf '%s\n' '{"event":"step_update","conversation_id":"conv-hol-e2e","step_update":{"step_index":12,"step_type":"agent_response","state":"DONE","text_delta":"All done!","duration_seconds":1.0,"usage":{"input_tokens":120,"output_tokens":8}}}'
+"#;
+    let argv = vec![
+        sh_bin,
+        "-c".to_string(),
+        script.to_string(),
+        "sh".to_string(),
+        transcript_path.to_string_lossy().into_owned(),
+        unblock_sentinel.to_string_lossy().into_owned(),
+    ];
+
+    let parser_line = Arc::clone(&parser);
+    let sink_line = Arc::clone(&sink);
+    let runner_idle = env.runner.clone();
+    let tid_idle = tab_id.clone();
+    let active_idle = Arc::clone(&active_arc);
+    let parser_idle = Arc::clone(&parser);
+    let sink_idle = Arc::clone(&sink);
+    let runner_fin = env.runner.clone();
+    let tid_fin = tab_id.clone();
+    let msg_fin = msg_id.clone();
+    let parser_fin = Arc::clone(&parser);
+
+    let runner_bg = env.runner.clone();
+    let tid_bg = tab_id.clone();
+    let active_bg = Arc::clone(&active_arc);
+    let msg_bg = msg_id.clone();
+    let cwd_bg = env.root.to_string_lossy().into_owned();
+    let proc_task = tokio::spawn(async move {
+        runner_bg
+            .run_json_lines(
+                SpawnHarnessRequest {
+                    tab_id: tid_bg,
+                    active_arc: active_bg,
+                    msg_id: msg_bg,
+                    argv,
+                    cwd: cwd_bg,
+                    label: "agy".to_string(),
+                },
+                move |line| {
+                    if let Some(p) = parser_line.lock_recovered().as_mut() {
+                        p.handle_line(line, &sink_line);
+                    }
+                },
+                |_| {},
+                Some(StdoutIdlePoll {
+                    interval: Duration::from_millis(50),
+                    on_idle: move || {
+                        let runner_idle = runner_idle.clone();
+                        let tid_idle = tid_idle.clone();
+                        let active_idle = Arc::clone(&active_idle);
+                        let parser_idle = Arc::clone(&parser_idle);
+                        let sink_idle = Arc::clone(&sink_idle);
+                        async move {
+                            poll_parser_idle_file(
+                                &runner_idle,
+                                &tid_idle,
+                                &active_idle,
+                                &parser_idle,
+                                &sink_idle,
+                            )
+                            .await;
+                        }
+                    },
+                }),
+                move |code, interrupted, stderr, duration| {
+                    let parsed = parser_fin.lock_recovered().take().map(TurnParser::finish);
+                    async move {
+                        let outcome = match parsed {
+                            Some(p) => {
+                                TurnOutcome::from_harness(interrupted, code, stderr, duration, p)
+                            }
+                            None => TurnOutcome {
+                                exit_code: code,
+                                interrupted,
+                                stderr_text: stderr,
+                                duration_ms: duration,
+                                ..Default::default()
+                            },
+                        };
+                        runner_fin.finalize_turn(&tid_fin, &msg_fin, outcome).await;
+                    }
+                },
+            )
+            .await;
+    });
+
+    // While stdout is still head-of-line blocked (before `unblock_sentinel` exists),
+    // the idle poll must surface the blocked login link and update statusDetail.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut surfaced_before_unblock = false;
+    while Instant::now() < deadline {
+        if let Some(m) = env.store.get_message(&tab_id, &msg_id) {
+            if m.text.contains("Tap https://example.test/auth") {
+                surfaced_before_unblock = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        surfaced_before_unblock,
+        "expected blocked reply to surface via transcript_full.jsonl before child unblocked"
+    );
+    assert_eq!(
+        env.store
+            .get_tab(&tab_id)
+            .and_then(|t| t.status_detail)
+            .as_deref(),
+        Some("Waiting on background task…")
+    );
+
+    // Unblock the mock CLI so it flushes the withheld stream-json steps and exits.
+    fs::write(&unblock_sentinel, "go").unwrap();
+    proc_task.await.unwrap();
+
+    let saved = env.store.get_message(&tab_id, &msg_id).unwrap();
+    assert_eq!(saved.status, MessageStatus::Complete);
+    assert_eq!(saved.text, "Tap https://example.test/auth\n\nAll done!");
+    let usage = saved.usage.expect("usage recorded");
+    assert_eq!(usage.input_tokens, Some(220));
+    assert_eq!(usage.output_tokens, Some(20));
+}
+
+#[test]
+fn effective_system_prompt_appends_background_task_guardrail_only_for_agy() {
+    use super::stream::{effective_system_prompt, AGY_BACKGROUND_TASK_INSTRUCTION};
+
+    let env = ScratchRunner::new();
+    let agy_tab = env
+        .store
+        .create_tab("agy", None, None, None, None, None, None)
+        .unwrap();
+    let claude_tab = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+
+    assert!(effective_system_prompt(&agy_tab).contains(AGY_BACKGROUND_TASK_INSTRUCTION));
+    assert!(!effective_system_prompt(&claude_tab).contains(AGY_BACKGROUND_TASK_INSTRUCTION));
 }

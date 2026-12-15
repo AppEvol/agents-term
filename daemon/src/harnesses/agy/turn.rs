@@ -1,24 +1,34 @@
 //! Turn execution for the Antigravity harness: CLI arguments and stream-json event parsing.
 
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
 use crate::harnesses::turn::{
     denied_from, is_user_stopped_tool_output, json_flag_present, prepend_separator,
     tool_output_text, truncate_chars, validate_model_name, validate_session_id, value_as_u64,
-    GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
-    MAX_TOOL_OUTPUT,
+    GenerationSample, IdleFilePollResult, IdleFilePollTarget, PreparedTurn, TurnOutcome,
+    TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{
     AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
 };
+use crate::sys::config::home_dir;
 use crate::sys::util::{
     is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex, summarize_tool_input,
     BlockBreaks,
 };
 
+fn default_agy_home() -> PathBuf {
+    home_dir().join(".gemini").join("antigravity-cli")
+}
+
 /// Builds the CLI arguments for one turn and the parser for its output.
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
+    prepare_turn_with_agy_home(req, default_agy_home())
+}
+
+pub(crate) fn prepare_turn_with_agy_home(req: TurnRequest, agy_home: PathBuf) -> PreparedTurn {
     let TurnRequest {
         tab,
         prompt,
@@ -75,6 +85,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 
     let parser = AgyTurn {
         session_ref: session,
+        agy_home,
         step_usages: BTreeMap::new(),
         synthetic_step_seq: 0,
         saw_text: false,
@@ -82,6 +93,11 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         think_step: None,
         denied: Vec::new(),
         tool_starts: HashMap::new(),
+        running_tool_steps: HashMap::new(),
+        stream_emitted_text_steps: HashSet::new(),
+        transcript_emitted_text_steps: HashSet::new(),
+        transcript_conv_id: None,
+        transcript_byte_offset: 0,
         breaks: BlockBreaks::default(),
     };
     PreparedTurn {
@@ -103,6 +119,7 @@ struct AgyStepUsage {
 
 struct AgyTurn {
     session_ref: Option<AgentSessionRef>,
+    agy_home: PathBuf,
     step_usages: BTreeMap<String, AgyStepUsage>,
     synthetic_step_seq: u64,
     saw_text: bool,
@@ -110,7 +127,27 @@ struct AgyTurn {
     think_step: Option<Value>,
     denied: Vec<DeniedAction>,
     tool_starts: HashMap<String, i64>,
+    running_tool_steps: HashMap<String, u64>,
+    stream_emitted_text_steps: HashSet<u64>,
+    transcript_emitted_text_steps: HashSet<u64>,
+    transcript_conv_id: Option<String>,
+    transcript_byte_offset: u64,
     breaks: BlockBreaks,
+}
+
+fn step_index_u64(v: Option<&Value>) -> Option<u64> {
+    let v = v?;
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+}
+
+fn is_safe_path_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 fn parse_agy_usage(
@@ -240,6 +277,7 @@ impl TurnParser for AgyTurn {
                     .to_ascii_uppercase();
 
                 let step_idx = step.get("step_index").filter(|v| !v.is_null()).cloned();
+                let step_idx_u64 = step_index_u64(step_idx.as_ref());
 
                 if step_type == "agent_response" {
                     if let Some(td) = step
@@ -259,21 +297,29 @@ impl TurnParser for AgyTurn {
                         };
                         sink.emit_delta(None, Some(prepend_separator(sep, td)), false);
                     }
-                    let maybe_text = step
-                        .get("text_delta")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            if !self.saw_text {
-                                step.get("text")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.is_empty())
-                            } else {
-                                None
-                            }
-                        });
+                    let already_emitted_via_transcript = step_idx_u64
+                        .is_some_and(|i| self.transcript_emitted_text_steps.contains(&i));
+                    let maybe_text = if already_emitted_via_transcript {
+                        None
+                    } else {
+                        step.get("text_delta")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                if !self.saw_text {
+                                    step.get("text")
+                                        .and_then(Value::as_str)
+                                        .filter(|s| !s.is_empty())
+                                } else {
+                                    None
+                                }
+                            })
+                    };
                     if let Some(td) = maybe_text {
                         self.saw_text = true;
+                        if let Some(i) = step_idx_u64 {
+                            self.stream_emitted_text_steps.insert(i);
+                        }
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.text_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
@@ -362,6 +408,9 @@ impl TurnParser for AgyTurn {
                         self.tool_starts
                             .entry(tool_id.clone())
                             .or_insert_with(now_ms);
+                        if let Some(idx) = step_idx_u64 {
+                            self.running_tool_steps.insert(tool_id.clone(), idx);
+                        }
                         sink.running_status(&name, &summary);
                         let input_summary = if !summary.is_empty() {
                             summary
@@ -415,6 +464,7 @@ impl TurnParser for AgyTurn {
                             .filter(|&d| d >= 0.0)
                             .map(|d| (d * 1000.0).round() as i64);
                         let tracked_start = self.tool_starts.remove(&tool_id);
+                        self.running_tool_steps.remove(&tool_id);
                         let dur = reported_ms.or_else(|| tracked_start.map(|s| end - s));
                         if is_denied {
                             self.denied.push(DeniedAction {
@@ -742,6 +792,92 @@ impl TurnParser for AgyTurn {
         }
     }
 
+    fn idle_file_poll_target(&self) -> Option<IdleFilePollTarget> {
+        // Only poll `transcript_full.jsonl` when at least one background tool step is
+        // currently `RUNNING` (which can head-of-line block `agy --output-format stream-json`).
+        self.running_tool_steps.values().next()?;
+        let conv_id = self
+            .session_ref
+            .as_ref()
+            .filter(|s| s.kind == "agy")
+            .map(|s| s.value.as_str())
+            .filter(|s| is_safe_path_segment(s))?;
+        let byte_offset = if self.transcript_conv_id.as_deref() == Some(conv_id) {
+            self.transcript_byte_offset
+        } else {
+            0
+        };
+        let path = self
+            .agy_home
+            .join("brain")
+            .join(conv_id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript_full.jsonl");
+        Some(IdleFilePollTarget {
+            path,
+            byte_offset,
+            contains_filter: Some("PLANNER_RESPONSE"),
+        })
+    }
+
+    fn handle_idle_file_poll(&mut self, result: IdleFilePollResult, sink: &TurnSink) {
+        self.transcript_conv_id = self
+            .session_ref
+            .as_ref()
+            .filter(|s| s.kind == "agy")
+            .map(|s| s.value.clone());
+        self.transcript_byte_offset = result.next_offset;
+
+        let Some(min_running_step) = self.running_tool_steps.values().copied().min() else {
+            return;
+        };
+
+        for line in result.lines {
+            let Ok(ev) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let Some(obj) = ev.as_object() else {
+                continue;
+            };
+            if obj.get("source").and_then(Value::as_str) != Some("MODEL")
+                || obj.get("type").and_then(Value::as_str) != Some("PLANNER_RESPONSE")
+                || obj.get("status").and_then(Value::as_str) != Some("DONE")
+            {
+                continue;
+            }
+            let Some(idx) = step_index_u64(obj.get("step_index")) else {
+                continue;
+            };
+            if idx <= min_running_step
+                || self.stream_emitted_text_steps.contains(&idx)
+                || self.transcript_emitted_text_steps.contains(&idx)
+            {
+                continue;
+            }
+            let Some(content) = obj
+                .get("content")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            else {
+                continue;
+            };
+            self.saw_text = true;
+            self.transcript_emitted_text_steps.insert(idx);
+            let step_val = Value::from(idx);
+            let sep = {
+                let prev = self.text_step.replace(step_val.clone());
+                if prev.as_ref().map(|p| p != &step_val).unwrap_or(false) {
+                    sink.text_block_separator()
+                } else {
+                    ""
+                }
+            };
+            sink.emit_delta(Some(prepend_separator(sep, content)), None, false);
+            sink.set_status_detail("Waiting on background task…");
+        }
+    }
+
     fn finish(self: Box<Self>) -> TurnOutcome {
         let (usage, throughput) = if !self.step_usages.is_empty() {
             // `agy` CLI emits exact per-LLM-call usage and duration_seconds on each
@@ -793,7 +929,10 @@ impl TurnParser for AgyTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harnesses::turn::{test_request, test_tab, TestTurnEnv};
+    use crate::harnesses::turn::{read_idle_file_poll_chunk, test_request, test_tab, TestTurnEnv};
+    use crate::sys::util::TempDirGuard;
+    use std::fs;
+    use std::io::Write;
 
     #[test]
     fn new_session_sends_system_prompt_in_the_print_argument() {
@@ -964,5 +1103,212 @@ mod tests {
         let msg = env.sink.snapshot_message();
         assert_eq!(msg.thinking.as_deref(), Some("thought 1\n\nthought 2"));
         assert_eq!(msg.text, "first\n\nsecond");
+    }
+
+    #[test]
+    fn transcript_fallback_surfaces_blocked_reply_and_deduplicates_when_stream_flushes() {
+        let agy_home = TempDirGuard::uncreated("agy-transcript-fallback");
+        let conv_id = "conv-tailscale-1";
+        let logs_dir = agy_home
+            .0
+            .join("brain")
+            .join(conv_id)
+            .join(".system_generated")
+            .join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+        let transcript_path = logs_dir.join("transcript_full.jsonl");
+
+        let env = TestTurnEnv::new("agy");
+        let tab = test_tab(None, Some(("agy", conv_id)));
+        let mut turn = prepare_turn_with_agy_home(
+            test_request(tab, PermissionMode::FullAccess, false),
+            agy_home.0.clone(),
+        );
+
+        // No running tool yet -> idle poll must stay disabled.
+        assert!(turn.parser.idle_file_poll_target().is_none());
+
+        // Step 69 streams normally; step 73 enters RUNNING (head-of-line blocking later steps).
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":69,"step_type":"agent_response","state":"DONE","text_delta":"Installing Tailscale...","usage":{"input_tokens":100,"output_tokens":10}}}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":73,"step_type":"tool","state":"RUNNING","tool_name":"run_command","tool_info":{"args":{"CommandLine":"sudo tailscale up --ssh"}}}}"#,
+            &env.sink,
+        );
+
+        // Write prior-turn step 58, already-streamed step 69, running step 73, blocked reply step 74,
+        // and a half-written step 79 (no trailing newline yet).
+        {
+            let mut f = fs::File::create(&transcript_path).unwrap();
+            writeln!(
+                f,
+                r#"{{"step_index":58,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Old turn reply"}}"#
+            )
+            .unwrap();
+            writeln!(
+                f,
+                r#"{{"step_index":69,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Installing Tailscale..."}}"#
+            )
+            .unwrap();
+            writeln!(
+                f,
+                r#"{{"step_index":73,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"waiting"}}"#
+            )
+            .unwrap();
+            writeln!(
+                f,
+                r#"{{"step_index":74,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Tap https://login.tailscale.com/a/test123"}}"#
+            )
+            .unwrap();
+            write!(
+                f,
+                r#"{{"step_index":79,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Still waiting..."#
+            )
+            .unwrap();
+        }
+
+        let target = turn
+            .parser
+            .idle_file_poll_target()
+            .expect("poll target active while tool is running");
+        assert_eq!(target.path, transcript_path);
+        let chunk1 = read_idle_file_poll_chunk(&target).expect("should read step 74");
+        turn.parser.handle_idle_file_poll(chunk1, &env.sink);
+
+        // Only step 74 was surfaced (step 58 and 69 ignored, partial step 79 held for next tick).
+        assert_eq!(
+            env.sink.snapshot_message().text,
+            "Installing Tailscale...\n\nTap https://login.tailscale.com/a/test123"
+        );
+
+        // Finish writing step 79 and poll again.
+        {
+            let mut f = fs::OpenOptions::new()
+                .append(true)
+                .open(&transcript_path)
+                .unwrap();
+            writeln!(f, r#""}}"#).unwrap();
+        }
+        let target2 = turn.parser.idle_file_poll_target().unwrap();
+        let chunk2 = read_idle_file_poll_chunk(&target2).expect("should read completed step 79");
+        turn.parser.handle_idle_file_poll(chunk2, &env.sink);
+        assert_eq!(
+            env.sink.snapshot_message().text,
+            "Installing Tailscale...\n\nTap https://login.tailscale.com/a/test123\n\nStill waiting..."
+        );
+
+        // Now simulate step 73 completing and `agy` flushing withheld stream-json steps 74, 79, and new step 82.
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":73,"step_type":"tool","state":"DONE","tool_name":"run_command","tool_info":{"output":"Success."}}}"#,
+            &env.sink,
+        );
+        assert!(turn.parser.idle_file_poll_target().is_none());
+
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":74,"step_type":"agent_response","state":"DONE","text_delta":"Tap https://login.tailscale.com/a/test123","duration_seconds":1.0,"usage":{"input_tokens":200,"output_tokens":20}}}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":79,"step_type":"agent_response","state":"DONE","text_delta":"Still waiting...","duration_seconds":0.5,"usage":{"input_tokens":300,"output_tokens":15}}}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"event":"step_update","conversation_id":"conv-tailscale-1","step_update":{"step_index":82,"step_type":"agent_response","state":"DONE","text_delta":"All done!","duration_seconds":2.0,"usage":{"input_tokens":400,"output_tokens":30}}}"#,
+            &env.sink,
+        );
+
+        assert_eq!(
+            env.sink.snapshot_message().text,
+            "Installing Tailscale...\n\nTap https://login.tailscale.com/a/test123\n\nStill waiting...\n\nAll done!"
+        );
+        let outcome = turn.parser.finish();
+        let usage = outcome.usage.expect("usage");
+        assert_eq!(usage.input_tokens, Some(1000));
+        assert_eq!(usage.output_tokens, Some(75));
+    }
+
+    #[test]
+    fn transcript_fallback_rejects_unsafe_conversation_id_and_handles_truncation() {
+        let agy_home = TempDirGuard::uncreated("agy-transcript-safety");
+        let env = TestTurnEnv::new("agy");
+
+        // Path-traversal conversation IDs must never produce a poll target.
+        for bad_id in ["../escape", "a/b", "..", "."] {
+            let mut turn = prepare_turn_with_agy_home(
+                test_request(test_tab(None, None), PermissionMode::FullAccess, false),
+                agy_home.0.clone(),
+            );
+            turn.parser.handle_line(
+                &format!(r#"{{"event":"init","init":{{"conversation_id":"{bad_id}"}}}}"#),
+                &env.sink,
+            );
+            turn.parser.handle_line(
+                r#"{"event":"step_update","step_update":{"step_index":5,"step_type":"tool","state":"RUNNING","tool_name":"run_command"}}"#,
+                &env.sink,
+            );
+            assert!(
+                turn.parser.idle_file_poll_target().is_none(),
+                "expected no poll target for unsafe id {bad_id}"
+            );
+        }
+
+        // File truncation resets offset to 0 without duplicating already-emitted steps.
+        let conv_id = "conv-trunc-1";
+        let logs_dir = agy_home
+            .0
+            .join("brain")
+            .join(conv_id)
+            .join(".system_generated")
+            .join("logs");
+        fs::create_dir_all(&logs_dir).unwrap();
+        let transcript_path = logs_dir.join("transcript_full.jsonl");
+        fs::write(
+            &transcript_path,
+            format!(
+                "{}\n{}\n",
+                r#"{"step_index":1,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}"#,
+                r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"First blocked message"}"#,
+            ),
+        )
+        .unwrap();
+
+        let env2 = TestTurnEnv::new("agy");
+        let mut turn = prepare_turn_with_agy_home(
+            test_request(
+                test_tab(None, Some(("agy", conv_id))),
+                PermissionMode::FullAccess,
+                false,
+            ),
+            agy_home.0.clone(),
+        );
+        turn.parser.handle_line(
+            r#"{"event":"step_update","step_update":{"step_index":1,"step_type":"tool","state":"RUNNING","tool_name":"run_command"}}"#,
+            &env2.sink,
+        );
+        let t1 = turn.parser.idle_file_poll_target().unwrap();
+        let c1 = read_idle_file_poll_chunk(&t1).unwrap();
+        turn.parser.handle_idle_file_poll(c1, &env2.sink);
+        assert_eq!(env2.sink.snapshot_message().text, "First blocked message");
+
+        // Rewrite shorter file containing step 2 again + new step 3.
+        fs::write(
+            &transcript_path,
+            format!(
+                "{}\n{}\n",
+                r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"First blocked message"}"#,
+                r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Second after truncate"}"#,
+            ),
+        )
+        .unwrap();
+        let t2 = turn.parser.idle_file_poll_target().unwrap();
+        let c2 = read_idle_file_poll_chunk(&t2).unwrap();
+        assert!(c2.reset);
+        turn.parser.handle_idle_file_poll(c2, &env2.sink);
+        assert_eq!(
+            env2.sink.snapshot_message().text,
+            "First blocked message\n\nSecond after truncate"
+        );
     }
 }

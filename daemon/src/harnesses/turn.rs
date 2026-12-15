@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::io::{Read, Seek};
+use std::path::PathBuf;
 #[cfg(any(test, feature = "fuzzing", feature = "bench-support"))]
 use std::sync::{Arc, Mutex};
 
@@ -146,9 +148,131 @@ pub(crate) struct TurnOutcome {
     pub session_usage: Option<SessionUsageBaseline>,
 }
 
+/// File tail request returned by a [`TurnParser`] when stdout goes idle and the harness
+/// needs to inspect an auxiliary log (for example `agy`'s `transcript_full.jsonl` when
+/// `stream-json` head-of-line blocks behind a running background tool call).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IdleFilePollTarget {
+    pub path: PathBuf,
+    pub byte_offset: u64,
+    /// Optional substring pre-filter so large irrelevant lines (e.g. bulky tool outputs)
+    /// are skipped while scanning without retaining them in memory.
+    pub contains_filter: Option<&'static str>,
+}
+
+/// Newly appended complete lines read from an [`IdleFilePollTarget`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IdleFilePollResult {
+    pub lines: Vec<String>,
+    pub next_offset: u64,
+    pub reset: bool,
+}
+
+const MAX_IDLE_POLL_SCAN_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IDLE_POLL_LINE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IDLE_POLL_RETAIN_BYTES: usize = 1024 * 1024;
+
+/// Reads newly appended complete `\n`-terminated lines from `target.path` starting at
+/// `target.byte_offset`, advancing `next_offset` only past complete lines. Resets to byte 0
+/// if the file shrank since the last poll. Returns `None` when the file is missing,
+/// unreadable, or has no newly completed bytes.
+pub(crate) fn read_idle_file_poll_chunk(target: &IdleFilePollTarget) -> Option<IdleFilePollResult> {
+    let mut file = std::fs::File::open(&target.path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let (mut next_offset, reset) = if file_len < target.byte_offset {
+        (0u64, true)
+    } else {
+        (target.byte_offset, false)
+    };
+    if file_len == next_offset {
+        return reset.then_some(IdleFilePollResult {
+            lines: Vec::new(),
+            next_offset: 0,
+            reset: true,
+        });
+    }
+    file.seek(std::io::SeekFrom::Start(next_offset)).ok()?;
+
+    let mut lines = Vec::new();
+    let mut retained_bytes = 0usize;
+    let mut scanned_bytes = 0usize;
+    let mut current_line = Vec::new();
+    let mut current_line_len = 0usize;
+    let mut oversized = false;
+    let mut buf = [0u8; 65_536];
+
+    while scanned_bytes < MAX_IDLE_POLL_SCAN_BYTES && retained_bytes < MAX_IDLE_POLL_RETAIN_BYTES {
+        let remaining = MAX_IDLE_POLL_SCAN_BYTES - scanned_bytes;
+        let to_read = buf.len().min(remaining);
+        let n = match file.read(&mut buf[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        scanned_bytes += n;
+        let mut slice = &buf[..n];
+        while !slice.is_empty() {
+            if let Some(nl_pos) = slice.iter().position(|&b| b == b'\n') {
+                let seg = &slice[..nl_pos];
+                current_line_len += seg.len() + 1;
+                if !oversized && current_line.len() + seg.len() <= MAX_IDLE_POLL_LINE_BYTES {
+                    current_line.extend_from_slice(seg);
+                    if current_line.last() == Some(&b'\r') {
+                        current_line.pop();
+                    }
+                    if !current_line.is_empty() {
+                        let s = String::from_utf8_lossy(&current_line);
+                        let keep = target
+                            .contains_filter
+                            .is_none_or(|needle| s.contains(needle));
+                        if keep {
+                            retained_bytes += s.len();
+                            lines.push(s.into_owned());
+                        }
+                    }
+                }
+                next_offset += current_line_len as u64;
+                current_line.clear();
+                current_line_len = 0;
+                oversized = false;
+                slice = &slice[nl_pos + 1..];
+                if retained_bytes >= MAX_IDLE_POLL_RETAIN_BYTES {
+                    break;
+                }
+            } else {
+                current_line_len += slice.len();
+                if !oversized {
+                    if current_line.len() + slice.len() <= MAX_IDLE_POLL_LINE_BYTES {
+                        current_line.extend_from_slice(slice);
+                    } else {
+                        current_line.clear();
+                        oversized = true;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    if !reset && lines.is_empty() && next_offset == target.byte_offset {
+        return None;
+    }
+    Some(IdleFilePollResult {
+        lines,
+        next_offset,
+        reset,
+    })
+}
+
 /// Parses a harness CLI's output, one line at a time.
 pub(crate) trait TurnParser: Send {
     fn handle_line(&mut self, line: &str, sink: &TurnSink);
+    /// Returns an auxiliary file to tail when stdout has gone idle. Default: none.
+    fn idle_file_poll_target(&self) -> Option<IdleFilePollTarget> {
+        None
+    }
+    /// Handles newly appended lines read from [`Self::idle_file_poll_target`].
+    fn handle_idle_file_poll(&mut self, _result: IdleFilePollResult, _sink: &TurnSink) {}
     fn finish(self: Box<Self>) -> TurnOutcome;
 }
 
