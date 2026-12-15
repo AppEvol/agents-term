@@ -23,9 +23,12 @@ internal const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK
 internal const val UI_WAIT_TIMEOUT_MS = 15_000L
 internal const val FLING_SETTLE_TIMEOUT_MS = 1_500L
 private const val GESTURE_MARGIN_DIVISOR = 5
-private const val QUICK_TAB_SWIPE_STEPS = 12
+// 40 steps (~200ms) spans multiple frames even on slow CI emulators (~80-100ms/frame), avoiding
+// single-frame batched swipes that horizontalScroll drops or misclassifies as tab taps.
+private const val QUICK_TAB_SWIPE_STEPS = 40
 private const val QUICK_TAB_MAX_SWIPES_PER_DIR = 4
 private const val QUICK_TAB_INSET_PX = 8
+private const val QUICK_TAB_SETTLE_WAIT_MS = 300L
 
 internal fun MacrobenchmarkScope.findQuickTab(
     tabId: String,
@@ -39,8 +42,13 @@ internal fun MacrobenchmarkScope.findQuickTab(
     val minClickableX = (notesBounds?.right ?: stripBounds.left) + QUICK_TAB_INSET_PX
     val maxClickableX = (newBtnBounds?.left ?: stripBounds.right) - QUICK_TAB_INSET_PX
 
-    fun findVisibleInStrip(): UiObject2? {
-        val candidate = device.findObject(tabSelector) ?: return null
+    fun findVisibleInStrip(waitMs: Long = 0L): UiObject2? {
+        val candidate =
+            if (waitMs > 0L) {
+                device.wait(Until.findObject(tabSelector), waitMs)
+            } else {
+                device.findObject(tabSelector)
+            } ?: return null
         val b = candidate.visibleBounds
         return candidate.takeIf { b.width() > 0 && b.centerX() in minClickableX..maxClickableX }
     }
@@ -51,9 +59,13 @@ internal fun MacrobenchmarkScope.findQuickTab(
 
     // Use the Notes / New Tab pill vertical center rather than stripBounds.centerY() because
     // quick_tab_strip includes navigationBarsPadding() at the bottom of the screen.
-    val swipeY = notesBounds?.centerY() ?: newBtnBounds?.centerY() ?: stripBounds.centerY()
+    val swipeY =
+        (notesBounds?.centerY() ?: newBtnBounds?.centerY() ?: stripBounds.centerY()).coerceIn(
+            stripBounds.top + QUICK_TAB_INSET_PX,
+            (stripBounds.bottom - QUICK_TAB_INSET_PX).coerceAtLeast(stripBounds.top),
+        )
     val spanX = (maxClickableX - minClickableX).coerceAtLeast(0)
-    val swipeMarginX = (spanX / 6).coerceAtLeast(QUICK_TAB_INSET_PX)
+    val swipeMarginX = (spanX / 10).coerceAtLeast(QUICK_TAB_INSET_PX)
     val swipeLeftX = (minClickableX + swipeMarginX).coerceAtMost(maxClickableX)
     val swipeRightX = (maxClickableX - swipeMarginX).coerceAtLeast(minClickableX)
     if (swipeRightX <= swipeLeftX) {
@@ -63,18 +75,18 @@ internal fun MacrobenchmarkScope.findQuickTab(
     repeat(QUICK_TAB_MAX_SWIPES_PER_DIR) {
         device.swipe(swipeRightX, swipeY, swipeLeftX, swipeY, QUICK_TAB_SWIPE_STEPS)
         device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-        findVisibleInStrip()?.let {
+        findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)?.let {
             return it
         }
     }
     repeat(QUICK_TAB_MAX_SWIPES_PER_DIR * 2) {
         device.swipe(swipeLeftX, swipeY, swipeRightX, swipeY, QUICK_TAB_SWIPE_STEPS)
         device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-        findVisibleInStrip()?.let {
+        findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)?.let {
             return it
         }
     }
-    return findVisibleInStrip()
+    return findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)
 }
 
 @OptIn(ExperimentalMetricApi::class)
