@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderHandoffRequest
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
@@ -50,7 +51,9 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WorkspaceStore
+import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.markPendingOutgoingItemFailed
 import com.appevol.agentsterm.data.normalizeFsPath
@@ -612,6 +615,12 @@ class AgentsTermRepository(
     /** Answers app state inspection requests from the VM; null disables the feature entirely. */
     @Volatile var appStateHandler: AppStateRequestHandler? = null
 
+    /** Supplies the phone's permanent notes snapshot for live daemon read/search/conflict RPCs. */
+    @Volatile var phoneNotesProvider: (() -> List<ReminderNote>)? = null
+
+    /** Receives temporary host checkout / handoff / deletion events from the daemon WebSocket. */
+    @Volatile var reminderHostEventListener: ReminderHostEventListener? = null
+
     /** Returns an immutable point-in-time workspace snapshot without buffered streaming deltas. */
     fun snapshotState(): WorkspaceState = store.snapshot()
 
@@ -803,9 +812,10 @@ class AgentsTermRepository(
     ) {
         when (event) {
             is WsServerEvent.AppStateRequest -> handleAppStateRequest(event, generation)
+            is WsServerEvent.PhoneNotesRequest -> handlePhoneNotesRequest(event, generation)
             is WsServerEvent.TabSync -> handleTabSync(config, event, generation)
             is WsServerEvent.MessageDelta -> handleMessageDelta(event, generation)
-            else ->
+            else -> {
                 applyEnvelopeAndDispatchEffects(
                         event = event,
                         lastSavedTabId = lastSavedTabId,
@@ -822,6 +832,8 @@ class AgentsTermRepository(
                         onSnapshot = ::sendAppHello,
                     )
                     ?.let { markTabRead(config, it) }
+                dispatchReminderHostEvent(event)
+            }
         }
     }
 
@@ -905,6 +917,33 @@ class AgentsTermRepository(
         val handler = appStateHandler ?: return
         dispatchAppStateRequest(scope, event, handler, debugRecorder) {
             synchronized(socketLock) { if (generation == socketGeneration) webSocket else null }
+        }
+    }
+
+    private fun handlePhoneNotesRequest(event: WsServerEvent.PhoneNotesRequest, generation: Long) {
+        val notes = phoneNotesProvider?.invoke().orEmpty()
+        val socket =
+            synchronized(socketLock) { if (generation == socketGeneration) webSocket else null }
+                ?: return
+        val payload =
+            encodeAgentsTermJson<WsClientMessage>(
+                WsClientMessage.PhoneNotesResponse(
+                    requestId = event.requestId,
+                    reminders = notes,
+                ),
+            )
+        socket.send(payload)
+    }
+
+    private fun dispatchReminderHostEvent(event: WsServerEvent) {
+        val listener = reminderHostEventListener ?: return
+        when (event) {
+            is WsServerEvent.Snapshot ->
+                listener.onHostReminderSnapshot(event.reminders, event.pendingDeletedReminderIds)
+            is WsServerEvent.ReminderCreated -> listener.onHostReminderUpserted(event.reminder)
+            is WsServerEvent.ReminderUpdated -> listener.onHostReminderUpserted(event.reminder)
+            is WsServerEvent.ReminderDeleted -> listener.onHostReminderDeleted(event.reminderId)
+            else -> Unit
         }
     }
 
@@ -1331,6 +1370,27 @@ class AgentsTermRepository(
         api.ackReminder(cfg, noteId, request).also(store::applyReminderUpserted)
     }
 
+    suspend fun ackReminderHandoff(
+        noteId: String,
+        updatedAt: Long? = null,
+        deleted: Boolean = false,
+    ): Result<Unit> = withValidConfig { cfg ->
+        api.ackReminderHandoff(
+            cfg,
+            noteId,
+            AckReminderHandoffRequest(updatedAt = updatedAt, deleted = deleted),
+        )
+    }
+
+    suspend fun stageReminderMedia(
+        noteId: String,
+        mediaId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): Result<Unit> = withValidConfig { cfg ->
+        api.stageReminderMedia(cfg, noteId, mediaId, bytes, mimeType)
+    }
+
     suspend fun uploadReminderImage(
         noteId: String,
         bytes: ByteArray,
@@ -1382,8 +1442,9 @@ class AgentsTermRepository(
     suspend fun attachTabNotes(
         tabId: String,
         noteIds: List<String>,
+        notes: List<ReminderNote> = emptyList(),
     ): Result<TabNotesMutationResponse> = withValidConfig { cfg ->
-        api.attachTabNotes(cfg, tabId, noteIds).also { resp ->
+        api.attachTabNotes(cfg, tabId, noteIds, notes).also { resp ->
             store.applyTabReplaced(resp.tab)
             resp.reminders.forEach(store::applyReminderUpserted)
         }

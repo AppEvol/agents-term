@@ -108,6 +108,7 @@ async fn register_ws_client(
         stream_epoch: st.store.stream_epoch(),
         desktop: st.desktop.status(),
         reminders: st.reminders.list(),
+        pending_deleted_reminder_ids: st.reminders.pending_deleted_ids(),
         ts: now_ms(),
     };
     let snapshot_text = serde_json::to_string(&snapshot).ok()?;
@@ -279,7 +280,9 @@ async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsCli
                 }
             }
         }
-        WsClientMessage::AppHello { .. } | WsClientMessage::AppStateResponse { .. } => {}
+        WsClientMessage::AppHello { .. }
+        | WsClientMessage::AppStateResponse { .. }
+        | WsClientMessage::PhoneNotesResponse { .. } => {}
     }
 }
 

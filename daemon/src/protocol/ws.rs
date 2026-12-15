@@ -29,6 +29,8 @@ pub enum WsServerEvent {
         desktop: DesktopStatus,
         #[serde(default)]
         reminders: Vec<ReminderNote>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pending_deleted_reminder_ids: Vec<String>,
         #[serde(default)]
         ts: i64,
     },
@@ -167,6 +169,10 @@ pub enum WsServerEvent {
         #[serde(default)]
         args: Value,
     },
+    /// Daemon-to-phone live RPC requesting the phone's current permanent notes snapshot
+    /// for agent read/search/upcoming/conflict queries.
+    #[serde(rename_all = "camelCase")]
+    PhoneNotesRequest { request_id: String },
 }
 
 impl WsServerEvent {
@@ -254,6 +260,13 @@ pub enum WsClientMessage {
     TabUnsubscribe {
         #[serde(default)]
         tab_id: Option<String>,
+    },
+    /// Phone response to `WsServerEvent::PhoneNotesRequest`.
+    #[serde(rename_all = "camelCase")]
+    PhoneNotesResponse {
+        request_id: String,
+        #[serde(default)]
+        reminders: Vec<ReminderNote>,
     },
 }
 

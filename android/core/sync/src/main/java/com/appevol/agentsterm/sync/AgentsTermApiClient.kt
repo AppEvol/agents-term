@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderHandoffRequest
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
@@ -1071,6 +1072,40 @@ open class AgentsTermApiClient(
             )
             .reminder
 
+    open suspend fun ackReminderHandoff(
+        config: ConnectionConfig,
+        noteId: String,
+        body: AckReminderHandoffRequest,
+    ) {
+        withContext(jsonDispatcher) {
+            val payload = encodeAgentsTermJson(body)
+            val req =
+                Request.Builder()
+                    .url(buildApiUrl(config, "api", "reminders", noteId, "ack-handoff"))
+                    .withAuth(config)
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+            executeRawJson(req)
+        }
+    }
+
+    open suspend fun stageReminderMedia(
+        config: ConnectionConfig,
+        noteId: String,
+        mediaId: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ) {
+        val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "reminders", noteId, "media", mediaId))
+                .withAuth(config)
+                .put(bytes.toRequestBody(mediaType))
+                .build()
+        executeRawJson(req, logPayload = false)
+    }
+
     open suspend fun uploadReminderImage(
         config: ConnectionConfig,
         noteId: String,
@@ -1207,12 +1242,13 @@ open class AgentsTermApiClient(
         config: ConnectionConfig,
         tabId: String,
         noteIds: List<String>,
+        notes: List<ReminderNote> = emptyList(),
     ): TabNotesMutationResponse =
         executeJsonWithBody(
             url = buildApiUrl(config, "api", "tabs", tabId, "notes"),
             config = config,
             method = "POST",
-            body = AttachTabNotesRequest(noteIds = noteIds),
+            body = AttachTabNotesRequest(noteIds = noteIds, notes = notes),
         )
 
     open suspend fun detachTabNote(
@@ -1413,7 +1449,8 @@ class WsFrameLogAggregator(
         when (event) {
             is WsServerEvent.MessageDelta,
             is WsServerEvent.ModelThroughput,
-            is WsServerEvent.AppStateRequest -> true
+            is WsServerEvent.AppStateRequest,
+            is WsServerEvent.PhoneNotesRequest -> true
 
             is WsServerEvent.ToolUpdate -> event.toolCall.status in ROUTINE_TOOL_STATUSES
 
@@ -1583,6 +1620,7 @@ class WsFrameLogAggregator(
             is WsServerEvent.ReminderUpdated -> "type=reminder_updated id=${event.reminder.id}"
             is WsServerEvent.ReminderDeleted -> "type=reminder_deleted id=${event.reminderId}"
             is WsServerEvent.AppStateRequest -> "type=app_state_request"
+            is WsServerEvent.PhoneNotesRequest -> "type=phone_notes_request"
             is WsServerEvent.Unknown -> "type=${event.type}"
         }
 

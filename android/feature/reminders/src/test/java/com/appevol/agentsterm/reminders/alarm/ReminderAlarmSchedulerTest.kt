@@ -342,11 +342,12 @@ class ReminderAlarmSchedulerTest {
     fun triggerReceiver_offlineSnoozeAndDone_updateMirrorAndRearm() {
         val note =
             dailyNote(
-                id = "ack-note",
-                title = "Stretch break",
-                time = "14:00",
-                alertType = AlertType.NOTIFICATION,
-            )
+                    id = "ack-note",
+                    title = "Stretch break",
+                    time = "14:00",
+                    alertType = AlertType.NOTIFICATION,
+                )
+                .copy(lockedByTabId = "tab_agent_1")
         mirrorStore.saveNotes(listOf(note))
 
         val beforeSnoozeMs = System.currentTimeMillis()

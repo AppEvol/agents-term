@@ -3,9 +3,13 @@ package com.appevol.agentsterm.reminders
 import android.content.Context
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.AlertConfig
+import com.appevol.agentsterm.data.NoteMediaItem
+import com.appevol.agentsterm.data.NoteMediaKind
 import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.ReminderAckAction
 import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.data.ReminderSchedule
 import com.appevol.agentsterm.data.RemindersResponse
 import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.data.decodeAgentsTermJson
@@ -16,6 +20,7 @@ import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import okio.Buffer
@@ -83,29 +88,185 @@ class ReminderMirrorStore(private val rootDir: File) {
     fun getNote(noteId: String): ReminderNote? =
         synchronized(lock) { loadNotesLocked().firstOrNull { it.id == noteId } }
 
-    /**
-     * Applies an alarm/notification acknowledgement locally for immediate offline feedback and
-     * records it in `outbox.json` to be flushed once the daemon reconnects.
-     */
-    fun applyLocalAck(
+    /** Creates a new permanent note directly in the phone store. */
+    fun createLocalNote(
+        title: String,
+        body: String,
+        schedule: ReminderSchedule?,
+        alert: AlertConfig,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ReminderNote =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            val id = generateUniqueNoteId(current)
+            val base =
+                ReminderNote(
+                    id = id,
+                    title = title.trim(),
+                    body = body,
+                    status = NoteStatus.ACTIVE,
+                    schedule = schedule,
+                    alert = alert,
+                    createdAt = nowMs,
+                    updatedAt = nowMs,
+                )
+            val enriched = enrichComputedFields(base, nowMs)
+            val next = sortNotes(current + enriched)
+            writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(next)))
+            enriched
+        }
+
+    /** Updates an unlocked note directly in the phone store. Returns null if missing or locked. */
+    fun updateLocalNote(
         noteId: String,
-        request: AckReminderRequest,
+        nowMs: Long = System.currentTimeMillis(),
+        transform: (ReminderNote) -> ReminderNote,
+    ): ReminderNote? =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            val idx = current.indexOfFirst { it.id == noteId }
+            if (idx < 0) return null
+            val existing = current[idx]
+            if (existing.lockedByTabId != null) return null
+            val transformed = transform(existing)
+            val scheduleOrAlertChanged =
+                transformed.schedule != existing.schedule ||
+                    transformed.alert.alertType != existing.alert.alertType
+            val normalized =
+                transformed.copy(
+                    scheduleSummary =
+                        if (scheduleOrAlertChanged) null else transformed.scheduleSummary,
+                    updatedAt = nowMs,
+                )
+            val mutated = enrichComputedFields(normalized, nowMs)
+            val next = ArrayList(current).apply { set(idx, mutated) }
+            writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(sortNotes(next))))
+            mutated
+        }
+
+    /** Deletes a note and its owned media files from the phone store. */
+    fun deleteLocalNote(noteId: String): Boolean =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            val existing = current.firstOrNull { it.id == noteId } ?: return false
+            val filtered = current.filterNot { it.id == noteId }
+            writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(filtered)))
+            existing.media.forEach { deleteMediaFileLocked(it.id) }
+            true
+        }
+
+    /** Stores an image directly in the phone store and attaches it to an unlocked note. */
+    fun addLocalImage(
+        noteId: String,
+        bytes: ByteArray,
+        mimeType: String,
+        filename: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): ReminderNote? =
         synchronized(lock) {
             val current = loadNotesLocked()
             val idx = current.indexOfFirst { it.id == noteId }
             if (idx < 0) return null
-            val updated = applyAckToNote(current[idx], request, nowMs)
+            val existing = current[idx]
+            if (existing.lockedByTabId != null) return null
+            val mediaId = generateMediaId()
+            val ext = inferExtension(bytes)
+            saveMediaBytesLocked(mediaId, bytes, ext)
+            val cleanName = filename?.trim()?.takeIf { it.isNotEmpty() } ?: "$mediaId.$ext"
+            val item =
+                NoteMediaItem(
+                    id = mediaId,
+                    kind = NoteMediaKind.IMAGE,
+                    name = cleanName,
+                    mimeType = mimeType.ifBlank { "image/$ext" },
+                    bytes = bytes.size.toLong(),
+                    sha256 = sha256Hex(bytes),
+                    createdAt = nowMs,
+                )
+            val mutated =
+                existing.copy(
+                    media = existing.media + item,
+                    updatedAt = nowMs,
+                )
+            val next = ArrayList(current).apply { set(idx, mutated) }
+            writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(sortNotes(next))))
+            mutated
+        }
+
+    /** Removes a media item from an unlocked note and deletes its backing file. */
+    fun removeLocalMedia(
+        noteId: String,
+        mediaId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ReminderNote? =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            val idx = current.indexOfFirst { it.id == noteId }
+            if (idx < 0) return null
+            val existing = current[idx]
+            if (existing.lockedByTabId != null) return null
+            val filteredMedia = existing.media.filterNot { it.id == mediaId }
+            if (filteredMedia.size == existing.media.size) return existing
+            val mutated = existing.copy(media = filteredMedia, updatedAt = nowMs)
+            val next = ArrayList(current).apply { set(idx, mutated) }
+            writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(sortNotes(next))))
+            deleteMediaFileLocked(mediaId)
+            mutated
+        }
+
+    /**
+     * Clears dangling `lockedByTabId` markers on phone notes that are no longer checked out on the
+     * connected host (e.g. after a tab closed and cleaned up, or after switching hosts).
+     */
+    fun clearStaleLocks(activeHostLockedIds: Set<String>): List<ReminderNote> =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            var changed = false
+            val updated = current.map { note ->
+                if (note.lockedByTabId != null && note.id !in activeHostLockedIds) {
+                    changed = true
+                    note.copy(lockedByTabId = null)
+                } else {
+                    note
+                }
+            }
+            if (changed) {
+                val sorted = sortNotes(updated)
+                writeAtomicText(notesFile, encodeAgentsTermJson(RemindersResponse(sorted)))
+                sorted
+            } else {
+                current
+            }
+        }
+
+    /**
+     * Applies an alarm/notification acknowledgement locally for immediate offline feedback. When
+     * the note is currently locked by an agent tab, also records an outbox entry so the host's
+     * checked-out copy receives the acknowledgement once connected.
+     */
+    fun applyLocalAck(
+        noteId: String,
+        request: AckReminderRequest,
+        nowMs: Long = System.currentTimeMillis(),
+        recordOutboxIfLocked: Boolean = true,
+    ): ReminderNote? =
+        synchronized(lock) {
+            val current = loadNotesLocked()
+            val idx = current.indexOfFirst { it.id == noteId }
+            if (idx < 0) return null
+            val existing = current[idx]
+            val updated = applyAckToNote(existing, request, nowMs)
             val nextNotes = ArrayList(current).apply { set(idx, updated) }
             writeAtomicText(
                 notesFile,
                 encodeAgentsTermJson(RemindersResponse(sortNotes(nextNotes))),
             )
-            val nextOutbox =
-                loadOutboxLocked() +
-                    PendingReminderAck(noteId = noteId, request = request, createdAtMs = nowMs)
-            writeAtomicText(outboxFile, encodeOutbox(nextOutbox))
+            if (recordOutboxIfLocked && existing.lockedByTabId != null) {
+                val nextOutbox =
+                    loadOutboxLocked() +
+                        PendingReminderAck(noteId = noteId, request = request, createdAtMs = nowMs)
+                writeAtomicText(outboxFile, encodeOutbox(nextOutbox))
+            }
             updated
         }
 
@@ -132,37 +293,38 @@ class ReminderMirrorStore(private val rootDir: File) {
         }
     }
 
-    fun saveMediaBytes(mediaId: String, bytes: ByteArray, ext: String? = null): File {
+    fun saveMediaBytes(mediaId: String, bytes: ByteArray, ext: String? = null): File =
+        synchronized(lock) { saveMediaBytesLocked(mediaId, bytes, ext) }
+
+    private fun saveMediaBytesLocked(mediaId: String, bytes: ByteArray, ext: String? = null): File {
         val safeId = sanitizeMediaId(mediaId) ?: throw IllegalArgumentException("Invalid mediaId")
         val resolvedExt = sanitizeExt(ext) ?: inferExtension(bytes)
-        return synchronized(lock) {
-            ensureDir(mediaDir)
-            // Remove any stale file under a different extension for the same mediaId.
-            val prefix = "$safeId."
-            mediaDir.listFiles()?.forEach { existing ->
-                if (
-                    existing.isFile && (existing.name == safeId || existing.name.startsWith(prefix))
-                ) {
-                    val targetName = "$safeId.$resolvedExt"
-                    if (existing.name != targetName) existing.delete()
-                }
+        ensureDir(mediaDir)
+        // Remove any stale file under a different extension for the same mediaId.
+        val prefix = "$safeId."
+        mediaDir.listFiles()?.forEach { existing ->
+            if (existing.isFile && (existing.name == safeId || existing.name.startsWith(prefix))) {
+                val targetName = "$safeId.$resolvedExt"
+                if (existing.name != targetName) existing.delete()
             }
-            val target = File(mediaDir, "$safeId.$resolvedExt")
-            writeAtomicBytes(target, bytes)
-            target
         }
+        val target = File(mediaDir, "$safeId.$resolvedExt")
+        writeAtomicBytes(target, bytes)
+        return target
     }
 
     fun deleteMediaFile(mediaId: String) {
+        synchronized(lock) { deleteMediaFileLocked(mediaId) }
+    }
+
+    private fun deleteMediaFileLocked(mediaId: String) {
         val safeId = sanitizeMediaId(mediaId) ?: return
-        synchronized(lock) {
-            val dir = mediaDir
-            if (!dir.isDirectory) return
-            val prefix = "$safeId."
-            dir.listFiles()?.forEach { f ->
-                if (f.isFile && (f.name == safeId || f.name.startsWith(prefix))) {
-                    f.delete()
-                }
+        val dir = mediaDir
+        if (!dir.isDirectory) return
+        val prefix = "$safeId."
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && (f.name == safeId || f.name.startsWith(prefix))) {
+                f.delete()
             }
         }
     }
@@ -320,6 +482,36 @@ class ReminderMirrorStore(private val rootDir: File) {
                     .thenByDescending { it.updatedAt }
                     .thenBy { it.id },
             )
+
+        private fun generateUniqueNoteId(existing: List<ReminderNote>): String {
+            val existingIds = existing.mapTo(HashSet(existing.size)) { it.id }
+            repeat(8) {
+                val candidate = "note_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                if (candidate !in existingIds) return candidate
+            }
+            return "note_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        }
+
+        private fun generateMediaId(): String =
+            "med_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+        private fun sha256Hex(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { b ->
+                "%02x".format(b)
+            }
+
+        private fun enrichComputedFields(note: ReminderNote, nowMs: Long): ReminderNote {
+            val nextTrigger =
+                if (note.status == NoteStatus.ACTIVE) {
+                    ReminderScheduleEngine.nextEffectiveTriggerMs(note, nowMs)
+                } else {
+                    null
+                }
+            return note.copy(
+                nextTriggerAtMs = nextTrigger,
+                scheduleSummary = if (note.schedule == null) null else note.scheduleSummary,
+            )
+        }
 
         private fun sanitizeMediaId(raw: String): String? {
             val trimmed = raw.trim()

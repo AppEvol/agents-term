@@ -230,6 +230,10 @@
     ],
     "type": "model_throughput"
   },
+  "phone_notes_request": {
+    "requestId": "nreq_1234abcd",
+    "type": "phone_notes_request"
+  },
   "reminder_created": {
     "reminder": {
       "alert": {

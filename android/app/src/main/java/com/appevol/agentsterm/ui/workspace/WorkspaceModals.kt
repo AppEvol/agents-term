@@ -229,6 +229,7 @@ internal fun WorkspaceModalHost(
                         systemPrompt: String?,
                         shellMode: ShellMode?,
                         attachedNoteIds: List<String> ->
+                        val checkoutNotes = viewModel.reminders.notesForCheckout(attachedNoteIds)
                         viewModel.newTabController.createTab(
                             agent = agent,
                             cwd = cwd,
@@ -238,6 +239,13 @@ internal fun WorkspaceModalHost(
                             systemPrompt = systemPrompt,
                             shellMode = shellMode,
                             attachedNoteIds = attachedNoteIds,
+                            attachedNotes = checkoutNotes,
+                            onTabCreated = { createdTab ->
+                                viewModel.reminders.onNotesCheckedOutToTab(
+                                    createdTab.id,
+                                    checkoutNotes,
+                                )
+                            },
                             onCreated = {
                                 viewModel.notesNav.exitNotes()
                                 viewModel.newTabController.clearError()

@@ -1,7 +1,7 @@
 //! Persistent store, strict exclusive tab-lock coordination, and atomic JSONL snapshot
 //! persistence for Keep-style notes and scheduled reminders/alarms.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -59,13 +59,16 @@ pub enum ReminderStoreError {
 #[derive(Default)]
 struct ReminderStoreInner {
     notes: Vec<ReminderNote>,
+    pending_deletes: Vec<String>,
 }
 
-/// Thread-safe, atomically persisted store for all notes and reminders.
+/// Thread-safe, atomically persisted store for temporary host checkouts and pending handoffs
+/// of phone-owned notes and reminders.
 #[derive(Clone)]
 pub struct ReminderStore {
     inner: Arc<Mutex<ReminderStoreInner>>,
     notes_path: Arc<PathBuf>,
+    pending_deletes_path: Arc<PathBuf>,
     media_dir: Arc<PathBuf>,
 }
 
@@ -586,15 +589,30 @@ impl ReminderStore {
             }
         }
 
+        let pending_deletes_path = notes_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("pending_deletes.json");
+        let pending_deletes = load_pending_deletes(&pending_deletes_path);
+
         Self {
-            inner: Arc::new(Mutex::new(ReminderStoreInner { notes })),
+            inner: Arc::new(Mutex::new(ReminderStoreInner {
+                notes,
+                pending_deletes,
+            })),
             notes_path: Arc::new(notes_path),
+            pending_deletes_path: Arc::new(pending_deletes_path),
             media_dir: Arc::new(media_dir),
         }
     }
 
     pub fn media_dir(&self) -> &Path {
         self.media_dir.as_path()
+    }
+
+    /// Returns note IDs deleted by an agent whose deletion has not yet been acknowledged by the phone.
+    pub fn pending_deleted_ids(&self) -> Vec<String> {
+        lock_or_recover(&self.inner).pending_deletes.clone()
     }
 
     /// Verifies that `actor_tab_id` (or the human/phone UI when `None`) has write access to `id`.
@@ -617,10 +635,22 @@ impl ReminderStore {
     }
 
     /// Creates a new note or scheduled reminder, optionally auto-locking it to `auto_lock_tab_id`.
+    #[cfg(test)]
     pub fn create(
         &self,
         req: CreateReminderRequest,
         auto_lock_tab_id: Option<&str>,
+    ) -> Result<(ReminderNote, Vec<ScheduleConflict>), ReminderStoreError> {
+        self.create_with_external_notes(req, auto_lock_tab_id, None)
+    }
+
+    /// Creates a new note or scheduled reminder, evaluating schedule conflicts against
+    /// `external_notes` (e.g. merged phone + host notes) when provided.
+    pub fn create_with_external_notes(
+        &self,
+        req: CreateReminderRequest,
+        auto_lock_tab_id: Option<&str>,
+        external_notes: Option<&[ReminderNote]>,
     ) -> Result<(ReminderNote, Vec<ScheduleConflict>), ReminderStoreError> {
         let title = validate_title(&req.title)?;
         let body = validate_body(req.body.as_deref().unwrap_or(""))?;
@@ -641,6 +671,7 @@ impl ReminderStore {
             )));
         }
 
+        let conflict_pool = external_notes.unwrap_or(&inner.notes);
         let found_conflicts = match (&req.schedule, req.check_conflicts.unwrap_or(true)) {
             (Some(sched), true) => {
                 let dur = duration_minutes.unwrap_or(conflicts::DEFAULT_EVENT_DURATION_MINUTES);
@@ -650,7 +681,7 @@ impl ReminderStore {
                 let items = conflicts::detect_conflicts(
                     sched,
                     dur,
-                    &inner.notes,
+                    conflict_pool,
                     None,
                     now,
                     schedule::DEFAULT_CONFLICT_HORIZON_DAYS,
@@ -700,10 +731,22 @@ impl ReminderStore {
     }
 
     /// Updates an existing note after enforcing strict write-lock ownership.
+    #[cfg(test)]
     pub fn update(
         &self,
         id: &str,
         req: UpdateReminderRequest,
+    ) -> Result<(ReminderNote, Vec<ScheduleConflict>), ReminderStoreError> {
+        self.update_with_external_notes(id, req, None)
+    }
+
+    /// Updates an existing note after enforcing strict write-lock ownership, evaluating
+    /// schedule conflicts against `external_notes` (e.g. merged phone + host notes) when provided.
+    pub fn update_with_external_notes(
+        &self,
+        id: &str,
+        req: UpdateReminderRequest,
+        external_notes: Option<&[ReminderNote]>,
     ) -> Result<(ReminderNote, Vec<ScheduleConflict>), ReminderStoreError> {
         if !is_safe_note_id(id) {
             return Err(ReminderStoreError::NotFound(id.to_string()));
@@ -720,6 +763,7 @@ impl ReminderStore {
         let mut updated = inner.notes[pos].clone();
         let schedule_relevant = apply_update_patch(&mut updated, &req)?;
 
+        let conflict_pool = external_notes.unwrap_or(&inner.notes);
         let should_check = updated.status == NoteStatus::Active
             && updated.schedule.is_some()
             && req.check_conflicts.unwrap_or(schedule_relevant);
@@ -734,7 +778,7 @@ impl ReminderStore {
                 let items = conflicts::detect_conflicts(
                     sched,
                     dur,
-                    &inner.notes,
+                    conflict_pool,
                     Some(id),
                     now,
                     schedule::DEFAULT_CONFLICT_HORIZON_DAYS,
@@ -763,6 +807,8 @@ impl ReminderStore {
     }
 
     /// Deletes an existing note (enforcing write-lock ownership) and cleans up its media files.
+    /// When deleted by an agent tab (`actor_tab_id.is_some()`), records a pending delete tombstone
+    /// until the phone acknowledges the deletion via `ack_handoff`.
     pub fn delete(
         &self,
         id: &str,
@@ -771,6 +817,7 @@ impl ReminderStore {
         if !is_safe_note_id(id) {
             return Err(ReminderStoreError::NotFound(id.to_string()));
         }
+        let record_pending_delete = trim_non_empty(actor_tab_id).is_some();
         let removed = {
             let mut inner = lock_or_recover(&self.inner);
             let pos = inner
@@ -782,8 +829,14 @@ impl ReminderStore {
 
             let mut staged = inner.notes.clone();
             let removed = staged.remove(pos);
+            let mut staged_deletes = inner.pending_deletes.clone();
+            if record_pending_delete && !staged_deletes.iter().any(|d| d == id) {
+                staged_deletes.push(id.to_string());
+                persist_pending_deletes(&self.pending_deletes_path, &staged_deletes)?;
+            }
             persist_notes(&self.notes_path, &staged)?;
             inner.notes = staged;
+            inner.pending_deletes = staged_deletes;
             removed
         };
         for item in &removed.media {
@@ -822,8 +875,195 @@ impl ReminderStore {
         Ok(updated)
     }
 
+    /// Atomically checks out phone-pushed `pushed_notes` and/or locks already-present
+    /// `existing_ids` to `tab_id` (all-or-nothing).
+    pub fn checkout_notes_for_tab(
+        &self,
+        tab_id: &str,
+        pushed_notes: &[ReminderNote],
+        existing_ids: &[String],
+    ) -> Result<Vec<ReminderNote>, ReminderStoreError> {
+        let tid = tab_id.trim();
+        if !is_safe_tab_id(tid) {
+            return Err(ReminderStoreError::InvalidInput(
+                "Invalid tab id".to_string(),
+            ));
+        }
+
+        let now = now_ms();
+        let (sanitized_pushed, extra_ids) =
+            prepare_checkout_inputs(tid, pushed_notes, existing_ids, now)?;
+
+        if sanitized_pushed.is_empty() && extra_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut inner = lock_or_recover(&self.inner);
+        for note in &sanitized_pushed {
+            if let Some(existing) = inner.notes.iter().find(|n| n.id == note.id) {
+                if let Some(owner) = existing.locked_by_tab_id.as_deref() {
+                    if owner != tid {
+                        return Err(ReminderStoreError::NoteLocked {
+                            note_id: note.id.clone(),
+                            owner_tab_id: owner.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        let mut extra_indices = Vec::with_capacity(extra_ids.len());
+        for nid in &extra_ids {
+            let pos = inner
+                .notes
+                .iter()
+                .position(|n| n.id == *nid)
+                .ok_or_else(|| ReminderStoreError::NotFound(nid.clone()))?;
+            if let Some(owner) = inner.notes[pos].locked_by_tab_id.as_deref() {
+                if owner != tid {
+                    return Err(ReminderStoreError::NoteLocked {
+                        note_id: nid.clone(),
+                        owner_tab_id: owner.to_string(),
+                    });
+                }
+            }
+            extra_indices.push(pos);
+        }
+
+        let mut staged = inner.notes.clone();
+        let mut out_ids = Vec::with_capacity(sanitized_pushed.len() + extra_indices.len());
+        for note in sanitized_pushed {
+            if let Some(pos) = staged.iter().position(|n| n.id == note.id) {
+                staged[pos] = note.clone();
+            } else {
+                if staged.len() >= MAX_NOTES {
+                    return Err(ReminderStoreError::LimitReached(format!(
+                        "Maximum number of notes ({MAX_NOTES}) reached"
+                    )));
+                }
+                staged.push(note.clone());
+            }
+            out_ids.push(note.id);
+        }
+        for pos in extra_indices {
+            if staged[pos].locked_by_tab_id.as_deref() != Some(tid) {
+                staged[pos].locked_by_tab_id = Some(tid.to_string());
+                staged[pos].updated_at = now;
+            }
+            refresh_computed_fields(&mut staged[pos], now);
+            out_ids.push(staged[pos].id.clone());
+        }
+
+        let checked_out_set: HashSet<&str> = out_ids.iter().map(String::as_str).collect();
+        let mut staged_deletes = inner.pending_deletes.clone();
+        let before_del_len = staged_deletes.len();
+        staged_deletes.retain(|d| !checked_out_set.contains(d.as_str()));
+
+        persist_notes(&self.notes_path, &staged)?;
+        if staged_deletes.len() != before_del_len {
+            persist_pending_deletes(&self.pending_deletes_path, &staged_deletes)?;
+        }
+        inner.notes = staged;
+        inner.pending_deletes = staged_deletes;
+
+        let result = out_ids
+            .into_iter()
+            .filter_map(|id| inner.notes.iter().find(|n| n.id == id).cloned())
+            .collect();
+        Ok(result)
+    }
+
+    /// Acknowledges that the phone has durably saved a detached note (or applied a deletion),
+    /// removing the host's temporary working copy and temporary media files.
+    pub fn ack_handoff(
+        &self,
+        id: &str,
+        acked_updated_at: Option<i64>,
+        deleted: bool,
+    ) -> Result<bool, ReminderStoreError> {
+        if !is_safe_note_id(id) {
+            return Ok(false);
+        }
+        if deleted {
+            let mut inner = lock_or_recover(&self.inner);
+            let before = inner.pending_deletes.len();
+            let mut staged_deletes = inner.pending_deletes.clone();
+            staged_deletes.retain(|d| d != id);
+            if staged_deletes.len() != before {
+                persist_pending_deletes(&self.pending_deletes_path, &staged_deletes)?;
+                inner.pending_deletes = staged_deletes;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+
+        let removed = {
+            let mut inner = lock_or_recover(&self.inner);
+            let Some(pos) = inner.notes.iter().position(|n| n.id == id) else {
+                return Ok(false);
+            };
+            let existing = &inner.notes[pos];
+            // Never delete a note that is still actively locked by an open tab or was modified
+            // more recently than what the phone acknowledged.
+            if existing.locked_by_tab_id.is_some() {
+                return Ok(false);
+            }
+            if let Some(acked) = acked_updated_at {
+                if existing.updated_at > acked {
+                    return Ok(false);
+                }
+            }
+            let mut staged = inner.notes.clone();
+            let removed = staged.remove(pos);
+            persist_notes(&self.notes_path, &staged)?;
+            inner.notes = staged;
+            removed
+        };
+        for item in &removed.media {
+            media::delete_media_file_in(&self.media_dir, &item.id);
+        }
+        Ok(true)
+    }
+
+    /// Merges the phone's permanent notes with temporary host checkouts and pending deletes.
+    /// Host copies win for actively locked notes or newer pending-handoff notes.
+    pub fn merge_with_phone_notes(&self, phone_notes: Vec<ReminderNote>) -> Vec<ReminderNote> {
+        let now = now_ms();
+        let inner = lock_or_recover(&self.inner);
+        let deleted: HashSet<&str> = inner.pending_deletes.iter().map(String::as_str).collect();
+        let mut by_id: HashMap<String, ReminderNote> = HashMap::with_capacity(phone_notes.len());
+        for note in phone_notes {
+            if !deleted.contains(note.id.as_str()) {
+                by_id.insert(note.id.clone(), note);
+            }
+        }
+        for host_note in &inner.notes {
+            let host_wins = match by_id.get(&host_note.id) {
+                None => true,
+                Some(phone_note) => {
+                    host_note.locked_by_tab_id.is_some()
+                        || host_note.updated_at >= phone_note.updated_at
+                }
+            };
+            if host_wins {
+                by_id.insert(host_note.id.clone(), host_note.clone());
+            }
+        }
+        let mut merged: Vec<ReminderNote> = by_id.into_values().collect();
+        for note in &mut merged {
+            refresh_computed_fields(note, now);
+        }
+        merged.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        merged
+    }
+
     /// Atomically locks all requested `note_ids` for `tab_id` (all-or-nothing: validates every ID
     /// exists and is unlocked or already owned by `tab_id` before mutating or persisting anything).
+    #[cfg(test)]
     pub fn lock_notes_for_tab(
         &self,
         tab_id: &str,
@@ -918,7 +1158,6 @@ impl ReminderStore {
 
         let mut staged = inner.notes.clone();
         staged[pos].locked_by_tab_id = None;
-        staged[pos].updated_at = now;
         refresh_computed_fields(&mut staged[pos], now);
         persist_notes(&self.notes_path, &staged)?;
         let updated = staged[pos].clone();
@@ -947,7 +1186,6 @@ impl ReminderStore {
         let mut released = Vec::with_capacity(indices.len());
         for pos in indices {
             staged[pos].locked_by_tab_id = None;
-            staged[pos].updated_at = now;
             refresh_computed_fields(&mut staged[pos], now);
             released.push(staged[pos].clone());
         }
@@ -1084,9 +1322,19 @@ impl ReminderStore {
     }
 
     /// Evaluates a proposed schedule against all existing active reminders for overlaps/proximity.
+    #[cfg(test)]
     pub fn check_conflicts(
         &self,
         req: &CheckConflictsRequest,
+    ) -> Result<Vec<ScheduleConflict>, ReminderStoreError> {
+        let notes = lock_or_recover(&self.inner).notes.clone();
+        Self::check_conflicts_against(req, &notes)
+    }
+
+    /// Evaluates a proposed schedule against `all_notes` for overlaps/proximity.
+    pub fn check_conflicts_against(
+        req: &CheckConflictsRequest,
+        all_notes: &[ReminderNote],
     ) -> Result<Vec<ScheduleConflict>, ReminderStoreError> {
         schedule::validate_schedule(&req.schedule).map_err(ReminderStoreError::InvalidInput)?;
         let duration = validate_duration(req.duration_minutes)?
@@ -1102,11 +1350,10 @@ impl ReminderStore {
             )));
         }
         let from_ms = req.from_ms.unwrap_or_else(now_ms);
-        let inner = lock_or_recover(&self.inner);
         conflicts::detect_conflicts(
             &req.schedule,
             duration,
-            &inner.notes,
+            all_notes,
             req.ignore_note_id.as_deref(),
             from_ms,
             days,
@@ -1115,9 +1362,10 @@ impl ReminderStore {
         .map_err(ReminderStoreError::InvalidInput)
     }
 
-    /// Expands all active scheduled reminders and active snoozes within `[from_ms, to_ms]`.
-    pub fn upcoming(
-        &self,
+    /// Expands all active scheduled reminders and active snoozes within `[from_ms, to_ms]`
+    /// from the provided note slice.
+    pub fn upcoming_for_notes(
+        all_notes: &[ReminderNote],
         from_ms: i64,
         to_ms: i64,
     ) -> Result<Vec<ScheduledOccurrence>, ReminderStoreError> {
@@ -1126,14 +1374,141 @@ impl ReminderStore {
                 "to must be greater than or equal to from".to_string(),
             ));
         }
-        let inner = lock_or_recover(&self.inner);
         Ok(conflicts::upcoming_occurrences(
-            &inner.notes,
+            all_notes,
             from_ms,
             to_ms,
             schedule::MAX_EXPANDED_OCCURRENCES,
         ))
     }
+}
+
+fn prepare_checkout_inputs(
+    tab_id: &str,
+    pushed_notes: &[ReminderNote],
+    existing_ids: &[String],
+    now: i64,
+) -> Result<(Vec<ReminderNote>, Vec<String>), ReminderStoreError> {
+    let mut sanitized_pushed = Vec::with_capacity(pushed_notes.len());
+    let mut pushed_ids = HashSet::with_capacity(pushed_notes.len());
+    for raw in pushed_notes {
+        let id = raw.id.trim();
+        if !is_safe_note_id(id) {
+            return Err(ReminderStoreError::InvalidInput(format!(
+                "Invalid note id: {id}"
+            )));
+        }
+        if !pushed_ids.insert(id.to_string()) {
+            continue;
+        }
+        sanitized_pushed.push(sanitize_checkout_note(raw, id, tab_id, now)?);
+    }
+    let mut extra_ids = Vec::new();
+    let mut seen_extra = HashSet::new();
+    for raw in existing_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || pushed_ids.contains(trimmed) {
+            continue;
+        }
+        if !is_safe_note_id(trimmed) {
+            return Err(ReminderStoreError::NotFound(trimmed.to_string()));
+        }
+        if seen_extra.insert(trimmed.to_string()) {
+            extra_ids.push(trimmed.to_string());
+        }
+    }
+    Ok((sanitized_pushed, extra_ids))
+}
+
+fn sanitize_checkout_note(
+    raw: &ReminderNote,
+    id: &str,
+    tab_id: &str,
+    now: i64,
+) -> Result<ReminderNote, ReminderStoreError> {
+    let title = validate_title(&raw.title)?;
+    let body = validate_body(&raw.body)?;
+    let tags = validate_tags(raw.tags.clone())?;
+    let location = validate_location(raw.location.clone())?;
+    let duration_minutes = validate_duration(raw.duration_minutes)?;
+    let metadata = validate_metadata(raw.metadata.clone())?;
+    let alert = validate_alert_config(raw.alert.clone())?;
+    if let Some(ref sched) = raw.schedule {
+        schedule::validate_schedule(sched).map_err(ReminderStoreError::InvalidInput)?;
+    }
+    let media_items: Vec<NoteMediaItem> = raw
+        .media
+        .iter()
+        .filter(|m| is_safe_media_id(&m.id))
+        .take(media::MAX_MEDIA_PER_NOTE)
+        .cloned()
+        .collect();
+    let mut cleaned = ReminderNote {
+        id: id.to_string(),
+        title,
+        body,
+        status: raw.status,
+        pinned: raw.pinned,
+        tags,
+        location,
+        duration_minutes,
+        metadata,
+        media: media_items,
+        schedule: raw.schedule.clone(),
+        alert,
+        snoozed_until_ms: raw.snoozed_until_ms,
+        last_triggered_at_ms: raw.last_triggered_at_ms,
+        last_dismissed_at_ms: raw.last_dismissed_at_ms,
+        occurrence_count: raw.occurrence_count,
+        next_trigger_at_ms: None,
+        schedule_summary: None,
+        locked_by_tab_id: Some(tab_id.to_string()),
+        source_tab_id: raw.source_tab_id.clone(),
+        source_message_id: raw.source_message_id.clone(),
+        created_at: if raw.created_at > 0 {
+            raw.created_at
+        } else {
+            now
+        },
+        updated_at: if raw.updated_at > 0 {
+            raw.updated_at
+        } else {
+            now
+        },
+    };
+    refresh_computed_fields(&mut cleaned, now);
+    Ok(cleaned)
+}
+
+fn load_pending_deletes(path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let parsed: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    let mut seen = HashSet::new();
+    parsed
+        .into_iter()
+        .filter(|id| is_safe_note_id(id) && seen.insert(id.clone()))
+        .collect()
+}
+
+fn persist_pending_deletes(path: &Path, ids: &[String]) -> Result<(), ReminderStoreError> {
+    if ids.is_empty() {
+        if let Err(err) = fs::remove_file(path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(ReminderStoreError::Io(format!(
+                    "Failed removing {}: {err}",
+                    path.display()
+                )));
+            }
+        }
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        ensure_dir_0700(parent).map_err(|e| ReminderStoreError::Io(e.to_string()))?;
+    }
+    let bytes = serde_json::to_vec(ids).map_err(|e| ReminderStoreError::Io(e.to_string()))?;
+    write_atomic_file(path, &bytes, 0o600).map_err(|e| ReminderStoreError::Io(e.to_string()))
 }
 
 #[cfg(test)]

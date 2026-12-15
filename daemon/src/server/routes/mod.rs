@@ -35,8 +35,8 @@ use reminders::{dedup_note_ids, reminder_error_response};
 pub(super) use reminders::{
     delete_reminder, delete_reminder_media, delete_tab_note, get_reminder, get_reminder_media,
     get_reminders, get_reminders_upcoming, patch_reminder, post_reminder_ack,
-    post_reminder_media_artifact, post_reminder_media_image, post_reminders,
-    post_reminders_conflicts, post_tab_notes,
+    post_reminder_ack_handoff, post_reminder_media_artifact, post_reminder_media_image,
+    post_reminders, post_reminders_conflicts, post_tab_notes, put_reminder_media,
 };
 pub(super) use system::{
     delete_daemon_update, delete_debug_trace, get_app_status, get_daemon_update, get_dumps, get_fs,

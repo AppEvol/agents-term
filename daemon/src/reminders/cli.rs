@@ -730,6 +730,9 @@ fn cmd_list_or_search(
                 print_note_summary(note);
             }
         }
+        if resp["phoneOffline"].as_bool() == Some(true) {
+            eprintln!("(Note: phone is offline — showing host checked-out notes only)");
+        }
     }
     Ok(())
 }
@@ -785,6 +788,9 @@ fn cmd_upcoming(conn: &CliConn, parsed: &ParsedArgs) -> Result<(), CliError> {
                 println!("{trigger}  [{kind}]  {note_id}  {title}{snooze}");
             }
         }
+        if resp["phoneOffline"].as_bool() == Some(true) {
+            eprintln!("(Note: phone is offline — showing host checked-out notes only)");
+        }
     }
     Ok(())
 }
@@ -830,6 +836,9 @@ fn cmd_conflicts(conn: &CliConn, parsed: &ParsedArgs) -> Result<(), CliError> {
                 let gap = c["gapMinutes"].as_i64().unwrap_or(0);
                 println!("[{kind}] {other_id} ({other_title}) gap={gap}m");
             }
+        }
+        if resp["phoneOffline"].as_bool() == Some(true) {
+            eprintln!("(Note: phone is offline — checked against host checked-out notes only)");
         }
     }
     Ok(())

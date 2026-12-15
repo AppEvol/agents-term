@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::protocol::{
-    AppClientSummary, AppCommandSuccessResponse, AppHelloReporter, AppStatusResponse,
+    AppClientSummary, AppCommandSuccessResponse, AppHelloReporter, AppStatusResponse, ReminderNote,
     WsClientMessage, WsServerEvent,
 };
 use crate::sys::util::{compile_static_regex, lock_or_recover, now_ms, rand_hex};
@@ -126,10 +126,16 @@ type RegisteredAppRequest = (
     mpsc::Sender<String>,
 );
 
+struct PendingPhoneNotesRequest {
+    client_id: String,
+    tx: oneshot::Sender<Result<Vec<ReminderNote>, AppStateError>>,
+}
+
 struct BrokerInner {
     next_seq: u64,
     clients: HashMap<u64, ClientEntry>,
     pending: HashMap<String, PendingRequest>,
+    pending_phone_notes: HashMap<String, PendingPhoneNotesRequest>,
 }
 
 #[derive(Clone)]
@@ -153,6 +159,7 @@ impl AppStateBroker {
                 next_seq: 1,
                 clients: HashMap::new(),
                 pending: HashMap::new(),
+                pending_phone_notes: HashMap::new(),
             })),
         }
     }
@@ -177,6 +184,7 @@ impl AppStateBroker {
 
     pub fn remove_socket(&self, id: u64) {
         let mut to_fail = Vec::new();
+        let mut notes_to_fail = Vec::new();
         {
             let mut inner = lock_or_recover(&self.inner);
             let Some(client) = inner.clients.remove(&id) else {
@@ -194,11 +202,28 @@ impl AppStateBroker {
                     to_fail.push(req);
                 }
             }
+            let note_keys: Vec<String> = inner
+                .pending_phone_notes
+                .iter()
+                .filter(|(_, p)| p.client_id == client.client_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in note_keys {
+                if let Some(req) = inner.pending_phone_notes.remove(&k) {
+                    notes_to_fail.push(req);
+                }
+            }
         }
         for req in to_fail {
             let _ = req.tx.send(Err(AppStateError::new(
                 "app_disconnected",
                 format!("App disconnected before answering '{}'", req.command),
+            )));
+        }
+        for req in notes_to_fail {
+            let _ = req.tx.send(Err(AppStateError::new(
+                "app_disconnected",
+                "App disconnected before returning notes snapshot",
             )));
         }
     }
@@ -270,6 +295,29 @@ impl AppStateBroker {
                         };
                         let _ = req.tx.send(Err(AppStateError::new(code_static, err_msg)));
                     }
+                }
+                None
+            }
+            WsClientMessage::PhoneNotesResponse {
+                request_id,
+                reminders,
+            } => {
+                let pending = {
+                    let mut inner = lock_or_recover(&self.inner);
+                    let cid = inner.clients.get(&id).map(|c| c.client_id.clone())?;
+                    if inner
+                        .pending_phone_notes
+                        .get(&request_id)
+                        .map(|p| p.client_id == cid)
+                        .unwrap_or(false)
+                    {
+                        inner.pending_phone_notes.remove(&request_id)
+                    } else {
+                        return None;
+                    }
+                };
+                if let Some(req) = pending {
+                    let _ = req.tx.send(Ok(reminders));
                 }
                 None
             }
@@ -492,6 +540,67 @@ impl AppStateBroker {
                     format!(
                         "Timed out after {clamped_ms}ms waiting for app response to '{command}'"
                     ),
+                ))
+            }
+        }
+    }
+
+    /// Requests the connected phone's permanent notes snapshot over WebSocket.
+    /// Does not require debug-sharing inspection to be enabled.
+    pub async fn request_phone_notes(
+        &self,
+        timeout_ms: u64,
+    ) -> Result<Vec<ReminderNote>, AppStateError> {
+        let clamped_ms = timeout_ms.clamp(500, 15_000);
+        let (request_id, rx, tx_ws) = {
+            let mut inner = lock_or_recover(&self.inner);
+            let target = inner
+                .clients
+                .values()
+                .filter(|c| c.hello.is_some())
+                .max_by_key(|c| c.seq);
+            let Some(target) = target else {
+                return Err(AppStateError::new(
+                    "no_app_connected",
+                    "No AgentsTerm app is connected to this daemon",
+                ));
+            };
+            let request_id = format!("nreq_{}", rand_hex(8));
+            let client_id = target.client_id.clone();
+            let ws_tx = target.tx.clone();
+            let (otx, orx) = oneshot::channel();
+            inner.pending_phone_notes.insert(
+                request_id.clone(),
+                PendingPhoneNotesRequest { client_id, tx: otx },
+            );
+            (request_id, orx, ws_tx)
+        };
+
+        let frame = WsServerEvent::PhoneNotesRequest {
+            request_id: request_id.clone(),
+        };
+        let frame_text = serde_json::to_string(&frame).unwrap_or_default();
+        if tx_ws.try_send(frame_text).is_err() {
+            let mut inner = lock_or_recover(&self.inner);
+            inner.pending_phone_notes.remove(&request_id);
+            return Err(AppStateError::new(
+                "app_disconnected",
+                "App disconnected before receiving notes request",
+            ));
+        }
+
+        match tokio::time::timeout(Duration::from_millis(clamped_ms), rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err(AppStateError::new(
+                "app_disconnected",
+                "App disconnected before returning notes snapshot",
+            )),
+            Err(_) => {
+                let mut inner = lock_or_recover(&self.inner);
+                inner.pending_phone_notes.remove(&request_id);
+                Err(AppStateError::new(
+                    "timeout",
+                    format!("Timed out after {clamped_ms}ms waiting for phone notes snapshot"),
                 ))
             }
         }

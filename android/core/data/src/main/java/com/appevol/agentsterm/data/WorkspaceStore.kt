@@ -998,6 +998,7 @@ private fun applyEventToStoreLocked(
         is WsServerEvent.ReminderDeleted -> applyReminderEventLocked(store, event)
         is WsServerEvent.TabSync,
         is WsServerEvent.AppStateRequest,
+        is WsServerEvent.PhoneNotesRequest,
         is WsServerEvent.Unknown -> null
     }
 

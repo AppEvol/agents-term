@@ -20,6 +20,16 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory
 
+/**
+ * Phone confirmation that it has durably saved a detached/deleted note from the host, allowing the
+ * host to remove its temporary working copy.
+ */
+@JsonClass(generateAdapter = true)
+data class AckReminderHandoffRequest(
+    val updatedAt: Long? = null,
+    val deleted: Boolean = false,
+)
+
 @JsonClass(generateAdapter = true)
 data class AckReminderRequest(
     val action: ReminderAckAction,
@@ -181,6 +191,8 @@ data class AttachReminderHtmlArtifactRequest(
 @JsonClass(generateAdapter = true)
 data class AttachTabNotesRequest(
     val noteIds: List<String> = emptyList(),
+    /** Full note snapshots pushed from the phone for temporary checkout on the host. */
+    val notes: List<ReminderNote> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -260,6 +272,8 @@ data class CheckConflictsRequest(
 @JsonClass(generateAdapter = true)
 data class CheckConflictsResponse(
     val conflicts: List<ScheduleConflict>,
+    /** True when no phone client was connected, so only temporary host checkouts were checked. */
+    val phoneOffline: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -320,6 +334,8 @@ data class CreateTabRequest(
     val systemPrompt: String? = null,
     val shellMode: ShellMode? = null,
     val attachedNoteIds: List<String>? = null,
+    /** Full note snapshots checked out from the phone when creating a tab with attached notes. */
+    val attachedNotes: List<ReminderNote>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -913,6 +929,8 @@ data class RemindersCapabilities(
 @JsonClass(generateAdapter = true)
 data class RemindersResponse(
     val reminders: List<ReminderNote>,
+    /** True when no phone client was connected, so only temporary host checkouts are returned. */
+    val phoneOffline: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -1251,6 +1269,8 @@ data class UpcomingRemindersResponse(
     val fromMs: Long,
     val toMs: Long,
     val occurrences: List<ScheduledOccurrence>,
+    /** True when no phone client was connected, so only temporary host checkouts are included. */
+    val phoneOffline: Boolean = false,
 )
 
 /** Body of `PATCH /api/tabs/:id/messages/:message`. */
@@ -1382,6 +1402,13 @@ sealed interface WsClientMessage {
     data class TabUnsubscribe(
         val tabId: String? = null,
     ) : WsClientMessage
+
+    /** Phone response to `WsServerEvent::PhoneNotesRequest`. */
+    @JsonClass(generateAdapter = true)
+    data class PhoneNotesResponse(
+        val requestId: String,
+        val reminders: List<ReminderNote> = emptyList(),
+    ) : WsClientMessage
 }
 
 sealed interface WsServerEvent {
@@ -1391,6 +1418,7 @@ sealed interface WsServerEvent {
         val closedTabs: List<ClosedTabSummary> = emptyList(),
         val desktop: com.appevol.agentsterm.data.DesktopStatus =
             com.appevol.agentsterm.data.DesktopStatus(),
+        val pendingDeletedReminderIds: List<String> = emptyList(),
         val reminders: List<ReminderNote> = emptyList(),
         val server: ServerInfo = ServerInfo(),
         val streamEpoch: String = "",
@@ -1542,6 +1570,15 @@ sealed interface WsServerEvent {
         val args: Any? = null,
     ) : WsServerEvent
 
+    /**
+     * Daemon-to-phone live RPC requesting the phone's current permanent notes snapshot for agent
+     * read/search/upcoming/conflict queries.
+     */
+    @JsonClass(generateAdapter = true)
+    data class PhoneNotesRequest(
+        val requestId: String,
+    ) : WsServerEvent
+
     /** Forward-compatible fallback for unrecognized `type` values sent by the daemon. */
     data class Unknown(val type: String) : WsServerEvent
 }
@@ -1632,6 +1669,7 @@ private fun wsClientMessageAdapterFactory(): PolymorphicJsonAdapterFactory<WsCli
         .withSubtype(WsClientMessage.SendStdin::class.java, "send_stdin")
         .withSubtype(WsClientMessage.TabSubscribe::class.java, "tab_subscribe")
         .withSubtype(WsClientMessage.TabUnsubscribe::class.java, "tab_unsubscribe")
+        .withSubtype(WsClientMessage.PhoneNotesResponse::class.java, "phone_notes_response")
 
 private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServerEvent> =
     PolymorphicJsonAdapterFactory.of(WsServerEvent::class.java, "type")
@@ -1655,6 +1693,7 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.ReminderUpdated::class.java, "reminder_updated")
         .withSubtype(WsServerEvent.ReminderDeleted::class.java, "reminder_deleted")
         .withSubtype(WsServerEvent.AppStateRequest::class.java, "app_state_request")
+        .withSubtype(WsServerEvent.PhoneNotesRequest::class.java, "phone_notes_request")
         .withFallbackJsonAdapter(unknownEnvelopeAdapter(WsServerEvent::Unknown))
 
 private fun <T> stringWireAdapterFactory(

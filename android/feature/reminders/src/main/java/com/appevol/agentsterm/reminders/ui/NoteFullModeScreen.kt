@@ -47,11 +47,13 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,6 +66,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AlertConfig
 import com.appevol.agentsterm.data.AlertType
@@ -92,6 +97,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.delay
 
 private val DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
 private val TIME_REGEX = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
@@ -117,7 +123,6 @@ data class NoteFullModeState(
     val isNewNote: Boolean = false,
     val lockedByTabTitle: String? = null,
     val isConnected: Boolean = true,
-    val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val nowMs: Long = System.currentTimeMillis(),
 )
@@ -252,6 +257,7 @@ internal fun deriveEffectiveNoteTitle(title: String, body: String): String {
 }
 
 private const val MAX_FALLBACK_TITLE_CHARS = 120
+private const val AUTOSAVE_DEBOUNCE_MS = 350L
 
 private val SimpleScheduleEditorStateSaver =
     listSaver<SimpleScheduleEditorState, String>(
@@ -287,10 +293,12 @@ private val SimpleScheduleEditorStateSaver =
     )
 
 /**
- * Full-screen reading & simple human editing view for a single note/reminder.
+ * Full-screen reading & autosaving human editing view for a single note/reminder.
  *
- * When `note.lockedByTabId != null`, displays a prominent tappable banner (*"Working in: <Tab>"*)
- * plus a Detach button and keeps all note fields strictly read-only.
+ * All edits to unlocked notes autosave directly to the phone's permanent store (debounced while
+ * typing, immediate on schedule/alert changes, and flushed on exit or before actions). When
+ * `note.lockedByTabId != null`, displays a prominent tappable banner (*"Working in: <Tab>"*) plus a
+ * Detach button and renders live-updating read-only Markdown.
  */
 @Composable
 fun NoteFullModeScreen(
@@ -301,81 +309,156 @@ fun NoteFullModeScreen(
     val note = state.note
     val lockTabId = note?.lockedByTabId
     val isLocked = lockTabId != null
-    val canEdit = !isLocked && state.isConnected
-    val noteKey = note?.id ?: "__new__"
-    val noteRevision = note?.updatedAt ?: 0L
+    val canEdit = !isLocked
 
-    var title by
-        key(noteKey) {
-            rememberSaveable(noteKey, noteRevision) { mutableStateOf(note?.title.orEmpty()) }
-        }
-    var body by
-        key(noteKey) {
-            rememberSaveable(noteKey, noteRevision) { mutableStateOf(note?.body.orEmpty()) }
-        }
-    var previewMarkdown by
-        key(noteKey) { rememberSaveable(noteKey) { mutableStateOf(!state.isNewNote && isLocked) } }
-    var keepComplexSchedule by
-        key(noteKey) {
-            rememberSaveable(noteKey, noteRevision) {
-                mutableStateOf(note?.schedule != null && !isSimpleSchedule(note.schedule))
-            }
-        }
+    var sessionNoteId by rememberSaveable { mutableStateOf(note?.id) }
+    var wasLocked by remember { mutableStateOf(isLocked) }
+    var title by rememberSaveable { mutableStateOf(note?.title.orEmpty()) }
+    var body by rememberSaveable { mutableStateOf(note?.body.orEmpty()) }
+    var keepComplexSchedule by rememberSaveable {
+        mutableStateOf(note?.schedule != null && !isSimpleSchedule(note.schedule))
+    }
     var simpleSchedule by
-        key(noteKey) {
-            rememberSaveable(noteKey, noteRevision, stateSaver = SimpleScheduleEditorStateSaver) {
-                mutableStateOf(
-                    extractSimpleScheduleState(
-                        schedule = note?.schedule,
-                        alert = note?.alert ?: AlertConfig(),
-                        nowMs = state.nowMs,
-                    ),
-                )
-            }
+        rememberSaveable(stateSaver = SimpleScheduleEditorStateSaver) {
+            mutableStateOf(
+                extractSimpleScheduleState(
+                    schedule = note?.schedule,
+                    alert = note?.alert ?: AlertConfig(),
+                    nowMs = state.nowMs,
+                ),
+            )
         }
+    var hasAutosaved by remember { mutableStateOf(false) }
+    var skipDisposeFlush by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    fun baselineDraftFor(source: ReminderNote?): NoteDraftEdit? {
+        if (source == null) return null
+        val effTitle = deriveEffectiveNoteTitle(source.title, source.body)
+        if (effTitle.isEmpty()) return null
+        return NoteDraftEdit(
+            title = effTitle,
+            body = source.body,
+            schedule = source.schedule,
+            alert = source.alert,
+        )
+    }
+
+    var lastSavedDraft by remember { mutableStateOf(baselineDraftFor(note)) }
+
+    // Preserve local text & focus when a newly created note transitions from null -> noteId, but
+    // reload fields when switching to a different note or unlocking after an agent finishes.
+    if (sessionNoteId == null && note != null) {
+        sessionNoteId = note.id
+    } else if (note != null && sessionNoteId != null && note.id != sessionNoteId) {
+        sessionNoteId = note.id
+        title = note.title
+        body = note.body
+        keepComplexSchedule = note.schedule != null && !isSimpleSchedule(note.schedule)
+        simpleSchedule =
+            extractSimpleScheduleState(
+                schedule = note.schedule,
+                alert = note.alert,
+                nowMs = state.nowMs,
+            )
+        lastSavedDraft = baselineDraftFor(note)
+        hasAutosaved = false
+        skipDisposeFlush = false
+    } else if (wasLocked && !isLocked && note != null) {
+        title = note.title
+        body = note.body
+        keepComplexSchedule = note.schedule != null && !isSimpleSchedule(note.schedule)
+        simpleSchedule =
+            extractSimpleScheduleState(
+                schedule = note.schedule,
+                alert = note.alert,
+                nowMs = state.nowMs,
+            )
+        lastSavedDraft = baselineDraftFor(note)
+        hasAutosaved = false
+    }
+    wasLocked = isLocked
+
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val noPickerMsg = stringResource(R.string.notes_full_no_photo_picker)
     val photoPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) callbacks.onAttachPhoto(uri)
         }
 
-    val scheduleValid = keepComplexSchedule || isSimpleScheduleValid(simpleSchedule)
-    val effectiveTitle = deriveEffectiveNoteTitle(title, body)
-    val canSave = canEdit && !state.isSaving && scheduleValid && effectiveTitle.isNotEmpty()
-
-    fun submitSave() {
-        if (!canSave) return
+    fun buildDraft(
+        draftTitle: String = title,
+        draftBody: String = body,
+        draftKeepComplex: Boolean = keepComplexSchedule,
+        draftSimple: SimpleScheduleEditorState = simpleSchedule,
+    ): NoteDraftEdit? {
+        val effectiveTitle = deriveEffectiveNoteTitle(draftTitle, draftBody)
+        if (effectiveTitle.isEmpty()) return null
+        if (!draftKeepComplex && !isSimpleScheduleValid(draftSimple)) return null
         val resolvedSchedule =
-            if (keepComplexSchedule) note?.schedule else buildSimpleScheduleOrNull(simpleSchedule)
+            if (draftKeepComplex) note?.schedule else buildSimpleScheduleOrNull(draftSimple)
         val baseAlert = note?.alert ?: AlertConfig()
         val resolvedAlert =
-            if (keepComplexSchedule) baseAlert
-            else baseAlert.copy(alertType = simpleSchedule.alertType)
-        callbacks.onSave(
-            NoteDraftEdit(
-                title = effectiveTitle,
-                body = body,
-                schedule = resolvedSchedule,
-                alert = resolvedAlert,
-            ),
+            if (draftKeepComplex) baseAlert else baseAlert.copy(alertType = draftSimple.alertType)
+        return NoteDraftEdit(
+            title = effectiveTitle,
+            body = draftBody,
+            schedule = resolvedSchedule,
+            alert = resolvedAlert,
         )
+    }
+
+    fun flushAutosave(
+        draftTitle: String = title,
+        draftBody: String = body,
+        draftKeepComplex: Boolean = keepComplexSchedule,
+        draftSimple: SimpleScheduleEditorState = simpleSchedule,
+    ) {
+        if (!canEdit || skipDisposeFlush) return
+        val draft = buildDraft(draftTitle, draftBody, draftKeepComplex, draftSimple) ?: return
+        if (draft == lastSavedDraft) return
+        lastSavedDraft = draft
+        hasAutosaved = true
+        callbacks.onSave(draft)
+    }
+
+    val latestFlush by rememberUpdatedState { flushAutosave() }
+
+    // Debounced autosave while typing title or body.
+    LaunchedEffect(title, body, canEdit) {
+        if (!canEdit) return@LaunchedEffect
+        val draft = buildDraft() ?: return@LaunchedEffect
+        if (draft == lastSavedDraft) return@LaunchedEffect
+        delay(AUTOSAVE_DEBOUNCE_MS)
+        latestFlush()
+    }
+
+    // Flush any pending keystrokes on backgrounding or leaving the editor.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                latestFlush()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            latestFlush()
+        }
     }
 
     Column(
         modifier = modifier.fillMaxSize().imePadding().testTag("note_full_mode_screen"),
     ) {
         NoteFullModeTopBar(
-            isNewNote = state.isNewNote,
+            isNewNote = state.isNewNote && note == null,
             isLocked = isLocked,
-            isSaving = state.isSaving,
-            canSave = canSave,
-            previewMarkdown = previewMarkdown,
-            onTogglePreview = { previewMarkdown = !previewMarkdown },
-            onBack = callbacks.onBack,
-            onSave = ::submitSave,
+            showSavedStatus = !isLocked && hasAutosaved,
+            onBack = {
+                flushAutosave()
+                callbacks.onBack()
+            },
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -410,10 +493,10 @@ fun NoteFullModeScreen(
                 }
             }
 
-            if (isLocked || previewMarkdown) {
+            if (isLocked) {
                 NoteReadOnlyContent(
-                    title = title,
-                    body = body,
+                    title = note.title,
+                    body = note.body,
                 )
             } else {
                 ThemedTextField(
@@ -439,11 +522,12 @@ fun NoteFullModeScreen(
                 )
             }
 
-            if (note != null) {
+            if (note != null || canEdit) {
                 NoteAttachmentsSection(
                     note = note,
                     canEdit = canEdit,
                     onAttachPhoto = {
+                        flushAutosave()
                         try {
                             photoPicker.launch(
                                 PickVisualMediaRequest(
@@ -463,24 +547,45 @@ fun NoteFullModeScreen(
 
             NoteScheduleSection(
                 note = note,
-                canEdit = canEdit,
                 isLocked = isLocked,
+                isConnected = state.isConnected,
                 keepComplexSchedule = keepComplexSchedule,
                 simpleSchedule = simpleSchedule,
                 nowMs = state.nowMs,
-                onSimpleScheduleChange = { simpleSchedule = it },
-                onClearComplexSchedule = { keepComplexSchedule = false },
-                onEditViaAgent = callbacks.onForkAgent,
+                onSimpleScheduleChange = { next ->
+                    simpleSchedule = next
+                    flushAutosave(draftSimple = next)
+                },
+                onClearComplexSchedule = {
+                    keepComplexSchedule = false
+                    flushAutosave(draftKeepComplex = false)
+                },
+                onEditViaAgent = {
+                    flushAutosave()
+                    callbacks.onForkAgent()
+                },
             )
 
             if (note != null && !isLocked) {
                 NoteFullModeBottomActions(
                     note = note,
                     isConnected = state.isConnected,
-                    onForkAgent = callbacks.onForkAgent,
-                    onComplete = callbacks.onComplete,
-                    onArchive = callbacks.onArchive,
-                    onReopen = callbacks.onReopen,
+                    onForkAgent = {
+                        flushAutosave()
+                        callbacks.onForkAgent()
+                    },
+                    onComplete = {
+                        flushAutosave()
+                        callbacks.onComplete()
+                    },
+                    onArchive = {
+                        flushAutosave()
+                        callbacks.onArchive()
+                    },
+                    onReopen = {
+                        flushAutosave()
+                        callbacks.onReopen()
+                    },
                     onRequestDelete = { showDeleteConfirm = true },
                 )
             }
@@ -499,6 +604,7 @@ fun NoteFullModeScreen(
                 ThemedTextButton(
                     onClick = {
                         showDeleteConfirm = false
+                        skipDisposeFlush = true
                         callbacks.onDelete()
                     },
                     modifier = Modifier.testTag("note_delete_confirm_button"),
@@ -522,12 +628,8 @@ fun NoteFullModeScreen(
 private fun NoteFullModeTopBar(
     isNewNote: Boolean,
     isLocked: Boolean,
-    isSaving: Boolean,
-    canSave: Boolean,
-    previewMarkdown: Boolean,
-    onTogglePreview: () -> Unit,
+    showSavedStatus: Boolean,
     onBack: () -> Unit,
-    onSave: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -557,30 +659,13 @@ private fun NoteFullModeTopBar(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            if (!isLocked) {
-                ThemedTextButton(
-                    onClick = onTogglePreview,
-                    modifier = Modifier.testTag("note_full_preview_toggle"),
-                ) {
-                    Text(
-                        stringResource(
-                            if (previewMarkdown) R.string.notes_full_mode_edit
-                            else R.string.notes_full_mode_preview,
-                        ),
-                    )
-                }
-                ThemedButton(
-                    onClick = onSave,
-                    enabled = canSave,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("note_full_save_button"),
-                ) {
-                    Text(
-                        stringResource(
-                            if (isSaving) R.string.notes_full_saving else R.string.notes_full_save,
-                        ),
-                    )
-                }
+            if (!isLocked && showSavedStatus) {
+                Text(
+                    text = stringResource(R.string.notes_full_saved),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp).testTag("note_full_autosaved_label"),
+                )
             }
         }
     }
@@ -669,7 +754,7 @@ private fun NoteReadOnlyContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteAttachmentsSection(
-    note: ReminderNote,
+    note: ReminderNote?,
     canEdit: Boolean,
     onAttachPhoto: () -> Unit,
     onDeleteMedia: (String) -> Unit,
@@ -677,9 +762,9 @@ private fun NoteAttachmentsSection(
     onResolveMediaFile: (String) -> File?,
     onLoadMediaBytes: (suspend (String, String) -> ByteArray?)?,
 ) {
-    val images = remember(note.media) { note.media.filter { it.kind == NoteMediaKind.IMAGE } }
-    val htmls =
-        remember(note.media) { note.media.filter { it.kind == NoteMediaKind.HTML_ARTIFACT } }
+    val mediaList = note?.media.orEmpty()
+    val images = remember(mediaList) { mediaList.filter { it.kind == NoteMediaKind.IMAGE } }
+    val htmls = remember(mediaList) { mediaList.filter { it.kind == NoteMediaKind.HTML_ARTIFACT } }
     if (!canEdit && images.isEmpty() && htmls.isEmpty()) return
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -721,7 +806,7 @@ private fun NoteAttachmentsSection(
                 for (media in images) {
                     Box {
                         NoteImageThumbnail(
-                            noteId = note.id,
+                            noteId = note?.id.orEmpty(),
                             media = media,
                             resolveFile = onResolveMediaFile,
                             loadBytes = onLoadMediaBytes,
@@ -792,8 +877,8 @@ private fun NoteAttachmentsSection(
 @Composable
 private fun NoteScheduleSection(
     note: ReminderNote?,
-    canEdit: Boolean,
     isLocked: Boolean,
+    isConnected: Boolean,
     keepComplexSchedule: Boolean,
     simpleSchedule: SimpleScheduleEditorState,
     nowMs: Long,
@@ -801,6 +886,7 @@ private fun NoteScheduleSection(
     onClearComplexSchedule: () -> Unit,
     onEditViaAgent: () -> Unit,
 ) {
+    val canEdit = !isLocked
     Surface(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -821,6 +907,7 @@ private fun NoteScheduleSection(
                 ComplexOrReadOnlyScheduleCard(
                     note = note,
                     isLocked = isLocked,
+                    isConnected = isConnected,
                     isComplex = keepComplexSchedule,
                     nowMs = nowMs,
                     onEditViaAgent = onEditViaAgent,
@@ -842,6 +929,7 @@ private fun NoteScheduleSection(
 private fun ComplexOrReadOnlyScheduleCard(
     note: ReminderNote?,
     isLocked: Boolean,
+    isConnected: Boolean,
     isComplex: Boolean,
     nowMs: Long,
     onEditViaAgent: () -> Unit,
@@ -881,6 +969,7 @@ private fun ComplexOrReadOnlyScheduleCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThemedButton(
                 onClick = onEditViaAgent,
+                enabled = isConnected,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("note_edit_via_agent_button"),
             ) {
@@ -1297,7 +1386,6 @@ private fun NoteFullModeBottomActions(
             }
             ThemedOutlinedButton(
                 onClick = onArchive,
-                enabled = isConnected,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("note_full_archive_button"),
             ) {
@@ -1306,7 +1394,6 @@ private fun NoteFullModeBottomActions(
         } else {
             ThemedOutlinedButton(
                 onClick = onReopen,
-                enabled = isConnected,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("note_full_reopen_button"),
             ) {
@@ -1315,7 +1402,6 @@ private fun NoteFullModeBottomActions(
         }
         ThemedTextButton(
             onClick = onRequestDelete,
-            enabled = isConnected,
             modifier = Modifier.testTag("note_full_delete_button"),
         ) {
             Icon(

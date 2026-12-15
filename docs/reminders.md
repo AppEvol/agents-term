@@ -6,10 +6,11 @@ Always interact with notes and reminders through `agentsterm-daemon reminder` (n
 
 ## Data Model & Storage
 
-Notes live on the VM under `$HOME/.agents-term/reminders/` (overridable via `AGENTSTERM_HOME`):
+Permanent notes and their media live **on the phone** (offline-capable and portable across hosts). The VM daemon under `$HOME/.agents-term/reminders/` (overridable via `AGENTSTERM_HOME`) stores **only temporary working copies** for notes currently checked out to an open agent tab or awaiting phone handoff acknowledgement:
 
-- `notes.jsonl` — atomic snapshot of all notes (`0600`, one JSON `ReminderNote` per line, max `1000` notes).
-- `media/` — reminder-owned copies of attached images and HTML artifacts (`0700` dir, `0600` files, max `16` items per note, `8 MB` per image, `2 MB` per HTML artifact). Because media is copied out of `agents_tabs/<tabId>/`, closing or expiring a chat tab never breaks a note or its attachments.
+- `notes.jsonl` — temporary checked-out and pending-handoff notes (`0600`, one JSON `ReminderNote` per line, max `1000` notes). Once detached/closed and acknowledged by the phone (`POST /api/reminders/{id}/ack-handoff`), the host removes its temporary copy.
+- `pending_deletes.json` — IDs of notes deleted by an agent tab whose deletion has not yet been acknowledged by the phone.
+- `media/` — temporary copies of attached images and HTML artifacts (`0700` dir, `0600` files, max `16` items per note, `8 MB` per image, `2 MB` per HTML artifact) until synced to the phone and acknowledged on handoff.
 
 ### `ReminderNote` Fields
 
@@ -20,12 +21,12 @@ Notes live on the VM under `$HOME/.agents-term/reminders/` (overridable via `AGE
 
 ## Lock & Visibility Model
 
-1. **Full read visibility across all tabs:** Every agent in every tab can read, list, search, inspect upcoming occurrences, and run conflict checks across **all** notes and schedules.
-2. **Strict attached-only writes:** An agent tab can only edit, attach/remove media on, complete/archive, or delete notes that are **attached and locked to that tab** (`lockedByTabId == $AGENTSTERM_TAB_ID`).
-   - Editing an unlocked note from an agent tab fails with `409` (`note_not_attached`). Ask the user to attach the note to this tab via `+` → **Notes** if it should be modified here.
+1. **Full live read visibility when phone is connected:** Every agent in every tab can read, list, search, inspect upcoming occurrences, and run conflict checks across **all** phone notes and host checkouts via live daemon-to-phone WebSocket RPC (`PhoneNotesRequest` / `PhoneNotesResponse`). When the phone is offline/disconnected, read queries fall back to currently checked-out host notes and flag `phoneOffline: true`.
+2. **Strict attached-only writes (temporary checkout):** An agent tab can only edit, attach/remove media on, complete/archive, or delete notes that are **checked out and locked to that tab** (`lockedByTabId == $AGENTSTERM_TAB_ID`).
+   - Editing an unlocked note from an agent tab fails with `409` (`note_not_attached`). Ask the user to attach the note to this tab via `+` → **Notes** or **Agent edit**.
    - Editing a note locked by another open tab fails with `409` (`note_locked`, naming the owning tab).
-3. **Auto-attach on create:** Creating a new note from an agent tab automatically attaches and locks that note to the creating tab (`sourceTabId = $AGENTSTERM_TAB_ID`), so the agent can continue updating it and attaching media during the session.
-4. **Tab lifecycle & phone UI:** While a note is locked by an open tab, it is read-only in the phone's Notes UI (which displays the owning tab and jumps to it on tap); alarm/notification acknowledgements (`dismiss`, `snooze`, `complete` via `ack`) remain allowed so ringing alarms can always be handled on the phone. Closing the tab or detaching the note releases its lock immediately. Reviving a closed tab strips `attachedNoteIds` so revived tabs never steal locks.
+3. **Auto-attach on create:** Creating a new note from an agent tab automatically attaches and locks that note to the creating tab (`sourceTabId = $AGENTSTERM_TAB_ID`) and streams it to the phone immediately.
+4. **Autosave & safe handoff lifecycle:** Human edits in the phone UI autosave directly to the phone store (no manual Save or Preview toggle) and work fully offline. While a note is locked by an open tab, it is read-only in the phone's Notes UI and updates live as the agent edits; alarm/notification acknowledgements (`dismiss`, `snooze`, `complete`) remain allowed. Closing the tab or detaching the note unlocks it on the host; once the phone saves the final revision and any new media and sends `ack-handoff`, the host deletes its temporary copy. Reviving a closed tab strips `attachedNoteIds` so revived tabs never steal locks.
 
 ## Schedule & Alert Schema
 

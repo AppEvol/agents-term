@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::{
     deserialize_opt_trimmed_enum, AgentKind, ChatMessage, ClosedTabSummary, HtmlArtifact,
     MessageAttachment, MessageSkillInput, PatchOption, PermissionMode, PinnedMessageSummary,
-    QueuedMessage, ShellMode, TabRecord, TabStatus, ToolCallItem, WhenBusy,
+    QueuedMessage, ReminderNote, ShellMode, TabRecord, TabStatus, ToolCallItem, WhenBusy,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -99,6 +99,9 @@ pub struct CreateTabRequest {
     pub shell_mode: Option<ShellMode>,
     #[serde(default)]
     pub attached_note_ids: Option<Vec<String>>,
+    /// Full note snapshots checked out from the phone when creating a tab with attached notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_notes: Option<Vec<ReminderNote>>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
