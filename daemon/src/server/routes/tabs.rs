@@ -31,6 +31,51 @@ pub(in crate::server) async fn get_tabs(State(st): State<Arc<AppState>>) -> Resp
     json_status(StatusCode::OK, st.store.list_tabs())
 }
 
+fn validate_tab_note_checkout_preconditions(
+    st: &AppState,
+    attached_notes: &[crate::protocol::ReminderNote],
+    attached_note_ids: &[String],
+) -> Option<Response> {
+    if st.store.open_tab_count() >= MAX_OPEN_TABS {
+        return Some(create_tab_error_response(
+            CreateTabError::OpenTabLimitReached,
+        ));
+    }
+    let pushed_ids: std::collections::HashSet<&str> =
+        attached_notes.iter().map(|n| n.id.trim()).collect();
+    for note in attached_notes {
+        if let Some(existing) = st.reminders.get(note.id.trim()) {
+            if let Some(owner) = existing.locked_by_tab_id {
+                return Some(reminder_error_response(ReminderStoreError::NoteLocked {
+                    note_id: note.id.clone(),
+                    owner_tab_id: owner,
+                }));
+            }
+        }
+    }
+    for nid in attached_note_ids {
+        if pushed_ids.contains(nid.as_str()) {
+            continue;
+        }
+        match st.reminders.get(nid) {
+            None => {
+                return Some(reminder_error_response(ReminderStoreError::NotFound(
+                    nid.clone(),
+                )))
+            }
+            Some(note) => {
+                if let Some(owner) = note.locked_by_tab_id {
+                    return Some(reminder_error_response(ReminderStoreError::NoteLocked {
+                        note_id: nid.clone(),
+                        owner_tab_id: owner,
+                    }));
+                }
+            }
+        }
+    }
+    None
+}
+
 pub(in crate::server) async fn post_tabs(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -51,7 +96,9 @@ pub(in crate::server) async fn post_tabs(
         None => None,
     };
     let attached_note_ids = dedup_note_ids(req.attached_note_ids.as_deref().unwrap_or(&[]));
-    if !attached_note_ids.is_empty() && agent == AgentKind::SHELL {
+    let attached_notes = req.attached_notes.unwrap_or_default();
+    let has_attached_notes = !attached_note_ids.is_empty() || !attached_notes.is_empty();
+    if has_attached_notes && agent == AgentKind::SHELL {
         return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot attach notes");
     }
     let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(req.cwd.as_deref()).await {
@@ -60,24 +107,11 @@ pub(in crate::server) async fn post_tabs(
     };
     let tab = {
         let _ws_guard = st.store.lock_workspace_publish();
-        if !attached_note_ids.is_empty() {
-            if st.store.open_tab_count() >= MAX_OPEN_TABS {
-                return create_tab_error_response(CreateTabError::OpenTabLimitReached);
-            }
-            for nid in &attached_note_ids {
-                match st.reminders.get(nid) {
-                    None => {
-                        return reminder_error_response(ReminderStoreError::NotFound(nid.clone()));
-                    }
-                    Some(note) => {
-                        if let Some(owner) = note.locked_by_tab_id {
-                            return reminder_error_response(ReminderStoreError::NoteLocked {
-                                note_id: nid.clone(),
-                                owner_tab_id: owner,
-                            });
-                        }
-                    }
-                }
+        if has_attached_notes {
+            if let Some(resp) =
+                validate_tab_note_checkout_preconditions(&st, &attached_notes, &attached_note_ids)
+            {
+                return resp;
             }
         }
         let mut tab = match st.store.create_tab_with_resolved_cwd(
@@ -92,11 +126,14 @@ pub(in crate::server) async fn post_tabs(
             Ok(tab) => tab,
             Err(err) => return create_tab_error_response(err),
         };
-        let locked_notes = if !attached_note_ids.is_empty() {
-            match st.reminders.lock_notes_for_tab(&tab.id, &attached_note_ids) {
+        let locked_notes = if has_attached_notes {
+            match st
+                .reminders
+                .checkout_notes_for_tab(&tab.id, &attached_notes, &attached_note_ids)
+            {
                 Ok(notes) => {
-                    if let Some(updated) = st.store.attach_notes_to_tab(&tab.id, &attached_note_ids)
-                    {
+                    let final_ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
+                    if let Some(updated) = st.store.attach_notes_to_tab(&tab.id, &final_ids) {
                         tab = updated;
                     }
                     notes

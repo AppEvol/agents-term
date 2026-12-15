@@ -297,6 +297,37 @@
   "attachTabNotes": {
     "noteIds": [
       "note_0123456789abcdef"
+    ],
+    "notes": []
+  },
+  "ackReminderHandoff": {
+    "updatedAt": 1781500000000,
+    "deleted": false
+  },
+  "phoneNotesResponse": {
+    "type": "phone_notes_response",
+    "requestId": "nreq_1234abcd",
+    "reminders": [
+      {
+        "id": "note_0123456789abcdef",
+        "title": "Groceries",
+        "body": "- Milk",
+        "status": "active",
+        "pinned": false,
+        "tags": [],
+        "metadata": {},
+        "media": [],
+        "alert": {
+          "alertType": "notification",
+          "snoozeMinutes": 10,
+          "autoSilenceMinutes": 10,
+          "vibrate": true,
+          "leadMinutes": []
+        },
+        "occurrenceCount": 0,
+        "createdAt": 1700000010000,
+        "updatedAt": 1700000020000
+      }
     ]
   }
 }

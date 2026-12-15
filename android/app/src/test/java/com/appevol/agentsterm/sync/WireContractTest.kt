@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AckReminderHandoffRequest
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
@@ -46,6 +47,7 @@ import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.RawJson
 import com.appevol.agentsterm.data.ReminderAckAction
 import com.appevol.agentsterm.data.ReminderMediaResponse
+import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ReminderSchedule
 import com.appevol.agentsterm.data.RemindersResponse
 import com.appevol.agentsterm.data.ReviveTabResponse
@@ -504,6 +506,7 @@ class WireContractTest {
                 "reminder_updated" to WsServerEvent.ReminderUpdated::class.java,
                 "reminder_deleted" to WsServerEvent.ReminderDeleted::class.java,
                 "app_state_request" to WsServerEvent.AppStateRequest::class.java,
+                "phone_notes_request" to WsServerEvent.PhoneNotesRequest::class.java,
             )
         assertEquals(expectedSubtypes.keys, wsEvents.keys)
 
@@ -589,6 +592,9 @@ class WireContractTest {
         val appStateReq = decoded["app_state_request"] as WsServerEvent.AppStateRequest
         assertEquals("req_1234abcd", appStateReq.requestId)
         assertEquals("state", appStateReq.command)
+
+        val phoneNotesReq = decoded["phone_notes_request"] as WsServerEvent.PhoneNotesRequest
+        assertEquals("nreq_1234abcd", phoneNotesReq.requestId)
 
         val tabStatus = decoded["tab_status"] as WsServerEvent.TabStatus
         assertEquals("tab_abc123", tabStatus.tabId)
@@ -894,6 +900,29 @@ class WireContractTest {
             "attachTabNotes" to
                 encodeAgentsTermJson(
                     AttachTabNotesRequest(noteIds = listOf("note_0123456789abcdef")),
+                ),
+            "ackReminderHandoff" to
+                encodeAgentsTermJson(
+                    AckReminderHandoffRequest(
+                        updatedAt = 1_781_500_000_000L,
+                        deleted = false,
+                    ),
+                ),
+            "phoneNotesResponse" to
+                encodeAgentsTermJson(
+                    WsClientMessage.PhoneNotesResponse(
+                        requestId = "nreq_1234abcd",
+                        reminders =
+                            listOf(
+                                ReminderNote(
+                                    id = "note_0123456789abcdef",
+                                    title = "Groceries",
+                                    body = "- Milk",
+                                    createdAt = 1_700_000_010_000L,
+                                    updatedAt = 1_700_000_020_000L,
+                                ),
+                            ),
+                    ),
                 ),
         )
     }

@@ -266,6 +266,7 @@ fun NotesTabScreen(
         if (isMultiSelect) {
             NotesMultiSelectBar(
                 selectedCount = effectiveSelectedIds.size,
+                isConnected = state.isConnected,
                 onCancel = { selectedIds = emptySet() },
                 onForkAgent = {
                     val ids = effectiveSelectedIds.toList()
@@ -366,6 +367,7 @@ fun NotesTabScreen(
                                     isMultiSelect = isMultiSelect,
                                     isChecked = isChecked,
                                     isDueOrSnoozed = isNoteDueOrSnoozed(note, state.nowMs),
+                                    isConnected = state.isConnected,
                                     lockedByTabTitle = lockTabTitle,
                                     nowMs = state.nowMs,
                                 ),
@@ -398,7 +400,6 @@ fun NotesTabScreen(
 
             if (!isMultiSelect) {
                 NotesNewNoteFab(
-                    isConnected = state.isConnected,
                     onCreateNote = callbacks.onCreateNote,
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
@@ -410,6 +411,7 @@ fun NotesTabScreen(
 @Composable
 private fun NotesMultiSelectBar(
     selectedCount: Int,
+    isConnected: Boolean,
     onCancel: () -> Unit,
     onForkAgent: () -> Unit,
 ) {
@@ -446,6 +448,7 @@ private fun NotesMultiSelectBar(
             )
             ThemedButton(
                 onClick = onForkAgent,
+                enabled = isConnected,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("notes_multi_select_fork_button"),
             ) {
@@ -684,6 +687,7 @@ private data class NoteRowDisplayState(
     val isMultiSelect: Boolean,
     val isChecked: Boolean,
     val isDueOrSnoozed: Boolean,
+    val isConnected: Boolean,
     val lockedByTabTitle: String?,
     val nowMs: Long,
 )
@@ -735,6 +739,7 @@ private fun NoteListRowCard(
             AnimatedVisibility(visible = rowState.isExpanded) {
                 NoteInlineExpandedBody(
                     note = note,
+                    isConnected = rowState.isConnected,
                     lockedByTabTitle = rowState.lockedByTabTitle,
                     nowMs = rowState.nowMs,
                     callbacks = callbacks,
@@ -917,6 +922,7 @@ private fun NoteCollapsedHeaderRow(
 @Composable
 private fun NoteInlineExpandedBody(
     note: ReminderNote,
+    isConnected: Boolean,
     lockedByTabTitle: String?,
     nowMs: Long,
     callbacks: NotesTabCallbacks,
@@ -1075,6 +1081,7 @@ private fun NoteInlineExpandedBody(
 
         NoteInlineActionRow(
             note = note,
+            isConnected = isConnected,
             lockedByTabTitle = lockedByTabTitle,
             callbacks = callbacks,
         )
@@ -1084,6 +1091,7 @@ private fun NoteInlineExpandedBody(
 @Composable
 private fun NoteInlineActionRow(
     note: ReminderNote,
+    isConnected: Boolean,
     lockedByTabTitle: String?,
     callbacks: NotesTabCallbacks,
 ) {
@@ -1119,6 +1127,7 @@ private fun NoteInlineActionRow(
         } else {
             ThemedButton(
                 onClick = { callbacks.onForkAgent(listOf(note.id)) },
+                enabled = isConnected,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("note_action_fork_${note.id}"),
             ) {
@@ -1329,13 +1338,11 @@ internal fun NoteHtmlArtifactChip(
 
 @Composable
 private fun NotesNewNoteFab(
-    isConnected: Boolean,
     onCreateNote: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     ThemedButton(
         onClick = onCreateNote,
-        enabled = isConnected,
         shape = themedCorner(16.dp),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         modifier =

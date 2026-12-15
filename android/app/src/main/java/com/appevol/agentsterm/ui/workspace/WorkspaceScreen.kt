@@ -42,8 +42,8 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.attachments.AttachmentController
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.AckReminderRequest
+import com.appevol.agentsterm.data.AlertConfig
 import com.appevol.agentsterm.data.ConnectionState
-import com.appevol.agentsterm.data.CreateReminderRequest
 import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
 import com.appevol.agentsterm.data.ModelSlashCommand
 import com.appevol.agentsterm.data.NoteStatus
@@ -52,7 +52,6 @@ import com.appevol.agentsterm.data.ReminderAckAction
 import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
-import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.formatModelChipLabel
@@ -989,7 +988,14 @@ private fun WorkspaceNotesHost(
                 is NoteFullModeTarget.Existing ->
                     notes.firstOrNull { it.id == fullModeTarget.noteId }
             }
-        var isSaving by remember(fullModeTarget) { mutableStateOf(false) }
+        var activeNoteId by remember { mutableStateOf(existingNote?.id) }
+        if (existingNote != null && activeNoteId != existingNote.id) {
+            activeNoteId = existingNote.id
+        } else if (
+            fullModeTarget is NoteFullModeTarget.New && existingNote == null && activeNoteId != null
+        ) {
+            activeNoteId = null
+        }
         var errorMessage by remember(fullModeTarget) { mutableStateOf<String?>(null) }
 
         NoteFullModeScreen(
@@ -999,66 +1005,48 @@ private fun WorkspaceNotesHost(
                     isNewNote = fullModeTarget is NoteFullModeTarget.New,
                     lockedByTabTitle = existingNote?.lockedByTabId?.let { tabTitlesById[it] ?: it },
                     isConnected = isConnected,
-                    isSaving = isSaving,
                     errorMessage = errorMessage,
                 ),
             callbacks =
                 NoteFullModeCallbacks(
                     onBack = { viewModel.notesNav.closeFullMode() },
                     onSave = { draft ->
-                        scope.launch {
-                            isSaving = true
-                            errorMessage = null
-                            val res =
-                                if (existingNote == null) {
-                                    viewModel.reminders.createNote(
-                                        CreateReminderRequest(
-                                            title = draft.title,
-                                            body = draft.body,
-                                            schedule = draft.schedule,
-                                            alert = draft.alert,
-                                        ),
-                                    )
-                                } else {
-                                    viewModel.reminders.updateNote(
-                                        noteId = existingNote.id,
-                                        request =
-                                            UpdateReminderRequest(
-                                                title = draft.title,
-                                                body = draft.body,
-                                                schedule = draft.schedule,
-                                                alert = draft.alert,
-                                            ),
-                                        clearSchedule =
-                                            existingNote.schedule != null && draft.schedule == null,
-                                    )
-                                }
-                            isSaving = false
-                            res.onSuccess { resp ->
-                                    viewModel.notesNav.openNoteInFullMode(resp.reminder.id)
-                                    snackbarHostState.showSnackbar("Note saved")
-                                }
-                                .onFailure { err ->
-                                    errorMessage = err.message ?: "Failed to save note"
-                                }
+                        errorMessage = null
+                        val currentId = activeNoteId ?: existingNote?.id
+                        val currentNote =
+                            currentId?.let { id -> notes.firstOrNull { it.id == id } }
+                                ?: existingNote
+                        val keepComplex =
+                            currentNote?.schedule != null &&
+                                draft.schedule == currentNote.schedule &&
+                                draft.alert == currentNote.alert
+                        val saved =
+                            viewModel.reminders.saveDraftLocal(
+                                existingNoteId = currentId,
+                                title = draft.title,
+                                body = draft.body,
+                                schedule = draft.schedule,
+                                alert = draft.alert,
+                                keepComplexSchedule = keepComplex,
+                            )
+                        if (saved != null) {
+                            activeNoteId = saved.id
+                            if (fullModeTarget is NoteFullModeTarget.New) {
+                                viewModel.notesNav.openNoteInFullMode(saved.id)
+                            }
                         }
                     },
                     onDelete = {
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
-                        scope.launch {
-                            viewModel.reminders
-                                .deleteNote(id)
-                                .onSuccess {
-                                    viewModel.notesNav.closeFullMode()
-                                    snackbarHostState.showSnackbar("Note deleted")
-                                }
-                                .onFailure { err ->
-                                    errorMessage = err.message ?: "Failed to delete note"
-                                }
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
+                        if (viewModel.reminders.deleteNoteLocal(id)) {
+                            viewModel.notesNav.closeFullMode()
+                            scope.launch { snackbarHostState.showSnackbar("Note deleted") }
+                        } else {
+                            errorMessage = "Failed to delete note"
                         }
                     },
                     onComplete = {
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
                         scope.launch {
                             viewModel.reminders
                                 .ackNote(id, AckReminderRequest(ReminderAckAction.COMPLETE))
@@ -1068,34 +1056,26 @@ private fun WorkspaceNotesHost(
                         }
                     },
                     onArchive = {
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
-                        scope.launch {
-                            viewModel.reminders
-                                .updateNote(id, UpdateReminderRequest(status = NoteStatus.ARCHIVED))
-                                .onFailure { err ->
-                                    errorMessage = err.message ?: "Failed to archive note"
-                                }
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
+                        if (viewModel.reminders.setStatusLocal(id, NoteStatus.ARCHIVED) == null) {
+                            errorMessage = "Failed to archive note"
                         }
                     },
                     onReopen = {
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
-                        scope.launch {
-                            viewModel.reminders
-                                .updateNote(id, UpdateReminderRequest(status = NoteStatus.ACTIVE))
-                                .onFailure { err ->
-                                    errorMessage = err.message ?: "Failed to reopen note"
-                                }
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
+                        if (viewModel.reminders.setStatusLocal(id, NoteStatus.ACTIVE) == null) {
+                            errorMessage = "Failed to reopen note"
                         }
                     },
                     onForkAgent = {
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
                         viewModel.newTabController.clearError()
                         activeModalState.value =
                             WorkspaceModal.ForkTabWithNotes(preselectedNoteIds = listOf(id))
                     },
                     onJumpToLockedTab = { tabId -> viewModel.selectTab(tabId) },
                     onDetachFromTab = { tabId ->
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
                         scope.launch {
                             viewModel.reminders.detachNoteFromTab(tabId, id).onFailure { err ->
                                 errorMessage = err.message ?: "Failed to detach note"
@@ -1103,30 +1083,48 @@ private fun WorkspaceNotesHost(
                         }
                     },
                     onAttachPhoto = { uri ->
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
                         scope.launch {
                             val payload = readImageUriPayload(context, uri)
                             if (payload == null) {
                                 errorMessage = "Could not read selected image"
                                 return@launch
                             }
-                            viewModel.reminders
-                                .uploadImage(id, payload.first, payload.second)
-                                .onFailure { err ->
-                                    errorMessage = err.message ?: "Failed to upload image"
-                                }
-                        }
-                    },
-                    onDeleteMedia = { mediaId ->
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
-                        scope.launch {
-                            viewModel.reminders.deleteMedia(id, mediaId).onFailure { err ->
-                                errorMessage = err.message ?: "Failed to remove attachment"
+                            val targetId =
+                                activeNoteId
+                                    ?: existingNote?.id
+                                    ?: viewModel.reminders
+                                        .saveDraftLocal(
+                                            existingNoteId = null,
+                                            title = "Photo note",
+                                            body = "",
+                                            schedule = null,
+                                            alert = AlertConfig(),
+                                        )
+                                        ?.also { created ->
+                                            activeNoteId = created.id
+                                            viewModel.notesNav.openNoteInFullMode(created.id)
+                                        }
+                                        ?.id
+                                    ?: return@launch
+                            val attached =
+                                viewModel.reminders.attachPhotoLocal(
+                                    noteId = targetId,
+                                    bytes = payload.first,
+                                    mimeType = payload.second,
+                                )
+                            if (attached == null) {
+                                errorMessage = "Failed to attach image"
                             }
                         }
                     },
+                    onDeleteMedia = { mediaId ->
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
+                        if (viewModel.reminders.deleteMediaLocal(id, mediaId) == null) {
+                            errorMessage = "Failed to remove attachment"
+                        }
+                    },
                     onOpenHtmlMedia = { media ->
-                        val id = existingNote?.id ?: return@NoteFullModeCallbacks
+                        val id = activeNoteId ?: existingNote?.id ?: return@NoteFullModeCallbacks
                         activeModalState.value = WorkspaceModal.NoteHtmlViewer(id, media)
                     },
                     onLoadMediaBytes = { noteId, mediaId ->
@@ -1172,10 +1170,7 @@ private fun WorkspaceNotesHost(
                                             duration = SnackbarDuration.Short,
                                         )
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.reminders.updateNote(
-                                            note.id,
-                                            UpdateReminderRequest(status = note.status),
-                                        )
+                                        viewModel.reminders.setStatusLocal(note.id, note.status)
                                     }
                                 }
                                 .onFailure { err ->
@@ -1186,60 +1181,27 @@ private fun WorkspaceNotesHost(
                         }
                     },
                     onArchiveNote = { note ->
-                        scope.launch {
-                            viewModel.reminders
-                                .updateNote(
-                                    note.id,
-                                    UpdateReminderRequest(status = NoteStatus.ARCHIVED),
-                                )
-                                .onSuccess {
-                                    val result =
-                                        snackbarHostState.showSnackbar(
-                                            message = archivedMsg,
-                                            actionLabel = undoLabel,
-                                            duration = SnackbarDuration.Short,
-                                        )
-                                    if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.reminders.updateNote(
-                                            note.id,
-                                            UpdateReminderRequest(status = note.status),
-                                        )
-                                    }
-                                }
-                                .onFailure { err ->
+                        if (
+                            viewModel.reminders.setStatusLocal(note.id, NoteStatus.ARCHIVED) != null
+                        ) {
+                            scope.launch {
+                                val result =
                                     snackbarHostState.showSnackbar(
-                                        err.message ?: "Failed to archive note",
+                                        message = archivedMsg,
+                                        actionLabel = undoLabel,
+                                        duration = SnackbarDuration.Short,
                                     )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.reminders.setStatusLocal(note.id, note.status)
                                 }
+                            }
                         }
                     },
                     onReopenNote = { note ->
-                        scope.launch {
-                            viewModel.reminders
-                                .updateNote(
-                                    note.id,
-                                    UpdateReminderRequest(status = NoteStatus.ACTIVE),
-                                )
-                                .onFailure { err ->
-                                    snackbarHostState.showSnackbar(
-                                        err.message ?: "Failed to reopen note",
-                                    )
-                                }
-                        }
+                        viewModel.reminders.setStatusLocal(note.id, NoteStatus.ACTIVE)
                     },
                     onTogglePinNote = { note, pinned ->
-                        scope.launch {
-                            viewModel.reminders
-                                .updateNote(
-                                    note.id,
-                                    UpdateReminderRequest(pinned = pinned),
-                                )
-                                .onFailure { err ->
-                                    snackbarHostState.showSnackbar(
-                                        err.message ?: "Failed to update pin",
-                                    )
-                                }
-                        }
+                        viewModel.reminders.setPinnedLocal(note.id, pinned)
                     },
                     onCopyNote = { note ->
                         val text =

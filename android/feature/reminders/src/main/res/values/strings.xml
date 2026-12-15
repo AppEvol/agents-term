@@ -10,7 +10,7 @@
     <string name="notes_filter_alarms">Alarms</string>
     <string name="notes_filter_notes">Notes</string>
     <string name="notes_filter_done">Done</string>
-    <string name="notes_offline_banner">Offline — viewing local copy. Alarms remain scheduled.</string>
+    <string name="notes_offline_banner">Offline — notes save on this phone. Connect to use Agent edit.</string>
     <string name="notes_permissions_banner_title">Permissions needed for reliable alerts</string>
     <string name="notes_permissions_banner_missing">Missing: %1$s</string>
     <string name="notes_permissions_fix">Enable</string>
@@ -21,7 +21,7 @@
     <string name="notes_empty_filtered">No notes match this filter.</string>
     <string name="notes_new_note">New note</string>
     <string name="notes_action_full_view">Full view</string>
-    <string name="notes_action_fork_agent">Fork agent</string>
+    <string name="notes_action_fork_agent">Agent edit</string>
     <string name="notes_action_go_to_tab">Go to %1$s</string>
     <string name="notes_action_done">Done</string>
     <string name="notes_action_archive">Archive</string>
@@ -41,7 +41,7 @@
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
     </plurals>
-    <string name="notes_multi_select_fork">Fork Agent (%1$d)</string>
+    <string name="notes_multi_select_fork">Agent edit (%1$d)</string>
     <string name="notes_multi_select_cancel">Cancel selection</string>
     <string name="notes_indicator_alarm">Alarm scheduled</string>
     <string name="notes_indicator_reminder">Reminder scheduled</string>
@@ -67,10 +67,7 @@
     <string name="notes_full_new_title">New Note</string>
     <string name="notes_full_edit_title">Note</string>
     <string name="notes_full_back">Back to notes</string>
-    <string name="notes_full_save">Save</string>
-    <string name="notes_full_saving">Saving…</string>
-    <string name="notes_full_mode_edit">Edit</string>
-    <string name="notes_full_mode_preview">Preview</string>
+    <string name="notes_full_saved">Saved</string>
     <string name="notes_full_title_label">Title</string>
     <string name="notes_full_title_placeholder">Short title…</string>
     <string name="notes_full_body_label">Notes (Markdown)</string>
@@ -99,7 +96,7 @@
     <string name="notes_alert_alarm">Alarm</string>
     <string name="notes_schedule_complex_hint">Complex schedule managed by an agent</string>
     <string name="notes_schedule_next_trigger">Next: %1$s</string>
-    <string name="notes_schedule_edit_via_agent">Edit via Agent</string>
+    <string name="notes_schedule_edit_via_agent">Agent edit</string>
     <string name="notes_schedule_clear">Clear schedule</string>
     <string name="notes_delete_dialog_title">Delete note?</string>
     <string name="notes_delete_dialog_body">This permanently removes the note, its attachments, and any scheduled alarms.</string>

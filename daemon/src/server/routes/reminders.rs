@@ -8,28 +8,43 @@ use std::sync::Arc;
 
 use crate::content::artifacts::artifact_filename;
 use crate::protocol::{
-    AckReminderRequest, AttachReminderHtmlArtifactRequest, AttachTabNotesRequest,
-    CheckConflictsRequest, CheckConflictsResponse, CreateReminderRequest, DeleteReminderResponse,
-    ErrorResponse, NoteMediaKind, NoteStatus, ReminderMediaResponse, RemindersResponse,
-    SingleReminderResponse, TabNotesMutationResponse, UpcomingRemindersResponse,
-    UpdateReminderRequest, WsServerEvent,
+    AckReminderHandoffRequest, AckReminderRequest, AttachReminderHtmlArtifactRequest,
+    AttachTabNotesRequest, CheckConflictsRequest, CheckConflictsResponse, CreateReminderRequest,
+    DeleteReminderResponse, ErrorResponse, NoteMediaKind, NoteStatus, OkResponse,
+    ReminderMediaResponse, ReminderNote, RemindersResponse, SingleReminderResponse,
+    TabNotesMutationResponse, UpcomingRemindersResponse, UpdateReminderRequest, WsServerEvent,
 };
 use crate::reminders::media::{
     copy_tab_artifact_in, delete_media_file_in, read_media_in, save_html_in, save_image_in,
-    MediaError, MAX_MEDIA_PER_NOTE, MAX_NOTE_HTML_BYTES, MAX_NOTE_IMAGE_BYTES,
+    stage_media_in, MediaError, MAX_MEDIA_PER_NOTE, MAX_NOTE_HTML_BYTES, MAX_NOTE_IMAGE_BYTES,
 };
 use crate::reminders::schedule::{DEFAULT_CONFLICT_HORIZON_DAYS, MAX_CONFLICT_HORIZON_DAYS};
-use crate::reminders::ReminderStoreError;
+use crate::reminders::{ReminderStore, ReminderStoreError};
 use crate::sys::config::tab_artifacts_dir;
 use crate::sys::log::log_warn;
 use crate::sys::util::now_ms;
 
-use super::super::auth::{error_status, json_status, parse_required_json};
+use super::super::auth::{error_status, json_status, parse_optional_json, parse_required_json};
 use super::super::AppState;
 
 const MS_PER_DAY: i64 = 86_400_000;
 const TAB_ID_HEADER: &str = "x-agentsterm-tab-id";
 const FILENAME_HEADER: &str = "x-filename";
+const PHONE_NOTES_RPC_TIMEOUT_MS: u64 = 5_000;
+
+/// Fetches the connected phone's permanent notes snapshot over WebSocket and merges it with
+/// the host's temporary checked-out/pending-handoff store. Falls back to host-only checkouts
+/// with `phone_offline = true` when no phone is connected.
+pub(super) async fn resolve_all_notes(st: &AppState) -> (Vec<ReminderNote>, bool) {
+    match st
+        .app_state
+        .request_phone_notes(PHONE_NOTES_RPC_TIMEOUT_MS)
+        .await
+    {
+        Ok(phone_notes) => (st.reminders.merge_with_phone_notes(phone_notes), false),
+        Err(_) => (st.reminders.list(), true),
+    }
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -205,7 +220,7 @@ pub(in crate::server) async fn get_reminders(
     let scheduled_only = query.scheduled_only.unwrap_or(false);
     let notes_only = query.notes_only.unwrap_or(false);
 
-    let mut reminders = st.reminders.list();
+    let (mut reminders, phone_offline) = resolve_all_notes(&st).await;
     reminders.retain(|note| {
         if let Some(status) = status_filter {
             if note.status != status {
@@ -241,7 +256,13 @@ pub(in crate::server) async fn get_reminders(
         true
     });
 
-    json_status(StatusCode::OK, RemindersResponse { reminders })
+    json_status(
+        StatusCode::OK,
+        RemindersResponse {
+            reminders,
+            phone_offline,
+        },
+    )
 }
 
 pub(in crate::server) async fn post_reminders(
@@ -252,6 +273,13 @@ pub(in crate::server) async fn post_reminders(
     let req: CreateReminderRequest = match parse_required_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
+    };
+
+    let external_notes = if req.schedule.is_some() && req.check_conflicts.unwrap_or(true) {
+        let (all, phone_offline) = resolve_all_notes(&st).await;
+        (!phone_offline).then_some(all)
+    } else {
+        None
     };
 
     let (reminder, conflicts) = {
@@ -265,7 +293,11 @@ pub(in crate::server) async fn post_reminders(
             .filter(|tab| !tab.is_shell())
             .map(|tab| tab.id);
 
-        let (reminder, conflicts) = match st.reminders.create(req, auto_lock_tab_id.as_deref()) {
+        let (reminder, conflicts) = match st.reminders.create_with_external_notes(
+            req,
+            auto_lock_tab_id.as_deref(),
+            external_notes.as_deref(),
+        ) {
             Ok(pair) => pair,
             Err(err) => return reminder_error_response(err),
         };
@@ -327,13 +359,15 @@ pub(in crate::server) async fn get_reminders_upcoming(
         }
     };
 
-    match st.reminders.upcoming(from_ms, to_ms) {
+    let (all_notes, phone_offline) = resolve_all_notes(&st).await;
+    match ReminderStore::upcoming_for_notes(&all_notes, from_ms, to_ms) {
         Ok(occurrences) => json_status(
             StatusCode::OK,
             UpcomingRemindersResponse {
                 from_ms,
                 to_ms,
                 occurrences,
+                phone_offline,
             },
         ),
         Err(err) => reminder_error_response(err),
@@ -349,8 +383,15 @@ pub(in crate::server) async fn post_reminders_conflicts(
         Ok(r) => r,
         Err(resp) => return *resp,
     };
-    match st.reminders.check_conflicts(&req) {
-        Ok(conflicts) => json_status(StatusCode::OK, CheckConflictsResponse { conflicts }),
+    let (all_notes, phone_offline) = resolve_all_notes(&st).await;
+    match ReminderStore::check_conflicts_against(&req, &all_notes) {
+        Ok(conflicts) => json_status(
+            StatusCode::OK,
+            CheckConflictsResponse {
+                conflicts,
+                phone_offline,
+            },
+        ),
         Err(err) => reminder_error_response(err),
     }
 }
@@ -359,7 +400,17 @@ pub(in crate::server) async fn get_reminder(
     State(st): State<Arc<AppState>>,
     AxumPath(note_id): AxumPath<String>,
 ) -> Response {
-    match st.reminders.get(&note_id) {
+    if let Some(reminder) = st.reminders.get(&note_id) {
+        return json_status(
+            StatusCode::OK,
+            SingleReminderResponse {
+                reminder,
+                conflicts: Vec::new(),
+            },
+        );
+    }
+    let (all_notes, _) = resolve_all_notes(&st).await;
+    match all_notes.into_iter().find(|n| n.id == note_id) {
         Some(reminder) => json_status(
             StatusCode::OK,
             SingleReminderResponse {
@@ -390,7 +441,16 @@ pub(in crate::server) async fn patch_reminder(
     {
         req.actor_tab_id = header_trimmed(&headers, TAB_ID_HEADER);
     }
-    match st.reminders.update(&note_id, req) {
+    let external_notes = if req.check_conflicts != Some(false) {
+        let (all, phone_offline) = resolve_all_notes(&st).await;
+        (!phone_offline).then_some(all)
+    } else {
+        None
+    };
+    match st
+        .reminders
+        .update_with_external_notes(&note_id, req, external_notes.as_deref())
+    {
         Ok((reminder, conflicts)) => {
             st.broadcast_event(&WsServerEvent::ReminderUpdated {
                 reminder: reminder.clone(),
@@ -714,6 +774,54 @@ pub(in crate::server) async fn delete_reminder_media(
     }
 }
 
+pub(in crate::server) async fn post_reminder_ack_handoff(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(note_id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let req: AckReminderHandoffRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    match st
+        .reminders
+        .ack_handoff(&note_id, req.updated_at, req.deleted)
+    {
+        Ok(_) => json_status(StatusCode::OK, OkResponse { ok: true }),
+        Err(err) => reminder_error_response(err),
+    }
+}
+
+pub(in crate::server) async fn put_reminder_media(
+    State(st): State<Arc<AppState>>,
+    AxumPath((note_id, media_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    if body.is_empty() {
+        return error_status(StatusCode::BAD_REQUEST, "Media payload cannot be empty");
+    }
+    if body.len() > MAX_NOTE_IMAGE_BYTES {
+        return media_error_response(MediaError::TooLarge, false);
+    }
+    let Some(note) = st.reminders.get(&note_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Reminder note not found");
+    };
+    let Some(item) = note.media.into_iter().find(|m| m.id == media_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Reminder media not found");
+    };
+    let is_html = item.kind == NoteMediaKind::HtmlArtifact;
+    let media_dir = st.reminders.media_dir().to_path_buf();
+    let payload = body.to_vec();
+    let staged = tokio::task::spawn_blocking(move || stage_media_in(&media_dir, &item, &payload))
+        .await
+        .unwrap_or_else(|e| Err(MediaError::Io(e.to_string())));
+    match staged {
+        Ok(()) => json_status(StatusCode::OK, OkResponse { ok: true }),
+        Err(err) => media_error_response(err, is_html),
+    }
+}
+
 pub(in crate::server) async fn post_tab_notes(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -725,8 +833,11 @@ pub(in crate::server) async fn post_tab_notes(
         Err(resp) => return *resp,
     };
     let note_ids = dedup_note_ids(&req.note_ids);
-    if note_ids.is_empty() {
-        return error_status(StatusCode::BAD_REQUEST, "noteIds must not be empty");
+    if note_ids.is_empty() && req.notes.is_empty() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "noteIds or notes must not be empty",
+        );
     }
 
     let (tab, reminders) = {
@@ -737,11 +848,15 @@ pub(in crate::server) async fn post_tab_notes(
         if existing.is_shell() {
             return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot attach notes");
         }
-        let locked = match st.reminders.lock_notes_for_tab(&tab_id, &note_ids) {
+        let locked = match st
+            .reminders
+            .checkout_notes_for_tab(&tab_id, &req.notes, &note_ids)
+        {
             Ok(notes) => notes,
             Err(err) => return reminder_error_response(err),
         };
-        let Some(updated_tab) = st.store.attach_notes_to_tab(&tab_id, &note_ids) else {
+        let attached_ids: Vec<String> = locked.iter().map(|n| n.id.clone()).collect();
+        let Some(updated_tab) = st.store.attach_notes_to_tab(&tab_id, &attached_ids) else {
             let _ = st.reminders.unlock_all_for_tab(&tab_id);
             return error_status(StatusCode::NOT_FOUND, "Tab not found");
         };

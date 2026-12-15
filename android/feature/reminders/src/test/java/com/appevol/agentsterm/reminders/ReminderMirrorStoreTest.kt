@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.reminders
 
+import com.appevol.agentsterm.data.AckReminderHandoffRequest
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AlertConfig
 import com.appevol.agentsterm.data.AlertType
@@ -22,7 +23,6 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -73,7 +73,9 @@ class ReminderMirrorStoreTest {
 
     private class FakeReminderApi : AgentsTermApiClient() {
         var failAck = false
+        var failDownload = false
         val ackCalls = mutableListOf<Pair<String, AckReminderRequest>>()
+        val handoffAcks = mutableListOf<Pair<String, AckReminderHandoffRequest>>()
         val mediaDownloads = mutableMapOf<Pair<String, String>, ByteArray>()
         var downloadCount = 0
 
@@ -139,12 +141,21 @@ class ReminderMirrorStoreTest {
             )
         }
 
+        override suspend fun ackReminderHandoff(
+            config: ConnectionConfig,
+            noteId: String,
+            body: AckReminderHandoffRequest,
+        ) {
+            handoffAcks += noteId to body
+        }
+
         override suspend fun downloadReminderMedia(
             config: ConnectionConfig,
             noteId: String,
             mediaId: String,
         ): ByteArray {
             downloadCount++
+            if (failDownload) throw IOException("transient media error")
             return mediaDownloads[noteId to mediaId] ?: throw IOException("not found")
         }
     }
@@ -161,6 +172,7 @@ class ReminderMirrorStoreTest {
             ReminderNote(
                 id = "n_once",
                 title = "Doctor",
+                lockedByTabId = "tab_1",
                 schedule =
                     ReminderSchedule(
                         timezone = "UTC",
@@ -174,6 +186,7 @@ class ReminderMirrorStoreTest {
                 id = "n_daily",
                 title = "Standup",
                 pinned = true,
+                lockedByTabId = "tab_1",
                 schedule =
                     ReminderSchedule(
                         timezone = "UTC",
@@ -255,14 +268,21 @@ class ReminderMirrorStoreTest {
     }
 
     @Test
-    fun controllerSeedsOfflineFallsBackOnAckAndFlushesOutboxOnSync() = runTest {
+    fun controllerPersistsLocallyAndReconcilesHostCheckoutsHandoffsAndDeletes() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val dir = File(tempFolder.root, "ctrl_mirror")
         val mirror = ReminderMirrorStore(dir)
-        val cachedNote =
+        val phoneOnlyNote =
             ReminderNote(
-                id = "n1",
-                title = "Offline Cached",
+                id = "n_phone",
+                title = "Phone-only permanent note",
+                updatedAt = 200L,
+            )
+        val lockedNote =
+            ReminderNote(
+                id = "n_locked",
+                title = "Agent Working Note",
+                lockedByTabId = "tab_1",
                 media =
                     listOf(
                         NoteMediaItem(
@@ -273,10 +293,10 @@ class ReminderMirrorStoreTest {
                     ),
                 updatedAt = 100L,
             )
-        mirror.saveNotes(listOf(cachedNote))
+        mirror.saveNotes(listOf(phoneOnlyNote, lockedNote))
 
         val api = FakeReminderApi()
-        api.mediaDownloads["n1" to "med_small"] = "<html>ok</html>".toByteArray()
+        api.mediaDownloads["n_locked" to "med_small"] = "<html>ok</html>".toByteArray()
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -298,39 +318,89 @@ class ReminderMirrorStoreTest {
                 clockMs = { now },
             )
         try {
-            // Immediately seeded from mirror before any network sync.
-            assertEquals(listOf("n1"), controller.notes.value.map { it.id })
+            // Immediately seeded from phone store before any network sync.
+            assertEquals(listOf("n_phone", "n_locked"), controller.notes.value.map { it.id })
 
-            // Offline ack falls back to local mirror + outbox and syncs alarms.
+            // Local human edit saves immediately without network and updates alarms.
+            val created =
+                controller.saveDraftLocal(
+                    existingNoteId = null,
+                    title = "Created Offline",
+                    body = "Body text",
+                    schedule = null,
+                    alert = AlertConfig(),
+                )
+            assertNotNull(created)
+            assertTrue(controller.notes.value.any { it.id == created!!.id })
+
+            // Offline ack on a locked note falls back to local store + outbox.
             api.failAck = true
             val snoozeReq =
                 AckReminderRequest(action = ReminderAckAction.SNOOZE, snoozeMinutes = 10)
-            val offlineAck = controller.ackNote("n1", snoozeReq)
+            val offlineAck = controller.ackNote("n_locked", snoozeReq)
             assertTrue(offlineAck.isSuccess)
-            assertEquals(now + 600_000L, controller.notes.value.single().snoozedUntilMs)
+            assertEquals(
+                now + 600_000L,
+                controller.notes.value.first { it.id == "n_locked" }.snoozedUntilMs,
+            )
             assertEquals(1, mirror.loadOutbox().size)
             assertTrue(scheduler.syncedSnapshots.isNotEmpty())
 
-            // Reconnect sync overlays outbox, flushes it to daemon, and prefetches small media.
+            // Host snapshot with only n_locked keeps phone-only notes untouched, replays outbox,
+            // and downloads missing media.
             api.failAck = false
-            controller.onRemoteNotesSynced(listOf(cachedNote))
-            advanceUntilIdle()
+            controller.reconcileHostSnapshot(
+                hostNotes = listOf(lockedNote),
+                pendingDeletedIds = emptyList(),
+            )
             assertEquals(0, mirror.loadOutbox().size)
-            assertEquals("Server Acked", controller.notes.value.single().title)
+            assertTrue(controller.notes.value.any { it.id == "n_phone" })
+            assertTrue(controller.notes.value.any { it.id == created!!.id })
+            assertEquals(
+                "Server Acked",
+                controller.notes.value.first { it.id == "n_locked" }.title,
+            )
             assertNotNull(mirror.mediaFile("med_small"))
 
             // Cached loadMediaBytes serves directly from disk without a second network call.
             val downloadsBefore = api.downloadCount
-            val loaded = controller.loadMediaBytes("n1", "med_small")
+            val loaded = controller.loadMediaBytes("n_locked", "med_small")
             assertTrue(loaded.isSuccess)
             assertEquals("<html>ok</html>", loaded.getOrThrow().toString(Charsets.UTF_8))
             assertEquals(downloadsBefore, api.downloadCount)
 
-            // Deleting note removes it from mirror and cancels its alarm.
-            val del = controller.deleteNote("n1")
-            assertTrue(del.isSuccess)
-            assertTrue(controller.notes.value.isEmpty())
-            assertTrue("n1" in scheduler.cancelledNoteIds)
+            // Host detaches n_locked -> phone saves unlocked final copy and ACKs handoff.
+            val detached =
+                lockedNote.copy(
+                    title = "Agent Final Edit",
+                    lockedByTabId = null,
+                    updatedAt = 50_000L,
+                )
+            controller.reconcileHostUpsert(detached)
+            val savedDetached = controller.notes.value.first { it.id == "n_locked" }
+            assertEquals("Agent Final Edit", savedDetached.title)
+            assertNull(savedDetached.lockedByTabId)
+            assertEquals(
+                "n_locked" to AckReminderHandoffRequest(updatedAt = 50_000L, deleted = false),
+                api.handoffAcks.last(),
+            )
+
+            // Agent deletion via pendingDeletedIds deletes locally and ACKs delete handoff.
+            controller.reconcileHostSnapshot(
+                hostNotes = emptyList(),
+                pendingDeletedIds = listOf("n_locked"),
+            )
+            assertTrue(controller.notes.value.none { it.id == "n_locked" })
+            assertTrue("n_locked" in scheduler.cancelledNoteIds)
+            assertEquals(
+                "n_locked" to AckReminderHandoffRequest(updatedAt = null, deleted = true),
+                api.handoffAcks.last(),
+            )
+
+            // Deleting a phone-only note locally removes it and cancels its alarm.
+            assertTrue(controller.deleteNoteLocal("n_phone"))
+            assertTrue(controller.notes.value.none { it.id == "n_phone" })
+            assertTrue("n_phone" in scheduler.cancelledNoteIds)
         } finally {
             repo.close()
         }

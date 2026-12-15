@@ -177,6 +177,40 @@ pub fn save_image_in(
     })
 }
 
+/// Stages existing media bytes from the phone onto the host's temporary checkout media directory,
+/// preserving `item.id`.
+pub fn stage_media_in(dir: &Path, item: &NoteMediaItem, bytes: &[u8]) -> Result<(), MediaError> {
+    if !is_safe_media_id(&item.id) {
+        return Err(MediaError::InvalidSource);
+    }
+    if bytes.is_empty() {
+        return Err(MediaError::Empty);
+    }
+    let ext = match item.kind {
+        NoteMediaKind::Image => {
+            if bytes.len() > MAX_NOTE_IMAGE_BYTES {
+                return Err(MediaError::TooLarge);
+            }
+            sniff_image(bytes)
+                .map(|(ext, _)| ext)
+                .ok_or(MediaError::UnsupportedType)?
+        }
+        NoteMediaKind::HtmlArtifact => {
+            if bytes.len() > MAX_NOTE_HTML_BYTES {
+                return Err(MediaError::TooLarge);
+            }
+            if std::str::from_utf8(bytes).is_err() {
+                return Err(MediaError::InvalidUtf8);
+            }
+            "html"
+        }
+    };
+    ensure_dir_0700(dir).map_err(|e| MediaError::Io(e.to_string()))?;
+    let path = dir.join(format!("{}.{ext}", item.id));
+    write_atomic_file(&path, bytes, 0o600).map_err(|e| MediaError::Io(e.to_string()))?;
+    Ok(())
+}
+
 /// Validates UTF-8 HTML bytes and stores them into `dir` with mode `0600` (directory `0700`).
 pub fn save_html_in(
     dir: &Path,

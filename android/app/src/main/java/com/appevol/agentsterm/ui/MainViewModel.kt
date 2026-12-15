@@ -17,7 +17,6 @@ import com.appevol.agentsterm.connect.parseSshSetupUri
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -56,8 +55,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -259,6 +256,8 @@ class MainViewModel(
 
     init {
         debugController.initialize()
+        repo.phoneNotesProvider = reminders::currentNotes
+        repo.reminderHostEventListener = reminders
         repo.initializeAutoConnect()
         ptySessions.observeWorkspace(viewModelScope, repo.chromeState)
         desktop.observeWorkspace(repo.chromeState)
@@ -266,13 +265,6 @@ class MainViewModel(
             chromeState = repo.chromeState,
             tabStoreFor = repo::tabStore,
         )
-        viewModelScope.launch {
-            repo.chromeState
-                .filter { it.connectionState == ConnectionState.CONNECTED }
-                .map { it.reminders }
-                .distinctUntilChanged()
-                .collect { reminders.onRemoteNotesSynced(it) }
-        }
         if (container.autoStartSideEffects) {
             appUpdateController.checkIfDue()
             viewModelScope.launch(container.ioDispatcher) {
@@ -297,6 +289,8 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        repo.phoneNotesProvider = null
+        repo.reminderHostEventListener = null
         debugController.onCleared()
         chatFeedStore.close()
         ptySessions.closeAll()
@@ -970,6 +964,8 @@ class NewTabController(
         systemPrompt: String? = null,
         shellMode: ShellMode? = null,
         attachedNoteIds: List<String> = emptyList(),
+        attachedNotes: List<com.appevol.agentsterm.data.ReminderNote> = emptyList(),
+        onTabCreated: (com.appevol.agentsterm.data.TabRecord) -> Unit = {},
         onCreated: () -> Unit = {},
     ) {
         if (_isCreating.value) return
@@ -991,10 +987,14 @@ class NewTabController(
                             attachedNoteIds =
                                 if (agent.isShell || attachedNoteIds.isEmpty()) null
                                 else attachedNoteIds,
+                            attachedNotes =
+                                if (agent.isShell || attachedNotes.isEmpty()) null
+                                else attachedNotes,
                         ),
                     )
-                res.onSuccess {
+                res.onSuccess { tab ->
                         _error.value = null
+                        onTabCreated(tab)
                         onCreated()
                     }
                     .onFailure { err ->

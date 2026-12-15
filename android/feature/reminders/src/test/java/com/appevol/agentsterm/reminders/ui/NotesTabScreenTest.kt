@@ -153,6 +153,7 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("note_action_full_view_n_camp").performClick()
         assertEquals("n_camp", openedFullId)
 
+        composeRule.onNodeWithTag("note_action_fork_n_camp").assertTextContains("Agent edit")
         composeRule.onNodeWithTag("note_action_fork_n_camp").performClick()
         assertEquals(listOf("n_camp"), forkedIds)
     }
@@ -208,6 +209,9 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("note_row_n_camp").assertIsSelected()
         composeRule.onNodeWithTag("note_row_n_plain").assertIsSelected()
 
+        composeRule
+            .onNodeWithTag("notes_multi_select_fork_button")
+            .assertTextContains("Agent edit (2)")
         composeRule.onNodeWithTag("notes_multi_select_fork_button").performClick()
         assertEquals(setOf("n_camp", "n_plain"), forkedIds?.toSet())
     }
@@ -281,6 +285,7 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("note_full_readonly_title").assertIsDisplayed()
         composeRule.onNodeWithTag("note_full_title_input").assertDoesNotExist()
         composeRule.onNodeWithTag("note_full_save_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("note_full_preview_toggle").assertDoesNotExist()
 
         composeRule.onNodeWithTag("note_locked_banner").performClick()
         assertEquals("tab_tax", jumpedTabId)
@@ -290,7 +295,7 @@ class NotesTabScreenTest {
     }
 
     @Test
-    fun fullModeSimpleScheduleEditorBuildsDailyAlarmAndSaves() {
+    fun fullModeSimpleScheduleEditorAutosavesDailyAlarmWithoutPreviewOrSaveButton() {
         var savedDraft: NoteDraftEdit? = null
 
         composeRule.setContent {
@@ -302,16 +307,20 @@ class NotesTabScreenTest {
             }
         }
 
+        // Preview toggle and manual Save button are removed in favor of autosave.
+        composeRule.onNodeWithTag("note_full_preview_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("note_full_save_button").assertDoesNotExist()
+
         composeRule.onNodeWithTag("note_full_title_input").performTextInput("Take medicine")
         composeRule.onNodeWithTag("schedule_kind_daily").performScrollTo().performClick()
         composeRule.onNodeWithTag("alert_type_alarm").performScrollTo().performClick()
-        composeRule.onNodeWithTag("note_full_save_button").performClick()
 
         val draft = savedDraft
         assertNotNull(draft)
         assertEquals("Take medicine", draft?.title)
         assertEquals(AlertType.ALARM, draft?.alert?.alertType)
         assertTrue(draft?.schedule?.rules?.singleOrNull() is ScheduleRule.Daily)
+        composeRule.onNodeWithTag("note_full_autosaved_label").assertIsDisplayed()
     }
 
     @Test
@@ -381,22 +390,35 @@ class NotesTabScreenTest {
     }
 
     @Test
-    fun fullModeBodyOnlyNoteDerivesNonEmptyFallbackTitle() {
+    fun fullModeBodyOnlyNoteDerivesNonEmptyFallbackTitleOnBackFlush() {
         var savedDraft: NoteDraftEdit? = null
+        var backedOut = false
         composeRule.setContent {
             AgentsTermTheme(theme = AppThemeId.DAYLIGHT) {
                 NoteFullModeScreen(
-                    state = NoteFullModeState(note = null, isNewNote = true, nowMs = nowMs),
-                    callbacks = NoteFullModeCallbacks(onSave = { savedDraft = it }),
+                    state =
+                        NoteFullModeState(
+                            note = null,
+                            isNewNote = true,
+                            isConnected = false,
+                            nowMs = nowMs,
+                        ),
+                    callbacks =
+                        NoteFullModeCallbacks(
+                            onSave = { savedDraft = it },
+                            onBack = { backedOut = true },
+                        ),
                 )
             }
         }
 
+        // Editing works offline and flushes immediately when closing the editor.
         composeRule
             .onNodeWithTag("note_full_body_input")
             .performTextInput("# Dentist appointment\nBring insurance card")
-        composeRule.onNodeWithTag("note_full_save_button").performClick()
+        composeRule.onNodeWithTag("note_full_back_button").performClick()
 
+        assertTrue(backedOut)
         val draft = savedDraft
         assertNotNull(draft)
         assertEquals("Dentist appointment", draft?.title)
@@ -555,7 +577,6 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("schedule_date_picker_confirm").performClick()
         composeRule.onNodeWithTag("schedule_time_input").performScrollTo().performClick()
         composeRule.onNodeWithTag("schedule_time_picker_confirm").performClick()
-        composeRule.onNodeWithTag("note_full_save_button").performClick()
 
         val once = savedDraft?.schedule?.rules?.singleOrNull() as? ScheduleRule.Once
         assertNotNull(once)

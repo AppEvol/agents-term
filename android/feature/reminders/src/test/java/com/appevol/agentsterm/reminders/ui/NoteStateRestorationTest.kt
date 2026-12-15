@@ -109,7 +109,7 @@ class NoteStateRestorationTest {
     }
 
     @Test
-    fun noteFullModeScreenRestoresUnsavedTitleBodyScheduleAndPreview() {
+    fun noteFullModeScreenRestoresInProgressTitleBodyAndScheduleAndAutosaves() {
         val restorationTester = StateRestorationTester(composeRule)
         var savedDraft: NoteDraftEdit? = null
         val existingNote = sampleNotes().first { it.id == "n_plain" }
@@ -147,15 +147,11 @@ class NoteStateRestorationTest {
         composeRule.onNodeWithTag("schedule_day_tue").performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag("alert_type_alarm").performScrollTo().assertIsSelected()
 
-        // Toggle markdown preview and verify preview state also survives restoration.
-        composeRule.onNodeWithTag("note_full_preview_toggle").performClick()
-        composeRule.onNodeWithTag("note_full_readonly_title").assertIsDisplayed()
+        // No preview toggle or manual save button; exiting flushes restored draft accurately.
+        composeRule.onNodeWithTag("note_full_preview_toggle").assertDoesNotExist()
+        composeRule.onNodeWithTag("note_full_save_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("note_full_back_button").performClick()
 
-        restorationTester.emulateSavedInstanceStateRestore()
-        composeRule.onNodeWithTag("note_full_readonly_title").assertIsDisplayed()
-
-        // Save still reads the restored unsaved edits & schedule accurately.
-        composeRule.onNodeWithTag("note_full_save_button").performClick()
         val draft = savedDraft
         assertNotNull(draft)
         assertEquals("Updated Groceries", draft?.title)

@@ -65,11 +65,12 @@ use routes::{
     get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call, get_tab_messages, get_tabs,
     get_usage, not_found, patch_reminder, patch_tab, patch_tab_message, post_app_command,
     post_daemon_rollback, post_daemon_update, post_debug_trace, post_desktop_start,
-    post_desktop_stop, post_dumps, post_reminder_ack, post_reminder_media_artifact,
-    post_reminder_media_image, post_reminders, post_reminders_conflicts, post_revive_closed_tab,
-    post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
-    post_tab_message_edit, post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in,
-    post_tab_stdin, post_tabs, put_tab_artifact,
+    post_desktop_stop, post_dumps, post_reminder_ack, post_reminder_ack_handoff,
+    post_reminder_media_artifact, post_reminder_media_image, post_reminders,
+    post_reminders_conflicts, post_revive_closed_tab, post_tab_artifact,
+    post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt, post_tab_message_edit,
+    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
+    put_reminder_media, put_tab_artifact,
 };
 use ws::ws_handler;
 
@@ -526,6 +527,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/reminders/{id}/ack", post(post_reminder_ack))
         .route(
+            "/api/reminders/{id}/ack-handoff",
+            post(post_reminder_ack_handoff),
+        )
+        .route(
             "/api/reminders/{id}/media/image",
             // The limit sits just above the cap so an oversized image gets the JSON error.
             post(post_reminder_media_image).layer(DefaultBodyLimit::max(MAX_NOTE_IMAGE_BYTES + 1)),
@@ -537,7 +542,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/reminders/{id}/media/{media}",
-            get(get_reminder_media).delete(delete_reminder_media),
+            get(get_reminder_media)
+                .put(put_reminder_media)
+                .delete(delete_reminder_media)
+                .layer(DefaultBodyLimit::max(MAX_NOTE_IMAGE_BYTES + 1)),
         )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

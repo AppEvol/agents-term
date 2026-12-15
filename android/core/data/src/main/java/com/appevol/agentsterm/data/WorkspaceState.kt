@@ -231,6 +231,7 @@ fun reduceWorkspaceEvent(
     when (event) {
         is WsServerEvent.TabSync,
         is WsServerEvent.AppStateRequest,
+        is WsServerEvent.PhoneNotesRequest,
         is WsServerEvent.Unknown -> state
         else ->
             WorkspaceStore.fromSnapshot(state)

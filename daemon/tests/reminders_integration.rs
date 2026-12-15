@@ -912,3 +912,209 @@ fn reminder_cli_subcommands_enforce_tab_locks_and_persist_across_restart() {
     let del: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(del["deletedId"].as_str(), Some(note_id.as_str()));
 }
+
+#[test]
+fn phone_first_checkout_handoff_ack_and_live_phone_notes_rpc() {
+    let home = make_temp_dir("agentsterm-rs-rem-phone-first-a2");
+    let daemon = TestDaemon::start(&home, None);
+
+    // 1. Connect a simulated phone app WS client (sends app_hello with debug sharing OFF —
+    //    live phone notes RPC must still work without debug sharing enabled).
+    let mut phone_ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let snap = read_ws_event_of_type(&mut phone_ws, "snapshot");
+    assert_eq!(snap["reminders"], json!([]));
+    phone_ws.send_text(
+        &json!({
+            "type": "app_hello",
+            "reporter": { "enabled": false }
+        })
+        .to_string(),
+    );
+
+    // 2. Phone checks out a phone-owned note directly when creating an agent tab ("Agent edit").
+    let phone_checked_out_note = json!({
+        "id": "note_aa0000000001",
+        "title": "Tax Strategy",
+        "body": "Initial phone draft",
+        "status": "active",
+        "pinned": false,
+        "tags": ["finance"],
+        "metadata": {},
+        "media": [],
+        "alert": {
+            "alertType": "notification",
+            "snoozeMinutes": 10,
+            "autoSilenceMinutes": 10,
+            "vibrate": true,
+            "leadMinutes": []
+        },
+        "occurrenceCount": 0,
+        "createdAt": 1700000000000i64,
+        "updatedAt": 1700000001000i64
+    });
+    let (st, created_tab) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "claude",
+            "cwd": home.to_string_lossy(),
+            "title": "Agent Edit Tab",
+            "attachedNoteIds": ["note_aa0000000001"],
+            "attachedNotes": [phone_checked_out_note]
+        })),
+    );
+    assert_eq!(st, 200, "{created_tab}");
+    let tab_id = created_tab["tab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        created_tab["tab"]["attachedNoteIds"],
+        json!(["note_aa0000000001"])
+    );
+    let _ = read_ws_event_of_type(&mut phone_ws, "tab_created");
+    let locked_ev = read_ws_event_of_type(&mut phone_ws, "reminder_updated");
+    assert_eq!(
+        locked_ev["reminder"]["lockedByTabId"].as_str(),
+        Some(tab_id.as_str())
+    );
+
+    // 3. Agent edits the checked-out copy; phone receives live update immediately.
+    let (st, patched) = daemon.api(
+        "PATCH",
+        "/api/reminders/note_aa0000000001",
+        Some(json!({
+            "body": "Updated by agent",
+            "actorTabId": tab_id,
+            "checkConflicts": false
+        })),
+    );
+    assert_eq!(st, 200, "{patched}");
+    let updated_at = patched["reminder"]["updatedAt"].as_i64().unwrap();
+    let updated_ev = read_ws_event_of_type(&mut phone_ws, "reminder_updated");
+    assert_eq!(
+        updated_ev["reminder"]["body"].as_str(),
+        Some("Updated by agent")
+    );
+
+    // 4. Live phone-RPC read: daemon queries phone for unattached notes and merges with host
+    //    checked-out note (host wins for locked note).
+    let phone_unattached = json!({
+        "id": "note_aa0000000002",
+        "title": "Vacation Flight",
+        "body": "SFO -> DEN",
+        "status": "active",
+        "pinned": true,
+        "tags": ["travel"],
+        "metadata": {},
+        "media": [],
+        "schedule": camp_schedule_json(),
+        "alert": {
+            "alertType": "alarm",
+            "snoozeMinutes": 10,
+            "autoSilenceMinutes": 10,
+            "vibrate": true,
+            "leadMinutes": []
+        },
+        "occurrenceCount": 0,
+        "createdAt": 1700000002000i64,
+        "updatedAt": 1700000003000i64
+    });
+    let stale_phone_copy = json!({
+        "id": "note_aa0000000001",
+        "title": "Tax Strategy",
+        "body": "Stale copy before agent edit",
+        "status": "active",
+        "pinned": false,
+        "tags": ["finance"],
+        "metadata": {},
+        "media": [],
+        "alert": {
+            "alertType": "notification",
+            "snoozeMinutes": 10,
+            "autoSilenceMinutes": 10,
+            "vibrate": true,
+            "leadMinutes": []
+        },
+        "occurrenceCount": 0,
+        "createdAt": 1700000000000i64,
+        "updatedAt": 1700000001000i64
+    });
+
+    let responder = std::thread::spawn(move || {
+        // Answer 2 RPC requests (GET /api/reminders and POST /api/reminders/conflicts).
+        for _ in 0..2 {
+            let req = read_ws_event_of_type(&mut phone_ws, "phone_notes_request");
+            let req_id = req["requestId"].as_str().unwrap().to_string();
+            phone_ws.send_text(
+                &json!({
+                    "type": "phone_notes_response",
+                    "requestId": req_id,
+                    "reminders": [phone_unattached, stale_phone_copy]
+                })
+                .to_string(),
+            );
+        }
+        phone_ws
+    });
+
+    let (st, listed) = daemon.api("GET", "/api/reminders", None);
+    assert_eq!(st, 200, "{listed}");
+    assert_ne!(listed["phoneOffline"].as_bool(), Some(true));
+    let notes_arr = listed["reminders"].as_array().unwrap();
+    assert_eq!(notes_arr.len(), 2);
+    // Host's actively locked copy wins over phone's stale copy.
+    let tax_note = notes_arr
+        .iter()
+        .find(|n| n["id"].as_str() == Some("note_aa0000000001"))
+        .unwrap();
+    assert_eq!(tax_note["body"].as_str(), Some("Updated by agent"));
+    assert!(notes_arr
+        .iter()
+        .any(|n| n["id"].as_str() == Some("note_aa0000000002")));
+
+    // Conflict check sees unattached phone-only schedule over live RPC!
+    let (st, conf) = daemon.api(
+        "POST",
+        "/api/reminders/conflicts",
+        Some(json!({
+            "schedule": camp_schedule_json(),
+            "fromMs": 1781481600000i64,
+            "days": 14
+        })),
+    );
+    assert_eq!(st, 200, "{conf}");
+    assert_ne!(conf["phoneOffline"].as_bool(), Some(true));
+    assert!(!conf["conflicts"].as_array().unwrap().is_empty());
+
+    let mut phone_ws = responder.join().unwrap();
+    // Disconnect phone and verify offline fallback sets phoneOffline=true and returns host copy.
+    phone_ws.send_close();
+    drop(phone_ws);
+    std::thread::sleep(Duration::from_millis(100));
+
+    let (st, offline_list) = daemon.api("GET", "/api/reminders", None);
+    assert_eq!(st, 200, "{offline_list}");
+    assert_eq!(offline_list["phoneOffline"].as_bool(), Some(true));
+    assert_eq!(offline_list["reminders"].as_array().unwrap().len(), 1);
+
+    // 5. Detach note -> host keeps temporary unlocked copy until phone ACKs handoff, then removes it.
+    let (st, detached) = daemon.api(
+        "DELETE",
+        &format!("/api/tabs/{tab_id}/notes/note_aa0000000001"),
+        None,
+    );
+    assert_eq!(st, 200, "{detached}");
+    // Still present on host before phone acks handoff (protects against phone offline/sleep).
+    let (st, before_ack) = daemon.api("GET", "/api/reminders/note_aa0000000001", None);
+    assert_eq!(st, 200, "{before_ack}");
+    assert!(before_ack["reminder"]["lockedByTabId"].is_null());
+
+    // Phone ACKs handoff with final updatedAt -> host removes its temporary copy completely!
+    let (st, acked) = daemon.api(
+        "POST",
+        "/api/reminders/note_aa0000000001/ack-handoff",
+        Some(json!({ "updatedAt": updated_at })),
+    );
+    assert_eq!(st, 200, "{acked}");
+    let (st, after_ack) = daemon.api("GET", "/api/reminders", None);
+    assert_eq!(st, 200, "{after_ack}");
+    assert_eq!(after_ack["reminders"].as_array().unwrap().len(), 0);
+}

@@ -43,6 +43,7 @@ internal val WsServerEvent.isLiveTailEvent: Boolean
             is WsServerEvent.ReminderUpdated,
             is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
+            is WsServerEvent.PhoneNotesRequest,
             is WsServerEvent.Unknown -> false
         }
 

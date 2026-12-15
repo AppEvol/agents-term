@@ -137,6 +137,7 @@ fn register_app_wire_types(
     add::<AttachReminderHtmlArtifactRequest>(generator, field_orders);
     add::<CheckConflictsRequest>(generator, field_orders);
     add::<AttachTabNotesRequest>(generator, field_orders);
+    add::<AckReminderHandoffRequest>(generator, field_orders);
     add::<RemindersResponse>(generator, field_orders);
     add::<SingleReminderResponse>(generator, field_orders);
     add::<DeleteReminderResponse>(generator, field_orders);

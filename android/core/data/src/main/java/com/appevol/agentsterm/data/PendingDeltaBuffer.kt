@@ -161,6 +161,7 @@ class PendingDeltaBuffer(
             is WsServerEvent.ReminderUpdated,
             is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
+            is WsServerEvent.PhoneNotesRequest,
             is WsServerEvent.Unknown -> Unit
         }
     }
@@ -252,6 +253,7 @@ class PendingDeltaBuffer(
             is WsServerEvent.ReminderUpdated,
             is WsServerEvent.ReminderDeleted,
             is WsServerEvent.AppStateRequest,
+            is WsServerEvent.PhoneNotesRequest,
             is WsServerEvent.Unknown -> current
         }
 

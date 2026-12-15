@@ -209,15 +209,19 @@ class ReminderSyncRepositoryTest {
             config: ConnectionConfig,
             tabId: String,
             noteIds: List<String>,
+            notes: List<ReminderNote>,
         ): TabNotesMutationResponse {
+            for (pushed in notes) {
+                this.notes[pushed.id] = pushed
+            }
             tab =
                 tab.copy(
                     attachedNoteIds = (tab.attachedNoteIds + noteIds).distinct(),
                     seq = tab.seq + 1,
                 )
             val locked = noteIds.map { id ->
-                val updated = notes.getValue(id).copy(lockedByTabId = tabId)
-                notes[id] = updated
+                val updated = this.notes.getValue(id).copy(lockedByTabId = tabId)
+                this.notes[id] = updated
                 updated
             }
             return TabNotesMutationResponse(tab = tab, reminders = locked)

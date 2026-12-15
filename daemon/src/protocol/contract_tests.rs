@@ -846,6 +846,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
         "reminders_response.json",
         &RemindersResponse {
             reminders: vec![sample_reminder_note(), sample_all_rules_reminder_note()],
+            phone_offline: false,
         },
     );
     verify_or_update_fixture(
@@ -875,12 +876,14 @@ fn server_http_contract_fixtures_match_rust_serialization() {
             from_ms: 1_781_600_000_000,
             to_ms: 1_782_204_800_000,
             occurrences: vec![sample_scheduled_occurrence()],
+            phone_offline: false,
         },
     );
     verify_or_update_fixture(
         "check_conflicts_response.json",
         &CheckConflictsResponse {
             conflicts: vec![sample_schedule_conflict()],
+            phone_offline: false,
         },
     );
     verify_or_update_fixture(
@@ -895,7 +898,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 20] = [
+    let ws_cases: [(&str, WsServerEvent); 21] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -907,6 +910,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 stream_epoch: "epoch_0123456789ab".to_string(),
                 desktop: sample_desktop_status(),
                 reminders: vec![sample_reminder_note()],
+                pending_deleted_reminder_ids: Vec::new(),
                 ts: 1_700_000_025_000,
             },
         ),
@@ -1061,6 +1065,12 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 request_id: "req_1234abcd".to_string(),
                 command: "state".to_string(),
                 args: json!({ "includeLogs": false }),
+            },
+        ),
+        (
+            "phone_notes_request",
+            WsServerEvent::PhoneNotesRequest {
+                request_id: "nreq_1234abcd".to_string(),
             },
         ),
     ];
@@ -1468,6 +1478,45 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
     assert_eq!(
         attach_notes.note_ids,
         vec!["note_0123456789abcdef".to_string()]
+    );
+
+    let ack_handoff: AckReminderHandoffRequest =
+        serde_json::from_value(root["ackReminderHandoff"].clone()).expect("ackReminderHandoff");
+    assert_eq!(ack_handoff.updated_at, Some(1_781_500_000_000));
+    assert!(!ack_handoff.deleted);
+
+    let phone_notes_resp: WsClientMessage =
+        serde_json::from_value(root["phoneNotesResponse"].clone()).expect("phoneNotesResponse");
+    assert_eq!(
+        phone_notes_resp,
+        WsClientMessage::PhoneNotesResponse {
+            request_id: "nreq_1234abcd".to_string(),
+            reminders: vec![ReminderNote {
+                id: "note_0123456789abcdef".to_string(),
+                title: "Groceries".to_string(),
+                body: "- Milk".to_string(),
+                status: NoteStatus::Active,
+                pinned: false,
+                tags: Vec::new(),
+                location: None,
+                duration_minutes: None,
+                metadata: std::collections::BTreeMap::new(),
+                media: Vec::new(),
+                schedule: None,
+                alert: AlertConfig::default(),
+                snoozed_until_ms: None,
+                last_triggered_at_ms: None,
+                last_dismissed_at_ms: None,
+                occurrence_count: 0,
+                next_trigger_at_ms: None,
+                schedule_summary: None,
+                locked_by_tab_id: None,
+                source_tab_id: None,
+                source_message_id: None,
+                created_at: 1_700_000_010_000,
+                updated_at: 1_700_000_020_000,
+            }],
+        }
     );
 }
 

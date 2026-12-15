@@ -569,6 +569,21 @@ pub struct CheckConflictsRequest {
 pub struct AttachTabNotesRequest {
     #[serde(default)]
     pub note_ids: Vec<String>,
+    /// Full note snapshots pushed from the phone for temporary checkout on the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ReminderNote>,
+}
+
+/// Phone confirmation that it has durably saved a detached/deleted note from the host,
+/// allowing the host to remove its temporary working copy.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AckReminderHandoffRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deleted: bool,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -576,6 +591,9 @@ pub struct AttachTabNotesRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RemindersResponse {
     pub reminders: Vec<ReminderNote>,
+    /// True when no phone client was connected, so only temporary host checkouts are returned.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub phone_offline: bool,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -610,6 +628,9 @@ pub struct UpcomingRemindersResponse {
     pub from_ms: i64,
     pub to_ms: i64,
     pub occurrences: Vec<ScheduledOccurrence>,
+    /// True when no phone client was connected, so only temporary host checkouts are included.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub phone_offline: bool,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -617,6 +638,9 @@ pub struct UpcomingRemindersResponse {
 #[serde(rename_all = "camelCase")]
 pub struct CheckConflictsResponse {
     pub conflicts: Vec<ScheduleConflict>,
+    /// True when no phone client was connected, so only temporary host checkouts were checked.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub phone_offline: bool,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
