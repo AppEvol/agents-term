@@ -1,0 +1,4 @@
+- **Saved VMs, 1-tap drawer VM switcher, and ConnectScreen autofill** ([PR #494](https://github.com/AppEvol/agents-term/pull/494)):
+  - Remember up to 8 recently connected VMs with non-secret metadata (hostname, daemon endpoint, MagicDNS SSH host/username/ports) and per-host encrypted bearer tokens stored only in device-local preferences, plus per-VM last selected tab restoration.
+  - Added a 1-tap VM Switcher bottom sheet opened from the side drawer's VM header card to switch between saved machines, forget old hosts, or edit a connection when unreachable without disrupting the active VM.
+  - Added Recent VMs quick-fill chips to `ConnectScreen` in both SSH Bootstrap and Direct modes.
