@@ -35,6 +35,7 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.ReminderMediaResponse
 import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.data.SavedVmHost
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SingleReminderResponse
@@ -400,10 +401,23 @@ private suspend fun executeTestAndConnect(
     debugRecorder: DebugRecorder?,
     config: ConnectionConfig,
     store: WorkspaceStore,
+    clockMs: () -> Long,
+    preserveCurrentOnFailure: Boolean,
+    onBeforePersist: () -> Unit,
     connect: (ConnectionConfig) -> Unit,
 ): Result<ServerInfo> = runCatchingCancellable {
     val info = api.getInfo(config)
+    onBeforePersist()
     persistConnectionConfig(settings, config, debugRecorder)
+    settings.saveVmHost(
+        SavedVmHost(
+            host = config.host.trim(),
+            port = config.port,
+            token = config.token.trim(),
+            hostname = info.hostname.trim(),
+            lastConnectedAtMs = clockMs(),
+        ),
+    )
     val savedLastCwd = settings.loadLastCwd(config.host)
     store.updateChrome {
         it.copy(
@@ -417,12 +431,15 @@ private suspend fun executeTestAndConnect(
     info
 }
     .onFailure { err ->
-        store.updateChrome {
-            it.copy(
-                connectionState =
-                    if (err.isAuthError) ConnectionState.AUTH_ERROR else ConnectionState.ERROR,
-                connectionError = err.message ?: "Unable to reach VM",
-            )
+        val switchingToOtherHost = isHostChanged(store.chromeState.value.config, config)
+        if (!preserveCurrentOnFailure || !switchingToOtherHost) {
+            store.updateChrome {
+                it.copy(
+                    connectionState =
+                        if (err.isAuthError) ConnectionState.AUTH_ERROR else ConnectionState.ERROR,
+                    connectionError = err.message ?: "Unable to reach VM",
+                )
+            }
         }
     }
 
@@ -447,7 +464,7 @@ private suspend fun executeCreateTab(
             "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
         }
         val tab = api.createTab(cfg, request)
-        settings.saveLastTabId(tab.id)
+        settings.saveLastTabId(cfg.host, cfg.port, tab.id)
         val resolvedCwd = tab.cwd.trim().takeIf { it.isNotEmpty() }
         if (resolvedCwd != null) settings.saveLastCwd(cfg.host, resolvedCwd)
         tabMessageSync.markSyncedAndUpdate(tabId = tab.id, seq = tab.seq) { targetStore ->
@@ -475,7 +492,7 @@ private suspend fun executeReviveClosedTab(
             "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
         }
         val resp = api.reviveClosedTab(cfg, tabId)
-        settings.saveLastTabId(resp.tab.id)
+        settings.saveLastTabId(cfg.host, cfg.port, resp.tab.id)
         tabMessageSync.markSyncedAndUpdate(
             tabId = resp.tab.id,
             seq = resp.seq,
@@ -680,8 +697,22 @@ class AgentsTermRepository(
         }
     }
 
-    suspend fun testAndConnect(config: ConnectionConfig): Result<ServerInfo> =
-        executeTestAndConnect(api, settings, debugRecorder, config, store, ::connect)
+    suspend fun testAndConnect(
+        config: ConnectionConfig,
+        preserveCurrentOnFailure: Boolean = false,
+        onBeforePersist: () -> Unit = {},
+    ): Result<ServerInfo> =
+        executeTestAndConnect(
+            api = api,
+            settings = settings,
+            debugRecorder = debugRecorder,
+            config = config,
+            store = store,
+            clockMs = clockMs,
+            preserveCurrentOnFailure = preserveCurrentOnFailure,
+            onBeforePersist = onBeforePersist,
+            connect = ::connect,
+        )
 
     fun connect(config: ConnectionConfig = store.chromeState.value.config) {
         if (!config.isValid) return
@@ -829,7 +860,23 @@ class AgentsTermRepository(
                             }
                         },
                         onSnapshotLocked = { receivedSnapshotForGeneration = generation },
-                        onSnapshot = ::sendAppHello,
+                        onSnapshot = {
+                            if (event is WsServerEvent.Snapshot) {
+                                val hostname = event.server.hostname.trim()
+                                if (hostname.isNotEmpty() && config.isValid) {
+                                    settings.saveVmHost(
+                                        SavedVmHost(
+                                            host = config.host.trim(),
+                                            port = config.port,
+                                            token = config.token.trim(),
+                                            hostname = hostname,
+                                            lastConnectedAtMs = 0L,
+                                        ),
+                                    )
+                                }
+                            }
+                            sendAppHello()
+                        },
                     )
                     ?.let { markTabRead(config, it) }
                 dispatchReminderHostEvent(event)
@@ -890,7 +937,7 @@ class AgentsTermRepository(
         expectedGeneration: Long? = null,
     ) {
         val generation = prepareSocketGeneration(config, expectedGeneration) ?: return
-        val lastSavedTabId = settings.loadLastTabId()
+        val lastSavedTabId = settings.loadLastTabId(config.host, config.port)
         val socketClosed = AtomicBoolean(false)
         val newSocket =
             api.openWebSocket(
@@ -970,9 +1017,10 @@ class AgentsTermRepository(
 
     fun selectTab(tabId: String) {
         debugRecorder?.record("ui", "select_tab", "Selected tab $tabId")
-        settings.saveLastTabId(tabId)
+        val cfg = store.chromeState.value.config
+        settings.saveLastTabId(cfg.host, cfg.port, tabId)
         tabMessageSync.selectTab(tabId)
-        markTabRead(store.chromeState.value.config, tabId)
+        markTabRead(cfg, tabId)
     }
 
     private fun markTabRead(cfg: ConnectionConfig, tabId: String) {
@@ -1019,7 +1067,7 @@ class AgentsTermRepository(
                 "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
             }
             val tab = api.openSignInTab(cfg, tabId)
-            settings.saveLastTabId(tab.id)
+            settings.saveLastTabId(cfg.host, cfg.port, tab.id)
             tabMessageSync.markSyncedAndUpdate(
                 tabId = tab.id,
                 seq = tab.seq,
@@ -1127,7 +1175,7 @@ class AgentsTermRepository(
                     )
             }
             toolCallDetailsCache.clearTab(tabId)
-            settings.saveLastTabId(nextSelected)
+            settings.saveLastTabId(cfg.host, cfg.port, nextSelected)
             nextSelected?.let { tabMessageSync.subscribeTab(it) }
             resp.closedTab?.toTabRecord()
         }

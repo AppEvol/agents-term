@@ -99,6 +99,7 @@ internal fun WorkspaceNavigationShell(
     revivingClosedTabId: String? = null,
     isNotesSelected: Boolean = false,
     notesBadgeCount: Int = 0,
+    savedVmCount: Int = 0,
     actions: WorkspaceActions = WorkspaceActions(),
     content: @Composable () -> Unit,
 ) {
@@ -125,6 +126,8 @@ internal fun WorkspaceNavigationShell(
                     onOpenSettings = actions.onOpenSettings,
                     onOpenAppSettings = actions.onOpenAppSettings,
                     onReconnect = actions.onReconnect,
+                    savedVmCount = savedVmCount,
+                    onOpenVmSwitcher = actions.onOpenVmSwitcher,
                 )
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -189,6 +192,11 @@ internal fun WorkspaceNavigationShell(
                         actions.onOpenAppSettings()
                     },
                     onReconnect = actions.onReconnect,
+                    savedVmCount = savedVmCount,
+                    onOpenVmSwitcher = {
+                        scope.launch { drawerState.close() }
+                        actions.onOpenVmSwitcher()
+                    },
                 )
             },
             content = {

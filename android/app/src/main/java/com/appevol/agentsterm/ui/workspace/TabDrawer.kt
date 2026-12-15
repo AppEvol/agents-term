@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -118,6 +120,8 @@ fun TabDrawerContent(
     isNotesSelected: Boolean = false,
     notesBadgeCount: Int = 0,
     onSelectNotes: () -> Unit = {},
+    savedVmCount: Int = 0,
+    onOpenVmSwitcher: (() -> Unit)? = null,
 ) {
     ModalDrawerSheet(
         drawerContainerColor = AppTheme.surfaces.sidebarContainer,
@@ -142,6 +146,8 @@ fun TabDrawerContent(
             isNotesSelected = isNotesSelected,
             notesBadgeCount = notesBadgeCount,
             onSelectNotes = onSelectNotes,
+            savedVmCount = savedVmCount,
+            onOpenVmSwitcher = onOpenVmSwitcher,
         )
     }
 }
@@ -170,6 +176,8 @@ fun TabSidebarBody(
     isNotesSelected: Boolean = false,
     notesBadgeCount: Int = 0,
     onSelectNotes: () -> Unit = {},
+    savedVmCount: Int = 0,
+    onOpenVmSwitcher: (() -> Unit)? = null,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -237,42 +245,76 @@ fun TabSidebarBody(
                     ConnectionState.AUTH_ERROR -> header.semantic.danger
                     ConnectionState.DISCONNECTED -> header.semantic.idle
                 }
-            Box(
-                modifier =
-                    Modifier.size(10.dp)
-                        .clip(CircleShape)
-                        .background(connColor)
-                        .then(
-                            header.statusDotBorder?.let { Modifier.border(it, CircleShape) }
-                                ?: Modifier,
-                        ),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text =
-                        state.serverInfo?.hostname?.ifBlank { state.config.host }
-                            ?: state.config.host.ifBlank {
-                                stringResource(R.string.drawer_not_connected)
+            val switchVmLabel = stringResource(R.string.action_switch_vm)
+            val vmInfoModifier =
+                if (onOpenVmSwitcher != null) {
+                    Modifier.weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(themedCorner(10.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = switchVmLabel,
+                            onClick = onOpenVmSwitcher,
+                        )
+                        .testTag("drawer_vm_switcher_button")
+                } else {
+                    Modifier.weight(1f).heightIn(min = 48.dp)
+                }
+            Row(
+                modifier = vmInfoModifier,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier.size(10.dp)
+                            .clip(CircleShape)
+                            .background(connColor)
+                            .then(
+                                header.statusDotBorder?.let { Modifier.border(it, CircleShape) }
+                                    ?: Modifier,
+                            ),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text =
+                                state.serverInfo?.hostname?.ifBlank { state.config.host }
+                                    ?: state.config.host.ifBlank {
+                                        stringResource(R.string.drawer_not_connected)
+                                    },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (onOpenVmSwitcher != null && savedVmCount > 1) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = header.mutedContent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text =
+                            if (state.config.host.isNotBlank()) {
+                                "${state.config.host}:${state.config.port}"
+                            } else {
+                                "—"
                             },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text =
-                        if (state.config.host.isNotBlank()) {
-                            "${state.config.host}:${state.config.port}"
-                        } else {
-                            "—"
-                        },
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = MonoFontFamily,
-                    color = header.mutedContent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = MonoFontFamily,
+                        color = header.mutedContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(
                 onClick = onReconnect,

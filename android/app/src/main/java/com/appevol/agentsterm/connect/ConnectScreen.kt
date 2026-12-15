@@ -69,11 +69,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.SavedVmHost
+import com.appevol.agentsterm.data.savedVmHostKey
 import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.ui.SecureWindowEffect
 import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
@@ -145,6 +148,8 @@ data class ConnectScreenState(
     val bootstrapState: BootstrapUiState = BootstrapUiState(),
     val pendingPairing: ConnectionConfig? = null,
     val pendingSshAutofill: SshSetupAutofill? = null,
+    val pendingSavedVm: SavedVmHost? = null,
+    val savedVms: List<SavedVmHost> = emptyList(),
     val isTesting: Boolean = false,
     val errorMessage: String? = null,
     val canCancel: Boolean = false,
@@ -162,6 +167,7 @@ data class ConnectScreenActions(
     val onTrustNewHostKeyAndRetry: (SshBootstrapConfig) -> Unit = {},
     val onConsumedPendingPairing: () -> Unit = {},
     val onConsumedPendingSshAutofill: () -> Unit = {},
+    val onConsumedPendingSavedVm: () -> Unit = {},
     val onOpenAppSettings: () -> Unit = {},
 )
 
@@ -196,6 +202,8 @@ fun ConnectScreen(
     val bootstrapState = state.bootstrapState
     val pendingPairing = state.pendingPairing
     val pendingSshAutofill = state.pendingSshAutofill
+    val pendingSavedVm = state.pendingSavedVm
+    val savedVms = state.savedVms
     val isTesting = state.isTesting
     val errorMessage = state.errorMessage
     val canCancel = state.canCancel
@@ -301,6 +309,34 @@ fun ConnectScreen(
             daemonPortText = dPort.toString()
         }
         autofill.authMethod?.let { sshAuthMethod = it }
+    }
+
+    fun applySavedVm(vm: SavedVmHost) {
+        clearSshSecrets()
+        host = vm.host
+        portText = vm.port.toString()
+        token = vm.token
+        sshHost = vm.preferredSshHost
+        daemonPortText = vm.port.toString()
+        sshPortText = vm.sshPort.toString()
+        if (vm.sshUsername.isNotBlank()) {
+            sshUsername = vm.sshUsername
+        }
+        vm.sshAuthMethodKey?.let { sshAuthMethod = SshAuthMethod.fromStorageKey(it) }
+    }
+
+    LaunchedEffect(pendingSavedVm) {
+        if (pendingSavedVm != null) {
+            applySavedVm(pendingSavedVm)
+            mode =
+                when {
+                    pendingSavedVm.hasToken && !preferSshMode -> ConnectMode.DIRECT_URI
+                    pendingSavedVm.sshUsername.isNotBlank() || preferSshMode ->
+                        ConnectMode.SSH_BOOTSTRAP
+                    else -> ConnectMode.DIRECT_URI
+                }
+            actions.onConsumedPendingSavedVm()
+        }
     }
 
     LaunchedEffect(pendingPairing) {
@@ -580,6 +616,22 @@ fun ConnectScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (savedVms.isNotEmpty()) {
+                        val cleanedSshHost = cleanHost(sshHost)
+                        SavedVmAutofillSection(
+                            savedVms = savedVms,
+                            isSelected = { vm ->
+                                cleanedSshHost.isNotBlank() &&
+                                    (cleanedSshHost.equals(
+                                        vm.preferredSshHost,
+                                        ignoreCase = true,
+                                    ) || cleanedSshHost.equals(vm.host, ignoreCase = true))
+                            },
+                            enabled = !bootstrapState.isRunning,
+                            onSelect = ::applySavedVm,
+                        )
                     }
 
                     ThemedTextField(
@@ -1000,6 +1052,19 @@ fun ConnectScreen(
                         }
                     }
 
+                    if (savedVms.isNotEmpty()) {
+                        val currentDirectPort = parseDirectConnectPort(portText) ?: 7501
+                        val currentDirectKey = savedVmHostKey(host, currentDirectPort)
+                        SavedVmAutofillSection(
+                            savedVms = savedVms,
+                            isSelected = { vm ->
+                                host.isNotBlank() && currentDirectKey == vm.key
+                            },
+                            enabled = !isTesting,
+                            onSelect = ::applySavedVm,
+                        )
+                    }
+
                     ThemedTextField(
                         value = host,
                         onValueChange = { next ->
@@ -1192,6 +1257,45 @@ fun ConnectScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SavedVmAutofillSection(
+    savedVms: List<SavedVmHost>,
+    isSelected: (SavedVmHost) -> Boolean,
+    enabled: Boolean,
+    onSelect: (SavedVmHost) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("connect_recent_vms_section"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.connect_recent_vms_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (vm in savedVms) {
+                ThemedFilterChip(
+                    selected = isSelected(vm),
+                    onClick = { if (enabled) onSelect(vm) },
+                    label = {
+                        Text(
+                            text = vm.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier = Modifier.testTag("recent_vm_chip_${vm.key}"),
+                )
             }
         }
     }

@@ -246,6 +246,8 @@ internal fun WorkspaceScreen(
                 notes = notes,
             )
 
+        val savedVmHosts by
+            viewModel.vmSwitcherController.savedVmHosts.collectAsStateWithLifecycle()
         WorkspaceNavigationShell(
             isExpanded = isExpanded,
             drawerState = drawerState,
@@ -254,6 +256,7 @@ internal fun WorkspaceScreen(
             revivingClosedTabId = revivingClosedTabId,
             isNotesSelected = isNotesSelected,
             notesBadgeCount = notesBadgeCount,
+            savedVmCount = savedVmHosts.size,
             actions = workspaceActions,
         ) {
             WorkspaceScaffold(
@@ -482,6 +485,7 @@ private fun buildWorkspaceActions(
         onReviveClosedTab = { tabId -> handleReviveClosedTab(viewModel, env, tabId) },
         onOpenDesktop = { transientUi.activeModal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
+        onOpenVmSwitcher = { handleOpenVmSwitcher(viewModel, transientUi) },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
         onContinueInterruptedTabs = { viewModel.interruptedTabsController.continueAllNow() },
         onCancelAutoContinueInterruptedTabs = {
@@ -508,6 +512,15 @@ private fun buildWorkspaceActions(
             handleOpenActiveTabNotesPicker(viewModel, transientUi)
         },
     )
+}
+
+private fun handleOpenVmSwitcher(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+) {
+    viewModel.vmSwitcherController.refresh()
+    viewModel.vmSwitcherController.clearError()
+    transientUi.activeModal.value = WorkspaceModal.VmSwitcher
 }
 
 private fun handleDetachNoteFromActiveTab(
