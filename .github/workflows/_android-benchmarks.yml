@@ -101,20 +101,20 @@ jobs:
       matrix:
         shard:
           - id: baseline-profile
-            label: Baseline Profile & Profiled
+            label: Baseline Profile & Startup
             skip_profile_gen: 'false'
             upload_baseline_profile: 'true'
-            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile
+            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile
           - id: tab-switching
             label: Tab Switching, New Tab & Scroll
             skip_profile_gen: 'true'
             upload_baseline_profile: 'false'
             class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab
           - id: scroll-stream-pty-startup
-            label: Scroll, Stream, PTY & Cold Startup
+            label: Scroll, Stream & PTY
             skip_profile_gen: 'true'
             upload_baseline_profile: 'false'
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark
 
     steps:
       - name: Checkout repository
