@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
@@ -49,8 +51,8 @@ internal fun Modifier.background(gradient: BandedGradient): Modifier = drawBehin
  * Paints a bar's background: its banded gradient if it has one, otherwise its brush, and then its
  * comic sky and panel if it has them.
  */
-internal fun Modifier.barBackground(style: BarStyle): Modifier {
+internal fun Modifier.barBackground(style: BarStyle, barHeight: Dp = 64.dp): Modifier {
     val base = if (style.bands != null) background(style.bands) else background(style.background)
-    val withSky = style.sky?.let { base.skyBar(it) } ?: base
+    val withSky = style.sky?.let { base.skyBar(it, barHeight) } ?: base
     return style.garland?.let { withSky.garlandBar(it) } ?: withSky
 }

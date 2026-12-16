@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionState
@@ -53,6 +54,11 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
 
+/**
+ * ~30% shorter than Material 3's default 64.dp top bar so chat messages get more vertical space.
+ */
+private val WorkspaceTopBarHeight = 46.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceTopBar(
@@ -65,9 +71,10 @@ internal fun WorkspaceTopBar(
     actions: WorkspaceActions,
 ) {
     val titleBar = AppTheme.titleBar
-    TitleBarBackground {
+    TitleBarBackground(barHeight = WorkspaceTopBarHeight) {
         TopAppBar(
             modifier = Modifier.testTag("workspace_top_bar"),
+            expandedHeight = WorkspaceTopBarHeight,
             colors = titleBarColors(),
             navigationIcon = {
                 if (!isExpanded) {
@@ -181,7 +188,9 @@ private fun WorkspaceTopBarTitle(
             ) {
                 Text(
                     text = modelLabel,
-                    style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
+                    style =
+                        titleBarTitleStyle(MaterialTheme.typography.titleMedium)
+                            .copy(lineHeight = 20.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -206,7 +215,9 @@ private fun WorkspaceTopBarTitle(
                             activeTab != null -> activeTab.title
                             else -> stringResource(R.string.app_name)
                         },
-                    style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
+                    style =
+                        titleBarTitleStyle(MaterialTheme.typography.titleMedium)
+                            .copy(lineHeight = 20.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier =
@@ -245,7 +256,7 @@ private fun WorkspaceTopBarTitle(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
                     color = titleBar.mutedContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -257,7 +268,7 @@ private fun WorkspaceTopBarTitle(
             if (showSubtitle) {
                 Text(
                     text = harnessLabel,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
                     fontFamily = MonoFontFamily,
                     color = titleBar.mutedContent,
                     maxLines = 1,

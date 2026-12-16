@@ -271,9 +271,11 @@ internal fun DrawScope.drawCloud(center: Offset, unit: Float, fill: Color, ink: 
     )
 }
 
-/** The height of a top app bar: a sky bar's panel fills this much of the bottom of the bar. */
+/** The default height of a top app bar: a sky bar's panel fills the bottom bar height. */
 private val SkyBarPanelHeight = 64.dp
 private val SkyBarPanelInset = 5.dp
+private val CompactSkyBarPanelInset = 2.dp
+private val CompactSkyBarThreshold = 56.dp
 private val SkyBarPanelCorner = 12.dp
 
 /** A cloud in a sky bar: where its middle is across the bar, and its size. */
@@ -291,19 +293,21 @@ private val SkyBarClouds =
  * inked panel across the bottom [SkyBarPanelHeight] of the bar for its contents. The clouds peek
  * over the top of the panel, into the space behind the status bar.
  */
-internal fun Modifier.skyBar(trim: SkyTrim): Modifier =
+internal fun Modifier.skyBar(trim: SkyTrim, panelHeight: Dp = SkyBarPanelHeight): Modifier =
     when (trim.frame) {
-        PanelFrame.BRASS -> brassSkyBar(trim)
-        PanelFrame.INK -> comicSkyBar(trim)
+        PanelFrame.BRASS -> brassSkyBar(trim, panelHeight)
+        PanelFrame.INK -> comicSkyBar(trim, panelHeight)
     }
 
-private fun Modifier.comicSkyBar(trim: SkyTrim): Modifier = drawWithCache {
+private fun Modifier.comicSkyBar(trim: SkyTrim, panelHeight: Dp): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     val dots = halftonePath(this, w, h) { _, y -> 0.85f * (1f - y / (h * 0.8f)) }
-    val inset = SkyBarPanelInset.toPx()
+    val inset =
+        (if (panelHeight < CompactSkyBarThreshold) CompactSkyBarPanelInset else SkyBarPanelInset)
+            .toPx()
     val shadow = ComicShadowOffset.toPx()
-    val panelTop = (h - SkyBarPanelHeight.toPx()).coerceAtLeast(0f) + inset
+    val panelTop = (h - panelHeight.toPx()).coerceAtLeast(0f) + inset
     val panelSize = Size(w - inset * 2 - shadow, h - panelTop - inset - shadow)
     val corner = CornerRadius(SkyBarPanelCorner.toPx())
     val stroke = ComicInkWidth.toPx()

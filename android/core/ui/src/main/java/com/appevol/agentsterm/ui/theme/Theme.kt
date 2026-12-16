@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.TabStatus
 
@@ -66,8 +67,14 @@ fun AgentsTermTheme(
 
 /** Paints the theme's title bar behind a top app bar that uses [titleBarColors]. */
 @Composable
-fun TitleBarBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier = modifier.barBackground(AppTheme.chrome.titleBar)) { content() }
+fun TitleBarBackground(
+    modifier: Modifier = Modifier,
+    barHeight: Dp = 64.dp,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier = modifier.barBackground(AppTheme.chrome.titleBar, barHeight = barHeight)) {
+        content()
+    }
 }
 
 /** Top app bar colors for a bar wrapped in [TitleBarBackground]. */
