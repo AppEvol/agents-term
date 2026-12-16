@@ -599,49 +599,9 @@ class AgentChatAndTabsE2ETest {
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
         assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_FULL_ACCESS_SYSTEM_PROMPT, defaultSaved)
 
-        // 2) Edit the tab's system prompt via long-press tab options -> custom, then clear to empty
+        // 2) Create a Plan Only tab and verify default prompt omits the full-access close-tab line
         harness.closeSoftKeyboard()
-        harness.waitForTag("quick_tab_tab_1")
-        composeRule
-            .onNodeWithTag("quick_tab_tab_1")
-            .performSemanticsAction(SemanticsActions.OnLongClick)
-        harness.waitForTag("tab_option_system_prompt")
-        composeRule
-            .onNodeWithTag("tab_option_system_prompt")
-            .assertTextContains("Default", substring = true)
-        composeRule.onNodeWithTag("tab_option_system_prompt").performClick()
-        harness.waitForTag("edit_tab_system_prompt_input")
-        composeRule
-            .onNodeWithTag("edit_tab_system_prompt_input")
-            .performTextReplacement("Respond in short bullet points only.")
-        harness.closeSoftKeyboard()
-        composeRule
-            .onNodeWithTag("edit_tab_system_prompt_save")
-            .performSemanticsAction(SemanticsActions.OnClick)
-
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            activeDaemon.tabSystemPrompt("tab_1") == "Respond in short bullet points only."
-        }
-
-        harness.closeSoftKeyboard()
-        harness.waitForTag("quick_tab_tab_1")
-        composeRule
-            .onNodeWithTag("quick_tab_tab_1")
-            .performSemanticsAction(SemanticsActions.OnLongClick)
-        harness.waitForTag("tab_option_system_prompt")
-        composeRule
-            .onNodeWithTag("tab_option_system_prompt")
-            .assertTextContains("Custom", substring = true)
-        composeRule.onNodeWithTag("tab_option_system_prompt").performClick()
-        harness.waitForTag("edit_tab_system_prompt_switch")
-        composeRule.onNodeWithTag("edit_tab_system_prompt_switch").performClick()
-        composeRule.onNodeWithTag("edit_tab_system_prompt_save").performClick()
-
-        composeRule.waitUntil(timeoutMillis = 10_000L) {
-            activeDaemon.tabSystemPrompt("tab_1") == null
-        }
-
-        // 3) Create a Plan Only tab and verify default prompt omits the full-access close-tab line
+        harness.waitForTag("quick_tab_new_button")
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
@@ -652,7 +612,9 @@ class AgentChatAndTabsE2ETest {
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
         assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_SYSTEM_PROMPT, planSaved)
 
-        // 4) Create a coding-agent tab with system prompt toggled OFF (empty)
+        // 3) Create a coding-agent tab with system prompt toggled OFF (empty)
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_new_button")
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
@@ -664,7 +626,9 @@ class AgentChatAndTabsE2ETest {
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_3") }
         assertNull(activeDaemon.tabSystemPrompt("tab_3"))
 
-        // 5) Shell tab does not show system prompt controls
+        // 4) Shell tab does not show system prompt controls
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_new_button")
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()

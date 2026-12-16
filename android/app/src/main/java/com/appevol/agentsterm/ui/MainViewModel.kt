@@ -455,16 +455,6 @@ class MainViewModel(
         }
     }
 
-    fun updateTabSystemPrompt(
-        tabId: String,
-        systemPrompt: String?,
-        onUpdated: ((TabRecord) -> Unit)? = null,
-    ) {
-        viewModelScope.launch {
-            repo.updateTabSystemPrompt(tabId, systemPrompt).onSuccess { onUpdated?.invoke(it) }
-        }
-    }
-
     fun refreshModelsForAgent(agent: AgentKind, forceRefresh: Boolean = false) {
         if (agent.isShell) return
         viewModelScope.launch {

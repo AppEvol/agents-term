@@ -112,7 +112,6 @@ class AppNavigationTest {
                 WorkspaceModal.ModelPicker("tab_1") to "model_picker",
                 WorkspaceModal.RenameTab("tab_1") to "rename_tab",
                 WorkspaceModal.PermissionMode("tab_1") to "permission_mode",
-                WorkspaceModal.SystemPrompt("tab_1") to "system_prompt",
                 WorkspaceModal.QuickDebugDump(screenshotBase64 = null) to "quick_debug_dump",
                 WorkspaceModal.AppUpdate to "app_update",
                 WorkspaceModal.ArtifactViewer(sampleArtifact) to "artifact_viewer",

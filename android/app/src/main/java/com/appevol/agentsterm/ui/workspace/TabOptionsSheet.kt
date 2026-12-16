@@ -1,6 +1,5 @@
 package com.appevol.agentsterm.ui.workspace
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,8 +56,6 @@ internal data class TabOptionsUiState(
     val tab: TabRecord,
     val agentLabel: String,
     val isFinished: Boolean,
-    val modelLabel: String?,
-    val systemPromptStatus: SystemPromptStatus,
 )
 
 @Immutable
@@ -67,27 +64,9 @@ internal data class TabOptionsActions(
     val onTogglePin: () -> Unit = {},
     val onToggleTaskDone: () -> Unit = {},
     val onClose: () -> Unit = {},
-    val onChangeModel: () -> Unit = {},
     val onChangePermission: () -> Unit = {},
-    val onChangeSystemPrompt: () -> Unit = {},
     val onDismiss: () -> Unit = {},
 )
-
-internal enum class SystemPromptStatus(@param:StringRes val labelRes: Int) {
-    EMPTY(R.string.tab_option_value_empty),
-    DEFAULT(R.string.tab_option_value_default),
-    CUSTOM(R.string.tab_option_value_custom),
-}
-
-internal fun resolveSystemPromptStatus(
-    systemPrompt: String?,
-    defaultSystemPrompt: String,
-): SystemPromptStatus =
-    when {
-        systemPrompt.isNullOrBlank() -> SystemPromptStatus.EMPTY
-        systemPrompt.trim() == defaultSystemPrompt.trim() -> SystemPromptStatus.DEFAULT
-        else -> SystemPromptStatus.CUSTOM
-    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,29 +167,13 @@ internal fun TabOptionsContent(
         }
 
         if (!tab.agent.isShell) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TabConfigOptionRow(
-                    icon = AppIcons.AutoAwesome,
-                    title = stringResource(R.string.tab_option_model_label),
-                    value = uiState.modelLabel ?: stringResource(R.string.tab_option_value_default),
-                    onClick = actions.onChangeModel,
-                    modifier = Modifier.testTag("tab_option_model"),
-                )
-                TabConfigOptionRow(
-                    icon = AppIcons.Shield,
-                    title = stringResource(R.string.tab_option_permission_label),
-                    value = tab.permissionMode.displayLabel(),
-                    onClick = actions.onChangePermission,
-                    modifier = Modifier.testTag("tab_option_permission"),
-                )
-                TabConfigOptionRow(
-                    icon = AppIcons.Tune,
-                    title = stringResource(R.string.tab_option_system_prompt_label),
-                    value = stringResource(uiState.systemPromptStatus.labelRes),
-                    onClick = actions.onChangeSystemPrompt,
-                    modifier = Modifier.testTag("tab_option_system_prompt"),
-                )
-            }
+            TabConfigOptionRow(
+                icon = AppIcons.Shield,
+                title = stringResource(R.string.tab_option_permission_label),
+                value = tab.permissionMode.displayLabel(),
+                onClick = actions.onChangePermission,
+                modifier = Modifier.testTag("tab_option_permission"),
+            )
         }
     }
 }

@@ -1110,16 +1110,6 @@ class AgentsTermRepository(
         return updateTab(tabId, UpdateTabRequest(model = normalized))
     }
 
-    suspend fun updateTabSystemPrompt(tabId: String, systemPrompt: String?): Result<TabRecord> {
-        val normalized = systemPrompt?.trim().orEmpty()
-        debugRecorder?.record(
-            "ui",
-            "update_tab_system_prompt",
-            "Updating tab=$tabId systemPrompt=${if (normalized.isEmpty()) "(empty)" else "len=${normalized.length}"}",
-        )
-        return updateTab(tabId, UpdateTabRequest(systemPrompt = normalized))
-    }
-
     suspend fun updateTabStatus(tabId: String, status: TabStatus): Result<TabRecord> {
         debugRecorder?.record(
             "ui",

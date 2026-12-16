@@ -88,10 +88,6 @@ sealed interface WorkspaceModal {
         override val debugName: String = "permission_mode"
     }
 
-    data class SystemPrompt(val tabId: String) : WorkspaceModal {
-        override val debugName: String = "system_prompt"
-    }
-
     data class QuickDebugDump(val screenshotBase64: String?) : WorkspaceModal {
         override val debugName: String = "quick_debug_dump"
     }

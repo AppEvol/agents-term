@@ -64,8 +64,6 @@ class TabOptionsSheetUiTest {
                                 ),
                             agentLabel = "Claude",
                             isFinished = false,
-                            modelLabel = "Sonnet",
-                            systemPromptStatus = SystemPromptStatus.CUSTOM,
                         ),
                     actions =
                         TabOptionsActions(
@@ -73,9 +71,7 @@ class TabOptionsSheetUiTest {
                             onTogglePin = { triggered += "pin" },
                             onToggleTaskDone = { triggered += "done" },
                             onClose = { triggered += "close" },
-                            onChangeModel = { triggered += "model" },
                             onChangePermission = { triggered += "permission" },
-                            onChangeSystemPrompt = { triggered += "system_prompt" },
                         ),
                 )
             }
@@ -94,18 +90,19 @@ class TabOptionsSheetUiTest {
             .assertContentDescriptionEquals("Mark task done")
             .performClick()
         composeRule.onNodeWithTag("tab_option_close").assertTextContains("Close").performClick()
-        composeRule.onNodeWithTag("tab_option_model").assertTextContains("Sonnet").performClick()
         composeRule
             .onNodeWithTag("tab_option_permission")
             .assertTextContains("Plan Only")
             .performClick()
-        composeRule
-            .onNodeWithTag("tab_option_system_prompt")
-            .assertTextContains("Custom")
-            .performClick()
+        for (removedTag in listOf("tab_option_model", "tab_option_system_prompt")) {
+            assertTrue(
+                "Expected $removedTag to be absent from TabOptionsSheet",
+                composeRule.onAllNodesWithTag(removedTag).fetchSemanticsNodes().isEmpty(),
+            )
+        }
 
         assertEquals(
-            listOf("rename", "pin", "done", "close", "model", "permission", "system_prompt"),
+            listOf("rename", "pin", "done", "close", "permission"),
             triggered,
         )
         composeRule.assertAccessible("TabOptionsSheet_Agent")
@@ -126,8 +123,6 @@ class TabOptionsSheetUiTest {
                                 ),
                             agentLabel = "Claude",
                             isFinished = true,
-                            modelLabel = null,
-                            systemPromptStatus = SystemPromptStatus.DEFAULT,
                         ),
                     actions = TabOptionsActions(),
                 )
@@ -142,9 +137,7 @@ class TabOptionsSheetUiTest {
             .onNodeWithTag("tab_option_toggle_task_done")
             .assertTextContains("Active")
             .assertContentDescriptionEquals("Mark as active")
-        composeRule.onNodeWithTag("tab_option_model").assertTextContains("Default")
         composeRule.onNodeWithTag("tab_option_permission").assertTextContains("Full Access")
-        composeRule.onNodeWithTag("tab_option_system_prompt").assertTextContains("Default")
     }
 
     @Test
@@ -157,8 +150,6 @@ class TabOptionsSheetUiTest {
                             tab = sampleAgentTab(status = TabStatus.WORKING),
                             agentLabel = "Claude",
                             isFinished = false,
-                            modelLabel = "Sonnet",
-                            systemPromptStatus = SystemPromptStatus.EMPTY,
                         ),
                     actions = TabOptionsActions(),
                 )
@@ -174,7 +165,6 @@ class TabOptionsSheetUiTest {
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
-        composeRule.onNodeWithTag("tab_option_system_prompt").assertTextContains("Empty")
     }
 
     @Test
@@ -196,8 +186,6 @@ class TabOptionsSheetUiTest {
                             tab = shellTab,
                             agentLabel = "Shell",
                             isFinished = false,
-                            modelLabel = null,
-                            systemPromptStatus = SystemPromptStatus.EMPTY,
                         ),
                     actions = TabOptionsActions(),
                 )
@@ -210,9 +198,7 @@ class TabOptionsSheetUiTest {
         for (hiddenTag in
             listOf(
                 "tab_option_toggle_task_done",
-                "tab_option_model",
                 "tab_option_permission",
-                "tab_option_system_prompt",
             )) {
             assertTrue(
                 "Expected $hiddenTag to be hidden for shell tabs",
@@ -254,19 +240,5 @@ class TabOptionsSheetUiTest {
         composeRule.onNodeWithTag("drawer_tab_tab_1").performTouchInput { longClick() }
         composeRule.onNodeWithTag("drawer_tab_tab_2").performTouchInput { longClick() }
         assertEquals(listOf("tab_1", "tab_2"), opened)
-    }
-
-    @Test
-    fun resolveSystemPromptStatusDistinguishesEmptyDefaultAndCustom() {
-        assertEquals(SystemPromptStatus.EMPTY, resolveSystemPromptStatus(null, "default prompt"))
-        assertEquals(SystemPromptStatus.EMPTY, resolveSystemPromptStatus("   ", "default prompt"))
-        assertEquals(
-            SystemPromptStatus.DEFAULT,
-            resolveSystemPromptStatus("  default prompt  ", "default prompt"),
-        )
-        assertEquals(
-            SystemPromptStatus.CUSTOM,
-            resolveSystemPromptStatus("Be concise.", "default prompt"),
-        )
     }
 }

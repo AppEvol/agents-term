@@ -38,12 +38,7 @@
     <string name="tab_option_done_short">Done</string>
     <string name="tab_option_active_short">Active</string>
     <string name="tab_option_close_short">Close</string>
-    <string name="tab_option_model_label">Model</string>
     <string name="tab_option_permission_label">Permission mode</string>
-    <string name="tab_option_system_prompt_label">System prompt</string>
-    <string name="tab_option_value_default">Default</string>
-    <string name="tab_option_value_custom">Custom</string>
-    <string name="tab_option_value_empty">Empty</string>
     <string name="action_send">Send message</string>
     <string name="action_voice_input">Voice input</string>
     <string name="action_voice_cancel">Cancel voice recording</string>
@@ -303,9 +298,6 @@
     <string name="new_tab_system_prompt_hide">Hide editor</string>
     <string name="new_tab_system_prompt_reset">Reset default</string>
     <string name="new_tab_system_prompt_placeholder">Instructions passed to the agent harness…</string>
-    <string name="dialog_system_prompt_title">Tab System Prompt</string>
-    <string name="dialog_system_prompt_include_label">Include system prompt</string>
-    <string name="dialog_system_prompt_note">Applies to this tab\'s agent harness on subsequent turns. Turn off or leave empty to send no custom system prompt.</string>
     <plurals name="drawer_finished_count">
         <item quantity="one">%1$d finished</item>
         <item quantity="other">%1$d finished</item>

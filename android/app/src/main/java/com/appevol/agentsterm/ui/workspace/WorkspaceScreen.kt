@@ -175,28 +175,19 @@ internal fun WorkspaceScreen(
         onDispose { viewModel.updateOverlayState(activeModal = null, drawerOpen = false) }
     }
 
-    val openModelPickerForTab: (String) -> Unit =
+    val openModelPickerForActiveTab =
         remember(viewModel, transientUi) {
-            { tabId ->
+            {
                 val currentState = viewModel.chromeState.value
-                val target = currentState.tabs.firstOrNull { it.id == tabId }
-                if (target != null && !target.agent.isShell) {
-                    transientUi.activeModal.value = WorkspaceModal.ModelPicker(target.id)
+                val current = currentState.activeTab
+                if (current != null && !current.agent.isShell) {
+                    transientUi.activeModal.value = WorkspaceModal.ModelPicker(current.id)
                     val serverAgent =
-                        currentState.serverInfo?.agents?.firstOrNull { it.type == target.agent }
+                        currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
                     if (serverAgent == null || serverAgent.models.isEmpty()) {
-                        viewModel.refreshModelsForAgent(target.agent, forceRefresh = false)
+                        viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
                     }
                 }
-            }
-        }
-    val openModelPickerForActiveTab =
-        remember(viewModel, openModelPickerForTab) {
-            {
-                viewModel.chromeState.value.activeTab?.let { active ->
-                    openModelPickerForTab(active.id)
-                }
-                Unit
             }
         }
 
@@ -208,7 +199,6 @@ internal fun WorkspaceScreen(
             drawerState = drawerState,
             transientUi = transientUi,
             openModelPickerForActiveTab = openModelPickerForActiveTab,
-            openModelPickerForTab = openModelPickerForTab,
         )
 
     val workspaceChatActions =
@@ -393,7 +383,6 @@ private fun rememberWorkspaceActions(
     drawerState: DrawerState,
     transientUi: WorkspaceTransientUiState,
     openModelPickerForActiveTab: () -> Unit,
-    openModelPickerForTab: (String) -> Unit,
 ): WorkspaceActions {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -422,20 +411,8 @@ private fun rememberWorkspaceActions(
                 view = view,
             )
         }
-    return remember(
-        viewModel,
-        env,
-        transientUi,
-        openModelPickerForActiveTab,
-        openModelPickerForTab,
-    ) {
-        buildWorkspaceActions(
-            viewModel,
-            env,
-            transientUi,
-            openModelPickerForActiveTab,
-            openModelPickerForTab,
-        )
+    return remember(viewModel, env, transientUi, openModelPickerForActiveTab) {
+        buildWorkspaceActions(viewModel, env, transientUi, openModelPickerForActiveTab)
     }
 }
 
@@ -454,7 +431,6 @@ private fun buildWorkspaceActions(
     env: WorkspaceHostEnv,
     transientUi: WorkspaceTransientUiState,
     openModelPickerForActiveTab: () -> Unit,
-    openModelPickerForTab: (String) -> Unit,
 ): WorkspaceActions {
     fun openRecentlyClosed() = handleOpenRecentlyClosed(viewModel, transientUi)
     val modal = transientUi.activeModal
@@ -470,9 +446,7 @@ private fun buildWorkspaceActions(
         onDismissTaskSummary = { handleDismissTaskSummary(transientUi) },
         onRenameTab = { tabId -> modal.value = WorkspaceModal.RenameTab(tabId) },
         onChangePermission = { tabId -> modal.value = WorkspaceModal.PermissionMode(tabId) },
-        onChangeSystemPrompt = { tabId -> modal.value = WorkspaceModal.SystemPrompt(tabId) },
         onChangeModel = openModelPickerForActiveTab,
-        onChangeModelForTab = openModelPickerForTab,
         onTogglePinTab = { tab, pin -> handleTogglePinTab(viewModel, env, tab, pin) },
         onToggleTaskDone = { tab, markDone -> handleToggleTaskDone(viewModel, env, tab, markDone) },
         onDeleteTab = { tabId -> handleDeleteTab(viewModel, env, tabId) },
