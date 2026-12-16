@@ -126,7 +126,11 @@ class RealVmDockerE2ETest {
             .onNodeWithTag("ssh_daemon_port_input")
             .performScrollTo()
             .performTextReplacement(daemonPort)
-        composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("auth_password")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("ssh_password_input")
         composeRule
             .onNodeWithTag("ssh_password_input")

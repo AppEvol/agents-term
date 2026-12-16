@@ -331,7 +331,6 @@ dependencies {
     implementation(libs.okio)
     runtimeOnly(libs.androidx.compose.runtime.tracing)
     runtimeOnly(libs.androidx.profileinstaller)
-    runtimeOnly(libs.androidx.tracing.perfetto.binary)
     runtimeOnly(libs.kotlinx.coroutines.android)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)

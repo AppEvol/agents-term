@@ -102,7 +102,7 @@ For CI-recorded daemon and Android Perfetto trace artifacts and one-click viewin
 
 ## Tracing the Android App (Perfetto)
 
-The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`android/core/markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing` + `androidx.tracing:tracing-perfetto-binary`) and `ReportDrawnWhen` for time-to-full-display.
+The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`android/core/markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing`) and `ReportDrawnWhen` for time-to-full-display.
 
 Instrumented hot paths (static names only, no user content):
 

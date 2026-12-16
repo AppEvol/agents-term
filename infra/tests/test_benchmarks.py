@@ -1216,14 +1216,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
         )
-        self.assertIn(
-            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true",
-            default_cmd,
-        )
+        self.assertFalse(any("fullTracing" in arg for arg in default_cmd))
 
         device_cmd = android_macrobenchmark.build_gradle_command(
             suppress_errors="",
-            enable_full_tracing=False,
             disable_utp_additional_test_output=False,
             extra_gradle_args=(
                 "-Pandroid.testInstrumentationRunnerArguments.class=com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark",
