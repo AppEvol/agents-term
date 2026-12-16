@@ -46,6 +46,8 @@ skip = [
     { crate = "cpufeatures@0.2", reason = "Transitive dep of yawc 0.5 via sha1 0.10" },
     { crate = "crypto-common@0.1", reason = "Transitive dep of yawc 0.5 via sha1 0.10" },
     { crate = "digest@0.10", reason = "Transitive dep of yawc 0.5 via sha1 0.10" },
+    # `yawc` 0.5 still depends on `base64` 0.22 while the daemon uses `base64` 0.23.
+    { crate = "base64@0.22", reason = "Transitive dep of yawc 0.5" },
 ]
 skip-tree = []
 
