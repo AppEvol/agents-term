@@ -25,6 +25,3 @@ internal fun PermissionMode.displayDescription(): String =
         PermissionMode.PLAN -> "Read-only"
         PermissionMode.DEFAULT -> "Ask before running tools"
     }
-
-internal fun formatPermissionModeMenuLabel(mode: PermissionMode): String =
-    "Permission mode (${mode.displayLabel()})"

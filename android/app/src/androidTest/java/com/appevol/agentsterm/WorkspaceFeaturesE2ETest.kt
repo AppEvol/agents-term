@@ -3,6 +3,7 @@ package com.appevol.agentsterm
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -202,9 +203,15 @@ class WorkspaceFeaturesE2ETest {
         launchWithPairingUri(activeDaemon)
         waitForText("Transcript preserved after revive")
 
-        // Close the active tab; the empty workspace offers Recently Closed Tabs.
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        composeRule.onNodeWithText("Close tab").performClick()
+        // Close the active tab via long-press tab options; empty workspace offers Recently Closed
+        // Tabs.
+        closeSoftKeyboard()
+        waitForTag("quick_tab_tab_live")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_live")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        waitForTag("tab_option_close")
+        composeRule.onNodeWithTag("tab_option_close").performClick()
         waitForTag("empty_recently_closed_button")
 
         composeRule.onNodeWithTag("empty_recently_closed_button").performClick()
@@ -255,10 +262,15 @@ class WorkspaceFeaturesE2ETest {
         launchWithPairingUri(activeDaemon)
         waitForTag("composer_input")
 
-        // Switch permission mode from default -> plan.
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (Ask / Safe)")
-        composeRule.onNodeWithText("Permission mode (Ask / Safe)").performClick()
+        // Switch permission mode from default -> plan via long-press tab options.
+        closeSoftKeyboard()
+        waitForTag("quick_tab_tab_perm")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_perm")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        waitForTag("tab_option_permission")
+        composeRule.onNodeWithTag("tab_option_permission").assertTextContains("Ask / Safe")
+        composeRule.onNodeWithTag("tab_option_permission").performClick()
         waitForText("Tool Permission Mode")
         composeRule.onNodeWithTag("permission_option_default").assertIsSelected()
         composeRule.onNodeWithText("Plan Only").performClick()
@@ -267,9 +279,14 @@ class WorkspaceFeaturesE2ETest {
         }
 
         // Switch permission mode from plan -> full-access.
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (Plan Only)")
-        composeRule.onNodeWithText("Permission mode (Plan Only)").performClick()
+        closeSoftKeyboard()
+        waitForTag("quick_tab_tab_perm")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_perm")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        waitForTag("tab_option_permission")
+        composeRule.onNodeWithTag("tab_option_permission").assertTextContains("Plan Only")
+        composeRule.onNodeWithTag("tab_option_permission").performClick()
         waitForText("Tool Permission Mode")
         composeRule.onNodeWithTag("permission_option_plan").assertIsSelected()
         composeRule.onNodeWithText("Full Access").performClick()
@@ -277,9 +294,13 @@ class WorkspaceFeaturesE2ETest {
             activeDaemon.tabPermissionMode("tab_perm") == PermissionMode.FULL_ACCESS
         }
 
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        waitForText("Permission mode (Full Access)")
-        composeRule.onNodeWithText("Permission mode (Full Access)").assertIsDisplayed()
+        closeSoftKeyboard()
+        waitForTag("quick_tab_tab_perm")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_perm")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        waitForTag("tab_option_permission")
+        composeRule.onNodeWithTag("tab_option_permission").assertTextContains("Full Access")
     }
 
     @Test

@@ -39,7 +39,6 @@ import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
@@ -64,7 +63,6 @@ private val WorkspaceTopBarHeight = 46.dp
 internal fun WorkspaceTopBar(
     state: WorkspaceChromeState,
     activeTab: TabRecord?,
-    activeTabFinished: Boolean,
     activeModelInfo: String?,
     isExpanded: Boolean,
     uiState: WorkspaceChromeUiState,
@@ -122,10 +120,6 @@ internal fun WorkspaceTopBar(
                     }
                 }
                 WorkspaceOverflowMenuButton(
-                    state = state,
-                    activeTab = activeTab,
-                    activeTabFinished = activeTabFinished,
-                    activeModelInfo = activeModelInfo,
                     uiState = uiState,
                     actions = actions,
                 )
@@ -288,10 +282,6 @@ private fun WorkspaceTopBarTitle(
 
 @Composable
 private fun WorkspaceOverflowMenuButton(
-    state: WorkspaceChromeState,
-    activeTab: TabRecord?,
-    activeTabFinished: Boolean,
-    activeModelInfo: String?,
     uiState: WorkspaceChromeUiState,
     actions: WorkspaceActions,
 ) {
@@ -362,34 +352,6 @@ private fun WorkspaceOverflowMenuButton(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            if (!uiState.isNotesSelected && activeTab != null) {
-                ActiveTabOverflowMenuItems(
-                    activeTab = activeTab,
-                    activeTabFinished = activeTabFinished,
-                    activeModelInfo = activeModelInfo,
-                    defaultSystemPrompt = uiState.defaultSystemPrompt,
-                    actions = actions,
-                )
-            }
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        if (state.closedTabs.isNotEmpty()) {
-                            stringResource(
-                                R.string.action_recently_closed_tabs_count,
-                                state.closedTabs.size,
-                            )
-                        } else {
-                            stringResource(R.string.action_recently_closed_tabs)
-                        },
-                    )
-                },
-                onClick = {
-                    actions.onToggleOverflow(false)
-                    actions.onOpenRecentlyClosed()
-                },
-                modifier = Modifier.testTag("menu_recently_closed_tabs"),
-            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.action_desktop)) },
                 onClick = {
@@ -416,99 +378,4 @@ private fun WorkspaceOverflowMenuButton(
             )
         }
     }
-}
-
-@Composable
-private fun ActiveTabOverflowMenuItems(
-    activeTab: TabRecord,
-    activeTabFinished: Boolean,
-    activeModelInfo: String?,
-    defaultSystemPrompt: String,
-    actions: WorkspaceActions,
-) {
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.action_rename_tab)) },
-        onClick = {
-            actions.onToggleOverflow(false)
-            actions.onRenameTab()
-        },
-        modifier = Modifier.testTag("menu_rename_tab"),
-    )
-    DropdownMenuItem(
-        text = {
-            Text(
-                stringResource(
-                    if (activeTab.pinned) R.string.action_unpin_tab else R.string.action_pin_tab,
-                ),
-            )
-        },
-        onClick = {
-            actions.onToggleOverflow(false)
-            actions.onTogglePinTab(activeTab, !activeTab.pinned)
-        },
-        modifier = Modifier.testTag("menu_toggle_pin_tab"),
-    )
-    if (!activeTab.agent.isShell) {
-        DropdownMenuItem(
-            text = { Text("Model (${activeModelInfo ?: "Default"})") },
-            onClick = {
-                actions.onToggleOverflow(false)
-                actions.onChangeModel()
-            },
-            modifier = Modifier.testTag("menu_change_model"),
-        )
-        DropdownMenuItem(
-            text = { Text(formatPermissionModeMenuLabel(activeTab.permissionMode)) },
-            onClick = {
-                actions.onToggleOverflow(false)
-                actions.onChangePermission()
-            },
-            modifier = Modifier.testTag("menu_permission_mode"),
-        )
-        val activeSystemPrompt = activeTab.systemPrompt
-        val systemPromptStatus =
-            when {
-                activeSystemPrompt.isNullOrBlank() -> "Empty"
-                activeSystemPrompt.trim() == defaultSystemPrompt.trim() -> "Default"
-                else -> "Custom"
-            }
-        DropdownMenuItem(
-            text = { Text("System prompt ($systemPromptStatus)") },
-            onClick = {
-                actions.onToggleOverflow(false)
-                actions.onChangeSystemPrompt()
-            },
-            modifier = Modifier.testTag("menu_system_prompt"),
-        )
-        if (activeTab.status != TabStatus.WORKING) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        stringResource(
-                            if (activeTabFinished) R.string.action_mark_tab_active
-                            else R.string.action_mark_task_done,
-                        ),
-                    )
-                },
-                onClick = {
-                    actions.onToggleOverflow(false)
-                    actions.onToggleTaskDone(activeTab, !activeTabFinished)
-                },
-                modifier = Modifier.testTag("menu_toggle_task_done"),
-            )
-        }
-    }
-    DropdownMenuItem(
-        text = {
-            Text(
-                text = stringResource(R.string.action_close_tab),
-                color = AppTheme.colors.danger,
-            )
-        },
-        onClick = {
-            actions.onToggleOverflow(false)
-            actions.onDeleteTab(activeTab.id)
-        },
-        modifier = Modifier.testTag("menu_close_tab"),
-    )
 }

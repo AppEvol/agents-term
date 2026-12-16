@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -368,8 +369,7 @@ class QuickTabStripUiTest {
                     pinned = true,
                 ),
             )
-        var showOverflow by mutableStateOf(false)
-        val toggledPins = mutableListOf<Pair<String, Boolean>>()
+        val openedOptionsFor = mutableListOf<String>()
 
         composeRule.setContent {
             AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
@@ -383,11 +383,9 @@ class QuickTabStripUiTest {
                         ),
                     isExpanded = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    uiState = WorkspaceChromeUiState(showOverflowMenu = showOverflow),
                     actions =
                         WorkspaceActions(
-                            onToggleOverflow = { showOverflow = it },
-                            onTogglePinTab = { tab, pin -> toggledPins += tab.id to pin },
+                            onOpenTabOptions = { tabId -> openedOptionsFor += tabId },
                         ),
                 )
             }
@@ -408,11 +406,10 @@ class QuickTabStripUiTest {
             composeRule.onAllNodesWithTag("topbar_pinned_icon").fetchSemanticsNodes().isEmpty(),
         )
 
-        // Overflow menu toggles pin state for the active tab.
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("menu_toggle_pin_tab").assertIsDisplayed().performClick()
-        assertEquals(listOf("tab_2" to false), toggledPins)
+        // Long-pressing a bottom tab pill opens its tab options panel (active or inactive).
+        composeRule.onNodeWithTag("quick_tab_tab_2").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("quick_tab_tab_1").performTouchInput { longClick() }
+        assertEquals(listOf("tab_2", "tab_1"), openedOptionsFor)
     }
 
     @Test

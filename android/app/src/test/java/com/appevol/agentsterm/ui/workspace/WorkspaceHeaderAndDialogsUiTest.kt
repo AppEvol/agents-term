@@ -84,8 +84,7 @@ class WorkspaceHeaderAndDialogsUiTest {
         )
 
     @Test
-    fun overflowMenuUsesHumanReadablePermissionModeLabels() {
-        var mode by mutableStateOf(PermissionMode.DEFAULT)
+    fun overflowMenuShowsOnlyWorkspaceAndAppActions() {
         composeRule.setContent {
             val tab =
                 TabRecord(
@@ -93,14 +92,13 @@ class WorkspaceHeaderAndDialogsUiTest {
                     title = "Claude · repo",
                     agent = AgentKind.Claude,
                     cwd = "/home/ned/repo",
-                    permissionMode = mode,
+                    permissionMode = PermissionMode.DEFAULT,
                     status = TabStatus.IDLE,
                 )
             AgentsTermTheme {
                 WorkspaceTopBar(
                     state = workspaceState(tab),
                     activeTab = tab,
-                    activeTabFinished = false,
                     activeModelInfo = "Sonnet",
                     isExpanded = false,
                     uiState = WorkspaceChromeUiState(showOverflowMenu = true),
@@ -109,20 +107,24 @@ class WorkspaceHeaderAndDialogsUiTest {
             }
         }
 
-        val expectedLabels =
+        composeRule.onNodeWithTag("menu_desktop").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_app_settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_vm_settings").assertIsDisplayed()
+        for (removedTag in
             listOf(
-                PermissionMode.DEFAULT to "Permission mode (Ask / Safe)",
-                PermissionMode.PLAN to "Permission mode (Plan Only)",
-                PermissionMode.ACCEPT_EDITS to "Permission mode (Accept Edits)",
-                PermissionMode.FULL_ACCESS to "Permission mode (Full Access)",
+                "menu_rename_tab",
+                "menu_toggle_pin_tab",
+                "menu_change_model",
+                "menu_permission_mode",
+                "menu_system_prompt",
+                "menu_toggle_task_done",
+                "menu_close_tab",
+                "menu_recently_closed_tabs",
+            )) {
+            assertTrue(
+                "Expected $removedTag to be absent from overflow menu",
+                composeRule.onAllNodesWithTag(removedTag).fetchSemanticsNodes().isEmpty(),
             )
-        for ((nextMode, expected) in expectedLabels) {
-            mode = nextMode
-            composeRule.waitForIdle()
-            composeRule
-                .onNodeWithTag("menu_permission_mode")
-                .assertIsDisplayed()
-                .assertTextEquals(expected)
         }
     }
 
@@ -246,7 +248,6 @@ class WorkspaceHeaderAndDialogsUiTest {
                     pinned = true,
                 ),
             )
-        var finished by mutableStateOf(false)
         var activeModelInfo by mutableStateOf<String?>("Default · Gemini 4 Neon (High)")
         var modelPickerOpens = 0
         var taskSummaryToggles = 0
@@ -257,7 +258,6 @@ class WorkspaceHeaderAndDialogsUiTest {
                     WorkspaceTopBar(
                         state = workspaceState(activeTab),
                         activeTab = activeTab,
-                        activeTabFinished = finished,
                         activeModelInfo = activeModelInfo,
                         isExpanded = false,
                         uiState = WorkspaceChromeUiState(debugSharingEnabled = true),
@@ -302,7 +302,6 @@ class WorkspaceHeaderAndDialogsUiTest {
                 status = TabStatus.DONE,
             )
         activeModelInfo = "Opus 5.5"
-        finished = true
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("model_picker_chip")
@@ -326,7 +325,6 @@ class WorkspaceHeaderAndDialogsUiTest {
                 status = TabStatus.IDLE,
             )
         activeModelInfo = null
-        finished = false
         composeRule.waitForIdle()
         assertTrue(
             composeRule.onAllNodesWithTag("model_picker_chip").fetchSemanticsNodes().isEmpty(),

@@ -325,9 +325,14 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("drawer_tab_tab_2").performClick()
         harness.waitForText("Build Shell")
 
-        // Rename active tab via overflow menu
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        composeRule.onNodeWithText("Rename tab").performClick()
+        // Rename active tab via long-press tab options sheet
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_tab_2")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_2")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_rename")
+        composeRule.onNodeWithTag("tab_option_rename").performClick()
         harness.waitForText("Rename Tab")
         composeRule
             .onNode(hasSetTextAction() and hasText("Build Shell"))
@@ -343,9 +348,15 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("connect_back_button").performClick()
         harness.waitForText("Renamed Shell")
 
-        // Close the active tab via overflow menu and confirm fallback to Primary Agent
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        composeRule.onNodeWithText("Close tab").performClick()
+        // Close the active tab via long-press tab options sheet and confirm fallback to Primary
+        // Agent
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_tab_2")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_2")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_close")
+        composeRule.onNodeWithTag("tab_option_close").performClick()
         harness.waitForText("Hello from Primary Agent")
     }
 
@@ -491,8 +502,13 @@ class AgentChatAndTabsE2ETest {
 
         // 2) Close the tab (returning to empty workspace) and open New Tab: must remember last
         // folder
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        composeRule.onNodeWithText("Close tab").performClick()
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_tab_1")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_1")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_close")
+        composeRule.onNodeWithTag("tab_option_close").performClick()
         harness.waitForText("Connected to ci-test-vm")
 
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
@@ -583,13 +599,17 @@ class AgentChatAndTabsE2ETest {
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
         assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_FULL_ACCESS_SYSTEM_PROMPT, defaultSaved)
 
-        // 2) Edit the tab's system prompt via overflow menu -> custom, then clear to empty
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        harness.waitForTag("menu_system_prompt")
+        // 2) Edit the tab's system prompt via long-press tab options -> custom, then clear to empty
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_tab_1")
         composeRule
-            .onNodeWithTag("menu_system_prompt")
+            .onNodeWithTag("quick_tab_tab_1")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_system_prompt")
+        composeRule
+            .onNodeWithTag("tab_option_system_prompt")
             .assertTextContains("Default", substring = true)
-        composeRule.onNodeWithTag("menu_system_prompt").performClick()
+        composeRule.onNodeWithTag("tab_option_system_prompt").performClick()
         harness.waitForTag("edit_tab_system_prompt_input")
         composeRule
             .onNodeWithTag("edit_tab_system_prompt_input")
@@ -603,12 +623,16 @@ class AgentChatAndTabsE2ETest {
             activeDaemon.tabSystemPrompt("tab_1") == "Respond in short bullet points only."
         }
 
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        harness.waitForTag("menu_system_prompt")
+        harness.closeSoftKeyboard()
+        harness.waitForTag("quick_tab_tab_1")
         composeRule
-            .onNodeWithTag("menu_system_prompt")
+            .onNodeWithTag("quick_tab_tab_1")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_system_prompt")
+        composeRule
+            .onNodeWithTag("tab_option_system_prompt")
             .assertTextContains("Custom", substring = true)
-        composeRule.onNodeWithTag("menu_system_prompt").performClick()
+        composeRule.onNodeWithTag("tab_option_system_prompt").performClick()
         harness.waitForTag("edit_tab_system_prompt_switch")
         composeRule.onNodeWithTag("edit_tab_system_prompt_switch").performClick()
         composeRule.onNodeWithTag("edit_tab_system_prompt_save").performClick()
@@ -700,10 +724,13 @@ class AgentChatAndTabsE2ETest {
         harness.sendComposerMessage("finish_task ship update", dismissKeyboardAfter = true)
 
         harness.waitForTag("quick_tab_done_icon_tab_active", useUnmergedTree = true)
-        composeRule.onNodeWithTag("overflow_menu_button").performClick()
-        harness.waitForTag("menu_toggle_task_done")
-        composeRule.onNodeWithTag("menu_toggle_task_done").assertTextContains("Mark as active")
-        composeRule.onNodeWithTag("menu_toggle_task_done").performClick()
+        harness.waitForTag("quick_tab_tab_active")
+        composeRule
+            .onNodeWithTag("quick_tab_tab_active")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        harness.waitForTag("tab_option_toggle_task_done")
+        composeRule.onNodeWithTag("tab_option_toggle_task_done").assertTextContains("Active")
+        composeRule.onNodeWithTag("tab_option_toggle_task_done").performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             composeRule

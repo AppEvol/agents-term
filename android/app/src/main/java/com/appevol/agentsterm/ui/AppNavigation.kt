@@ -72,19 +72,23 @@ sealed interface WorkspaceModal {
         override val debugName: String = "recently_closed"
     }
 
-    data object ModelPicker : WorkspaceModal {
+    data class TabOptions(val tabId: String) : WorkspaceModal {
+        override val debugName: String = "tab_options"
+    }
+
+    data class ModelPicker(val tabId: String) : WorkspaceModal {
         override val debugName: String = "model_picker"
     }
 
-    data object RenameTab : WorkspaceModal {
+    data class RenameTab(val tabId: String) : WorkspaceModal {
         override val debugName: String = "rename_tab"
     }
 
-    data object PermissionMode : WorkspaceModal {
+    data class PermissionMode(val tabId: String) : WorkspaceModal {
         override val debugName: String = "permission_mode"
     }
 
-    data object SystemPrompt : WorkspaceModal {
+    data class SystemPrompt(val tabId: String) : WorkspaceModal {
         override val debugName: String = "system_prompt"
     }
 
