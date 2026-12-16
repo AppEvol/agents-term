@@ -47,25 +47,9 @@ class WorkspaceHeaderHelpersTest {
         assertEquals("Plan Only", PermissionMode.PLAN.displayLabel())
         assertEquals("Ask / Safe", PermissionMode.DEFAULT.displayLabel())
 
-        assertEquals(
-            "Permission mode (Full Access)",
-            formatPermissionModeMenuLabel(PermissionMode.FULL_ACCESS),
-        )
-        assertEquals(
-            "Permission mode (Accept Edits)",
-            formatPermissionModeMenuLabel(PermissionMode.ACCEPT_EDITS),
-        )
-        assertEquals(
-            "Permission mode (Plan Only)",
-            formatPermissionModeMenuLabel(PermissionMode.PLAN),
-        )
-        assertEquals(
-            "Permission mode (Ask / Safe)",
-            formatPermissionModeMenuLabel(PermissionMode.DEFAULT),
-        )
         for (mode in PermissionMode.entries) {
             assertTrue(mode.displayDescription().isNotBlank())
-            assertFalse(formatPermissionModeMenuLabel(mode).contains(mode.wireValue))
+            assertFalse(mode.displayLabel().contains(mode.wireValue))
         }
     }
 

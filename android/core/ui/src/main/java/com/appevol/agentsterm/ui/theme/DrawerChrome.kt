@@ -1,9 +1,11 @@
 package com.appevol.agentsterm.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -393,12 +395,15 @@ fun ThemedDrawerActionCard(
 }
 
 /** Selectable tab card in the tab drawer/sidebar, providing [DrawerTabRowTokens] to its content. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ThemedDrawerTabCard(
     selected: Boolean,
     finished: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     content: @Composable (DrawerTabRowTokens) -> Unit,
 ) {
     val chrome = AppTheme.chrome
@@ -579,7 +584,17 @@ fun ThemedDrawerTabCard(
                         PanelStyle.Retro -> Modifier
                     },
                 )
-                .clickable(onClick = onClick),
+                .then(
+                    if (onLongClick != null) {
+                        Modifier.combinedClickable(
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                            onLongClickLabel = onLongClickLabel,
+                        )
+                    } else {
+                        Modifier.clickable(onClick = onClick)
+                    },
+                ),
     ) {
         content(tokens)
     }

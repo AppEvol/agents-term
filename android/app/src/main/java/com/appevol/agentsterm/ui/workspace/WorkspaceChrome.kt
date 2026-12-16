@@ -120,6 +120,7 @@ internal fun WorkspaceNavigationShell(
                     onNewTab = actions.onNewTab,
                     onDeleteTab = actions.onDeleteTab,
                     onTogglePinTab = actions.onTogglePinTab,
+                    onOpenTabOptions = actions.onOpenTabOptions,
                     onCloseFinishedTabs = actions.onCloseFinishedTabs,
                     onOpenRecentlyClosed = actions.onOpenRecentlyClosed,
                     onReviveClosedTab = actions.onReviveClosedTab,
@@ -177,6 +178,10 @@ internal fun WorkspaceNavigationShell(
                     },
                     onDeleteTab = actions.onDeleteTab,
                     onTogglePinTab = actions.onTogglePinTab,
+                    onOpenTabOptions = { tabId ->
+                        scope.launch { drawerState.close() }
+                        actions.onOpenTabOptions(tabId)
+                    },
                     onCloseFinishedTabs = actions.onCloseFinishedTabs,
                     onOpenRecentlyClosed = {
                         scope.launch { drawerState.close() }
@@ -277,7 +282,6 @@ internal fun WorkspaceScaffold(
                 WorkspaceTopBar(
                     state = state,
                     activeTab = activeTab,
-                    activeTabFinished = activeTabFinished,
                     activeModelInfo = activeModelInfo,
                     isExpanded = isExpanded,
                     uiState = uiState,
@@ -336,6 +340,7 @@ internal fun WorkspaceScaffold(
                     canCreateTab = state.canCreateTab,
                     onSelectNotes = actions.onSelectNotes,
                     onSelect = actions.onSelectTab,
+                    onLongPressTab = actions.onOpenTabOptions,
                     onNewTab = actions.onNewTab,
                 )
             }

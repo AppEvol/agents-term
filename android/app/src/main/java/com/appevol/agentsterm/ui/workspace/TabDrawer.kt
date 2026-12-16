@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -111,6 +113,7 @@ fun TabDrawerContent(
     onNewTab: () -> Unit,
     onDeleteTab: (String) -> Unit,
     onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
+    onOpenTabOptions: ((String) -> Unit)? = null,
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
     onReviveClosedTab: (String) -> Unit = {},
@@ -137,6 +140,7 @@ fun TabDrawerContent(
             onNewTab = onNewTab,
             onDeleteTab = onDeleteTab,
             onTogglePinTab = onTogglePinTab,
+            onOpenTabOptions = onOpenTabOptions,
             onCloseFinishedTabs = onCloseFinishedTabs,
             onOpenRecentlyClosed = onOpenRecentlyClosed,
             onReviveClosedTab = onReviveClosedTab,
@@ -169,6 +173,7 @@ fun TabSidebarBody(
     resetSearchKey: Int = 0,
     nowMs: Long = System.currentTimeMillis(),
     onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
+    onOpenTabOptions: ((String) -> Unit)? = null,
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
     onReviveClosedTab: (String) -> Unit = {},
@@ -459,6 +464,8 @@ fun TabSidebarBody(
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
+                                onLongClick =
+                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
                                 onTogglePin = { onTogglePinTab(tab, false) },
                                 onDelete = { onDeleteTab(tab.id) },
                             )
@@ -481,6 +488,8 @@ fun TabSidebarBody(
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
                                 activity = state.activityOf(tab),
                                 onClick = { onSelectTab(tab.id) },
+                                onLongClick =
+                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
                                 onTogglePin = { onTogglePinTab(tab, true) },
                                 onDelete = { onDeleteTab(tab.id) },
                             )
@@ -787,14 +796,25 @@ private fun DrawerTabRow(
     selected: Boolean,
     activity: TabActivity,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val isFinished = activity == TabActivity.FINISHED
+    val haptic = LocalHapticFeedback.current
+    val tabOptionsLabel = stringResource(R.string.action_tab_options)
     ThemedDrawerTabCard(
         selected = selected,
         finished = isFinished,
         onClick = onClick,
+        onLongClick =
+            onLongClick?.let { handler ->
+                {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler()
+                }
+            },
+        onLongClickLabel = if (onLongClick != null) tabOptionsLabel else null,
         modifier =
             Modifier.semantics {
                     this.selected = selected

@@ -177,7 +177,6 @@ internal fun WorkspaceBarScene(
         WorkspaceTopBar(
             state = state,
             activeTab = state.activeTab,
-            activeTabFinished = false,
             activeModelInfo = "opus",
             isExpanded = false,
             uiState = WorkspaceChromeUiState(showOverflowMenu = showOverflowMenu),

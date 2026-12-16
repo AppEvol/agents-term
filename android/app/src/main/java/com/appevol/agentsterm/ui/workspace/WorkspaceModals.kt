@@ -87,6 +87,7 @@ internal fun WorkspaceModalHost(
     debugSettings: DebugSharingSettings,
     appUpdateState: AppUpdateUiState,
     snackbarHostState: SnackbarHostState,
+    actions: WorkspaceActions = WorkspaceActions(),
     onDismiss: () -> Unit,
 ) {
     val activeModal = activeModalState.value
@@ -276,9 +277,73 @@ internal fun WorkspaceModalHost(
             )
         }
 
-        WorkspaceModal.ModelPicker -> {
-            val current = state.activeTab
-            if (current != null && !current.agent.isShell) {
+        is WorkspaceModal.TabOptions -> {
+            val targetTab = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (targetTab == null) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
+                val isFinished = targetTab.id in state.finishedTabIds
+                val modelLabel =
+                    remember(targetTab.agent, targetTab.model, state.serverInfo?.agents) {
+                        if (targetTab.agent.isShell) {
+                            null
+                        } else {
+                            val (models, defaultModel) =
+                                resolveAgentModelCatalog(
+                                    targetTab.agent,
+                                    state.serverInfo?.agents.orEmpty(),
+                                )
+                            formatModelChipLabel(targetTab.model, models, defaultModel)
+                        }
+                    }
+                val tabDefaultPrompt =
+                    resolveDefaultSystemPrompt(
+                        state.serverInfo,
+                        permissionMode = targetTab.permissionMode,
+                    )
+                val systemPromptStatus =
+                    resolveSystemPromptStatus(
+                        systemPrompt = targetTab.systemPrompt,
+                        defaultSystemPrompt = tabDefaultPrompt,
+                    )
+                TabOptionsSheet(
+                    uiState =
+                        TabOptionsUiState(
+                            tab = targetTab,
+                            agentLabel = targetTab.agentLabel(state.serverInfo),
+                            isFinished = isFinished,
+                            modelLabel = modelLabel,
+                            systemPromptStatus = systemPromptStatus,
+                        ),
+                    actions =
+                        TabOptionsActions(
+                            onRename = { actions.onRenameTab(targetTab.id) },
+                            onTogglePin = {
+                                onDismiss()
+                                actions.onTogglePinTab(targetTab, !targetTab.pinned)
+                            },
+                            onToggleTaskDone = {
+                                onDismiss()
+                                actions.onToggleTaskDone(targetTab, !isFinished)
+                            },
+                            onClose = {
+                                onDismiss()
+                                actions.onDeleteTab(targetTab.id)
+                            },
+                            onChangeModel = { actions.onChangeModelForTab(targetTab.id) },
+                            onChangePermission = { actions.onChangePermission(targetTab.id) },
+                            onChangeSystemPrompt = { actions.onChangeSystemPrompt(targetTab.id) },
+                            onDismiss = onDismiss,
+                        ),
+                )
+            }
+        }
+
+        is WorkspaceModal.ModelPicker -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null || current.agent.isShell) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
                 val isRefreshingModels by viewModel.isRefreshingModels.collectAsStateWithLifecycle()
                 val usageByAgent by
                     viewModel.usageController.usageByAgent.collectAsStateWithLifecycle()
@@ -316,9 +381,11 @@ internal fun WorkspaceModalHost(
             }
         }
 
-        WorkspaceModal.RenameTab -> {
-            val current = state.activeTab
-            if (current != null) {
+        is WorkspaceModal.RenameTab -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
                 RenameTabDialog(
                     tab = current,
                     onSave = { newTitle ->
@@ -330,9 +397,11 @@ internal fun WorkspaceModalHost(
             }
         }
 
-        WorkspaceModal.PermissionMode -> {
-            val current = state.activeTab
-            if (current != null) {
+        is WorkspaceModal.PermissionMode -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
                 PermissionModeDialog(
                     currentMode = current.permissionMode,
                     onSelectMode = { mode ->
@@ -344,9 +413,11 @@ internal fun WorkspaceModalHost(
             }
         }
 
-        WorkspaceModal.SystemPrompt -> {
-            val current = state.activeTab
-            if (current != null && !current.agent.isShell) {
+        is WorkspaceModal.SystemPrompt -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null || current.agent.isShell) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
                 val tabDefaultPrompt =
                     resolveDefaultSystemPrompt(
                         state.serverInfo,

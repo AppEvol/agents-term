@@ -58,7 +58,6 @@ import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.parseModelSlashCommand
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
-import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolveModelIdFromQuery
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.debug.DebugSharingSettings
@@ -156,18 +155,6 @@ internal fun WorkspaceScreen(
     val notesBadgeCount =
         remember(notes) { countDueOrSnoozedNotes(notes, System.currentTimeMillis()) }
 
-    val activeTabDefaultSystemPrompt =
-        remember(
-            state.serverInfo?.defaultSystemPrompt,
-            state.serverInfo?.defaultSystemPromptFullAccess,
-            state.activeTab?.permissionMode,
-        ) {
-            resolveDefaultSystemPrompt(
-                state.serverInfo,
-                permissionMode = state.activeTab?.permissionMode ?: PermissionMode.FULL_ACCESS,
-            )
-        }
-
     LaunchedEffect(state.bannerMessage) {
         val msg = state.bannerMessage
         if (!msg.isNullOrBlank()) {
@@ -188,19 +175,28 @@ internal fun WorkspaceScreen(
         onDispose { viewModel.updateOverlayState(activeModal = null, drawerOpen = false) }
     }
 
-    val openModelPickerForActiveTab =
+    val openModelPickerForTab: (String) -> Unit =
         remember(viewModel, transientUi) {
-            {
+            { tabId ->
                 val currentState = viewModel.chromeState.value
-                val current = currentState.activeTab
-                if (current != null && !current.agent.isShell) {
-                    transientUi.activeModal.value = WorkspaceModal.ModelPicker
+                val target = currentState.tabs.firstOrNull { it.id == tabId }
+                if (target != null && !target.agent.isShell) {
+                    transientUi.activeModal.value = WorkspaceModal.ModelPicker(target.id)
                     val serverAgent =
-                        currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
+                        currentState.serverInfo?.agents?.firstOrNull { it.type == target.agent }
                     if (serverAgent == null || serverAgent.models.isEmpty()) {
-                        viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
+                        viewModel.refreshModelsForAgent(target.agent, forceRefresh = false)
                     }
                 }
+            }
+        }
+    val openModelPickerForActiveTab =
+        remember(viewModel, openModelPickerForTab) {
+            {
+                viewModel.chromeState.value.activeTab?.let { active ->
+                    openModelPickerForTab(active.id)
+                }
+                Unit
             }
         }
 
@@ -212,6 +208,7 @@ internal fun WorkspaceScreen(
             drawerState = drawerState,
             transientUi = transientUi,
             openModelPickerForActiveTab = openModelPickerForActiveTab,
+            openModelPickerForTab = openModelPickerForTab,
         )
 
     val workspaceChatActions =
@@ -235,7 +232,6 @@ internal fun WorkspaceScreen(
                 showOverflowMenu = transientUi.showOverflowMenu.value,
                 showTaskSummary = showTaskSummary,
                 showTaskSummaryWhenEmpty = transientUi.taskSummaryAllowEmpty.value,
-                defaultSystemPrompt = activeTabDefaultSystemPrompt,
                 appUpdateState = appUpdateState,
                 sshProfile = sshProfile,
                 daemonUpdateUiState = daemonUpdateUiState,
@@ -294,6 +290,7 @@ internal fun WorkspaceScreen(
         debugSettings = debugSettings,
         appUpdateState = appUpdateState,
         snackbarHostState = snackbarHostState,
+        actions = workspaceActions,
         onDismiss = dismissModal,
     )
 }
@@ -396,6 +393,7 @@ private fun rememberWorkspaceActions(
     drawerState: DrawerState,
     transientUi: WorkspaceTransientUiState,
     openModelPickerForActiveTab: () -> Unit,
+    openModelPickerForTab: (String) -> Unit,
 ): WorkspaceActions {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -424,8 +422,20 @@ private fun rememberWorkspaceActions(
                 view = view,
             )
         }
-    return remember(viewModel, env, transientUi, openModelPickerForActiveTab) {
-        buildWorkspaceActions(viewModel, env, transientUi, openModelPickerForActiveTab)
+    return remember(
+        viewModel,
+        env,
+        transientUi,
+        openModelPickerForActiveTab,
+        openModelPickerForTab,
+    ) {
+        buildWorkspaceActions(
+            viewModel,
+            env,
+            transientUi,
+            openModelPickerForActiveTab,
+            openModelPickerForTab,
+        )
     }
 }
 
@@ -444,46 +454,32 @@ private fun buildWorkspaceActions(
     env: WorkspaceHostEnv,
     transientUi: WorkspaceTransientUiState,
     openModelPickerForActiveTab: () -> Unit,
+    openModelPickerForTab: (String) -> Unit,
 ): WorkspaceActions {
-    fun openRecentlyClosedSheet() {
-        transientUi.activeModal.value = WorkspaceModal.RecentlyClosed
-        viewModel.closedTabsController.refresh()
-    }
-
+    fun openRecentlyClosed() = handleOpenRecentlyClosed(viewModel, transientUi)
+    val modal = transientUi.activeModal
     return WorkspaceActions(
-        onToggleOverflow = { open ->
-            transientUi.showOverflowMenu.value = open
-            if (open) viewModel.appUpdateController.checkIfDue()
-        },
-        onOpenAppUpdate = { transientUi.activeModal.value = WorkspaceModal.AppUpdate },
-        onOpenDrawer = {
-            env.dismissKeyboard()
-            env.scope.launch { env.drawerState.open() }
-        },
-        onNewTab = {
-            viewModel.newTabController.clearError()
-            transientUi.activeModal.value = WorkspaceModal.NewTab
-        },
+        onToggleOverflow = { open -> handleToggleOverflow(viewModel, transientUi, open) },
+        onOpenAppUpdate = { modal.value = WorkspaceModal.AppUpdate },
+        onOpenDrawer = { handleOpenDrawer(env) },
+        onNewTab = { handleOpenNewTab(viewModel, transientUi) },
         onQuickDebugDump = { handleQuickDebugDump(viewModel, env, transientUi) },
         onSelectTab = { tabId -> handleSelectTab(viewModel, env, transientUi, tabId) },
+        onOpenTabOptions = { tabId -> handleOpenTabOptions(env, transientUi, tabId) },
         onToggleTaskSummary = { handleToggleTaskSummary(viewModel, env, transientUi) },
-        onDismissTaskSummary = {
-            transientUi.taskSummaryTabId.value = null
-            transientUi.taskSummaryAllowEmpty.value = false
-        },
-        onRenameTab = { transientUi.activeModal.value = WorkspaceModal.RenameTab },
-        onChangePermission = { transientUi.activeModal.value = WorkspaceModal.PermissionMode },
-        onChangeSystemPrompt = { transientUi.activeModal.value = WorkspaceModal.SystemPrompt },
+        onDismissTaskSummary = { handleDismissTaskSummary(transientUi) },
+        onRenameTab = { tabId -> modal.value = WorkspaceModal.RenameTab(tabId) },
+        onChangePermission = { tabId -> modal.value = WorkspaceModal.PermissionMode(tabId) },
+        onChangeSystemPrompt = { tabId -> modal.value = WorkspaceModal.SystemPrompt(tabId) },
         onChangeModel = openModelPickerForActiveTab,
+        onChangeModelForTab = openModelPickerForTab,
         onTogglePinTab = { tab, pin -> handleTogglePinTab(viewModel, env, tab, pin) },
         onToggleTaskDone = { tab, markDone -> handleToggleTaskDone(viewModel, env, tab, markDone) },
         onDeleteTab = { tabId -> handleDeleteTab(viewModel, env, tabId) },
-        onCloseFinishedTabs = {
-            handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosedSheet)
-        },
-        onOpenRecentlyClosed = ::openRecentlyClosedSheet,
+        onCloseFinishedTabs = { handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosed) },
+        onOpenRecentlyClosed = ::openRecentlyClosed,
         onReviveClosedTab = { tabId -> handleReviveClosedTab(viewModel, env, tabId) },
-        onOpenDesktop = { transientUi.activeModal.value = WorkspaceModal.DesktopViewer },
+        onOpenDesktop = { modal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onOpenVmSwitcher = { handleOpenVmSwitcher(viewModel, transientUi) },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
@@ -497,14 +493,8 @@ private fun buildWorkspaceActions(
         onOpenAppSettings = { handleOpenAppSettings(viewModel, env, transientUi) },
         onReconnect = { viewModel.reconnectNow() },
         onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },
-        onSelectNotes = {
-            env.dismissKeyboard()
-            viewModel.notesNav.selectNotesTab()
-        },
-        onOpenNote = { noteId ->
-            env.dismissKeyboard()
-            viewModel.notesNav.openNoteInFullMode(noteId)
-        },
+        onSelectNotes = { handleSelectNotes(viewModel, env) },
+        onOpenNote = { noteId -> handleOpenNote(viewModel, env, noteId) },
         onDetachNoteFromActiveTab = { noteId ->
             handleDetachNoteFromActiveTab(viewModel, env, noteId)
         },
@@ -512,6 +502,60 @@ private fun buildWorkspaceActions(
             handleOpenActiveTabNotesPicker(viewModel, transientUi)
         },
     )
+}
+
+private fun handleOpenRecentlyClosed(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+) {
+    transientUi.activeModal.value = WorkspaceModal.RecentlyClosed
+    viewModel.closedTabsController.refresh()
+}
+
+private fun handleToggleOverflow(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+    open: Boolean,
+) {
+    transientUi.showOverflowMenu.value = open
+    if (open) viewModel.appUpdateController.checkIfDue()
+}
+
+private fun handleOpenDrawer(env: WorkspaceHostEnv) {
+    env.dismissKeyboard()
+    env.scope.launch { env.drawerState.open() }
+}
+
+private fun handleOpenNewTab(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+) {
+    viewModel.newTabController.clearError()
+    transientUi.activeModal.value = WorkspaceModal.NewTab
+}
+
+private fun handleOpenTabOptions(
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+    tabId: String,
+) {
+    env.dismissKeyboard()
+    transientUi.activeModal.value = WorkspaceModal.TabOptions(tabId)
+}
+
+private fun handleDismissTaskSummary(transientUi: WorkspaceTransientUiState) {
+    transientUi.taskSummaryTabId.value = null
+    transientUi.taskSummaryAllowEmpty.value = false
+}
+
+private fun handleSelectNotes(viewModel: MainViewModel, env: WorkspaceHostEnv) {
+    env.dismissKeyboard()
+    viewModel.notesNav.selectNotesTab()
+}
+
+private fun handleOpenNote(viewModel: MainViewModel, env: WorkspaceHostEnv, noteId: String) {
+    env.dismissKeyboard()
+    viewModel.notesNav.openNoteInFullMode(noteId)
 }
 
 private fun handleOpenVmSwitcher(

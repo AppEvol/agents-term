@@ -1,9 +1,11 @@
 package com.appevol.agentsterm.ui.workspace
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
@@ -51,9 +53,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -108,6 +112,7 @@ internal fun QuickTabStrip(
     canCreateTab: Boolean = true,
     onSelectNotes: () -> Unit = {},
     onSelect: (String) -> Unit,
+    onLongPressTab: ((String) -> Unit)? = null,
     onNewTab: () -> Unit = {},
 ) {
     val strip = AppTheme.tabStrip
@@ -226,6 +231,8 @@ internal fun QuickTabStrip(
                                 finished = finished,
                                 strip = strip,
                                 onSelect = { onSelect(tab.id) },
+                                onLongPress =
+                                    onLongPressTab?.let { handler -> { handler(tab.id) } },
                                 modifier =
                                     Modifier.onPlaced { coordinates ->
                                         val left =
@@ -276,6 +283,7 @@ internal fun QuickTabStrip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickTabItem(
     tab: TabRecord,
@@ -284,7 +292,10 @@ private fun QuickTabItem(
     strip: QuickTabStripChrome,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val tabOptionsLabel = stringResource(R.string.action_tab_options)
     val tabShape = themedCorner(11.dp)
     val indicatorShape = strip.indicatorShape
     val containerColor =
@@ -315,7 +326,20 @@ private fun QuickTabItem(
                     this.selected = selected
                     role = Role.Tab
                 }
-                .clickable(onClick = onSelect)
+                .then(
+                    if (onLongPress != null) {
+                        Modifier.combinedClickable(
+                            onClick = onSelect,
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress()
+                            },
+                            onLongClickLabel = tabOptionsLabel,
+                        )
+                    } else {
+                        Modifier.clickable(onClick = onSelect)
+                    },
+                )
                 .testTag("quick_tab_${tab.id}"),
     ) {
         Box(
