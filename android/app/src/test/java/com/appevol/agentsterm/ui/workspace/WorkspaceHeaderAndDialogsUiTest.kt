@@ -30,6 +30,7 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -233,7 +234,7 @@ class WorkspaceHeaderAndDialogsUiTest {
     }
 
     @Test
-    fun topBarOmitsDuplicateDefaultSubtitleAndShowsCleanFinishedIcon() {
+    fun topBarShowsModelPickerAndHarnessNameWithoutStatusIndicators() {
         var activeTab by
             mutableStateOf(
                 TabRecord(
@@ -241,10 +242,14 @@ class WorkspaceHeaderAndDialogsUiTest {
                     title = "Antigravity · agents-term",
                     agent = AgentKind.Agy,
                     cwd = "/home/ned/projects/agents-term",
-                    status = TabStatus.IDLE,
+                    status = TabStatus.WORKING,
+                    pinned = true,
                 ),
             )
         var finished by mutableStateOf(false)
+        var activeModelInfo by mutableStateOf<String?>("Default · Gemini 4 Neon (High)")
+        var modelPickerOpens = 0
+        var taskSummaryToggles = 0
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -253,53 +258,87 @@ class WorkspaceHeaderAndDialogsUiTest {
                         state = workspaceState(activeTab),
                         activeTab = activeTab,
                         activeTabFinished = finished,
-                        activeModelInfo = "Pro",
+                        activeModelInfo = activeModelInfo,
                         isExpanded = false,
                         uiState = WorkspaceChromeUiState(debugSharingEnabled = true),
-                        actions = WorkspaceActions(),
+                        actions =
+                            WorkspaceActions(
+                                onChangeModel = { modelPickerOpens += 1 },
+                                onToggleTaskSummary = { taskSummaryToggles += 1 },
+                            ),
                     )
                 }
             }
         }
 
-        // Default title omits redundant "Antigravity · agents-term" subtitle.
+        // Agent tab replaces title with tappable model picker and shows harness name only.
         composeRule
-            .onNodeWithTag("top_bar_tab_title")
+            .onNodeWithTag("model_picker_chip")
             .assertIsDisplayed()
-            .assertTextEquals("Antigravity · agents-term")
-        assertTrue(
-            composeRule.onAllNodesWithTag("top_bar_tab_subtitle").fetchSemanticsNodes().isEmpty(),
-        )
-        composeRule.onNodeWithTag("top_bar_status_dot").assertIsDisplayed()
-
-        // Default title + finished shows checkmark icon without redundant "Finished" badge.
-        activeTab = activeTab.copy(status = TabStatus.DONE)
-        finished = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
-        assertTrue(
-            composeRule.onAllNodesWithTag("topbar_done_badge").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(
-            composeRule.onAllNodesWithTag("top_bar_tab_subtitle").fetchSemanticsNodes().isEmpty(),
-        )
-
-        // Custom title + finished shows full "Antigravity · agents-term" subtitle without badge.
-        activeTab = activeTab.copy(title = "Release Prep", status = TabStatus.DONE)
-        finished = true
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("top_bar_tab_title")
-            .assertIsDisplayed()
-            .assertTextEquals("Release Prep")
+            .assertTextEquals("Default · Gemini 4 Neon (High)")
+            .performClick()
+        assertEquals(1, modelPickerOpens)
         composeRule
             .onNodeWithTag("top_bar_tab_subtitle")
             .assertIsDisplayed()
-            .assertTextEquals("Antigravity · agents-term")
-        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
+            .assertTextEquals("Antigravity")
+            .performClick()
+        assertEquals(1, taskSummaryToggles)
         assertTrue(
-            composeRule.onAllNodesWithTag("topbar_done_badge").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodesWithTag("top_bar_status_dot").fetchSemanticsNodes().isEmpty(),
         )
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_pinned_icon").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_done_icon").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Finished Claude tab shows custom model label and "Claude Code" without done icon.
+        activeTab =
+            activeTab.copy(
+                title = "Release Prep",
+                agent = AgentKind.Claude,
+                status = TabStatus.DONE,
+            )
+        activeModelInfo = "Opus 5.5"
+        finished = true
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("model_picker_chip")
+            .assertIsDisplayed()
+            .assertTextEquals("Opus 5.5")
+        composeRule
+            .onNodeWithTag("top_bar_tab_subtitle")
+            .assertIsDisplayed()
+            .assertTextEquals("Claude Code")
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_done_icon").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // PTY shell tab keeps tab title, shows "PTY Shell" harness subtitle, and hides model
+        // picker.
+        activeTab =
+            activeTab.copy(
+                title = "Terminal · agents-term",
+                agent = AgentKind.Shell,
+                shellMode = ShellMode.PTY,
+                status = TabStatus.IDLE,
+            )
+        activeModelInfo = null
+        finished = false
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule.onAllNodesWithTag("model_picker_chip").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule
+            .onNodeWithTag("top_bar_tab_title")
+            .assertIsDisplayed()
+            .assertTextEquals("Terminal · agents-term")
+        composeRule
+            .onNodeWithTag("top_bar_tab_subtitle")
+            .assertIsDisplayed()
+            .assertTextEquals("PTY Shell")
     }
 
     @Test

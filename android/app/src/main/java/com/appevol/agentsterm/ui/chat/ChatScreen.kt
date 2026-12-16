@@ -225,7 +225,6 @@ private class SelectionSheetStateHolder {
 
 @Immutable
 data class ChatWorkspaceActions(
-    val onOpenModelPicker: (() -> Unit)? = null,
     val onSendMessage: (String) -> Unit = {},
     val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
     val onInterrupt: () -> Unit = {},
@@ -283,8 +282,6 @@ fun ChatWorkspace(
     activeStatusDetailFlow: StateFlow<String?>? = null,
     historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
     toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
-    modelLabel: String? = null,
-    hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
     draft: TextFieldState =
@@ -321,8 +318,6 @@ fun ChatWorkspace(
         activeStatusDetailFlow = activeStatusDetailFlow,
         historyState = historyState,
         toolCallDetailsFlow = toolCallDetailsFlow,
-        modelLabel = modelLabel,
-        hasCustomModel = hasCustomModel,
         attachments = attachments,
         skills = skills,
         draft = draft,
@@ -445,8 +440,6 @@ internal fun ChatWorkspaceContent(
     activeStatusDetailFlow: StateFlow<String?>? = null,
     historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
     toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
-    modelLabel: String? = null,
-    hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
     draft: TextFieldState =
@@ -902,8 +895,6 @@ internal fun ChatWorkspaceContent(
                     if (isWorking && activeStatusDetailFlow == null) tab.statusDetail else null,
                 queuedMessages = tab.queuedMessages,
                 pendingQueuedMessages = pendingQueuedMessages,
-                modelLabel = modelLabel,
-                hasCustomModel = hasCustomModel,
                 showShellStdinControls = showShellStdinControls,
                 shellComposerMode = shellComposerMode,
                 replyTarget = effectiveReplyTarget,
@@ -920,7 +911,6 @@ internal fun ChatWorkspaceContent(
                 messageUi,
             ) {
                 ChatComposerActions(
-                    onOpenModelPicker = actions.onOpenModelPicker,
                     onSelectShellMode = { shellComposerMode = it },
                     onSendEof = { actions.onSendStdin?.invoke(null, true) },
                     onSend = {

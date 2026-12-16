@@ -406,11 +406,10 @@ internal fun ComposerSceneContent(scene: ComposerScene) {
                             } else {
                                 emptyList()
                             },
-                        modelLabel = "opus",
                     ),
                 draft = remember { TextFieldState(scene.draft) },
                 keyboard = AgentKeyboard,
-                actions = ChatComposerActions(onOpenModelPicker = {}),
+                actions = ChatComposerActions(),
                 attachments =
                     ComposerAttachments(
                         limits = AttachmentLimits(),

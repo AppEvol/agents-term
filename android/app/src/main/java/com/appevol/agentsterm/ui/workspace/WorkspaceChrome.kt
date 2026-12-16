@@ -397,9 +397,6 @@ internal fun WorkspaceScaffold(
                         tab = activeTab,
                         state = state,
                         draft = requireNotNull(activeDraft),
-                        modelLabel = activeModelInfo,
-                        onOpenModelPicker =
-                            if (!activeTab.agent.isShell) actions.onChangeModel else null,
                         tabContent = tabContent,
                         chatActions = chatActions,
                         attachments = composerAttachments,
@@ -431,8 +428,6 @@ private fun ActiveTabChatContent(
     tab: TabRecord,
     state: WorkspaceChromeState,
     draft: TextFieldState,
-    modelLabel: String?,
-    onOpenModelPicker: (() -> Unit)?,
     tabContent: TabContentSource,
     chatActions: WorkspaceChatActions,
     modifier: Modifier = Modifier,
@@ -440,9 +435,8 @@ private fun ActiveTabChatContent(
     skills: ComposerSkills? = null,
 ) {
     val workspaceChatActions =
-        remember(tab.agent, onOpenModelPicker, chatActions) {
+        remember(tab.agent, chatActions) {
             ChatWorkspaceActions(
-                onOpenModelPicker = onOpenModelPicker,
                 onSendMessage = chatActions.onSendMessage,
                 onSendStdin = if (tab.agent.isShell) chatActions.onSendStdin else null,
                 onInterrupt = chatActions.onInterrupt,
@@ -496,8 +490,6 @@ private fun ActiveTabChatContent(
             activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
             historyState = historyState,
             toolCallDetailsFlow = tabContent.toolCallDetails,
-            modelLabel = modelLabel,
-            hasCustomModel = !tab.model.isNullOrBlank(),
             attachments = attachments,
             skills = skills,
             draft = draft,
@@ -527,8 +519,6 @@ private fun ActiveTabChatContent(
             isConnected = state.connectionState == ConnectionState.CONNECTED,
             modifier = modifier,
             actions = workspaceChatActions,
-            modelLabel = modelLabel,
-            hasCustomModel = !tab.model.isNullOrBlank(),
             attachments = attachments,
             skills = skills,
             pinnedMessages = pinnedMessages,

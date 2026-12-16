@@ -290,32 +290,37 @@ internal fun DrawScope.drawAirship(topLeft: Offset, width: Float, ink: Color) {
 /** How tall an airship [width] pixels long is. */
 internal fun airshipHeight(width: Float): Float = width * AIRSHIP_HEIGHT / AIRSHIP_WIDTH
 
-/** The height of a top app bar: a sky bar's plate fills this much of the bottom of the bar. */
+/** The default height of a top app bar: a sky bar's plate fills the bottom bar height. */
 private val SkyPlateHeight = 64.dp
 private val SkyPlateInset = 5.dp
+private val CompactSkyPlateInset = 2.dp
+private val CompactSkyPlateThreshold = 56.dp
 private val SkyPlateCorner = 12.dp
 
 /**
  * Paints a steampunk sky over a bar: clouds, a small airship and a gear behind the status bar, and
- * a brass-framed plate across the bottom [SkyPlateHeight] of the bar for its contents.
+ * a brass-framed plate across the bottom [plateHeight] of the bar for its contents.
  */
-internal fun Modifier.brassSkyBar(trim: SkyTrim): Modifier = drawBehind {
-    val w = size.width
-    val h = size.height
-    val inset = SkyPlateInset.toPx()
-    val shadow = ComicShadowOffset.toPx()
-    val plateTop = (h - SkyPlateHeight.toPx()).coerceAtLeast(0f) + inset
-    val plateSize = Size(w - inset * 2 - shadow, h - plateTop - inset - shadow)
-    // The gear turns behind the plate, at the right; only its top shows over it.
-    drawGear(Offset(w * 0.86f, plateTop + 6.dp.toPx()), 24.dp.toPx(), 12, trim.ink, turn = 0.2f)
-    drawGear(Offset(w * 0.73f, plateTop + 4.dp.toPx()), 13.dp.toPx(), 9, trim.ink, turn = 0.5f)
-    drawCloud(Offset(w * 0.14f, plateTop + 10.dp.toPx()), 28.dp.toPx(), trim.cloud, trim.ink)
-    drawCloud(Offset(w * 0.5f, plateTop + 5.dp.toPx()), 18.dp.toPx(), trim.cloud, trim.ink)
-    val airship = 46.dp.toPx()
-    val room = plateTop - airshipHeight(airship)
-    if (room > 2.dp.toPx()) drawAirship(Offset(w * 0.3f, room * 0.6f), airship, trim.ink)
-    drawBrassPanel(Offset(inset, plateTop), plateSize, SkyPlateCorner.toPx(), trim.panel)
-}
+internal fun Modifier.brassSkyBar(trim: SkyTrim, plateHeight: Dp = SkyPlateHeight): Modifier =
+    drawBehind {
+        val w = size.width
+        val h = size.height
+        val inset =
+            (if (plateHeight < CompactSkyPlateThreshold) CompactSkyPlateInset else SkyPlateInset)
+                .toPx()
+        val shadow = ComicShadowOffset.toPx()
+        val plateTop = (h - plateHeight.toPx()).coerceAtLeast(0f) + inset
+        val plateSize = Size(w - inset * 2 - shadow, h - plateTop - inset - shadow)
+        // The gear turns behind the plate, at the right; only its top shows over it.
+        drawGear(Offset(w * 0.86f, plateTop + 6.dp.toPx()), 24.dp.toPx(), 12, trim.ink, turn = 0.2f)
+        drawGear(Offset(w * 0.73f, plateTop + 4.dp.toPx()), 13.dp.toPx(), 9, trim.ink, turn = 0.5f)
+        drawCloud(Offset(w * 0.14f, plateTop + 10.dp.toPx()), 28.dp.toPx(), trim.cloud, trim.ink)
+        drawCloud(Offset(w * 0.5f, plateTop + 5.dp.toPx()), 18.dp.toPx(), trim.cloud, trim.ink)
+        val airship = 46.dp.toPx()
+        val room = plateTop - airshipHeight(airship)
+        if (room > 2.dp.toPx()) drawAirship(Offset(w * 0.3f, room * 0.6f), airship, trim.ink)
+        drawBrassPanel(Offset(inset, plateTop), plateSize, SkyPlateCorner.toPx(), trim.panel)
+    }
 
 private const val WALL_SEED = 1889
 private const val WALL_STAINS = 5

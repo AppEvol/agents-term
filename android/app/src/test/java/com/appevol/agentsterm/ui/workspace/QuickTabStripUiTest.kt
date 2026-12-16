@@ -404,7 +404,9 @@ class QuickTabStripUiTest {
             .onNodeWithTag("quick_tab_pinned_icon_tab_2", useUnmergedTree = true)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("quick_tab_pinned_divider").assertIsDisplayed()
-        composeRule.onNodeWithTag("topbar_pinned_icon", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_pinned_icon").fetchSemanticsNodes().isEmpty(),
+        )
 
         // Overflow menu toggles pin state for the active tab.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()

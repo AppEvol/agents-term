@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -147,8 +146,6 @@ internal data class ChatComposerState(
     val statusDetail: String?,
     val queuedMessages: List<QueuedMessage> = emptyList(),
     val pendingQueuedMessages: List<PendingOutgoingMessage> = emptyList(),
-    val modelLabel: String? = null,
-    val hasCustomModel: Boolean = false,
     val showShellStdinControls: Boolean = false,
     val shellComposerMode: ShellComposerMode = ShellComposerMode.QUEUE,
     val replyTarget: MessageReplyRef? = null,
@@ -157,7 +154,6 @@ internal data class ChatComposerState(
 
 @Immutable
 internal data class ChatComposerActions(
-    val onOpenModelPicker: (() -> Unit)? = null,
     val onSelectShellMode: (ShellComposerMode) -> Unit = {},
     val onSendEof: () -> Unit = {},
     val onSend: () -> Unit = {},
@@ -917,92 +913,16 @@ internal fun ChatComposer(
                     )
                 }
 
-                val showModelChip =
-                    actions.onOpenModelPicker != null && !state.modelLabel.isNullOrBlank()
                 val hasHoldBanner = isHolding || showHoldHint
                 val voiceError = voiceState.error
                 val showMetaRow =
-                    showModelChip ||
-                        !state.statusDetail.isNullOrBlank() ||
-                        hasHoldBanner ||
-                        voiceError != null
+                    !state.statusDetail.isNullOrBlank() || hasHoldBanner || voiceError != null
                 if (showMetaRow) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (showModelChip) {
-                            val openPicker = requireNotNull(actions.onOpenModelPicker)
-                            val label = requireNotNull(state.modelLabel)
-                            Surface(
-                                shape = themedCorner(16.dp),
-                                color =
-                                    if (state.hasCustomModel) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(
-                                            alpha = 0.72f,
-                                        )
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                border =
-                                    BorderStroke(
-                                        1.dp,
-                                        if (state.hasCustomModel) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        },
-                                    ),
-                                modifier =
-                                    Modifier.clip(themedCorner(16.dp))
-                                        .clickable(onClick = openPicker)
-                                        .testTag("model_picker_chip"),
-                            ) {
-                                Row(
-                                    modifier =
-                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.AutoAwesome,
-                                        contentDescription = null,
-                                        tint =
-                                            if (state.hasCustomModel) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight =
-                                            if (state.hasCustomModel) FontWeight.SemiBold
-                                            else FontWeight.Medium,
-                                        color =
-                                            if (state.hasCustomModel) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 200.dp),
-                                    )
-                                    Icon(
-                                        imageVector = AppIcons.ExpandMore,
-                                        contentDescription =
-                                            stringResource(R.string.action_change_model),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-
                         if (isHolding) {
                             val hasPendingToRun = hasContent || state.queuedMessages.isNotEmpty()
                             Text(

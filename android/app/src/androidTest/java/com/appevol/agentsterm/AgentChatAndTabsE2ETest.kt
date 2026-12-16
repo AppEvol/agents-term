@@ -682,10 +682,12 @@ class AgentChatAndTabsE2ETest {
             .onNodeWithTag("quick_tab_done_icon_tab_done", useUnmergedTree = true)
             .assertIsDisplayed()
 
-        // Selecting the finished tab shows Done indicator in top bar
+        // Selecting the finished tab keeps Done indicator in the quick tab strip (not the top bar)
         composeRule.onNodeWithTag("quick_tab_tab_done").performClick()
-        harness.waitForTag("topbar_done_icon")
-        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("quick_tab_done_icon_tab_done", useUnmergedTree = true)
+            .assertIsDisplayed()
 
         // Open Persistent Tabs drawer, verify finished-task UI, and close finished tabs
         verifyAndCloseFinishedTabInDrawer(finishedTabId = "tab_done", activeTabId = "tab_active")
@@ -695,16 +697,19 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("drawer_tab_tab_active").performClick()
         composeRule.waitForIdle()
         harness.waitForTag("composer_input")
-        harness.sendComposerMessage("finish_task ship update")
+        harness.sendComposerMessage("finish_task ship update", dismissKeyboardAfter = true)
 
-        harness.waitForTag("topbar_done_icon")
+        harness.waitForTag("quick_tab_done_icon_tab_active", useUnmergedTree = true)
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         harness.waitForTag("menu_toggle_task_done")
         composeRule.onNodeWithTag("menu_toggle_task_done").assertTextContains("Mark as active")
         composeRule.onNodeWithTag("menu_toggle_task_done").performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithTag("topbar_done_icon").fetchSemanticsNodes().isEmpty()
+            composeRule
+                .onAllNodesWithTag("quick_tab_done_icon_tab_active", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty()
         }
     }
 
