@@ -1,0 +1,4 @@
+- **Long-press Tab Options sheet & trimmed top-bar overflow menu** ([PR #497](https://github.com/AppEvol/agents-term/pull/497)):
+  - Removed all per-tab options and Recently closed (already in the drawer) from the top-bar overflow dropdown, leaving only Desktop, Settings & Debug, VM Connection Settings, and App update when available.
+  - Added a `TabOptionsSheet` bottom sheet triggered by long-pressing any tab pill in `QuickTabStrip` or any tab row in `TabDrawer`/`TabSidebarBody` (with haptic feedback and accessibility labels), featuring a compact quick-action row (Rename, Pin/Unpin, Done/Active, Close) and agent configuration rows (Model, Permission mode, System prompt).
+  - Parameterized `RenameTab`, `ModelPicker`, `PermissionMode`, and `SystemPrompt` modals by `tabId` so long-pressing a background tab edits that tab directly without switching away from the active tab.
