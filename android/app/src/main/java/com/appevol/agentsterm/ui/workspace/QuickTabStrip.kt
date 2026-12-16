@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -161,7 +163,7 @@ internal fun QuickTabStrip(
                 modifier = Modifier.align(Alignment.TopCenter),
             )
             Row(
-                modifier = Modifier.fillMaxWidth().selectableGroup().padding(bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().selectableGroup().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 Row(
@@ -184,9 +186,9 @@ internal fun QuickTabStrip(
                         Spacer(Modifier.width(8.dp))
                         Box(
                             modifier =
-                                Modifier.padding(top = 13.dp)
+                                Modifier.padding(top = 18.dp)
                                     .width(1.dp)
-                                    .height(18.dp)
+                                    .height(22.dp)
                                     .background(strip.baselineColor)
                                     .testTag("quick_tab_notes_divider"),
                         )
@@ -209,9 +211,9 @@ internal fun QuickTabStrip(
                             if (showPinnedDivider && index == firstUnpinnedIndex) {
                                 Box(
                                     modifier =
-                                        Modifier.padding(top = 13.dp)
+                                        Modifier.padding(top = 18.dp)
                                             .width(1.dp)
-                                            .height(18.dp)
+                                            .height(22.dp)
                                             .background(strip.baselineColor)
                                             .testTag("quick_tab_pinned_divider"),
                                 )
@@ -255,9 +257,9 @@ internal fun QuickTabStrip(
                         Spacer(Modifier.width(6.dp))
                         Box(
                             modifier =
-                                Modifier.padding(top = 13.dp)
+                                Modifier.padding(top = 18.dp)
                                     .width(1.dp)
-                                    .height(18.dp)
+                                    .height(22.dp)
                                     .background(strip.baselineColor)
                                     .testTag("quick_tab_new_divider"),
                         )
@@ -283,7 +285,7 @@ private fun QuickTabItem(
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tabShape = themedCorner(10.dp)
+    val tabShape = themedCorner(11.dp)
     val indicatorShape = strip.indicatorShape
     val containerColor =
         when {
@@ -330,14 +332,15 @@ private fun QuickTabItem(
                         else Modifier,
                     ),
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(5.5.dp))
         Surface(
             shape = tabShape,
             color = containerColor,
             border = borderStroke,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier =
+                    Modifier.heightIn(min = 40.dp).padding(horizontal = 11.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -396,7 +399,7 @@ private fun QuickNotesTabItem(
     strip: QuickTabStripChrome,
     onSelect: () -> Unit,
 ) {
-    val tabShape = themedCorner(10.dp)
+    val tabShape = themedCorner(11.dp)
     val containerColor =
         if (selected) {
             MaterialTheme.colorScheme.primaryContainer
@@ -442,14 +445,15 @@ private fun QuickNotesTabItem(
                         if (selected) Modifier.testTag("quick_tab_indicator_notes") else Modifier,
                     ),
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(5.5.dp))
         Surface(
             shape = tabShape,
             color = containerColor,
             border = borderStroke,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier =
+                    Modifier.heightIn(min = 40.dp).padding(horizontal = 11.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -462,7 +466,7 @@ private fun QuickNotesTabItem(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
                 if (selected) {
                     Text(
@@ -500,7 +504,7 @@ private fun QuickNewTabButton(
     onClick: () -> Unit,
 ) {
     val label = newTabButtonLabel(enabled)
-    val tabShape = themedCorner(10.dp)
+    val tabShape = themedCorner(11.dp)
     val containerColor =
         if (enabled) {
             MaterialTheme.colorScheme.surfaceContainer
@@ -525,7 +529,7 @@ private fun QuickNewTabButton(
                 .clickable(enabled = enabled, onClick = onClick)
                 .testTag("quick_tab_new_button"),
     ) {
-        Spacer(Modifier.height(7.5.dp))
+        Spacer(Modifier.height(9.dp))
         Surface(
             shape = tabShape,
             color = containerColor,
@@ -533,13 +537,15 @@ private fun QuickNewTabButton(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                modifier =
+                    Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

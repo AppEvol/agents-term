@@ -19,10 +19,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -94,6 +94,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -179,6 +180,7 @@ private fun ComposerTextField(
     placeholder: String,
     onImages: ((List<Uri>) -> Unit)?,
     modifier: Modifier = Modifier,
+    contentStartPadding: Dp = 6.dp,
 ) {
     // Key the text field on its TextFieldState and ComposerKeyboard so switching, creating, or
     // closing a tab disposes the old IME input session cleanly. Reusing a focused BasicTextField
@@ -228,11 +230,18 @@ private fun ComposerTextField(
                         )
                     },
                     colors = colors,
+                    contentPadding =
+                        PaddingValues(
+                            start = contentStartPadding,
+                            top = 8.dp,
+                            end = 6.dp,
+                            bottom = 8.dp,
+                        ),
                 )
             },
             modifier =
                 modifier
-                    .defaultMinSize(minHeight = TextFieldDefaults.MinHeight)
+                    .defaultMinSize(minHeight = 40.dp)
                     .then(imageModifier)
                     .testTag("composer_input"),
         )
@@ -893,8 +902,8 @@ internal fun ChatComposer(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 0.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (state.queuedMessages.isNotEmpty() || state.pendingQueuedMessages.isNotEmpty()) {
                     QueuedMessagesTray(
@@ -1105,7 +1114,7 @@ internal fun ChatComposer(
                 }
 
                 Surface(
-                    shape = themedCorner(26.dp),
+                    shape = themedCorner(22.dp),
                     color = composer.inputColor,
                     border =
                         composer.inputBorder(
@@ -1130,17 +1139,18 @@ internal fun ChatComposer(
                         Row(
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.Bottom,
                         ) {
                             val composerNotes = LocalComposerNotes.current
-                            if (attachments != null || skills != null || composerNotes != null) {
+                            val showPlusButton =
+                                attachments != null || skills != null || composerNotes != null
+                            if (showPlusButton) {
                                 ComposerPlusButton(
                                     attachments = attachments,
                                     skills = skills,
                                     notes = composerNotes,
                                     enabled = state.isConnected,
-                                    modifier = Modifier.padding(bottom = 2.dp),
                                 )
                             }
 
@@ -1154,10 +1164,11 @@ internal fun ChatComposer(
                                         stringResource(R.string.composer_reconnecting)
                                     },
                                 onImages = attachments?.onAttach,
+                                contentStartPadding = if (showPlusButton) 6.dp else 12.dp,
                                 modifier = Modifier.weight(1f),
                             )
 
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(2.dp))
 
                             val hasDraft = hasContent
                             val hasQueued = state.queuedMessages.isNotEmpty()
@@ -1172,7 +1183,6 @@ internal fun ChatComposer(
                             ComposerMicButton(
                                 onClick = ::handleStartVoiceInput,
                                 compact = showPrimaryButton,
-                                modifier = Modifier.padding(bottom = 2.dp),
                             )
 
                             if (showPrimaryButton) {
@@ -1258,8 +1268,7 @@ internal fun ChatComposer(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier =
-                                        Modifier.padding(bottom = 2.dp)
-                                            .size(48.dp)
+                                        Modifier.size(40.dp)
                                             .clip(sendButtonShape)
                                             .semantics {
                                                 contentDescription = buttonDescription
@@ -1355,7 +1364,7 @@ internal fun ChatComposer(
                                         shape = sendButtonShape,
                                         color = buttonBg,
                                         border = buttonBorder,
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.size(34.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1364,7 +1373,7 @@ internal fun ChatComposer(
                                                     else AppIcons.ArrowUpward,
                                                 contentDescription = null,
                                                 tint = iconTint,
-                                                modifier = Modifier.size(22.dp),
+                                                modifier = Modifier.size(19.dp),
                                             )
                                         }
                                     }
@@ -1373,8 +1382,8 @@ internal fun ChatComposer(
                                             progress = { holdProgress.value },
                                             color = AppTheme.colors.danger,
                                             trackColor = AppTheme.colors.danger.copy(alpha = 0.22f),
-                                            strokeWidth = 3.dp,
-                                            modifier = Modifier.fillMaxSize(),
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(34.dp),
                                         )
                                     }
                                 }
@@ -1392,7 +1401,7 @@ internal fun ChatComposer(
                             onLongClick = copyTabId,
                             onLongClickLabel = stringResource(R.string.action_copy_tab_id),
                         )
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
                         .testTag("chat_tab_id"),
                 style =
                     MaterialTheme.typography.labelSmall.copy(
