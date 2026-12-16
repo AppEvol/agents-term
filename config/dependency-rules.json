@@ -282,9 +282,6 @@
       "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/WorkspaceScreen.kt": [
         "ui"
       ],
-      "android/app/src/main/java/com/appevol/agentsterm/ui/workspace/WorkspaceTopBar.kt": [
-        "ui"
-      ],
       "android/app/src/main/java/com/appevol/agentsterm/updates/DaemonUpdateUi.kt": [
         "ui"
       ]

@@ -9,7 +9,6 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -71,8 +70,8 @@ class WorkspaceHeaderHelpersTest {
     }
 
     @Test
-    fun resolveTopBarSubtitleOmitsDuplicateDefaultTitleAndShowsActiveStatus() {
-        val defaultTab =
+    fun resolveTopBarHarnessLabelUsesHarnessNameForAgentsAndPtyShell() {
+        val agyTab =
             TabRecord(
                 id = "tab_1",
                 title = "Antigravity · agents-term",
@@ -80,57 +79,22 @@ class WorkspaceHeaderHelpersTest {
                 cwd = "/home/ned/projects/agents-term",
                 status = TabStatus.IDLE,
             )
-
-        assertTrue(isTopBarTitleDuplicateOfSubtitle(defaultTab, serverInfo))
-        assertTrue(isTopBarTitleDuplicateOfSubtitle(defaultTab, null))
-        assertNull(resolveTopBarSubtitle(defaultTab, serverInfo, activeTabFinished = false))
-        assertNull(
-            resolveTopBarSubtitle(
-                defaultTab.copy(status = TabStatus.DONE),
-                serverInfo,
-                activeTabFinished = true,
-            ),
-        )
-        assertEquals(
-            "Working",
-            resolveTopBarSubtitle(
-                defaultTab.copy(status = TabStatus.WORKING),
-                serverInfo,
-                activeTabFinished = false,
-            ),
-        )
-        assertEquals(
-            "Blocked",
-            resolveTopBarSubtitle(
-                defaultTab.copy(status = TabStatus.BLOCKED),
-                serverInfo,
-                activeTabFinished = false,
-            ),
-        )
-        assertEquals(
-            "Error",
-            resolveTopBarSubtitle(
-                defaultTab.copy(status = TabStatus.ERROR),
-                serverInfo,
-                activeTabFinished = false,
-            ),
-        )
-
-        val customTab = defaultTab.copy(title = "Header Polish")
-        assertFalse(isTopBarTitleDuplicateOfSubtitle(customTab, serverInfo))
-        assertEquals(
-            "Antigravity · agents-term",
-            resolveTopBarSubtitle(customTab, serverInfo, activeTabFinished = false),
-        )
-        assertEquals(
-            "Antigravity · agents-term",
-            resolveTopBarSubtitle(
-                customTab.copy(status = TabStatus.DONE),
-                serverInfo,
-                activeTabFinished = true,
-            ),
-        )
-
+        val claudeTab =
+            TabRecord(
+                id = "tab_2",
+                title = "Header Polish",
+                agent = AgentKind.Claude,
+                cwd = "/home/ned/projects/agents-term",
+                status = TabStatus.WORKING,
+            )
+        val codexTab =
+            TabRecord(
+                id = "tab_3",
+                title = "Codex · agents-term",
+                agent = AgentKind.Codex,
+                cwd = "/home/ned/projects/agents-term",
+                status = TabStatus.DONE,
+            )
         val ptyTab =
             TabRecord(
                 id = "tab_pty",
@@ -140,7 +104,25 @@ class WorkspaceHeaderHelpersTest {
                 cwd = "/home/ned/projects/agents-term",
                 status = TabStatus.IDLE,
             )
-        assertNull(resolveTopBarSubtitle(ptyTab, serverInfo, activeTabFinished = false))
+        val shellTab =
+            TabRecord(
+                id = "tab_shell",
+                title = "Shell · agents-term",
+                agent = AgentKind.Shell,
+                cwd = "/home/ned/projects/agents-term",
+                status = TabStatus.IDLE,
+            )
+
+        assertEquals("Antigravity", resolveTopBarHarnessLabel(agyTab, serverInfo))
+        assertEquals("Antigravity", resolveTopBarHarnessLabel(agyTab, null))
+        assertEquals("Claude Code", resolveTopBarHarnessLabel(claudeTab, serverInfo))
+        assertEquals("Claude Code", resolveTopBarHarnessLabel(claudeTab, null))
+        assertEquals("Codex", resolveTopBarHarnessLabel(codexTab, serverInfo))
+        assertEquals("Codex", resolveTopBarHarnessLabel(codexTab, null))
+        assertEquals("PTY Shell", resolveTopBarHarnessLabel(ptyTab, serverInfo))
+        assertEquals("PTY Shell", resolveTopBarHarnessLabel(ptyTab, null))
+        assertEquals("Shell", resolveTopBarHarnessLabel(shellTab, serverInfo))
+        assertEquals("Shell", resolveTopBarHarnessLabel(shellTab, null))
     }
 
     @Test

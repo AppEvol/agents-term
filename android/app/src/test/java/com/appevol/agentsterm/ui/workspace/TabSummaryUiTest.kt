@@ -204,14 +204,15 @@ class TabSummaryUiTest {
             .assertIsDisplayed()
             .assertTextEquals("Latest: Merged PR #23 and cleaned up worktree.")
 
-        // Tapping the already-active tab hides the summary card; tapping top bar title re-opens it
+        // Tapping the already-active tab hides the summary card; tapping top bar subtitle re-opens
+        // it
         composeRule.onNodeWithTag("quick_tab_tab_a").performClick()
         composeRule.waitForIdle()
         assertTrue(
             composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
         )
 
-        composeRule.onNodeWithTag("top_bar_tab_title").performClick()
+        composeRule.onNodeWithTag("top_bar_tab_subtitle").performClick()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
 
         // Tapping dismiss button hides the card
@@ -267,23 +268,28 @@ class TabSummaryUiTest {
         assertTrue(
             composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
         )
-        // Explicitly tapping the title reveals the empty-state hint without scanning messages.
-        composeRule.onNodeWithTag("top_bar_tab_title").performClick()
+        // Explicitly tapping the subtitle reveals the empty-state hint without scanning messages.
+        composeRule.onNodeWithTag("top_bar_tab_subtitle").performClick()
         composeRule.onNodeWithTag("tab_task_summary_empty").assertIsDisplayed()
     }
 
     @Test
-    fun topBarDoneIconRemainsVisibleWithoutRedundantBadgeWhenTitleIsClickable() {
+    fun topBarOmitsDoneIndicatorWhileQuickTabStripShowsItAndSubtitleOpensSummary() {
         val doneTab = tabA.copy(status = TabStatus.DONE)
         composeRule.setContent {
             TestWorkspaceHost(tabs = listOf(doneTab), initialSelectedId = doneTab.id)
         }
 
-        composeRule.onNodeWithTag("topbar_done_icon").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_done_icon_tab_a", useUnmergedTree = true)
+            .assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithTag("topbar_done_icon").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(
             composeRule.onAllNodesWithTag("topbar_done_badge").fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("top_bar_tab_title").performClick()
+        composeRule.onNodeWithTag("top_bar_tab_subtitle").performClick()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
     }
 
