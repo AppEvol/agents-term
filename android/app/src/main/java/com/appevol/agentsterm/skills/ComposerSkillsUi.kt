@@ -124,7 +124,7 @@ internal fun ComposerPlusButton(
         Box(
             contentAlignment = Alignment.Center,
             modifier =
-                Modifier.size(48.dp)
+                Modifier.size(40.dp)
                     .clip(CircleShape)
                     .clickable(enabled = enabled) { menuOpen = true }
                     .testTag("composer_plus_button"),
@@ -134,7 +134,7 @@ internal fun ComposerPlusButton(
                 shape = CircleShape,
                 color = composer.attachButtonFill.copy(alpha = if (enabled) 0.9f else 0.45f),
                 border = composer.actionButtonBorder,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(32.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -144,7 +144,7 @@ internal fun ComposerPlusButton(
                             MaterialTheme.colorScheme.onSurface.copy(
                                 alpha = if (enabled) 0.9f else 0.4f,
                             ),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }

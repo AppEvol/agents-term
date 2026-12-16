@@ -538,7 +538,7 @@ private fun EditMessageComposerPill(
     val placeholder = stringResource(R.string.edit_message_placeholder)
 
     Surface(
-        shape = themedCorner(26.dp),
+        shape = themedCorner(22.dp),
         color = composer.inputColor,
         border =
             BorderStroke(
@@ -559,10 +559,10 @@ private fun EditMessageComposerPill(
             Row(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        .heightIn(min = 44.dp)
+                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 ComposerPlusButton(
                     attachments = attachments,
@@ -574,12 +574,12 @@ private fun EditMessageComposerPill(
                 Box(
                     modifier =
                         Modifier.weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 40.dp)
                             .padding(
                                 start = if (attachments != null) 4.dp else 12.dp,
                                 end = 4.dp,
-                                top = 11.dp,
-                                bottom = 11.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
                             ),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -624,12 +624,10 @@ private fun EditMessageComposerPill(
                     if (canSend || isSubmitting) MaterialTheme.colorScheme.onPrimary
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
 
-                Surface(
-                    shape = composer.actionButtonShape,
-                    color = buttonBg,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier =
-                        Modifier.padding(bottom = 2.dp)
-                            .size(44.dp)
+                        Modifier.size(40.dp)
                             .clip(composer.actionButtonShape)
                             .clickable(
                                 enabled = canSend,
@@ -639,20 +637,30 @@ private fun EditMessageComposerPill(
                             .semantics { contentDescription = sendDesc }
                             .testTag("edit_message_send"),
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        if (isSubmitting) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = buttonFg,
-                                modifier = Modifier.size(18.dp).testTag("edit_message_progress"),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = AppIcons.ArrowUpward,
-                                contentDescription = null,
-                                tint = buttonFg,
-                                modifier = Modifier.size(21.dp),
-                            )
+                    Surface(
+                        shape = composer.actionButtonShape,
+                        color = buttonBg,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (isSubmitting) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = buttonFg,
+                                    modifier =
+                                        Modifier.size(16.dp).testTag("edit_message_progress"),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = AppIcons.ArrowUpward,
+                                    contentDescription = null,
+                                    tint = buttonFg,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
                 }

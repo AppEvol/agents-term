@@ -73,12 +73,12 @@ internal fun ComposerMicButton(
 ) {
     val description = stringResource(R.string.action_voice_input)
     val buttonShape = AppTheme.composer.actionButtonShape
-    val width: Dp = if (compact) 42.dp else 48.dp
+    val width: Dp = if (compact) 36.dp else 40.dp
     Box(
         contentAlignment = Alignment.Center,
         modifier =
             modifier
-                .size(width = width, height = 48.dp)
+                .size(width = width, height = 40.dp)
                 .clip(buttonShape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = description }
@@ -88,7 +88,7 @@ internal fun ComposerMicButton(
             imageVector = AppIcons.MicNone,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(if (compact) 23.dp else 24.dp),
+            modifier = Modifier.size(if (compact) 20.dp else 21.dp),
         )
     }
 }
@@ -123,8 +123,8 @@ internal fun VoiceRecordingBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                .heightIn(min = 44.dp)
+                .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
                 .testTag("voice_recording_bar"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -134,7 +134,7 @@ internal fun VoiceRecordingBar(
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             border = buttonBorder,
             modifier =
-                Modifier.size(44.dp)
+                Modifier.size(34.dp)
                     .clip(buttonShape)
                     .clickable(role = Role.Button, onClick = onCancel)
                     .semantics { contentDescription = cancelLabel }
@@ -145,7 +145,7 @@ internal fun VoiceRecordingBar(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -155,7 +155,7 @@ internal fun VoiceRecordingBar(
             dimmed = isTranscribing,
             modifier =
                 Modifier.weight(1f)
-                    .height(36.dp)
+                    .height(28.dp)
                     .semantics { contentDescription = waveformLabel }
                     .testTag("voice_waveform"),
         )
@@ -166,7 +166,7 @@ internal fun VoiceRecordingBar(
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             border = buttonBorder,
             modifier =
-                Modifier.size(44.dp)
+                Modifier.size(34.dp)
                     .clip(buttonShape)
                     .clickable(
                         enabled = !isTranscribing,
@@ -181,14 +181,14 @@ internal fun VoiceRecordingBar(
                     CircularProgressIndicator(
                         color = MaterialTheme.colorScheme.onSurface,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp).testTag("voice_stop_progress"),
+                        modifier = Modifier.size(16.dp).testTag("voice_stop_progress"),
                     )
                 } else {
                     Icon(
                         imageVector = AppIcons.Stop,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
@@ -213,7 +213,7 @@ internal fun VoiceRecordingBar(
             color = sendBg,
             border = if (canSend) buttonBorder else null,
             modifier =
-                Modifier.size(44.dp)
+                Modifier.size(34.dp)
                     .clip(buttonShape)
                     .clickable(enabled = sendEnabled, role = Role.Button, onClick = onStopAndSend)
                     .semantics { contentDescription = sendLabel }
@@ -224,14 +224,14 @@ internal fun VoiceRecordingBar(
                     CircularProgressIndicator(
                         color = sendTint,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp).testTag("voice_send_progress"),
+                        modifier = Modifier.size(16.dp).testTag("voice_send_progress"),
                     )
                 } else {
                     Icon(
                         imageVector = AppIcons.ArrowUpward,
                         contentDescription = null,
                         tint = sendTint,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
