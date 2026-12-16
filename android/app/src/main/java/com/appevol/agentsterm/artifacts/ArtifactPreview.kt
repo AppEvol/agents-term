@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.webkit.WebView
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
@@ -128,58 +129,90 @@ class AndroidArtifactPreviewRenderer(
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 throw AppStateCommandException("Artifact previews need Android 8 or newer.")
             }
-            withContext(Dispatchers.Main) {
-                val host =
-                    activity()
-                        ?: throw AppStateCommandException(
-                            "The app is in the background; previews need it on screen.",
-                        )
-                val (width, height) = viewerContentSize(host)
-                var dialog: Dialog? = null
-                var webView: WebView? = null
-                try {
-                    val console = ArrayList<String>()
-                    val loaded = CompletableDeferred<Unit>()
-                    val view = WebView(host).also { webView = it }
-                    ArtifactWebViewPolicy.configureSandboxedWebView(
-                        webView = view,
-                        daemonHost = daemonHost(),
-                        onExternalUrl = {},
-                        onConsoleMessage = { line ->
-                            if (console.size < MAX_CONSOLE_LINES) console += line
-                        },
-                        onPageFinished = { loaded.complete(Unit) },
-                    )
-                    val window =
-                        hiddenWindow(host, view, width, height).also { dialog = it }.window
+            val raw =
+                withContext(Dispatchers.Main) {
+                    val host =
+                        activity()
                             ?: throw AppStateCommandException(
-                                "The preview window could not be created.",
+                                "The app is in the background; previews need it on screen.",
                             )
-                    ArtifactWebViewPolicy.loadIsolatedHtml(view, html)
-
-                    val pageLoaded =
-                        withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { loaded.await() } != null
-                    delay(waitMs)
-                    val viewport = readViewport(view)
-                    val bitmap =
-                        copyPixels(window, width, height)
-                            ?: throw AppStateCommandException(
-                                "The preview window could not be captured.",
-                            )
-                    ArtifactPreviewCapture(
-                        image = ArtifactPreviewImage(bitmap.toPng(), bitmap.width, bitmap.height),
-                        pageLoaded = pageLoaded,
-                        viewport = viewport,
-                        console = console.toList(),
-                        webViewVersion = WebView.getCurrentWebViewPackage()?.versionName,
-                    )
-                } finally {
-                    runCatching { dialog?.dismiss() }
-                    runCatching { (webView?.parent as? ViewGroup)?.removeView(webView) }
-                    runCatching { webView?.destroy() }
+                    captureOnMain(host, html, waitMs)
                 }
-            }
+            val image =
+                withContext(Dispatchers.Default) {
+                    try {
+                        ArtifactPreviewImage(
+                            png = raw.bitmap.toPng(),
+                            widthPx = raw.bitmap.width,
+                            heightPx = raw.bitmap.height,
+                        )
+                    } finally {
+                        raw.bitmap.recycle()
+                    }
+                }
+            ArtifactPreviewCapture(
+                image = image,
+                pageLoaded = raw.pageLoaded,
+                viewport = raw.viewport,
+                console = raw.console,
+                webViewVersion = raw.webViewVersion,
+            )
         }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private suspend fun captureOnMain(
+        host: Activity,
+        html: String,
+        waitMs: Long,
+    ): RawPreviewCapture {
+        val (width, height) = viewerContentSize(host)
+        var dialog: Dialog? = null
+        var webView: WebView? = null
+        try {
+            val console = ArrayList<String>()
+            val loaded = CompletableDeferred<Unit>()
+            val view = WebView(host).also { webView = it }
+            ArtifactWebViewPolicy.configureSandboxedWebView(
+                webView = view,
+                daemonHost = daemonHost(),
+                onExternalUrl = {},
+                onConsoleMessage = { line ->
+                    if (console.size < MAX_CONSOLE_LINES) console += line
+                },
+                onPageFinished = { loaded.complete(Unit) },
+            )
+            val window =
+                hiddenWindow(host, view, width, height).also { dialog = it }.window
+                    ?: throw AppStateCommandException("The preview window could not be created.")
+            ArtifactWebViewPolicy.loadIsolatedHtml(view, html)
+
+            val pageLoaded = withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { loaded.await() } != null
+            delay(waitMs)
+            val viewport = readViewport(view)
+            val bitmap =
+                copyPixels(window, width, height)
+                    ?: throw AppStateCommandException("The preview window could not be captured.")
+            return RawPreviewCapture(
+                bitmap = bitmap,
+                pageLoaded = pageLoaded,
+                viewport = viewport,
+                console = console.toList(),
+                webViewVersion = WebView.getCurrentWebViewPackage()?.versionName,
+            )
+        } finally {
+            runCatching { dialog?.dismiss() }
+            runCatching { (webView?.parent as? ViewGroup)?.removeView(webView) }
+            runCatching { webView?.destroy() }
+        }
+    }
+
+    private class RawPreviewCapture(
+        val bitmap: Bitmap,
+        val pageLoaded: Boolean,
+        val viewport: ArtifactPreviewViewport?,
+        val console: List<String>,
+        val webViewVersion: String?,
+    )
 
     /**
      * Shows [view] in a [width] x [height] window that the compositor draws with zero opacity. The

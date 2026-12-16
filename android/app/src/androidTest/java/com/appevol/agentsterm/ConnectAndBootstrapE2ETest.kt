@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -158,7 +157,7 @@ class ConnectAndBootstrapE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("SSH Agy Tab")
+        harness.enterNewTabName("SSH Agy Tab")
         harness.submitNewTab("SSH Agy Tab")
         harness.waitForTag("composer_input")
         harness.sendComposerMessage("Diagnose phone glitch")

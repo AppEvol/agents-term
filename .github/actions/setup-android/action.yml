@@ -44,7 +44,7 @@ runs:
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       with:
-        gradle-version: 9.3.1
+        gradle-version: 9.9.3
 
     - name: Cache Robolectric android-all jars
       if: inputs.cache-robolectric == 'true'

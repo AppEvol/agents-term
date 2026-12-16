@@ -10,7 +10,7 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
 
 object AgentsTermSdk {
-    const val COMPILE_SDK_MAJOR = 36
+    const val COMPILE_SDK_MAJOR = 37
     const val COMPILE_SDK_MINOR = 1
     const val MIN_SDK = 24
     const val TARGET_SDK = 36

@@ -81,7 +81,7 @@ class AgentChatAndTabsE2ETest {
 
         // Pick Claude agent, enter a custom tab title, and create the tab
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("E2E Claude Tab")
+        harness.enterNewTabName("E2E Claude Tab")
         harness.submitNewTab("E2E Claude Tab")
         harness.waitForText("Claude · projects")
         harness.waitForTag("composer_input")
@@ -306,7 +306,7 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Build Shell")
+        harness.enterNewTabName("Build Shell")
         harness.submitNewTab("Build Shell")
 
         // Quick tab strip appears with 2 tabs; switch back to tab_1 and verify its summary &
@@ -398,9 +398,7 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
         harness.scrollNewTabTo("model_selector", "new_tab_model_claude-sonnet-5-5").performClick()
-        harness
-            .scrollNewTabTo("tab_name", "new_tab_name_input")
-            .performTextInput("Claude Model Tab")
+        harness.enterNewTabName("Claude Model Tab")
         harness.submitNewTab("Claude Model Tab")
         harness.waitForTag("model_picker_chip")
         composeRule.onNodeWithTag("model_picker_chip").assertTextContains("Sonnet 5.5")
@@ -467,7 +465,7 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Plain Shell")
+        harness.enterNewTabName("Plain Shell")
         harness.submitNewTab("Plain Shell")
         composeRule.waitForIdle()
         assertTrue(
@@ -497,7 +495,7 @@ class AgentChatAndTabsE2ETest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Worktree Tab")
+        harness.enterNewTabName("Worktree Tab")
         harness.submitNewTab("Worktree Tab")
 
         // 2) Close the tab (returning to empty workspace) and open New Tab: must remember last
@@ -591,9 +589,7 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        harness
-            .scrollNewTabTo("tab_name", "new_tab_name_input")
-            .performTextInput("Default Prompt Tab")
+        harness.enterNewTabName("Default Prompt Tab")
         harness.submitNewTab("Default Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_1") }
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
@@ -606,7 +602,7 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
         harness.scrollNewTabTo("permission_mode", "new_tab_permission_plan").performClick()
-        harness.scrollNewTabTo("tab_name", "new_tab_name_input").performTextInput("Plan Prompt Tab")
+        harness.enterNewTabName("Plan Prompt Tab")
         harness.submitNewTab("Plan Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_2") }
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
@@ -619,9 +615,7 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
         harness.scrollNewTabTo("system_prompt", "new_tab_system_prompt_switch").performClick()
-        harness
-            .scrollNewTabTo("tab_name", "new_tab_name_input")
-            .performTextInput("Empty Prompt Tab")
+        harness.enterNewTabName("Empty Prompt Tab")
         harness.submitNewTab("Empty Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_3") }
         assertNull(activeDaemon.tabSystemPrompt("tab_3"))

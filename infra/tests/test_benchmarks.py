@@ -581,17 +581,17 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                     _write_junit(junit_root, rows)
                     log_text = "\n".join(
                         [
-                            "Starting 16 tests on emulator-5554 - 15",
-                            "Finished 16 tests on emulator-5554 - 15",
+                            "Running tests on devices: test(AVD) - 15",
                             f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
                             "> There were failing tests. See the report at: file:///report/index.html",
+                            "BUILD FAILED in 10s",
                         ]
                     )
                     log_path.write_text(log_text, encoding="utf-8")
                     return 1, log_text
 
                 _write_junit(junit_root, [(flaky_cls, flaky_method, "")])
-                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_text = "Running tests on devices: test(AVD) - 15\nBUILD SUCCESSFUL in 2s\n"
                 log_path.write_text(log_text, encoding="utf-8")
                 return 0, log_text
 
@@ -722,10 +722,10 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 )
                 log_text = "\n".join(
                     [
-                        "Starting 2 tests on emulator-5554 - 15",
-                        "Finished 2 tests on emulator-5554 - 15",
+                        "Running tests on devices: test(AVD) - 15",
                         f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
                         "> There were failing tests. See the report at: file:///report/index.html",
+                        "BUILD FAILED in 5s",
                     ]
                 )
                 log_path.write_text(log_text, encoding="utf-8")
@@ -772,10 +772,10 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 )
                 log_text = "\n".join(
                     [
-                        "Starting 1 tests on emulator-5554 - 15",
-                        "Finished 1 tests on emulator-5554 - 15",
+                        "Running tests on devices: test(AVD) - 15",
                         f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
                         "> There were failing tests. See the report at: file:///report/index.html",
+                        "BUILD FAILED in 5s",
                     ]
                 )
                 log_path.write_text(log_text, encoding="utf-8")
@@ -836,10 +836,10 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                     )
                     log_text = "\n".join(
                         [
-                            "Starting 2 tests on emulator-5554 - 15",
-                            "Finished 2 tests on emulator-5554 - 15",
+                            "Running tests on devices: test(AVD) - 15",
                             f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
                             "> There were failing tests. See the report at: file:///report/index.html",
+                            "BUILD FAILED in 5s",
                         ]
                     )
                     log_path.write_text(log_text, encoding="utf-8")
@@ -850,7 +850,7 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                     "</testsuite>",
                     encoding="utf-8",
                 )
-                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_text = "Running tests on devices: test(AVD) - 15\nBUILD SUCCESSFUL in 2s\n"
                 log_path.write_text(log_text, encoding="utf-8")
                 return 0, log_text
 
@@ -921,6 +921,66 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
             self.assertEqual(
                 [b["name"] for b in report["benchmarks"]],
                 [flaky_method, passing_method],
+            )
+
+    def test_validate_benchmark_run_checks_agp_device_and_build_markers(self) -> None:
+        task = android_microbenchmark.MICROBENCHMARK_TASK
+        passed_cases = {
+            ("com.example.Bench", "caseA"): android_benchmark_retries.BenchmarkCaseResult(
+                case=("com.example.Bench", "caseA"),
+                status="passed",
+                detail="",
+            )
+        }
+        failed_cases = {
+            ("com.example.Bench", "caseA"): android_benchmark_retries.BenchmarkCaseResult(
+                case=("com.example.Bench", "caseA"),
+                status="failed",
+                detail="Perfetto tracing failed to start.",
+            )
+        }
+
+        android_benchmark_retries.validate_benchmark_run(
+            task,
+            "Running tests on devices: test(AVD) - 15\nBUILD SUCCESSFUL in 3s\n",
+            0,
+            passed_cases,
+        )
+        android_benchmark_retries.validate_benchmark_run(
+            task,
+            "\n".join(
+                [
+                    "Running tests on devices: test(AVD) - 15",
+                    f"Execution failed for task '{task}'.",
+                    "> There were failing tests. See the report at: file:///report/index.html",
+                    "BUILD FAILED in 3s",
+                ]
+            ),
+            1,
+            failed_cases,
+        )
+
+        with self.assertRaisesRegex(ValueError, "device run marker"):
+            android_benchmark_retries.validate_benchmark_run(task, "BUILD SUCCESSFUL in 3s\n", 0, passed_cases)
+        with self.assertRaisesRegex(ValueError, "BUILD SUCCESSFUL"):
+            android_benchmark_retries.validate_benchmark_run(
+                task,
+                "Running tests on devices: test(AVD) - 15\n",
+                0,
+                passed_cases,
+            )
+        with self.assertRaisesRegex(ValueError, "BUILD FAILED"):
+            android_benchmark_retries.validate_benchmark_run(
+                task,
+                "\n".join(
+                    [
+                        "Running tests on devices: test(AVD) - 15",
+                        f"Execution failed for task '{task}'.",
+                        "> There were failing tests. See the report at: file:///report/index.html",
+                    ]
+                ),
+                1,
+                failed_cases,
             )
 
     def test_cli_subcommands_accept_help(self) -> None:
@@ -1216,14 +1276,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
         )
-        self.assertIn(
-            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true",
-            default_cmd,
-        )
+        self.assertFalse(any("fullTracing" in arg for arg in default_cmd))
 
         device_cmd = android_macrobenchmark.build_gradle_command(
             suppress_errors="",
-            enable_full_tracing=False,
             disable_utp_additional_test_output=False,
             extra_gradle_args=(
                 "-Pandroid.testInstrumentationRunnerArguments.class=com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark",
@@ -1544,10 +1600,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     )
                     log_text = "\n".join(
                         [
-                            "Starting 2 tests on emulator-5554 - 15",
-                            "Finished 2 tests on emulator-5554 - 15",
+                            "Running tests on devices: test(AVD) - 15",
                             f"Execution failed for task '{android_macrobenchmark.MACROBENCHMARK_TASK}'.",
                             "> There were failing tests. See the report at: file:///report/index.html",
+                            "BUILD FAILED in 12s",
                         ]
                     )
                     log_path.write_text(log_text, encoding="utf-8")
@@ -1559,7 +1615,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     "</testsuite>",
                     encoding="utf-8",
                 )
-                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_text = "Running tests on devices: test(AVD) - 15\nBUILD SUCCESSFUL in 6s\n"
                 log_path.write_text(log_text, encoding="utf-8")
                 return 0, log_text
 
@@ -1674,10 +1730,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     )
                     log_text = "\n".join(
                         [
-                            "Starting 2 tests on emulator-5554 - 15",
-                            "Finished 2 tests on emulator-5554 - 15",
+                            "Running tests on devices: test(AVD) - 15",
                             f"Execution failed for task '{android_macrobenchmark.MACROBENCHMARK_TASK}'.",
                             "> There were failing tests. See the report at: file:///report/index.html",
+                            "BUILD FAILED in 12s",
                         ]
                     )
                     log_path.write_text(log_text, encoding="utf-8")
@@ -1688,7 +1744,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     "</testsuite>",
                     encoding="utf-8",
                 )
-                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_text = "Running tests on devices: test(AVD) - 15\nBUILD SUCCESSFUL in 6s\n"
                 log_path.write_text(log_text, encoding="utf-8")
                 return 0, log_text
 

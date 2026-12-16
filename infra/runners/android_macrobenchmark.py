@@ -118,7 +118,6 @@ def build_baseline_profile_gradle_command(
 def build_gradle_command(
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
-    enable_full_tracing: bool = True,
     disable_utp_additional_test_output: bool = True,
     baseline_profile_dir: Optional[Path] = None,
     exclude_baseline_profile_generator: bool = True,
@@ -135,8 +134,6 @@ def build_gradle_command(
         cmd.append(f"-Pagentsterm.baselineProfileDir={baseline_profile_dir}")
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
-    if enable_full_tracing:
-        cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true")
     has_explicit_class_filter = any(arg.startswith(_RUNNER_CLASS_ARG_PREFIX) for arg in extra_gradle_args)
     if exclude_baseline_profile_generator and not has_explicit_class_filter:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.notClass={BASELINE_PROFILE_TEST_CLASS}")
@@ -308,7 +305,6 @@ def run_android_macrobenchmark(
     extra_gradle_args: Sequence[str] = (),
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
-    enable_full_tracing: bool = True,
     disable_utp_additional_test_output: bool = True,
     generate_baseline_profile: bool = True,
     baseline_profile_dir: Optional[Path] = None,
@@ -393,7 +389,6 @@ def run_android_macrobenchmark(
         benchmark_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
         benchmark_cmd = build_gradle_command(
             suppress_errors=suppress_errors,
-            enable_full_tracing=enable_full_tracing,
             disable_utp_additional_test_output=disable_utp_additional_test_output,
             baseline_profile_dir=active_profile_dir,
             exclude_baseline_profile_generator=True,
@@ -463,11 +458,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Comma-separated Jetpack Benchmark suppressErrors tokens (default: EMULATOR,LOW-BATTERY).",
     )
     parser.add_argument(
-        "--no-full-tracing",
-        action="store_true",
-        help="Disable androidx.benchmark.fullTracing.enable (Compose / Perfetto SDK tracing).",
-    )
-    parser.add_argument(
         "--use-utp-output-pull",
         action="store_true",
         help="Let UTP pull additional test outputs via ddmlib instead of post-run native adb pull.",
@@ -500,7 +490,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return run_android_macrobenchmark(
         extra_gradle_args=extra,
         suppress_errors=suppress_errors,
-        enable_full_tracing=not args.no_full_tracing,
         disable_utp_additional_test_output=not args.use_utp_output_pull,
         generate_baseline_profile=not args.skip_profile_gen,
         baseline_profile_dir=args.baseline_profile_dir,

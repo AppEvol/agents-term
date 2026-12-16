@@ -1,7 +1,5 @@
 package com.appevol.agentsterm.macrobenchmark
 
-import android.annotation.SuppressLint
-import androidx.benchmark.Arguments
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.StartupMode
@@ -26,29 +24,18 @@ class StartupMacrobenchmark {
             ),
         )
 
-    // Android 15 (API 35) drops broadcasts sent to force-stopped apps unless
-    // --include-stopped-packages is passed, which tracing-perfetto-handshake 1.0.x omits for
-    // ENABLE_TRACING_COLD_START. Keep Perfetto system tracing + atrace sections active here while
-    // disabling the Perfetto SDK broadcast handshake during StartupMode.COLD.
-    @SuppressLint("RestrictedApi")
     private fun runColdStartup(compilationMode: CompilationMode) {
-        val previousOverride = Arguments.perfettoSdkTracingEnableOverride
-        Arguments.perfettoSdkTracingEnableOverride = false
-        try {
-            benchmarkRule.measureRepeated(
-                packageName = TARGET_PACKAGE_NAME,
-                metrics = listOf(StartupTimingMetric()),
-                compilationMode = compilationMode,
-                iterations = 3,
-                startupMode = StartupMode.COLD,
-                setupBlock = {
-                    pressHome()
-                },
-            ) {
-                startActivityAndWait()
-            }
-        } finally {
-            Arguments.perfettoSdkTracingEnableOverride = previousOverride
+        benchmarkRule.measureRepeated(
+            packageName = TARGET_PACKAGE_NAME,
+            metrics = listOf(StartupTimingMetric()),
+            compilationMode = compilationMode,
+            iterations = 3,
+            startupMode = StartupMode.COLD,
+            setupBlock = {
+                pressHome()
+            },
+        ) {
+            startActivityAndWait()
         }
     }
 }

@@ -103,14 +103,20 @@ def validate_benchmark_run(
     if not total_cases or bool(code) != bool(total_failures):
         raise ValueError(f"Gradle exit {code} disagrees with {total_cases} cases and {total_failures} failures")
     if code != 0:
-        failed_in_log = re.findall(r"^Execution failed for task '([^']+)'\.$", log_text, re.MULTILINE)
+        failed_in_log = re.findall(
+            r"^Execution failed for task '([^']+)'(?: \(registered by plugin '[^']+'\))?\.$",
+            log_text,
+            re.MULTILINE,
+        )
         notices = re.findall(r"^> There were failing tests\. See the report at:", log_text, re.MULTILINE)
         if failed_in_log != [task_name] or len(notices) != 1:
             raise ValueError("Gradle failed outside test assertions")
-    for marker in ("Starting", "Finished"):
-        counts = re.findall(rf"^{marker} (\d+) tests? on ", log_text, re.MULTILINE)
-        if counts != [str(total_cases)]:
-            raise ValueError(f"Emulator {marker} count {counts} disagrees with {total_cases} JUnit cases")
+    device_runs = re.findall(r"^Running tests on devices: .+$", log_text, re.MULTILINE)
+    if len(device_runs) != 1:
+        raise ValueError(f"Emulator device run marker count {len(device_runs)} disagrees with 1 task")
+    expected_footer = "BUILD FAILED" if code != 0 else "BUILD SUCCESSFUL"
+    if not re.search(rf"^{expected_footer}\b", log_text, re.MULTILINE):
+        raise ValueError(f"Gradle log missing '{expected_footer}' marker")
 
 
 def find_retryable_perfetto_failures(

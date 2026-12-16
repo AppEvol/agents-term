@@ -33,6 +33,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.debug.appWindowRoots
 import com.appevol.agentsterm.storage.SettingsStore
+import org.junit.Assert.assertEquals
 import org.junit.rules.TestRule
 import org.junit.runners.model.Statement
 
@@ -138,6 +139,10 @@ internal class AgentsTermE2EHarness(
     }
 
     fun closeSoftKeyboard() {
+        // Flush pending Compose recompositions (e.g. CoreTextField's EditProcessor.reset after
+        // performTextInput/performTextReplacement) before clearFocus() triggers TextFieldDelegate
+        // onBlur, which otherwise writes the stale EditProcessor text back through onValueChange.
+        composeRule.waitForIdle()
         scenario?.onActivity { activity ->
             val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             for (root in appWindowRoots(activity).asReversed()) {
@@ -318,6 +323,31 @@ internal class AgentsTermE2EHarness(
     }
 
     /**
+     * Sets `new_tab_name_input` to [title], dismisses the IME, and verifies the field retains
+     * [title] after focus/IME blur settles.
+     */
+    fun enterNewTabName(title: String) {
+        repeat(NEW_TAB_NAME_INPUT_MAX_ATTEMPTS) { attempt ->
+            scrollNewTabTo("tab_name", "new_tab_name_input").performTextReplacement(title)
+            closeSoftKeyboard()
+            val current =
+                scrollNewTabTo("tab_name", "new_tab_name_input")
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text
+            if (current == title) return
+            if (attempt == NEW_TAB_NAME_INPUT_MAX_ATTEMPTS - 1) {
+                assertEquals(
+                    "new_tab_name_input did not retain '$title' after IME dismissal",
+                    title,
+                    current,
+                )
+            }
+        }
+    }
+
+    /**
      * Submits the open NewTabSheet and waits for the sheet to close before matching
      * [expectedTitle].
      */
@@ -352,6 +382,8 @@ internal class AgentsTermE2EHarness(
     }
 
     companion object {
+        private const val NEW_TAB_NAME_INPUT_MAX_ATTEMPTS = 3
+
         /**
          * On failure, appends which window holds input focus. A system dialog on a CI emulator (for
          * example "System UI isn't responding") can steal window focus from the app, and the stack

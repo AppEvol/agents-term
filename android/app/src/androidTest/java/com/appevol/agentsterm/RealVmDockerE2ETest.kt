@@ -97,9 +97,6 @@ class RealVmDockerE2ETest {
     private fun scrollSettingsTo(sectionKey: String, tag: String) =
         harness.scrollSettingsTo(sectionKey, tag)
 
-    private fun scrollNewTabTo(sectionKey: String, tag: String) =
-        harness.scrollNewTabTo(sectionKey, tag)
-
     private fun sendComposerMessage(text: String) =
         harness.sendComposerMessage(text, dismissKeyboardAfter = true)
 
@@ -126,7 +123,11 @@ class RealVmDockerE2ETest {
             .onNodeWithTag("ssh_daemon_port_input")
             .performScrollTo()
             .performTextReplacement(daemonPort)
-        composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("auth_password")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("ssh_password_input")
         composeRule
             .onNodeWithTag("ssh_password_input")
@@ -164,8 +165,7 @@ class RealVmDockerE2ETest {
             waitForTag("new_tab_shell_mode_command")
             composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
         }
-        scrollNewTabTo("tab_name", "new_tab_name_input").performTextReplacement(name)
-        closeSoftKeyboard()
+        harness.enterNewTabName(name)
         composeRule
             .onNodeWithTag("create_tab_button")
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -354,8 +354,7 @@ class RealVmDockerE2ETest {
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         waitForTag("new_tab_shell_mode_pty")
-        scrollNewTabTo("tab_name", "new_tab_name_input").performTextReplacement("Real PTY")
-        closeSoftKeyboard()
+        harness.enterNewTabName("Real PTY")
         composeRule
             .onNodeWithTag("create_tab_button")
             .performSemanticsAction(SemanticsActions.OnClick)
