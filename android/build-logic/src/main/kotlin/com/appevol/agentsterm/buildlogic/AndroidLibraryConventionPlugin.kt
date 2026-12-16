@@ -10,6 +10,7 @@ class AndroidLibraryConventionPlugin : Plugin<Project> {
             pluginManager.apply("com.android.library")
             extensions.configure(LibraryExtension::class.java) { ext ->
                 ext.configureAgentsTermAndroidDefaults()
+                ext.testOptions.targetSdk = AgentsTermSdk.TARGET_SDK
             }
             configureAgentsTermUnitTests()
         }

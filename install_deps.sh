@@ -37,9 +37,9 @@
 # Keep the versions below in step with .github/workflows/ci.yml.
 set -euo pipefail
 
-GRADLE_VERSION=9.3.1
-GRADLE_SHA256=b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06
-ANDROID_PLATFORM="platforms;android-36.1"
+GRADLE_VERSION=9.9.3
+GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b
+ANDROID_PLATFORM="platforms;android-37.1"
 ANDROID_BUILD_TOOLS="build-tools;36.0.0"
 ANDROID_NDK="ndk;29.0.14206865"
 ANDROID_CMDLINE_TOOLS_BUILD=13114758
@@ -361,7 +361,7 @@ gradle_installed_ok() {
       grep -qx "Gradle $GRADLE_VERSION"
 }
 
-android_dir() { # android_dir "platforms;android-36.1" -> <sdk>/platforms/android-36.1
+android_dir() { # android_dir "platforms;android-37.1" -> <sdk>/platforms/android-37.1
   printf '%s/%s\n' "$android_home" "${1//;//}"
 }
 

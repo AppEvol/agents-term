@@ -18,13 +18,13 @@ It also sets up the Android emulator when the machine can run it (x86_64 with KV
 
 Manual requirements:
 
-- **JDK 17 or newer** to run Gradle 9.3.1 (the Java compilation target is configured in `android/app/build.gradle.kts`).
+- **JDK 17 or newer** to run Gradle 9.9.3 (the Java compilation target is configured in `android/app/build.gradle.kts`).
 - **JDK 21** to run the unit tests: Robolectric needs Java 21 for its Android SDK 36 sandbox. It does not have to be the default JDK. `android/app/build.gradle.kts` requests a Java 21 toolchain for the test tasks, so Gradle uses an installed JDK 21 (for example `openjdk-21-jdk-headless` in `/usr/lib/jvm`) and otherwise downloads one into `~/.gradle/jdks` on the first test run.
 - **Android SDK** with `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) exported:
-  - `platforms;android-36.1` (SDK 36, minor API level 1 / Android 16)
+  - `platforms;android-37.1` (SDK 37, minor API level 1 / Android 17)
   - `build-tools;36.0.0` (or latest 36.x)
   - `platform-tools` (for `adb`)
-- **Gradle 9.3.1+** on `PATH` (this repository pins `9.3.1` in `gradle/wrapper/gradle-wrapper.properties` without committing `gradlew` or `gradle-wrapper.jar`).
+- **Gradle 9.9.3+** on `PATH` (this repository pins `9.9.3` in `gradle/wrapper/gradle-wrapper.properties` without committing `gradlew` or `gradle-wrapper.jar`).
 - **Rust toolchain** (`rustup`, `cargo`, `rustfmt`, `clippy`, and musl targets `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`) for building and testing `daemon/`.
 
 > **Important:** Do **not** commit `local.properties` or any `*.keystore` files. Set `ANDROID_SDK_ROOT` or `ANDROID_HOME` via the environment instead.

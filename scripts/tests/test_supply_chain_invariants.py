@@ -168,6 +168,16 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         self.assertIn(f"gradle-{m_ver.group(1)}-bin.zip", props.get("distributionUrl", ""))
         self.assertEqual(m_sha.group(1), wrapper_sha)
 
+        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
+        m_ci_ver = re.search(r"^\s*gradle-version:\s*(\S+)\s*$", setup_android, re.MULTILINE)
+        self.assertIsNotNone(m_ci_ver, "setup-android action missing gradle-version")
+        assert m_ci_ver is not None
+        self.assertEqual(
+            m_ci_ver.group(1),
+            m_ver.group(1),
+            "setup-android action gradle-version must match install_deps.sh GRADLE_VERSION",
+        )
+
     def test_tool_installers_pin_valid_sha256_and_avoid_unverified_downloads(self) -> None:
         install_text = INSTALL_DEPS_SH.read_text(encoding="utf-8")
         self.assertNotIn("https://sh.rustup.rs", install_text)

@@ -67,7 +67,7 @@ import kotlinx.coroutines.launch
 @Suppress("TooManyFunctions")
 class MainViewModel(
     private val container: AppContainer,
-    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val savedStateHandle: SavedStateHandle? = null,
 ) : ViewModel() {
     private val settings = container.settings
     val debugRecorder: DebugRecorder = container.debugRecorder
@@ -744,7 +744,7 @@ class MainViewModel(
                 ) {
                     extras.createSavedStateHandle()
                 } else {
-                    SavedStateHandle()
+                    null
                 }
             return MainViewModel(container, handle) as T
         }
@@ -770,7 +770,8 @@ private const val KEY_NOTES_FULL_ID = "notes_nav_full_id"
 private const val NOTES_FULL_NEW = "new"
 private const val NOTES_FULL_EXISTING = "existing"
 
-private fun persistRoute(savedStateHandle: SavedStateHandle, route: AppRoute) {
+private fun persistRoute(savedStateHandle: SavedStateHandle?, route: AppRoute) {
+    if (savedStateHandle == null) return
     when (route) {
         AppRoute.Workspace -> {
             savedStateHandle[KEY_ROUTE_KIND] = ROUTE_WORKSPACE
@@ -802,11 +803,11 @@ private fun persistRoute(savedStateHandle: SavedStateHandle, route: AppRoute) {
 }
 
 private fun restoreInitialRoute(
-    savedStateHandle: SavedStateHandle,
+    savedStateHandle: SavedStateHandle?,
     hasValidConnection: Boolean,
 ): AppRoute {
     val defaultRoute = if (hasValidConnection) AppRoute.Workspace else AppRoute.Connect()
-    val kind = savedStateHandle.get<String>(KEY_ROUTE_KIND) ?: return defaultRoute
+    val kind = savedStateHandle?.get<String>(KEY_ROUTE_KIND) ?: return defaultRoute
     return when (kind) {
         ROUTE_WORKSPACE -> defaultRoute
         ROUTE_CONNECT ->
@@ -831,9 +832,10 @@ private fun restoreInitialRoute(
 }
 
 private fun persistReplyTargets(
-    savedStateHandle: SavedStateHandle,
+    savedStateHandle: SavedStateHandle?,
     targets: Map<String, MessageReplyRef>,
 ) {
+    if (savedStateHandle == null) return
     if (targets.isEmpty()) {
         savedStateHandle.remove<Bundle>(KEY_REPLY_TARGETS)
         return
@@ -851,8 +853,8 @@ private fun persistReplyTargets(
     savedStateHandle[KEY_REPLY_TARGETS] = root
 }
 
-private fun restoreReplyTargets(savedStateHandle: SavedStateHandle): Map<String, MessageReplyRef> {
-    val root = savedStateHandle.get<Bundle>(KEY_REPLY_TARGETS) ?: return emptyMap()
+private fun restoreReplyTargets(savedStateHandle: SavedStateHandle?): Map<String, MessageReplyRef> {
+    val root = savedStateHandle?.get<Bundle>(KEY_REPLY_TARGETS) ?: return emptyMap()
     if (root.isEmpty) return emptyMap()
     val out = LinkedHashMap<String, MessageReplyRef>(root.size())
     for (tabId in root.keySet()) {
