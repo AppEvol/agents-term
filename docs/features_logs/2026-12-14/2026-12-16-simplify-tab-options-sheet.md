@@ -1,0 +1,2 @@
+- **Simplify Tab Options sheet** ([PR #498](https://github.com/AppEvol/agents-term/pull/498)):
+  - Removed **Model** (already in the workspace top bar) and mid-session **System prompt** editing (kept in New Tab creation) from `TabOptionsSheet`, leaving the compact quick-action row (Rename, Pin/Unpin, Done/Active, Close) and Permission mode for agent tabs.
