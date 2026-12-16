@@ -7,12 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -69,7 +67,6 @@ import com.appevol.agentsterm.ui.desktop.DesktopViewerDialog
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
-import com.appevol.agentsterm.ui.theme.ThemedSwitch
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -283,37 +280,12 @@ internal fun WorkspaceModalHost(
                 LaunchedEffect(modal) { onDismiss() }
             } else {
                 val isFinished = targetTab.id in state.finishedTabIds
-                val modelLabel =
-                    remember(targetTab.agent, targetTab.model, state.serverInfo?.agents) {
-                        if (targetTab.agent.isShell) {
-                            null
-                        } else {
-                            val (models, defaultModel) =
-                                resolveAgentModelCatalog(
-                                    targetTab.agent,
-                                    state.serverInfo?.agents.orEmpty(),
-                                )
-                            formatModelChipLabel(targetTab.model, models, defaultModel)
-                        }
-                    }
-                val tabDefaultPrompt =
-                    resolveDefaultSystemPrompt(
-                        state.serverInfo,
-                        permissionMode = targetTab.permissionMode,
-                    )
-                val systemPromptStatus =
-                    resolveSystemPromptStatus(
-                        systemPrompt = targetTab.systemPrompt,
-                        defaultSystemPrompt = tabDefaultPrompt,
-                    )
                 TabOptionsSheet(
                     uiState =
                         TabOptionsUiState(
                             tab = targetTab,
                             agentLabel = targetTab.agentLabel(state.serverInfo),
                             isFinished = isFinished,
-                            modelLabel = modelLabel,
-                            systemPromptStatus = systemPromptStatus,
                         ),
                     actions =
                         TabOptionsActions(
@@ -330,9 +302,7 @@ internal fun WorkspaceModalHost(
                                 onDismiss()
                                 actions.onDeleteTab(targetTab.id)
                             },
-                            onChangeModel = { actions.onChangeModelForTab(targetTab.id) },
                             onChangePermission = { actions.onChangePermission(targetTab.id) },
-                            onChangeSystemPrompt = { actions.onChangeSystemPrompt(targetTab.id) },
                             onDismiss = onDismiss,
                         ),
                 )
@@ -407,38 +377,6 @@ internal fun WorkspaceModalHost(
                     onSelectMode = { mode ->
                         viewModel.updatePermissionMode(current.id, mode)
                         onDismiss()
-                    },
-                    onDismiss = onDismiss,
-                )
-            }
-        }
-
-        is WorkspaceModal.SystemPrompt -> {
-            val current = state.tabs.firstOrNull { it.id == modal.tabId }
-            if (current == null || current.agent.isShell) {
-                LaunchedEffect(modal) { onDismiss() }
-            } else {
-                val tabDefaultPrompt =
-                    resolveDefaultSystemPrompt(
-                        state.serverInfo,
-                        permissionMode = current.permissionMode,
-                    )
-                SystemPromptDialog(
-                    tab = current,
-                    tabDefaultPrompt = tabDefaultPrompt,
-                    onSave = { effective ->
-                        onDismiss()
-                        viewModel.updateTabSystemPrompt(current.id, effective) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    if (effective.isEmpty()) {
-                                        "System prompt cleared"
-                                    } else {
-                                        "System prompt updated"
-                                    },
-                                )
-                            }
-                        }
                     },
                     onDismiss = onDismiss,
                 )
@@ -813,99 +751,6 @@ internal fun PermissionModeDialog(
         confirmButton = {
             ThemedTextButton(onClick = onDismiss) {
                 Text(stringResource(CoreUiR.string.action_close))
-            }
-        },
-    )
-}
-
-@Composable
-private fun SystemPromptDialog(
-    tab: TabRecord,
-    tabDefaultPrompt: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var includePrompt by
-        remember(tab.id, tab.systemPrompt) {
-            mutableStateOf(!tab.systemPrompt.isNullOrBlank())
-        }
-    var promptInput by
-        remember(tab.id, tab.systemPrompt) {
-            mutableStateOf(tab.systemPrompt.orEmpty())
-        }
-    ThemedAlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("system_prompt_dialog"),
-        title = { Text(stringResource(R.string.dialog_system_prompt_title)) },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.dialog_system_prompt_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.dialog_system_prompt_include_label),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    ThemedSwitch(
-                        checked = includePrompt,
-                        onCheckedChange = { checked ->
-                            includePrompt = checked
-                            if (checked && promptInput.isBlank()) {
-                                promptInput = tabDefaultPrompt
-                            }
-                        },
-                        modifier = Modifier.testTag("edit_tab_system_prompt_switch"),
-                    )
-                }
-                if (includePrompt) {
-                    ThemedTextField(
-                        value = promptInput,
-                        onValueChange = { promptInput = it },
-                        placeholder = {
-                            Text(stringResource(R.string.new_tab_system_prompt_placeholder))
-                        },
-                        minLines = 4,
-                        maxLines = 8,
-                        shape = themedCorner(12.dp),
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.fillMaxWidth().testTag("edit_tab_system_prompt_input"),
-                    )
-                    if (promptInput.trim() != tabDefaultPrompt.trim()) {
-                        ThemedTextButton(
-                            onClick = { promptInput = tabDefaultPrompt },
-                            modifier = Modifier.testTag("edit_tab_system_prompt_reset"),
-                        ) {
-                            Text(stringResource(R.string.new_tab_system_prompt_reset))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            ThemedTextButton(
-                onClick = {
-                    val effective = if (includePrompt) promptInput.trim() else ""
-                    onSave(effective)
-                },
-                modifier = Modifier.testTag("edit_tab_system_prompt_save"),
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            ThemedTextButton(onClick = onDismiss) {
-                Text(stringResource(CoreUiR.string.action_cancel))
             }
         },
     )
