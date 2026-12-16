@@ -1,0 +1,4 @@
+- **Top bar model picker & harness subtitle** ([PR #496](https://github.com/AppEvol/agents-term/pull/496)):
+  - Moved the agent model picker from the composer into the workspace top bar title on agent tabs as clean title text with a downward chevron (`ExpandMore`) hinting that tapping opens the model picker sheet.
+  - Replaced the top bar tab title and status/pin/done dot indicators with the harness name only (`Antigravity`, `Claude Code`, `Codex`, `PTY Shell`, `Shell`) on the subtitle line, relying on the bottom tab strip and drawer for status indicators.
+  - Removed the redundant model chip above the chat composer to reclaim vertical space.
