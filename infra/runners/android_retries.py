@@ -148,7 +148,11 @@ def validate_run(
         raise ValueError(f"Missing JUnit results for tasks: {', '.join(missing)}")
     expected_failed = [target.task for target in targets if failures_by_task.get(target.task, 0) > 0]
     if code:
-        failed_in_log = re.findall(r"^Execution failed for task '([^']+)'\.$", log, re.MULTILINE)
+        failed_in_log = re.findall(
+            r"^Execution failed for task '([^']+)'(?: \(registered by plugin '[^']+'\))?\.$",
+            log,
+            re.MULTILINE,
+        )
         notices = re.findall(r"^> There were failing tests\. See the report at:", log, re.MULTILINE)
         if (
             len(failed_in_log) != len(expected_failed)
@@ -157,10 +161,14 @@ def validate_run(
         ):
             raise ValueError("Gradle failed outside test assertions")
     if suite.framework == "android-junit":
-        for marker in ("Starting", "Finished"):
-            counts = re.findall(rf"^{marker} (\d+) tests? on ", log, re.MULTILINE)
-            if counts != [str(total_cases)]:
-                raise ValueError(f"Emulator {marker} count {counts} disagrees with {total_cases} JUnit cases")
+        device_runs = re.findall(r"^Running tests on devices: .+$", log, re.MULTILINE)
+        if len(device_runs) != len(targets):
+            raise ValueError(
+                f"Emulator device run marker count {len(device_runs)} disagrees with {len(targets)} target(s)"
+            )
+        expected_footer = "BUILD FAILED" if code else "BUILD SUCCESSFUL"
+        if not re.search(rf"^{expected_footer}\b", log, re.MULTILINE):
+            raise ValueError(f"Gradle log missing '{expected_footer}' marker")
     elif code:
         counts = sorted(
             (int(done), int(failed))

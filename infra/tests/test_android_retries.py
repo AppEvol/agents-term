@@ -37,7 +37,7 @@ def _write_sync_gradle(root: Path, suite: str) -> None:
         else "android/app/build/outputs/androidTest-results/connected"
     )
     extra_output = (
-        'print("Starting 1 tests on emulator")\nprint("Finished 1 tests on emulator")\n'
+        'print("Running tests on devices: test(AVD) - 15")\nprint("BUILD SUCCESSFUL in 1s")\n'
         if suite == "android-e2e"
         else ""
     )
@@ -110,13 +110,15 @@ failure = "" if retry else "<failure>original</failure>"
     f'<testsuite tests="1"><testcase classname="Example" name="{name}">{failure}</testcase></testsuite>'
     '</testsuites>'
 )
-print("Starting 1 tests on emulator")
-if scenario != "crashed":
-    print("Finished 1 tests on emulator")
+if scenario != "no-device-run":
+    print("Running tests on devices: test(AVD) - 15")
 if not retry:
     print("Execution failed for task ':app:connectedDebugAndroidTest'.")
     print("> There were failing tests. See the report at: file:///test-report")
+    if scenario != "crashed":
+        print("BUILD FAILED in 1s")
     sys.exit(1)
+print("BUILD SUCCESSFUL in 1s")
 assert "-Pandroid.testInstrumentationRunnerArguments.class=Example#flaky" in sys.argv
 assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in sys.argv
 """,
@@ -140,6 +142,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             ("recovers", 0, 3, 2),
             ("wrong-case", 1, 1, 1),
             ("crashed", 1, 1, 0),
+            ("no-device-run", 1, 1, 0),
         ):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp)
@@ -399,8 +402,8 @@ path.mkdir(parents=True, exist_ok=True)
     '<testsuite tests="1"><testcase classname="E2e" name="ok"/></testsuite>',
     encoding="utf-8",
 )
-print("Starting 1 tests on emulator")
-print("Finished 1 tests on emulator")
+print("Running tests on devices: test(AVD) - 15")
+print("BUILD SUCCESSFUL in 1s")
 """,
                 encoding="utf-8",
             )
