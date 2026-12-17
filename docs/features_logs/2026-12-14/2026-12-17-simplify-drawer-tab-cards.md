@@ -1,0 +1,3 @@
+- **Simplify side panel tab cards** ([PR #508](https://github.com/AppEvol/agents-term/pull/508)):
+  - Removed redundant status labels (`Working`, `Waiting for instructions`, `Task finished · safe to close`, and inline `Finished` badge) plus the `agent · folder` and model name lines from drawer tab cards, relying on the leading status icon/dot.
+  - Stacked the pin and close/delete buttons vertically on the trailing edge with tighter row padding, reducing card height while giving titles and summaries more horizontal room without shrinking text sizes.

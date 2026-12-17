@@ -83,7 +83,9 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
         harness.enterNewTabName("E2E Claude Tab")
         harness.submitNewTab("E2E Claude Tab")
-        harness.waitForText("Claude · projects")
+        val createdTab = activeDaemon.snapshotTabs().single { it.title == "E2E Claude Tab" }
+        assertEquals(AgentKind.Claude, createdTab.agent)
+        assertEquals("/home/ci/projects", createdTab.cwd)
         harness.waitForTag("composer_input")
 
         // On an agent tab the composer `+` menu offers Camera, Photos, Files and Skills, and the
@@ -705,13 +707,6 @@ class AgentChatAndTabsE2ETest {
         composeRule
             .onNodeWithTag("drawer_tab_done_icon_$finishedTabId", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("drawer_tab_done_badge_$finishedTabId", useUnmergedTree = true)
-            .assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("drawer_tab_done_hint_$finishedTabId", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("Task finished", substring = true)
 
         composeRule.onNodeWithTag("drawer_close_finished_button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {

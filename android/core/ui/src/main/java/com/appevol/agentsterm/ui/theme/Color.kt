@@ -199,7 +199,6 @@ internal val RetroProgressBands =
 internal val RetroCardBorder = Color(0xFFC3BEA6)
 internal val RetroCardFinished = Color(0xFFE5F1DA)
 internal val RetroCardFinishedBorder = Color(0xFFA6C996)
-internal val RetroWorkingChip = Color(0xFFD3E2FA)
 internal val RetroSelectedRowBands =
     BandedGradient(
         0.00f to Color(0xFF5A9BF5),

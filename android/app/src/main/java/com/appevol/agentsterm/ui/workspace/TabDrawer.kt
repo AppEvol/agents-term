@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -70,12 +71,10 @@ import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.HostHealth
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
-import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
-import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.isShell
@@ -97,7 +96,6 @@ import com.appevol.agentsterm.ui.theme.ThemedDrawerActionCard
 import com.appevol.agentsterm.ui.theme.ThemedDrawerTabCard
 import com.appevol.agentsterm.ui.theme.ThemedPanelHeaderCard
 import com.appevol.agentsterm.ui.theme.ThemedTextField
-import com.appevol.agentsterm.ui.theme.activityChip
 import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.sidebarBackdrop
 import com.appevol.agentsterm.ui.theme.statusLabel
@@ -480,10 +478,8 @@ fun TabSidebarBody(
                         items(pinnedTabs, key = { it.id }) { tab ->
                             DrawerTabRow(
                                 tab = tab,
-                                agentLabel = tab.agentLabel(state.serverInfo),
-                                modelLabel = formatDrawerTabModelLabel(tab, availableAgents),
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                                activity = state.activityOf(tab),
+                                finished = state.isTabFinished(tab),
                                 onClick = { onSelectTab(tab.id) },
                                 onLongClick =
                                     onOpenTabOptions?.let { handler -> { handler(tab.id) } },
@@ -504,10 +500,8 @@ fun TabSidebarBody(
                         items(unpinnedTabs, key = { it.id }) { tab ->
                             DrawerTabRow(
                                 tab = tab,
-                                agentLabel = tab.agentLabel(state.serverInfo),
-                                modelLabel = formatDrawerTabModelLabel(tab, availableAgents),
                                 selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                                activity = state.activityOf(tab),
+                                finished = state.isTabFinished(tab),
                                 onClick = { onSelectTab(tab.id) },
                                 onLongClick =
                                     onOpenTabOptions?.let { handler -> { handler(tab.id) } },
@@ -812,21 +806,18 @@ private fun DrawerFinishedCountBadge(
 @Composable
 private fun DrawerTabRow(
     tab: TabRecord,
-    agentLabel: String,
-    modelLabel: String?,
     selected: Boolean,
-    activity: TabActivity,
+    finished: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isFinished = activity == TabActivity.FINISHED
     val haptic = LocalHapticFeedback.current
     val tabOptionsLabel = stringResource(R.string.action_tab_options)
     ThemedDrawerTabCard(
         selected = selected,
-        finished = isFinished,
+        finished = finished,
         onClick = onClick,
         onLongClick =
             onLongClick?.let { handler ->
@@ -844,22 +835,31 @@ private fun DrawerTabRow(
                 .testTag("drawer_tab_${tab.id}"),
     ) { row ->
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (isFinished) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = statusLabel(TabStatus.DONE),
-                    tint = row.semantic.success,
-                    modifier = Modifier.size(18.dp).testTag("drawer_tab_done_icon_${tab.id}"),
-                )
-            } else {
-                TabStatusDot(
-                    status = tab.status,
-                    dotSize = 9.dp,
-                    colors = row.semantic,
-                )
+            Box(
+                modifier = Modifier.size(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (finished) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = statusLabel(TabStatus.DONE),
+                        tint = row.semantic.success,
+                        modifier = Modifier.size(18.dp).testTag("drawer_tab_done_icon_${tab.id}"),
+                    )
+                } else {
+                    val statusDescription = statusLabel(tab.status)
+                    TabStatusDot(
+                        status = tab.status,
+                        dotSize = 9.dp,
+                        colors = row.semantic,
+                        modifier =
+                            Modifier.semantics { contentDescription = statusDescription }
+                                .testTag("drawer_tab_status_${tab.id}"),
+                    )
+                }
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -871,7 +871,7 @@ private fun DrawerTabRow(
                         text = tab.title,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight =
-                            if (selected || tab.unread || isFinished) FontWeight.SemiBold
+                            if (selected || tab.unread || finished) FontWeight.SemiBold
                             else row.unselectedTitleWeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -880,90 +880,12 @@ private fun DrawerTabRow(
                     if (tab.unread && !selected) {
                         UnreadDot(modifier = Modifier.testTag("drawer_tab_unread_${tab.id}"))
                     }
-                    if (isFinished) {
-                        val badge = row.finishedBadge
-                        Surface(
-                            shape = themedCorner(6.dp),
-                            color = badge.containerColor,
-                            border = badge.border,
-                            modifier = Modifier.testTag("drawer_tab_done_badge_${tab.id}"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = badge.contentColor,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                                Text(
-                                    text = statusLabel(TabStatus.DONE),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = badge.contentColor,
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "$agentLabel · ${tab.folderName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = MonoFontFamily,
-                    color = row.mutedColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!isFinished) {
-                    // Finished tabs say so in the hint below; every other tab is one of these two.
-                    val working = activity == TabActivity.WORKING
-                    Text(
-                        text =
-                            stringResource(
-                                if (working) R.string.tab_activity_working
-                                else R.string.tab_activity_waiting,
-                            ),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (working) FontWeight.SemiBold else FontWeight.Normal,
-                        fontStyle = row.activity.fontStyle,
-                        color = row.activity.textColor(tab.status, working, row.semantic),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier =
-                            Modifier.activityChip(row.activity.chip(working))
-                                .testTag("drawer_tab_activity_${tab.id}"),
-                    )
-                }
-                if (isFinished) {
-                    Text(
-                        text = stringResource(R.string.drawer_task_finished_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = row.semantic.success,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("drawer_tab_done_hint_${tab.id}"),
-                    )
-                }
-                if (modelLabel != null) {
-                    Text(
-                        text = modelLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonoFontFamily,
-                        color = row.accentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("drawer_tab_model_${tab.id}"),
-                    )
                 }
                 val summaryText =
                     tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
                         ?: tab.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }
                 if (summaryText != null) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = summaryText,
                         style = MaterialTheme.typography.bodySmall,
@@ -975,37 +897,61 @@ private fun DrawerTabRow(
                     )
                 }
             }
-            IconButton(
-                onClick = onTogglePin,
-                modifier = Modifier.size(36.dp).testTag("pin_tab_${tab.id}"),
-            ) {
-                Icon(
-                    imageVector = if (tab.pinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                    contentDescription =
-                        stringResource(
-                            if (tab.pinned) R.string.action_unpin_tab else R.string.action_pin_tab,
-                        ),
-                    modifier = Modifier.size(17.dp),
-                    tint =
-                        if (tab.pinned) row.pinnedIconTint else row.mutedColor.copy(alpha = 0.65f),
-                )
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(36.dp).testTag("delete_tab_${tab.id}"),
-            ) {
-                Icon(
-                    imageVector = if (isFinished) Icons.Rounded.Close else AppIcons.DeleteOutline,
-                    contentDescription =
-                        stringResource(
-                            if (isFinished) R.string.action_close_finished_tab
-                            else R.string.action_close_tab,
-                        ),
-                    modifier = Modifier.size(18.dp),
-                    tint = if (isFinished) row.semantic.success else row.mutedColor,
-                )
+            Spacer(Modifier.width(4.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                DrawerTabActionButton(
+                    onClick = onTogglePin,
+                    testTag = "pin_tab_${tab.id}",
+                ) {
+                    Icon(
+                        imageVector =
+                            if (tab.pinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                        contentDescription =
+                            stringResource(
+                                if (tab.pinned) R.string.action_unpin_tab
+                                else R.string.action_pin_tab,
+                            ),
+                        modifier = Modifier.size(16.dp),
+                        tint =
+                            if (tab.pinned) row.pinnedIconTint
+                            else row.mutedColor.copy(alpha = 0.65f),
+                    )
+                }
+                DrawerTabActionButton(
+                    onClick = onDelete,
+                    testTag = "delete_tab_${tab.id}",
+                ) {
+                    Icon(
+                        imageVector = if (finished) Icons.Rounded.Close else AppIcons.DeleteOutline,
+                        contentDescription =
+                            stringResource(
+                                if (finished) R.string.action_close_finished_tab
+                                else R.string.action_close_tab,
+                            ),
+                        modifier = Modifier.size(17.dp),
+                        tint = if (finished) row.semantic.success else row.mutedColor,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerTabActionButton(
+    onClick: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier.size(32.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
