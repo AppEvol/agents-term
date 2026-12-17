@@ -1969,6 +1969,7 @@ class FakeAgentsTermDaemon(
             }
             is WsClientMessage.AppHello,
             is WsClientMessage.AppStateResponse,
+            is WsClientMessage.HostHealthSubscribe,
             is WsClientMessage.PhoneNotesResponse,
             is WsClientMessage.SendStdin -> Unit
         }
