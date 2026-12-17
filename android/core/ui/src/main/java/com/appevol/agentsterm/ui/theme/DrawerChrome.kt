@@ -3,7 +3,6 @@ package com.appevol.agentsterm.ui.theme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
@@ -26,17 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontStyle as TextFontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.appevol.agentsterm.data.TabStatus
 
 private val RetroHeaderShape = RoundedCornerShape(8.dp)
 private val RetroCardShape = RoundedCornerShape(6.dp)
-private val ChipCornerShape = RoundedCornerShape(3.dp)
 private val RetroWindowBorderStroke = BorderStroke(1.dp, RetroWindowFrameEdge)
 private val RetroCardBorderStroke = BorderStroke(1.dp, RetroCardBorder)
 private val RetroCardFinishedBorderStroke = BorderStroke(1.dp, RetroCardFinishedBorder)
@@ -52,54 +47,13 @@ data class PanelHeaderTokens(
     val statusDotBorder: BorderStroke?,
 )
 
-/**
- * Colors and optional outline for compact pill badges (finished count, closed count, row done tag).
- */
+/** Colors and optional outline for compact pill badges (finished count, closed count). */
 @Immutable
 data class StatusBadgeChrome(
     val containerColor: Color,
     val contentColor: Color,
     val border: BorderStroke?,
 )
-
-/** Background, optional border, shape, and horizontal padding for an inline status chip. */
-@Immutable
-data class ActivityChipChrome(
-    val background: Color,
-    val border: BorderStroke?,
-    val horizontalPadding: Dp,
-    val shape: Shape,
-)
-
-/**
- * Applies [chip] decoration around a compact status label, or returns `this` unchanged when null.
- */
-fun Modifier.activityChip(chip: ActivityChipChrome?): Modifier {
-    if (chip == null) return this
-    return background(chip.background, chip.shape)
-        .then(if (chip.border != null) Modifier.border(chip.border, chip.shape) else Modifier)
-        .padding(horizontal = chip.horizontalPadding)
-}
-
-/** Activity text and chip tokens for non-finished rows inside [ThemedDrawerTabCard]. */
-@Immutable
-data class DrawerActivityChrome(
-    val fontStyle: TextFontStyle?,
-    val workingColor: Color?,
-    val waitingColor: Color?,
-    val workingChip: ActivityChipChrome?,
-    val waitingChip: ActivityChipChrome?,
-) {
-    /**
-     * Text color for the activity line; falls back to [statusColor] when the theme uses status
-     * hues.
-     */
-    fun textColor(status: TabStatus, working: Boolean, semantic: SemanticColors): Color =
-        (if (working) workingColor else waitingColor) ?: statusColor(status, semantic)
-
-    /** Optional chip decoration for the activity line. */
-    fun chip(working: Boolean): ActivityChipChrome? = if (working) workingChip else waitingChip
-}
 
 /** Semantic tokens for badges and icons inside the tab drawer outside individual tab rows. */
 @Immutable
@@ -124,12 +78,9 @@ data class DrawerTabRowTokens(
     val semantic: SemanticColors,
     val contentColor: Color,
     val mutedColor: Color,
-    val accentColor: Color,
     val pinnedIconTint: Color,
     val unselectedTitleWeight: FontWeight,
     val summaryFontStyle: TextFontStyle?,
-    val finishedBadge: StatusBadgeChrome,
-    val activity: DrawerActivityChrome,
 )
 
 /** Role of a utility action row anchored at the bottom of the tab drawer. */
@@ -464,41 +415,13 @@ fun ThemedDrawerTabCard(
         when (panels) {
             is PanelStyle.Inked -> {
                 val inks = panels.inks
-                val chipBorder = BorderStroke(1.dp, inks.ink.copy(alpha = 0.5f))
                 DrawerTabRowTokens(
                     semantic = semantic,
                     contentColor = contentColor,
                     mutedColor = mutedColor,
-                    accentColor = accentColor,
                     pinnedIconTint = if (selection == null) inks.accent else accentColor,
                     unselectedTitleWeight = FontWeight.SemiBold,
                     summaryFontStyle = TextFontStyle.Italic,
-                    finishedBadge =
-                        StatusBadgeChrome(
-                            containerColor = inks.finished,
-                            contentColor = inks.panel,
-                            border = inkBorder(inks, 1.5.dp),
-                        ),
-                    activity =
-                        DrawerActivityChrome(
-                            fontStyle = TextFontStyle.Italic,
-                            workingColor = inks.accent,
-                            waitingColor = inks.inkMuted,
-                            workingChip =
-                                ActivityChipChrome(
-                                    background = inks.accentPale,
-                                    border = chipBorder,
-                                    horizontalPadding = 5.dp,
-                                    shape = ChipCornerShape,
-                                ),
-                            waitingChip =
-                                ActivityChipChrome(
-                                    background = inks.panelDeep,
-                                    border = chipBorder,
-                                    horizontalPadding = 5.dp,
-                                    shape = ChipCornerShape,
-                                ),
-                        ),
                 )
             }
             PanelStyle.Retro ->
@@ -506,56 +429,18 @@ fun ThemedDrawerTabCard(
                     semantic = semantic,
                     contentColor = contentColor,
                     mutedColor = mutedColor,
-                    accentColor = accentColor,
                     pinnedIconTint = accentColor,
                     unselectedTitleWeight = FontWeight.Medium,
                     summaryFontStyle = null,
-                    finishedBadge =
-                        StatusBadgeChrome(
-                            containerColor = semantic.success.copy(alpha = 0.18f),
-                            contentColor = semantic.success,
-                            border = if (selection == null) RetroCardFinishedBorderStroke else null,
-                        ),
-                    activity =
-                        DrawerActivityChrome(
-                            fontStyle = null,
-                            workingColor = null,
-                            waitingColor = null,
-                            workingChip =
-                                ActivityChipChrome(
-                                    background =
-                                        if (selection != null) Color.White.copy(alpha = 0.2f)
-                                        else RetroWorkingChip,
-                                    border = null,
-                                    horizontalPadding = 4.dp,
-                                    shape = ChipCornerShape,
-                                ),
-                            waitingChip = null,
-                        ),
                 )
             PanelStyle.Material ->
                 DrawerTabRowTokens(
                     semantic = semantic,
                     contentColor = contentColor,
                     mutedColor = mutedColor,
-                    accentColor = accentColor,
                     pinnedIconTint = accentColor,
                     unselectedTitleWeight = FontWeight.Medium,
                     summaryFontStyle = null,
-                    finishedBadge =
-                        StatusBadgeChrome(
-                            containerColor = semantic.success.copy(alpha = 0.18f),
-                            contentColor = semantic.success,
-                            border = null,
-                        ),
-                    activity =
-                        DrawerActivityChrome(
-                            fontStyle = null,
-                            workingColor = null,
-                            waitingColor = null,
-                            workingChip = null,
-                            waitingChip = null,
-                        ),
                 )
         }
 

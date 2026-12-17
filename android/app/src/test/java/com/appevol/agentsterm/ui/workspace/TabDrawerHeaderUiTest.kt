@@ -27,6 +27,7 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -189,7 +190,7 @@ class TabDrawerHeaderUiTest {
     }
 
     @Test
-    fun drawerFormatsKnownCatalogModelsAndFallsBackForCustomSlugs() {
+    fun formatDrawerTabModelLabelResolvesKnownCatalogModelsAndSkipsDefaultsAndShell() {
         val serverInfo =
             ServerInfo(
                 version = "1.0.0",
@@ -258,10 +259,57 @@ class TabDrawerHeaderUiTest {
                 cwd = "/home/dev/shell",
                 model = "stale-shell-model",
             )
+
+        assertEquals("Opus 5.5", formatDrawerTabModelLabel(knownClaude, serverInfo.agents))
+        assertEquals("GPT-5.4 Codex", formatDrawerTabModelLabel(knownCodex, serverInfo.agents))
+        assertEquals("claude-custom-exp", formatDrawerTabModelLabel(customModel, serverInfo.agents))
+        assertNull(formatDrawerTabModelLabel(defaultModelTab, serverInfo.agents))
+        assertNull(formatDrawerTabModelLabel(shellTab, serverInfo.agents))
+    }
+
+    @Test
+    fun drawerTabCardsShowOnlyStatusIconTitleSummaryAndVerticalActionStack() {
+        val serverInfo =
+            ServerInfo(
+                version = "1.0.0",
+                hostname = "dev-vm",
+                agents =
+                    listOf(
+                        AvailableAgentInfo(
+                            type = AgentKind.Claude,
+                            name = "Claude Code",
+                            label = "Claude Code",
+                            models =
+                                listOf(
+                                    AgentModelOption(id = "claude-opus-5-5", name = "Opus 5.5"),
+                                ),
+                        ),
+                    ),
+            )
+        val workingTab =
+            TabRecord(
+                id = "tab_working",
+                title = "cpu and ram load",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/agents-term",
+                model = "claude-opus-5-5",
+                status = TabStatus.WORKING,
+                taskSummary = "Add live CPU and RAM health monitoring below the machine card",
+            )
+        val finishedTab =
+            TabRecord(
+                id = "tab_finished",
+                title = "update ghost",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/agents-term",
+                status = TabStatus.DONE,
+                taskSummary = "Update the Ghost lib version",
+            )
         val state =
             WorkspaceChromeState(
                 serverInfo = serverInfo,
-                tabs = listOf(knownClaude, knownCodex, customModel, defaultModelTab, shellTab),
+                tabs = listOf(workingTab, finishedTab),
+                selectedTabId = workingTab.id,
             )
 
         composeRule.setContent {
@@ -277,34 +325,40 @@ class TabDrawerHeaderUiTest {
             }
         }
 
+        // Status icons and summaries remain visible.
         composeRule
-            .onNodeWithTag("drawer_tab_model_tab_known_claude", useUnmergedTree = true)
+            .onNodeWithTag("drawer_tab_status_tab_working", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextEquals("Opus 5.5")
-        composeRule.onNodeWithText("claude-opus-5-5").assertDoesNotExist()
-
         composeRule
-            .onNodeWithTag("drawer_tab_model_tab_known_codex", useUnmergedTree = true)
+            .onNodeWithTag("drawer_tab_done_icon_tab_finished", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextEquals("GPT-5.4 Codex")
-        composeRule.onNodeWithText("gpt-5.4-codex").assertDoesNotExist()
-
         composeRule
-            .onNodeWithTag("drawer_tab_model_tab_custom", useUnmergedTree = true)
+            .onNodeWithTag("drawer_tab_summary_tab_working", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextEquals("claude-custom-exp")
+        composeRule
+            .onNodeWithTag("drawer_tab_summary_tab_finished", useUnmergedTree = true)
+            .assertIsDisplayed()
 
+        // Redundant metadata and status text rows are omitted from the tab cards.
+        composeRule.onNodeWithText("Claude Code · agents-term").assertDoesNotExist()
+        composeRule.onNodeWithText("Opus 5.5").assertDoesNotExist()
+        composeRule.onNodeWithText("Working").assertDoesNotExist()
+        composeRule.onNodeWithText("Waiting for instructions").assertDoesNotExist()
+        composeRule.onNodeWithText("Finished").assertDoesNotExist()
+        composeRule.onNodeWithText("Task finished · safe to close").assertDoesNotExist()
+
+        // Pin and close/delete buttons stack vertically on the trailing edge.
+        val pinBounds = composeRule.onNodeWithTag("pin_tab_tab_working").getBoundsInRoot()
+        val deleteBounds = composeRule.onNodeWithTag("delete_tab_tab_working").getBoundsInRoot()
         assertTrue(
-            composeRule
-                .onAllNodesWithTag("drawer_tab_model_tab_default", useUnmergedTree = true)
-                .fetchSemanticsNodes()
-                .isEmpty(),
+            "Expected pin button ($pinBounds) vertically above delete button ($deleteBounds)",
+            pinBounds.bottom <= deleteBounds.top + 1.dp,
         )
-        assertTrue(
-            composeRule
-                .onAllNodesWithTag("drawer_tab_model_tab_shell", useUnmergedTree = true)
-                .fetchSemanticsNodes()
-                .isEmpty(),
+        assertEquals(
+            "Expected pin and delete buttons to align horizontally",
+            pinBounds.left.value,
+            deleteBounds.left.value,
+            1f,
         )
     }
 

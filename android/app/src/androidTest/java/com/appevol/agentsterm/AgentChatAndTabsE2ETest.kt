@@ -705,13 +705,6 @@ class AgentChatAndTabsE2ETest {
         composeRule
             .onNodeWithTag("drawer_tab_done_icon_$finishedTabId", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("drawer_tab_done_badge_$finishedTabId", useUnmergedTree = true)
-            .assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("drawer_tab_done_hint_$finishedTabId", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("Task finished", substring = true)
 
         composeRule.onNodeWithTag("drawer_close_finished_button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
