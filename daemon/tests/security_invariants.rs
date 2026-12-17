@@ -54,6 +54,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         method: "GET",
+        pattern: "/api/system/health",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "GET",
         pattern: "/api/daemon/update",
         kind: RouteKind::ReadOrDelete,
     },
