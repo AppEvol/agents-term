@@ -75,6 +75,8 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.SandclockIndicator
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownSearchHighlight
+import com.appevol.agentsterm.ui.markdown.applyPlainTextSearchHighlight
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -95,6 +97,13 @@ internal fun ThinkingAccordionCard(
     isStreaming: Boolean,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val isActiveSearchTarget = searchHighlight?.activeLeafKey == ""
+    LaunchedEffect(isActiveSearchTarget) {
+        if (isActiveSearchTarget && !expanded) {
+            expanded = true
+        }
+    }
     Surface(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
@@ -142,12 +151,37 @@ internal fun ThinkingAccordionCard(
                 )
             }
             AnimatedVisibility(visible = expanded) {
-                Text(
-                    text = thinking,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                )
+                if (searchHighlight != null) {
+                    val activeSearchIdx = searchHighlight.activeMatchIndexFor("")
+                    val highlighted =
+                        remember(
+                            thinking,
+                            searchHighlight.matcher,
+                            activeSearchIdx,
+                            searchHighlight.matchBackground,
+                            searchHighlight.activeMatchBackground,
+                            searchHighlight.activeMatchContentColor,
+                        ) {
+                            applyPlainTextSearchHighlight(
+                                text = thinking,
+                                highlight = searchHighlight,
+                                leafKey = "",
+                            )
+                        }
+                    Text(
+                        text = highlighted,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    )
+                } else {
+                    Text(
+                        text = thinking,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -179,6 +213,13 @@ internal fun ToolCallRunCard(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isGroup = toolCalls.size > 1
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val hasActiveSearchInGroup = isGroup && searchHighlight?.activeLeafKey != null
+    LaunchedEffect(hasActiveSearchInGroup) {
+        if (hasActiveSearchInGroup && !expanded) {
+            expanded = true
+        }
+    }
     val effectiveStatuses = remember(toolCalls) { toolCalls.map { effectiveToolCallStatus(it) } }
     val hasRunning = remember(effectiveStatuses) { ToolCallStatus.RUNNING in effectiveStatuses }
     // Keep the header icon steady across brief inter-call gaps while this live run is still open.
@@ -436,6 +477,18 @@ private fun ToolCallRow(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(toolCall.id) { mutableStateOf(false) }
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val nameLeafKey = remember(toolCall.id) { toolCallNameLeafKey(toolCall.id) }
+    val summaryLeafKey = remember(toolCall.id) { toolCallSummaryLeafKey(toolCall.id) }
+    val inputLeafKey = remember(toolCall.id) { toolCallInputLeafKey(toolCall.id) }
+    val outputLeafKey = remember(toolCall.id) { toolCallOutputLeafKey(toolCall.id) }
+    val activeLeaf = searchHighlight?.activeLeafKey
+    val isActiveInDetails = activeLeaf == inputLeafKey || activeLeaf == outputLeafKey
+    LaunchedEffect(isActiveInDetails) {
+        if (isActiveInDetails && !expanded) {
+            expanded = true
+        }
+    }
     val displaySummary =
         remember(toolCall.inputSummary, toolCall.inputJson) {
             formatToolCallSummary(toolCall)
@@ -497,33 +550,92 @@ private fun ToolCallRow(
             )
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = toolCall.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = MonoFontFamily,
-                    fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
-                    color =
-                        if (emphasized) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (displaySummary.isNotBlank()) {
+                val nameStyle = MaterialTheme.typography.labelMedium
+                val nameColor =
+                    if (emphasized) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                if (searchHighlight != null) {
+                    val activeNameIdx = searchHighlight.activeMatchIndexFor(nameLeafKey)
+                    val highlightedName =
+                        remember(
+                            toolCall.name,
+                            searchHighlight.matcher,
+                            activeNameIdx,
+                            searchHighlight.matchBackground,
+                            searchHighlight.activeMatchBackground,
+                            searchHighlight.activeMatchContentColor,
+                            nameLeafKey,
+                        ) {
+                            applyPlainTextSearchHighlight(
+                                text = toolCall.name,
+                                highlight = searchHighlight,
+                                leafKey = nameLeafKey,
+                            )
+                        }
                     Text(
-                        text = displaySummary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color =
-                            if (emphasized) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                            },
+                        text = highlightedName,
+                        style = nameStyle,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                        color = nameColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                } else {
+                    Text(
+                        text = toolCall.name,
+                        style = nameStyle,
+                        fontFamily = MonoFontFamily,
+                        fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                        color = nameColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (displaySummary.isNotBlank()) {
+                    val summaryColor =
+                        if (emphasized) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        }
+                    if (searchHighlight != null) {
+                        val activeSummaryIdx = searchHighlight.activeMatchIndexFor(summaryLeafKey)
+                        val highlightedSummary =
+                            remember(
+                                displaySummary,
+                                searchHighlight.matcher,
+                                activeSummaryIdx,
+                                searchHighlight.matchBackground,
+                                searchHighlight.activeMatchBackground,
+                                searchHighlight.activeMatchContentColor,
+                                summaryLeafKey,
+                            ) {
+                                applyPlainTextSearchHighlight(
+                                    text = displaySummary,
+                                    highlight = searchHighlight,
+                                    leafKey = summaryLeafKey,
+                                )
+                            }
+                        Text(
+                            text = highlightedSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = summaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = displaySummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = summaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -623,6 +735,7 @@ private fun ToolCallRow(
                             copyContentDescription = stringResource(R.string.tool_copy_input),
                             content = resolvedInputJson,
                             textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            leafKey = inputLeafKey,
                         )
                     }
                     if (!resolvedOutput.isNullOrBlank()) {
@@ -633,6 +746,7 @@ private fun ToolCallRow(
                             copyContentDescription = stringResource(R.string.tool_copy_output),
                             content = resolvedOutput,
                             textColor = MaterialTheme.colorScheme.onSurface,
+                            leafKey = outputLeafKey,
                         )
                     }
                 }
@@ -651,6 +765,7 @@ private fun ToolCallDetailBlock(
     copyContentDescription: String,
     content: String,
     textColor: Color,
+    leafKey: String = "",
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -698,21 +813,51 @@ private fun ToolCallDetailBlock(
                         } else {
                             Modifier.fillMaxWidth().horizontalScroll(scrollState)
                         }
-                    Text(
-                        text = content,
-                        style =
-                            MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 11.5.sp,
-                                lineHeight = 17.sp,
-                            ),
-                        color = textColor,
-                        softWrap = wrapLines,
-                        modifier =
-                            textModifier
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                                .testTag("tool_detail_text_${kind}_$toolCallId"),
-                    )
+                    val detailStyle =
+                        MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                        )
+                    val detailModifier =
+                        textModifier
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("tool_detail_text_${kind}_$toolCallId")
+                    val searchHighlight = LocalMarkdownSearchHighlight.current
+                    if (searchHighlight != null) {
+                        val activeIdx = searchHighlight.activeMatchIndexFor(leafKey)
+                        val highlighted =
+                            remember(
+                                content,
+                                searchHighlight.matcher,
+                                activeIdx,
+                                searchHighlight.matchBackground,
+                                searchHighlight.activeMatchBackground,
+                                searchHighlight.activeMatchContentColor,
+                                leafKey,
+                            ) {
+                                applyPlainTextSearchHighlight(
+                                    text = content,
+                                    highlight = searchHighlight,
+                                    leafKey = leafKey,
+                                )
+                            }
+                        Text(
+                            text = highlighted,
+                            style = detailStyle,
+                            color = textColor,
+                            softWrap = wrapLines,
+                            modifier = detailModifier,
+                        )
+                    } else {
+                        Text(
+                            text = content,
+                            style = detailStyle,
+                            color = textColor,
+                            softWrap = wrapLines,
+                            modifier = detailModifier,
+                        )
+                    }
                 }
                 if (!wrapLines && (scrollState.canScrollBackward || scrollState.canScrollForward)) {
                     Box(modifier = Modifier.matchParentSize()) {

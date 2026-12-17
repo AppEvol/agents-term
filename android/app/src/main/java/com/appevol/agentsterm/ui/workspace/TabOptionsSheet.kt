@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.workspace
 
+import android.content.ClipData
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,11 +28,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +55,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -50,6 +63,10 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val COPY_FOLDER_FEEDBACK_MS = 1_800L
 
 @Immutable
 internal data class TabOptionsUiState(
@@ -65,6 +82,8 @@ internal data class TabOptionsActions(
     val onToggleTaskDone: () -> Unit = {},
     val onClose: () -> Unit = {},
     val onChangePermission: () -> Unit = {},
+    val onFindInTab: () -> Unit = {},
+    val onShowMessage: (String) -> Unit = {},
     val onDismiss: () -> Unit = {},
 )
 
@@ -75,12 +94,15 @@ internal fun TabOptionsSheet(
     actions: TabOptionsActions,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val parentClipboard = LocalClipboard.current
     ModalBottomSheet(
         onDismissRequest = actions.onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        TabOptionsContent(uiState = uiState, actions = actions)
+        CompositionLocalProvider(LocalClipboard provides parentClipboard) {
+            TabOptionsContent(uiState = uiState, actions = actions)
+        }
     }
 }
 
@@ -91,6 +113,20 @@ internal fun TabOptionsContent(
 ) {
     val tab = uiState.tab
     val showTaskDoneToggle = !tab.agent.isShell && tab.status != TabStatus.WORKING
+    val showFolderLocation = tab.cwd.isNotBlank()
+    val showFindInTab = !tab.isPtyShell
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val folderLabel = stringResource(R.string.tab_option_folder_label)
+    val copiedFolderMsg = stringResource(R.string.snackbar_folder_copied)
+    var copiedFolder by remember(tab.id, tab.cwd) { mutableStateOf(false) }
+
+    if (copiedFolder) {
+        LaunchedEffect(copiedFolder) {
+            delay(COPY_FOLDER_FEEDBACK_MS)
+            copiedFolder = false
+        }
+    }
 
     Column(
         modifier =
@@ -105,7 +141,24 @@ internal fun TabOptionsContent(
             tab = tab,
             agentLabel = uiState.agentLabel,
             isFinished = uiState.isFinished,
+            showFolderNameInSubtitle = !showFolderLocation,
         )
+
+        if (showFolderLocation) {
+            TabFolderLocationRow(
+                cwd = tab.cwd,
+                copied = copiedFolder,
+                onClick = {
+                    scope.launch {
+                        clipboard.setClipEntry(
+                            ClipEntry(ClipData.newPlainText(folderLabel, tab.cwd)),
+                        )
+                    }
+                    copiedFolder = true
+                    actions.onShowMessage(copiedFolderMsg)
+                },
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth().testTag("tab_options_quick_actions"),
@@ -166,6 +219,17 @@ internal fun TabOptionsContent(
             )
         }
 
+        if (showFindInTab) {
+            TabConfigOptionRow(
+                icon = Icons.Rounded.Search,
+                title = stringResource(R.string.tab_option_find_title),
+                value = stringResource(R.string.tab_option_find_subtitle),
+                monospaceValue = false,
+                onClick = actions.onFindInTab,
+                modifier = Modifier.testTag("tab_option_find"),
+            )
+        }
+
         if (!tab.agent.isShell) {
             TabConfigOptionRow(
                 icon = AppIcons.Shield,
@@ -183,6 +247,7 @@ private fun TabOptionsHeader(
     tab: TabRecord,
     agentLabel: String,
     isFinished: Boolean,
+    showFolderNameInSubtitle: Boolean,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().testTag("tab_options_header"),
@@ -229,7 +294,13 @@ private fun TabOptionsHeader(
                 )
             }
             val subtitle =
-                listOf(agentLabel, tab.folderName).filter { it.isNotBlank() }.joinToString(" · ")
+                if (showFolderNameInSubtitle) {
+                    listOf(agentLabel, tab.folderName)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                } else {
+                    agentLabel.trim()
+                }
             if (subtitle.isNotEmpty()) {
                 Text(
                     text = subtitle,
@@ -240,6 +311,72 @@ private fun TabOptionsHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TabFolderLocationRow(
+    cwd: String,
+    copied: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = themedCorner(12.dp)
+    val copyLabel = stringResource(R.string.tab_option_copy_folder)
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = copyLabel,
+                    onClick = onClick,
+                )
+                .testTag("tab_option_folder"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = AppIcons.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(19.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.tab_option_folder_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = cwd,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = MonoFontFamily,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                contentDescription = null,
+                tint =
+                    if (copied) AppTheme.colors.success
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -338,6 +475,7 @@ private fun TabConfigOptionRow(
     value: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    monospaceValue: Boolean = true,
 ) {
     val shape = themedCorner(12.dp)
     Surface(
@@ -377,7 +515,9 @@ private fun TabConfigOptionRow(
                 Text(
                     text = value,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = MonoFontFamily,
+                    fontFamily =
+                        if (monospaceValue) MonoFontFamily
+                        else MaterialTheme.typography.labelSmall.fontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

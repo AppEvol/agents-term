@@ -70,6 +70,7 @@ import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.reminders.ui.AttachedNoteChipsBar
 import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.ui.chat.ChatSearchControl
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceContent
@@ -417,6 +418,18 @@ internal fun WorkspaceScaffold(
                             )
                         }
                     }
+                val searchControl =
+                    remember(
+                        uiState.searchOpenForActiveTab,
+                        uiState.searchFocusNonce,
+                        actions.onDismissSearch,
+                    ) {
+                        ChatSearchControl(
+                            isOpen = uiState.searchOpenForActiveTab,
+                            focusNonce = uiState.searchFocusNonce,
+                            onDismiss = actions.onDismissSearch,
+                        )
+                    }
                 CompositionLocalProvider(LocalComposerNotes provides composerNotes) {
                     ActiveTabChatContent(
                         tab = activeTab,
@@ -426,6 +439,7 @@ internal fun WorkspaceScaffold(
                         chatActions = chatActions,
                         attachments = composerAttachments,
                         skills = composerSkills,
+                        searchControl = searchControl,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -458,6 +472,7 @@ private fun ActiveTabChatContent(
     modifier: Modifier = Modifier,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
+    searchControl: ChatSearchControl = ChatSearchControl(),
 ) {
     val workspaceChatActions =
         remember(tab.agent, chatActions) {
@@ -522,6 +537,7 @@ private fun ActiveTabChatContent(
             pinnedMessages = pinnedMessages,
             replyTarget = replyTarget,
             forwardableTabs = forwardableTabs,
+            searchControl = searchControl,
         )
     } else {
         val messages by tabContent.messages.collectAsStateWithLifecycle()
@@ -549,6 +565,7 @@ private fun ActiveTabChatContent(
             pinnedMessages = pinnedMessages,
             replyTarget = replyTarget,
             forwardableTabs = forwardableTabs,
+            searchControl = searchControl,
         )
     }
 }

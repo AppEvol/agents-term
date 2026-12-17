@@ -1,5 +1,9 @@
 package com.appevol.agentsterm.ui.workspace
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -13,6 +17,7 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -50,34 +55,57 @@ class TabOptionsSheetUiTest {
         )
 
     @Test
-    fun agentTabShowsQuickActionRowAndConfigRowsAndInvokesCallbacks() {
+    fun agentTabShowsFolderLocationQuickActionsAndConfigRowsAndInvokesCallbacks() {
         val triggered = mutableListOf<String>()
+        val copiedEntries = mutableListOf<String>()
+        val messages = mutableListOf<String>()
         composeRule.setContent {
-            AgentsTermTheme {
-                TabOptionsContent(
-                    uiState =
-                        TabOptionsUiState(
-                            tab =
-                                sampleAgentTab(
-                                    pinned = false,
-                                    permissionMode = PermissionMode.PLAN,
-                                ),
-                            agentLabel = "Claude",
-                            isFinished = false,
-                        ),
-                    actions =
-                        TabOptionsActions(
-                            onRename = { triggered += "rename" },
-                            onTogglePin = { triggered += "pin" },
-                            onToggleTaskDone = { triggered += "done" },
-                            onClose = { triggered += "close" },
-                            onChangePermission = { triggered += "permission" },
-                        ),
-                )
+            val realClipboard = LocalClipboard.current
+            val recordingClipboard =
+                object : Clipboard {
+                    override val nativeClipboard
+                        get() = realClipboard.nativeClipboard
+
+                    override suspend fun getClipEntry(): ClipEntry? = null
+
+                    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                        clipEntry?.clipData?.getItemAt(0)?.text?.toString()?.let(copiedEntries::add)
+                    }
+                }
+            CompositionLocalProvider(LocalClipboard provides recordingClipboard) {
+                AgentsTermTheme {
+                    TabOptionsContent(
+                        uiState =
+                            TabOptionsUiState(
+                                tab =
+                                    sampleAgentTab(
+                                        pinned = false,
+                                        permissionMode = PermissionMode.PLAN,
+                                    ),
+                                agentLabel = "Claude",
+                                isFinished = false,
+                            ),
+                        actions =
+                            TabOptionsActions(
+                                onRename = { triggered += "rename" },
+                                onTogglePin = { triggered += "pin" },
+                                onToggleTaskDone = { triggered += "done" },
+                                onClose = { triggered += "close" },
+                                onChangePermission = { triggered += "permission" },
+                                onFindInTab = { triggered += "find" },
+                                onShowMessage = { messages += it },
+                            ),
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithTag("tab_options_sheet").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tab_option_folder")
+            .assertIsDisplayed()
+            .assertTextContains("/home/ned/repo")
+            .performClick()
         composeRule.onNodeWithTag("tab_option_rename").assertTextContains("Rename").performClick()
         composeRule
             .onNodeWithTag("tab_option_toggle_pin")
@@ -91,6 +119,11 @@ class TabOptionsSheetUiTest {
             .performClick()
         composeRule.onNodeWithTag("tab_option_close").assertTextContains("Close").performClick()
         composeRule
+            .onNodeWithTag("tab_option_find")
+            .assertIsDisplayed()
+            .assertTextContains("Find in tab")
+            .performClick()
+        composeRule
             .onNodeWithTag("tab_option_permission")
             .assertTextContains("Plan Only")
             .performClick()
@@ -101,8 +134,10 @@ class TabOptionsSheetUiTest {
             )
         }
 
+        assertEquals(listOf("/home/ned/repo"), copiedEntries)
+        assertEquals(listOf("Copied folder path"), messages)
         assertEquals(
-            listOf("rename", "pin", "done", "close", "permission"),
+            listOf("rename", "pin", "done", "close", "find", "permission"),
             triggered,
         )
         composeRule.assertAccessible("TabOptionsSheet_Agent")
@@ -192,9 +227,14 @@ class TabOptionsSheetUiTest {
             }
         }
 
+        composeRule
+            .onNodeWithTag("tab_option_folder")
+            .assertIsDisplayed()
+            .assertTextContains("/home/ned/repo")
         composeRule.onNodeWithTag("tab_option_rename").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_option_toggle_pin").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_option_close").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab_option_find").assertIsDisplayed()
         for (hiddenTag in
             listOf(
                 "tab_option_toggle_task_done",
@@ -206,6 +246,42 @@ class TabOptionsSheetUiTest {
             )
         }
         composeRule.assertAccessible("TabOptionsSheet_Shell")
+    }
+
+    @Test
+    fun ptyShellTabShowsFolderLocationAndHidesFindInTab() {
+        val ptyTab =
+            TabRecord(
+                id = "tab_pty",
+                title = "PTY Shell",
+                agent = AgentKind.Shell,
+                shellMode = ShellMode.PTY,
+                cwd = "/home/ned/projects/agents-term",
+                status = TabStatus.IDLE,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                TabOptionsContent(
+                    uiState =
+                        TabOptionsUiState(
+                            tab = ptyTab,
+                            agentLabel = "PTY Shell",
+                            isFinished = false,
+                        ),
+                    actions = TabOptionsActions(),
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("tab_option_folder")
+            .assertIsDisplayed()
+            .assertTextContains("/home/ned/projects/agents-term")
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_option_find").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.assertAccessible("TabOptionsSheet_PtyShell")
     }
 
     @Test

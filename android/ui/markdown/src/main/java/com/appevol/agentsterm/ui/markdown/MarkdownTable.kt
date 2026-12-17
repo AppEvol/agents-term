@@ -559,6 +559,7 @@ internal fun MarkdownTable(
     style: MarkdownStyle,
     modifier: Modifier = Modifier,
     tableStyle: MarkdownTableStyle = rememberMarkdownTableStyle(style),
+    leafPath: String = "",
     headerCell:
         @Composable
         MarkdownTableCellScope.(
@@ -586,6 +587,7 @@ internal fun MarkdownTable(
             table = table,
             style = style,
             tableStyle = tableStyle,
+            leafPath = leafPath,
             modifier = modifier,
         )
         return
@@ -628,6 +630,7 @@ private fun DefaultMarkdownTable(
     style: MarkdownStyle,
     tableStyle: MarkdownTableStyle,
     modifier: Modifier = Modifier,
+    leafPath: String = "",
 ) {
     val columnCount = table.header.cells.size
     val bodyRowCount = table.rows.size
@@ -754,6 +757,7 @@ private fun DefaultMarkdownTable(
                     textStyle = tableStyle.headerTextStyle,
                     style = style,
                     textAlign = align,
+                    leafKey = childMarkdownLeafPath(leafPath, "h$column"),
                     modifier = cellPaddingModifier,
                 )
             }
@@ -767,6 +771,7 @@ private fun DefaultMarkdownTable(
                         textStyle = tableStyle.bodyTextStyle,
                         style = style,
                         textAlign = align,
+                        leafKey = childMarkdownLeafPath(leafPath, "r${row}c$column"),
                         modifier = cellPaddingModifier,
                     )
                 }

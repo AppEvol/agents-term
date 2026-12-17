@@ -16,8 +16,10 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +57,7 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.formatModelChipLabel
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.parseModelSlashCommand
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
@@ -96,6 +99,8 @@ private class WorkspaceTransientUiState(
     val openingAppSettings: MutableState<Boolean>,
     val taskSummaryTabId: MutableState<String?>,
     val taskSummaryAllowEmpty: MutableState<Boolean>,
+    val searchTabId: MutableState<String?>,
+    val searchFocusNonce: MutableIntState,
 )
 
 private class WorkspaceHostEnv(
@@ -212,16 +217,34 @@ internal fun WorkspaceScreen(
             editAttachments = editMessageAttachments,
         )
 
+    LaunchedEffect(state.tabs, isNotesSelected) {
+        val searchingId = transientUi.searchTabId.value
+        if (searchingId != null) {
+            val targetRemoved = state.tabs.none { it.id == searchingId }
+            if (isNotesSelected || targetRemoved) {
+                transientUi.searchTabId.value = null
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
+        val currentActiveTab = state.activeTab
         val showTaskSummary =
-            state.activeTab != null && transientUi.taskSummaryTabId.value == state.activeTab?.id
+            currentActiveTab != null && transientUi.taskSummaryTabId.value == currentActiveTab.id
+        val searchOpenForActiveTab =
+            !isNotesSelected &&
+                currentActiveTab != null &&
+                !currentActiveTab.isPtyShell &&
+                transientUi.searchTabId.value == currentActiveTab.id
         val scaffoldUiState =
             WorkspaceChromeUiState(
                 debugSharingEnabled = debugSettings.enabled,
                 showOverflowMenu = transientUi.showOverflowMenu.value,
                 showTaskSummary = showTaskSummary,
                 showTaskSummaryWhenEmpty = transientUi.taskSummaryAllowEmpty.value,
+                searchOpenForActiveTab = searchOpenForActiveTab,
+                searchFocusNonce = transientUi.searchFocusNonce.intValue,
                 appUpdateState = appUpdateState,
                 sshProfile = sshProfile,
                 daemonUpdateUiState = daemonUpdateUiState,
@@ -294,6 +317,8 @@ private fun rememberWorkspaceTransientUiState(): WorkspaceTransientUiState {
     val openingAppSettings = remember { mutableStateOf(false) }
     val taskSummaryTabId = remember { mutableStateOf<String?>(null) }
     val taskSummaryAllowEmpty = remember { mutableStateOf(false) }
+    val searchTabId = remember { mutableStateOf<String?>(null) }
+    val searchFocusNonce = remember { mutableIntStateOf(0) }
     return remember {
         WorkspaceTransientUiState(
             activeModal = activeModal,
@@ -301,6 +326,8 @@ private fun rememberWorkspaceTransientUiState(): WorkspaceTransientUiState {
             openingAppSettings = openingAppSettings,
             taskSummaryTabId = taskSummaryTabId,
             taskSummaryAllowEmpty = taskSummaryAllowEmpty,
+            searchTabId = searchTabId,
+            searchFocusNonce = searchFocusNonce,
         )
     }
 }
@@ -444,6 +471,11 @@ private fun buildWorkspaceActions(
         onQuickDebugDump = { handleQuickDebugDump(viewModel, env, transientUi) },
         onSelectTab = { tabId -> handleSelectTab(viewModel, env, transientUi, tabId) },
         onOpenTabOptions = { tabId -> handleOpenTabOptions(env, transientUi, tabId) },
+        onFindInTab = { tabId -> handleFindInTab(viewModel, transientUi, tabId) },
+        onDismissSearch = {
+            transientUi.searchTabId.value = null
+            env.dismissKeyboard()
+        },
         onToggleTaskSummary = { handleToggleTaskSummary(viewModel, env, transientUi) },
         onDismissTaskSummary = { handleDismissTaskSummary(transientUi) },
         onRenameTab = { tabId -> modal.value = WorkspaceModal.RenameTab(tabId) },
@@ -472,7 +504,7 @@ private fun buildWorkspaceActions(
         onOpenAppSettings = { handleOpenAppSettings(viewModel, env, transientUi) },
         onReconnect = { viewModel.reconnectNow() },
         onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },
-        onSelectNotes = { handleSelectNotes(viewModel, env) },
+        onSelectNotes = { handleSelectNotes(viewModel, env, transientUi) },
         onOpenNote = { noteId -> handleOpenNote(viewModel, env, noteId) },
         onDetachNoteFromActiveTab = { noteId ->
             handleDetachNoteFromActiveTab(viewModel, env, noteId)
@@ -522,13 +554,37 @@ private fun handleOpenTabOptions(
     transientUi.activeModal.value = WorkspaceModal.TabOptions(tabId)
 }
 
+private fun handleFindInTab(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+    tabId: String,
+) {
+    val tab = viewModel.chromeState.value.tabs.firstOrNull { it.id == tabId } ?: return
+    if (tab.isPtyShell) return
+    val needsTabSwitch =
+        viewModel.notesNav.isNotesSelected.value ||
+            viewModel.chromeState.value.activeTab?.id != tabId
+    if (needsTabSwitch) {
+        viewModel.selectTab(tabId)
+    }
+    transientUi.taskSummaryTabId.value = null
+    transientUi.taskSummaryAllowEmpty.value = false
+    transientUi.searchTabId.value = tabId
+    transientUi.searchFocusNonce.intValue += 1
+}
+
 private fun handleDismissTaskSummary(transientUi: WorkspaceTransientUiState) {
     transientUi.taskSummaryTabId.value = null
     transientUi.taskSummaryAllowEmpty.value = false
 }
 
-private fun handleSelectNotes(viewModel: MainViewModel, env: WorkspaceHostEnv) {
+private fun handleSelectNotes(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+) {
     env.dismissKeyboard()
+    transientUi.searchTabId.value = null
     viewModel.notesNav.selectNotesTab()
 }
 
@@ -622,6 +678,9 @@ private fun handleSelectTab(
         }
     } else {
         env.dismissKeyboard()
+        if (transientUi.searchTabId.value != tabId) {
+            transientUi.searchTabId.value = null
+        }
         viewModel.selectTab(tabId)
         transientUi.taskSummaryTabId.value = tabId
         transientUi.taskSummaryAllowEmpty.value = false

@@ -305,6 +305,11 @@ internal fun WorkspaceModalHost(
                                 actions.onDeleteTab(targetTab.id)
                             },
                             onChangePermission = { actions.onChangePermission(targetTab.id) },
+                            onFindInTab = {
+                                onDismiss()
+                                actions.onFindInTab(targetTab.id)
+                            },
+                            onShowMessage = actions.onShowMessage,
                             onDismiss = onDismiss,
                         ),
                 )

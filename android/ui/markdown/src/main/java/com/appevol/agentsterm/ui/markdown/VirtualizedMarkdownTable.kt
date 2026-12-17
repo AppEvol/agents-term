@@ -326,6 +326,7 @@ fun VirtualizedMarkdownTableRow(
                     textStyle = cellTextStyle,
                     style = style,
                     textAlign = align,
+                    leafKey = "c$column",
                     modifier = cellPaddingModifier,
                 )
             }
