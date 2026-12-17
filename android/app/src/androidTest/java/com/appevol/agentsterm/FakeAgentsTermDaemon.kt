@@ -443,6 +443,8 @@ class FakeAgentsTermDaemon(
 
     fun hasTab(tabId: String): Boolean = synchronized(lock) { tabs.any { it.id == tabId } }
 
+    fun snapshotTabs(): List<TabRecord> = synchronized(lock) { tabs.toList() }
+
     fun closedTabIds(): List<String> = synchronized(lock) { closedTabs.map { it.id } }
 
     fun tabSystemPrompt(tabId: String): String? =
