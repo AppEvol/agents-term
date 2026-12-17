@@ -220,8 +220,11 @@ internal fun WorkspaceNavigationShell(
                     },
                     hostHealthFlow = hostHealthFlow,
                     onOpenHostHealthDetails = {
-                        scope.launch { drawerState.close() }
-                        actions.onOpenHostHealthDetails()
+                        actions.onPrefetchHostHealthDetails()
+                        scope.launch {
+                            drawerState.close()
+                            actions.onOpenHostHealthDetails()
+                        }
                     },
                 )
             },

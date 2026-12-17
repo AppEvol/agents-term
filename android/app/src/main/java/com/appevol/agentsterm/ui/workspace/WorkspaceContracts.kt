@@ -173,6 +173,7 @@ internal data class WorkspaceActions(
     val onOpenDesktop: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onOpenVmSwitcher: () -> Unit = {},
+    val onPrefetchHostHealthDetails: () -> Unit = {},
     val onOpenHostHealthDetails: () -> Unit = {},
     val onUpdateDaemon: (() -> Unit)? = null,
     val onContinueInterruptedTabs: () -> Unit = {},

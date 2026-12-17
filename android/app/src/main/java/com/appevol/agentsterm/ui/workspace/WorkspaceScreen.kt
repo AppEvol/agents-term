@@ -490,7 +490,9 @@ private fun buildWorkspaceActions(
         onOpenDesktop = { modal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onOpenVmSwitcher = { handleOpenVmSwitcher(viewModel, transientUi) },
+        onPrefetchHostHealthDetails = { viewModel.hostHealthDetailsController.prefetch() },
         onOpenHostHealthDetails = {
+            viewModel.hostHealthDetailsController.prefetch()
             transientUi.activeModal.value = WorkspaceModal.HostHealthDetails
         },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },

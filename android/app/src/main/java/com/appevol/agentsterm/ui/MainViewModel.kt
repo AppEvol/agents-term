@@ -53,7 +53,11 @@ import com.appevol.agentsterm.ui.workspace.ClosedTabsController
 import com.appevol.agentsterm.ui.workspace.InterruptedTabsController
 import com.appevol.agentsterm.updates.AppUpdateController
 import com.appevol.agentsterm.updates.DaemonUpdateController
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -108,12 +112,19 @@ class MainViewModel(
     /** Live and 6-hour historical VM CPU/RAM health for the side drawer. */
     val hostHealth: StateFlow<HostHealth?> = repo.hostHealth
 
+    val hostHealthDetailsController: HostHealthDetailsController =
+        HostHealthDetailsController(
+            repo = repo,
+            scope = viewModelScope,
+            clockMs = container.clockMs,
+        )
+
     fun setHostHealthSubscribed(subscribed: Boolean) {
         repo.setHostHealthSubscribed(subscribed)
     }
 
     suspend fun fetchHostHealthDetails(): Result<HostHealthDetailsResponse> =
-        repo.fetchHostHealthDetails()
+        hostHealthDetailsController.fetchDetails(forceRefresh = true)
 
     private val _replyTargetsByTab = MutableStateFlow(restoreReplyTargets(savedStateHandle))
 
@@ -1120,5 +1131,149 @@ class NotesTabNavController(
                 else -> null
             }
         }
+    }
+}
+
+/**
+ * Caches the latest detailed host health snapshot per `(host, port)` and deduplicates in-flight
+ * refreshes so opening `HostHealthDetailsSheet` can prefetch in parallel with drawer close and
+ * render warm data on frame 0 without layout jumps.
+ */
+class HostHealthDetailsController(
+    private val repo: AgentsTermRepository,
+    private val scope: CoroutineScope,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    private val lock = Any()
+    private var cachedEndpoint: Pair<String, Int>? = null
+    private var cachedDetails: HostHealthDetailsResponse? = null
+    private var cachedAtMs: Long = Long.MIN_VALUE
+    private var inFlightEndpoint: Pair<String, Int>? = null
+    private var inFlightDeferred: Deferred<Result<HostHealthDetailsResponse>>? = null
+
+    fun cachedDetails(): HostHealthDetailsResponse? {
+        val endpoint = currentEndpoint()
+        synchronized(lock) {
+            if (cachedEndpoint != endpoint) {
+                cachedDetails = null
+                cachedAtMs = Long.MIN_VALUE
+                cachedEndpoint = endpoint
+                return null
+            }
+            return cachedDetails
+        }
+    }
+
+    /** True when the sheet should show a loading indicator on initial open. */
+    fun needsRefreshForOpen(): Boolean {
+        val endpoint = currentEndpoint()
+        val now = clockMs()
+        synchronized(lock) {
+            if (inFlightDeferred?.isActive == true && inFlightEndpoint == endpoint) return true
+            if (cachedEndpoint != endpoint || cachedDetails == null) return true
+            val age = now - cachedAtMs
+            return age < 0L || age >= OPEN_FRESHNESS_WINDOW_MS
+        }
+    }
+
+    /** Starts a background refresh if one is not already active for the current endpoint. */
+    fun prefetch() {
+        val endpoint = currentEndpoint()
+        if (endpoint.first.isEmpty()) return
+        getOrStartFetch(endpoint, forceRefresh = false)
+    }
+
+    /**
+     * Loads details for an opening sheet: reuses a fresh prefetch/cache hit within
+     * [OPEN_FRESHNESS_WINDOW_MS], otherwise joins any active fetch or starts a new one.
+     */
+    suspend fun loadForOpen(): Result<HostHealthDetailsResponse> =
+        fetchDetails(forceRefresh = false)
+
+    /** Joins any active fetch for the current endpoint or starts a fresh one. */
+    suspend fun fetchDetails(forceRefresh: Boolean = true): Result<HostHealthDetailsResponse> {
+        val endpoint = currentEndpoint()
+        if (!forceRefresh) {
+            val fresh = freshCachedFor(endpoint)
+            if (fresh != null) return Result.success(fresh)
+        }
+        return getOrStartFetch(endpoint, forceRefresh = forceRefresh).await()
+    }
+
+    private fun freshCachedFor(endpoint: Pair<String, Int>): HostHealthDetailsResponse? {
+        val now = clockMs()
+        synchronized(lock) {
+            if (inFlightDeferred?.isActive == true && inFlightEndpoint == endpoint) return null
+            if (cachedEndpoint != endpoint) return null
+            val details = cachedDetails ?: return null
+            val age = now - cachedAtMs
+            return if (age in 0L until OPEN_FRESHNESS_WINDOW_MS) details else null
+        }
+    }
+
+    private fun getOrStartFetch(
+        endpoint: Pair<String, Int>,
+        forceRefresh: Boolean,
+    ): Deferred<Result<HostHealthDetailsResponse>> {
+        val toStart: Deferred<Result<HostHealthDetailsResponse>>
+        synchronized(lock) {
+            val active = inFlightDeferred
+            if (active != null && active.isActive && inFlightEndpoint == endpoint) {
+                return active
+            }
+            if (!forceRefresh) {
+                val now = clockMs()
+                val existing = cachedDetails
+                val age = now - cachedAtMs
+                if (
+                    cachedEndpoint == endpoint &&
+                        existing != null &&
+                        age in 0L until OPEN_FRESHNESS_WINDOW_MS
+                ) {
+                    return CompletableDeferred(Result.success(existing))
+                }
+            }
+            var created: Deferred<Result<HostHealthDetailsResponse>>? = null
+            val deferred =
+                scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        val result = repo.fetchHostHealthDetails()
+                        result.onSuccess { resp -> recordSuccess(endpoint, resp) }
+                        result
+                    } finally {
+                        synchronized(lock) {
+                            if (inFlightDeferred === created) {
+                                inFlightDeferred = null
+                                inFlightEndpoint = null
+                            }
+                        }
+                    }
+                }
+            created = deferred
+            inFlightEndpoint = endpoint
+            inFlightDeferred = deferred
+            toStart = deferred
+        }
+        toStart.start()
+        return toStart
+    }
+
+    private fun recordSuccess(endpoint: Pair<String, Int>, details: HostHealthDetailsResponse) {
+        val now = clockMs()
+        synchronized(lock) {
+            if (currentEndpoint() != endpoint) return
+            cachedEndpoint = endpoint
+            cachedDetails = details
+            cachedAtMs = now
+        }
+    }
+
+    private fun currentEndpoint(): Pair<String, Int> {
+        val cfg = repo.chromeState.value.config
+        return cfg.host.trim() to cfg.port
+    }
+
+    companion object {
+        internal const val OPEN_FRESHNESS_WINDOW_MS = 1_500L
     }
 }
