@@ -1,0 +1,4 @@
+- **Side drawer CPU & RAM health monitor and details sheet** ([PR #507](https://github.com/AppEvol/agents-term/pull/507)):
+  - Added background VM CPU and RAM sampling every 3 minutes in the daemon with a rolling 6-hour 3-state history (`normal`, `elevated`, `critical`), state-duration tracking, and drawer-scoped live WebSocket updates.
+  - Added a compact CPU & RAM health strip with 6-hour 3-state mini bar graphs directly below the machine hostname and address in the side drawer header card.
+  - Made the health strip tappable to open a Machine Health details sheet backed by on-demand `GET /api/system/health` showing load averages, swap, uptime, and top CPU & memory processes.
