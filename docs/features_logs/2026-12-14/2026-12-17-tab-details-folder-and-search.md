@@ -1,0 +1,4 @@
+- **Tab details folder path and IDE-style in-tab text search** ([PR #510](https://github.com/AppEvol/agents-term/pull/510)):
+  - Added a tappable **Folder** card to `TabOptionsSheet` showing the full working directory (`tab.cwd`) with one-tap copy-to-clipboard feedback across all tab types, and removed the duplicate folder name from the sheet subtitle.
+  - Added **Find in tab** to `TabOptionsSheet` for chat-based tabs, opening a docked IDE-style search bar (`ChatSearchBar`) with live match counts (`N/M`), Prev/Next wrap-around navigation, Match Case (`Aa`), Whole Word (`ab`), Regex (`.*`), and a `Load earlier` action when older history is unloaded.
+  - Added inline match highlighting across user messages, Markdown (including across inline-code layout characters), code blocks, tables, error banners, thinking cards, and tool calls, auto-scrolling and auto-expanding collapsed thinking/tool cards on the active match.
