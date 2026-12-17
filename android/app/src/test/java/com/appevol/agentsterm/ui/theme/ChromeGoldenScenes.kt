@@ -30,6 +30,9 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthLevel
+import com.appevol.agentsterm.data.HostHealthSample
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
@@ -134,6 +137,44 @@ private val closedTab =
 
 private val serverInfo = ServerInfo(version = "1.0.0", hostname = "dev-vm")
 
+private const val GOLDEN_HEALTH_NOW_MS = 1_700_000_000_000L
+
+private val goldenHostHealth: HostHealth = run {
+    val stepMs = 180_000L
+    val samples =
+        (0 until 120).map { i ->
+            val ts = GOLDEN_HEALTH_NOW_MS - (119 - i) * stepMs
+            val cpuLevel =
+                when {
+                    i in 72..82 -> HostHealthLevel.CRITICAL
+                    i in 64..71 || i in 83..90 -> HostHealthLevel.ELEVATED
+                    else -> HostHealthLevel.NORMAL
+                }
+            val ramLevel =
+                when {
+                    i in 88..119 -> HostHealthLevel.ELEVATED
+                    else -> HostHealthLevel.NORMAL
+                }
+            HostHealthSample(ts = ts, cpuLevel = cpuLevel, memoryLevel = ramLevel)
+        }
+    HostHealth(
+        cpuPercent = 28.0,
+        cpuCores = 16,
+        loadAvg1m = 1.85,
+        cpuLevel = HostHealthLevel.NORMAL,
+        cpuLevelSince = GOLDEN_HEALTH_NOW_MS - 87 * 60_000L,
+        memoryUsedBytes = 25L * 1024 * 1024 * 1024,
+        memoryTotalBytes = 32L * 1024 * 1024 * 1024,
+        memoryPercent = 78.1,
+        memoryLevel = HostHealthLevel.ELEVATED,
+        memoryLevelSince = GOLDEN_HEALTH_NOW_MS - 96 * 60_000L,
+        historyIntervalSecs = 180,
+        historyWindowSecs = 21_600,
+        sampledAt = GOLDEN_HEALTH_NOW_MS,
+        history = samples,
+    )
+}
+
 /** A connected workspace with one tab in each state the drawer and the tab strip tell apart. */
 internal val chromeGoldenWorkspace =
     WorkspaceChromeState(
@@ -150,6 +191,9 @@ internal val chromeGoldenWorkspace =
 internal fun DrawerScene() {
     TabDrawerContent(
         state = chromeGoldenWorkspace,
+        nowMs = GOLDEN_HEALTH_NOW_MS,
+        hostHealth = goldenHostHealth,
+        onOpenHostHealthDetails = {},
         onSelectTab = {},
         onNewTab = {},
         onDeleteTab = {},

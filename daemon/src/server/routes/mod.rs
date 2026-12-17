@@ -40,8 +40,8 @@ pub(super) use reminders::{
 };
 pub(super) use system::{
     delete_daemon_update, delete_debug_trace, get_app_status, get_daemon_update, get_dumps, get_fs,
-    get_info, get_models, get_usage, not_found, post_app_command, post_daemon_rollback,
-    post_daemon_update, post_debug_trace, post_dumps,
+    get_info, get_models, get_system_health, get_usage, not_found, post_app_command,
+    post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps,
 };
 pub(super) use tabs::{
     delete_tab, delete_tab_queue_item, get_closed_tabs, get_tabs, patch_tab,

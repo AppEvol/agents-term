@@ -107,6 +107,7 @@ async fn register_ws_client(
         throughput: rates,
         stream_epoch: st.store.stream_epoch(),
         desktop: st.desktop.status(),
+        host_health: st.host_health.snapshot_with_history(),
         reminders: st.reminders.list(),
         pending_deleted_reminder_ids: st.reminders.pending_deleted_ids(),
         ts: now_ms(),
@@ -120,6 +121,7 @@ async fn register_ws_client(
         WsClientHandle {
             tx,
             subscribed_tab_id: None,
+            subscribed_host_health: false,
             evicted: evicted.clone(),
             disconnect: disconnect.clone(),
         },
@@ -227,6 +229,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
         finish_ws_close(&mut socket, flush_obligated_close).await;
     }
     lock_or_recover(&st.ws_clients).remove(&client_id);
+    st.host_health.notify_subscriber_change();
     st.app_state.remove_socket(client_id);
     log_debug_fields(
         "ws disconnected",
@@ -280,9 +283,66 @@ async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsCli
                 }
             }
         }
+        WsClientMessage::HostHealthSubscribe { enabled } => {
+            handle_host_health_subscribe(st, client_id, enabled).await;
+        }
         WsClientMessage::AppHello { .. }
         | WsClientMessage::AppStateResponse { .. }
         | WsClientMessage::PhoneNotesResponse { .. } => {}
+    }
+}
+
+async fn handle_host_health_subscribe(st: &Arc<AppState>, client_id: u64, enabled: bool) {
+    {
+        let mut clients = lock_or_recover(&st.ws_clients);
+        let Some(client) = clients.get_mut(&client_id) else {
+            return;
+        };
+        client.subscribed_host_health = enabled;
+    }
+    st.host_health.notify_subscriber_change();
+    if !enabled {
+        return;
+    }
+    let Some(health) = st.host_health.sample_live_now(true).await else {
+        return;
+    };
+    let event = WsServerEvent::HostHealth {
+        health,
+        ts: now_ms(),
+    };
+    let Ok(text) = serde_json::to_string(&event) else {
+        return;
+    };
+    let evicted = {
+        let mut clients = lock_or_recover(&st.ws_clients);
+        let Some(client) = clients.get_mut(&client_id) else {
+            return;
+        };
+        if !client.subscribed_host_health {
+            return;
+        }
+        match client.tx.try_send(text) {
+            Ok(()) => false,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                log_warn(&format!(
+                    "Disconnecting lagging /ws client c{client_id} during host_health (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
+                ));
+                client.evicted.store(true, Ordering::Release);
+                client.disconnect.notify_one();
+                clients.remove(&client_id);
+                true
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                client.evicted.store(true, Ordering::Release);
+                client.disconnect.notify_one();
+                clients.remove(&client_id);
+                true
+            }
+        }
+    };
+    if evicted {
+        st.app_state.remove_socket(client_id);
     }
 }
 

@@ -20,6 +20,8 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
@@ -102,6 +104,16 @@ class MainViewModel(
 
     /** Pinned message summaries for the currently selected tab only (newest pinned first). */
     val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> = repo.activePinnedMessages
+
+    /** Live and 6-hour historical VM CPU/RAM health for the side drawer. */
+    val hostHealth: StateFlow<HostHealth?> = repo.hostHealth
+
+    fun setHostHealthSubscribed(subscribed: Boolean) {
+        repo.setHostHealthSubscribed(subscribed)
+    }
+
+    suspend fun fetchHostHealthDetails(): Result<HostHealthDetailsResponse> =
+        repo.fetchHostHealthDetails()
 
     private val _replyTargetsByTab = MutableStateFlow(restoreReplyTargets(savedStateHandle))
 

@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.HostHealth
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
@@ -88,6 +90,7 @@ import com.appevol.agentsterm.updates.DaemonUpdateDialog
 import com.appevol.agentsterm.updates.DaemonUpdateDialogs
 import com.appevol.agentsterm.updates.daemonIdentityKey
 import com.appevol.agentsterm.updates.evaluateDaemonCompatibility
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -101,9 +104,15 @@ internal fun WorkspaceNavigationShell(
     notesBadgeCount: Int = 0,
     savedVmCount: Int = 0,
     actions: WorkspaceActions = WorkspaceActions(),
+    hostHealthFlow: StateFlow<HostHealth?>? = null,
+    onHostHealthSubscribed: (Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     if (isExpanded) {
+        DisposableEffect(Unit) {
+            onHostHealthSubscribed(true)
+            onDispose { onHostHealthSubscribed(false) }
+        }
         Row(modifier = Modifier.fillMaxSize()) {
             Surface(
                 color = AppTheme.surfaces.sidebarContainer,
@@ -129,6 +138,8 @@ internal fun WorkspaceNavigationShell(
                     onReconnect = actions.onReconnect,
                     savedVmCount = savedVmCount,
                     onOpenVmSwitcher = actions.onOpenVmSwitcher,
+                    hostHealthFlow = hostHealthFlow,
+                    onOpenHostHealthDetails = actions.onOpenHostHealthDetails,
                 )
             }
             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -143,6 +154,7 @@ internal fun WorkspaceNavigationShell(
         var wasDrawerVisible by remember { mutableStateOf(false) }
         var drawerSearchResetKey by remember { mutableIntStateOf(0) }
         LaunchedEffect(drawerVisible) {
+            onHostHealthSubscribed(drawerVisible)
             if (drawerVisible) {
                 dismissSoftKeyboard(focusManager, keyboardController, view)
             } else if (wasDrawerVisible) {
@@ -150,6 +162,9 @@ internal fun WorkspaceNavigationShell(
                 drawerSearchResetKey += 1
             }
             wasDrawerVisible = drawerVisible
+        }
+        DisposableEffect(Unit) {
+            onDispose { onHostHealthSubscribed(false) }
         }
         BackHandler(enabled = drawerVisible) { scope.launch { drawerState.close() } }
         ModalNavigationDrawer(
@@ -201,6 +216,11 @@ internal fun WorkspaceNavigationShell(
                     onOpenVmSwitcher = {
                         scope.launch { drawerState.close() }
                         actions.onOpenVmSwitcher()
+                    },
+                    hostHealthFlow = hostHealthFlow,
+                    onOpenHostHealthDetails = {
+                        scope.launch { drawerState.close() }
+                        actions.onOpenHostHealthDetails()
                     },
                 )
             },

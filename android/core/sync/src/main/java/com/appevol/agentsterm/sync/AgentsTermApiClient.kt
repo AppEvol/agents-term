@@ -26,6 +26,7 @@ import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.EditMessageRequest
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
@@ -404,6 +405,17 @@ open class AgentsTermApiClient(
         val req =
             Request.Builder()
                 .url(buildApiUrl(config, "api", "desktop"))
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson(req)
+    }
+
+    /** Detailed host CPU/RAM health including load averages, swap, uptime, and top processes. */
+    open suspend fun getHostHealthDetails(config: ConnectionConfig): HostHealthDetailsResponse {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "system", "health"))
                 .withAuth(config)
                 .get()
                 .build()
@@ -1449,6 +1461,7 @@ class WsFrameLogAggregator(
         when (event) {
             is WsServerEvent.MessageDelta,
             is WsServerEvent.ModelThroughput,
+            is WsServerEvent.HostHealth,
             is WsServerEvent.AppStateRequest,
             is WsServerEvent.PhoneNotesRequest -> true
 
@@ -1616,6 +1629,7 @@ class WsFrameLogAggregator(
             is WsServerEvent.DaemonUpdateStatus -> "type=daemon_update_status"
             is WsServerEvent.DesktopStatus ->
                 "type=desktop_status state=${event.desktop.state.wireValue}"
+            is WsServerEvent.HostHealth -> "type=host_health"
             is WsServerEvent.ReminderCreated -> "type=reminder_created id=${event.reminder.id}"
             is WsServerEvent.ReminderUpdated -> "type=reminder_updated id=${event.reminder.id}"
             is WsServerEvent.ReminderDeleted -> "type=reminder_deleted id=${event.reminderId}"

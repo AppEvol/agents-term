@@ -119,6 +119,11 @@ sealed interface WorkspaceModal {
         override val debugName: String = "vm_switcher"
     }
 
+    /** Host CPU/RAM details and top processes sheet opened from the drawer health strip. */
+    data object HostHealthDetails : WorkspaceModal {
+        override val debugName: String = "host_health_details"
+    }
+
     /** Sandboxed HTML preview for an HTML artifact attached to a note. */
     data class NoteHtmlViewer(val noteId: String, val media: NoteMediaItem) : WorkspaceModal {
         override val debugName: String = "note_html_viewer"

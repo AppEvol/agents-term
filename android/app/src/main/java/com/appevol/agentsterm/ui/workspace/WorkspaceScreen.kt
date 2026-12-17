@@ -244,6 +244,8 @@ internal fun WorkspaceScreen(
             notesBadgeCount = notesBadgeCount,
             savedVmCount = savedVmHosts.size,
             actions = workspaceActions,
+            hostHealthFlow = viewModel.hostHealth,
+            onHostHealthSubscribed = viewModel::setHostHealthSubscribed,
         ) {
             WorkspaceScaffold(
                 state = state,
@@ -456,6 +458,9 @@ private fun buildWorkspaceActions(
         onOpenDesktop = { modal.value = WorkspaceModal.DesktopViewer },
         onOpenSettings = { viewModel.openConnectionSettings() },
         onOpenVmSwitcher = { handleOpenVmSwitcher(viewModel, transientUi) },
+        onOpenHostHealthDetails = {
+            transientUi.activeModal.value = WorkspaceModal.HostHealthDetails
+        },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
         onContinueInterruptedTabs = { viewModel.interruptedTabsController.continueAllNow() },
         onCancelAutoContinueInterruptedTabs = {

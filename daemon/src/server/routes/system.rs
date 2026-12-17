@@ -26,6 +26,16 @@ pub(in crate::server) async fn get_info(State(st): State<Arc<AppState>>) -> Resp
     json_status(StatusCode::OK, st.server_info().await)
 }
 
+pub(in crate::server) async fn get_system_health(State(st): State<Arc<AppState>>) -> Response {
+    match st.host_health.collect_details_async().await {
+        Some(details) => json_status(StatusCode::OK, details),
+        None => error_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to read host CPU and memory metrics",
+        ),
+    }
+}
+
 pub(in crate::server) async fn get_daemon_update(State(st): State<Arc<AppState>>) -> Response {
     json_status(StatusCode::OK, st.update_manager.status_async().await)
 }

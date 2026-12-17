@@ -7,6 +7,9 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
+import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
@@ -106,6 +109,12 @@ class AgentsTermRepositoryReconnectTest {
                 as? WsClientMessage.TabSubscribe
         }
 
+        fun sentHostHealthSubscribes(): List<Boolean> = sentTexts.mapNotNull { raw ->
+            (runCatching { decodeAgentsTermJson<WsClientMessage>(raw) }.getOrNull()
+                    as? WsClientMessage.HostHealthSubscribe)
+                ?.enabled
+        }
+
         override fun send(text: String): Boolean {
             if (cancelled || closed) return false
             sentTexts.add(text)
@@ -136,6 +145,12 @@ class AgentsTermRepositoryReconnectTest {
         val listDirCalls = mutableListOf<String?>()
         val markReadCalls = mutableListOf<String>()
         var createTabCalls = 0
+        var hostHealthDetailsResponse: HostHealthDetailsResponse? = null
+
+        override suspend fun getHostHealthDetails(
+            config: ConnectionConfig,
+        ): HostHealthDetailsResponse =
+            hostHealthDetailsResponse ?: error("No fake host health details configured")
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) {
             markReadCalls.add(tabId)
@@ -1365,4 +1380,82 @@ class AgentsTermRepositoryReconnectTest {
         assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
         assertEquals("Arrived offline", repo.snapshotState().activeMessages.single().text)
     }
+
+    @Test
+    fun hostHealthSubscriptionPausesOnBackgroundResumesOnForegroundAndRefreshesViaDetails() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val api = FakeApiClient()
+            val cfg = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "tok")
+            val sample =
+                HostHealth(
+                    cpuPercent = 31.0,
+                    cpuCores = 8,
+                    loadAvg1m = 1.2,
+                    cpuLevel = HostHealthLevel.NORMAL,
+                    cpuLevelSince = 1_699_990_000_000L,
+                    memoryUsedBytes = 12L * 1024 * 1024 * 1024,
+                    memoryTotalBytes = 32L * 1024 * 1024 * 1024,
+                    memoryPercent = 37.5,
+                    memoryLevel = HostHealthLevel.NORMAL,
+                    memoryLevelSince = 1_699_990_000_000L,
+                    historyIntervalSecs = 180,
+                    historyWindowSecs = 21_600,
+                    sampledAt = 1_700_000_000_000L,
+                    history = emptyList(),
+                )
+            api.hostHealthDetailsResponse =
+                HostHealthDetailsResponse(
+                    health = sample.copy(cpuPercent = 88.0, cpuLevel = HostHealthLevel.ELEVATED),
+                    loadAvg5m = 2.0,
+                    loadAvg15m = 1.5,
+                    swapUsedBytes = 0L,
+                    swapTotalBytes = 0L,
+                    uptimeSecs = 3600L,
+                )
+
+            val repo =
+                AgentsTermRepository(
+                    api = api,
+                    settings = InMemorySettings(connection = cfg),
+                    debugRecorder = DebugRecorder(),
+                    ioDispatcher = dispatcher,
+                )
+
+            repo.connect(cfg)
+            val sock1 = api.sockets.single()
+            sock1.emitOpen()
+            sock1.emitEvent(
+                WsServerEvent.Snapshot(
+                    server = ServerInfo(version = "1.0.0", hostname = "dev-vm"),
+                    hostHealth = sample,
+                ),
+            )
+            runCurrent()
+            assertEquals(sample, repo.hostHealth.value)
+            assertEquals(emptyList<Boolean>(), sock1.sentHostHealthSubscribes())
+
+            // Opening drawer subscribes; backgrounding unsubscribes; foregrounding re-subscribes.
+            repo.setHostHealthSubscribed(true)
+            assertEquals(listOf(true), sock1.sentHostHealthSubscribes())
+
+            repo.onBackground()
+            assertEquals(listOf(true, false), sock1.sentHostHealthSubscribes())
+
+            repo.ensureConnectedOnForeground()
+            assertEquals(listOf(true, false, true), sock1.sentHostHealthSubscribes())
+
+            // Fetching details updates the cached hostHealth flow too.
+            val fetched = repo.fetchHostHealthDetails().getOrThrow()
+            assertEquals(88.0, fetched.health.cpuPercent, 0.01)
+            assertEquals(HostHealthLevel.ELEVATED, repo.hostHealth.value?.cpuLevel)
+
+            // Closing drawer unsubscribes; explicit disconnect clears cached health.
+            repo.setHostHealthSubscribed(false)
+            assertEquals(listOf(true, false, true, false), sock1.sentHostHealthSubscribes())
+
+            repo.disconnect()
+            assertNull(repo.hostHealth.value)
+            repo.close()
+        }
 }
