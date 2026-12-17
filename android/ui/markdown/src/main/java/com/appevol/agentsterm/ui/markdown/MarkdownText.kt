@@ -223,7 +223,13 @@ fun VirtualizedMarkdownBlock(
         )
     } else {
         Box(modifier = modifier) {
-            MarkdownBlockContent(block = block, isFirst = isFirst, style = style, listDepth = 0)
+            MarkdownBlockContent(
+                block = block,
+                isFirst = isFirst,
+                style = style,
+                listDepth = 0,
+                leafPath = "",
+            )
         }
     }
 }
@@ -286,6 +292,7 @@ fun MarkdownBlocks(
     modifier: Modifier = Modifier,
     spacing: Dp = BlockSpacing,
     listDepth: Int = 0,
+    leafPath: String = "",
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
         blocks.forEachIndexed { index, block ->
@@ -294,6 +301,7 @@ fun MarkdownBlocks(
                 isFirst = index == 0,
                 style = style,
                 listDepth = listDepth,
+                leafPath = childMarkdownLeafPath(leafPath, index.toString()),
             )
         }
     }
@@ -305,21 +313,24 @@ private fun MarkdownBlockContent(
     isFirst: Boolean,
     style: MarkdownStyle,
     listDepth: Int,
+    leafPath: String,
 ) {
     when (block) {
-        is MdBlock.Paragraph -> MarkdownParagraph(block = block, style = style)
+        is MdBlock.Paragraph -> MarkdownParagraph(block = block, style = style, leafKey = leafPath)
 
-        is MdBlock.Heading -> MarkdownHeading(block = block, isFirst = isFirst, style = style)
+        is MdBlock.Heading ->
+            MarkdownHeading(block = block, isFirst = isFirst, style = style, leafKey = leafPath)
 
-        is MdBlock.CodeBlock -> CodeBlockCard(language = block.language, code = block.code)
+        is MdBlock.CodeBlock ->
+            CodeBlockCard(language = block.language, code = block.code, leafKey = leafPath)
 
-        is MdBlock.MathBlock -> MarkdownMathBlock(block = block, style = style)
+        is MdBlock.MathBlock -> MarkdownMathBlock(block = block, style = style, leafKey = leafPath)
 
-        is MdBlock.Quote -> MarkdownQuote(block, style, listDepth)
+        is MdBlock.Quote -> MarkdownQuote(block, style, listDepth, leafPath = leafPath)
 
-        is MdBlock.ItemList -> MarkdownList(block, style, listDepth)
+        is MdBlock.ItemList -> MarkdownList(block, style, listDepth, leafPath = leafPath)
 
-        is MdBlock.Table -> MarkdownTable(block, style)
+        is MdBlock.Table -> MarkdownTable(block, style, leafPath = leafPath)
 
         MdBlock.Rule ->
             HorizontalDivider(
@@ -331,29 +342,41 @@ private fun MarkdownBlockContent(
 
 /** Wrapper taking `@Immutable` [MdBlock.Paragraph] so unchanged paragraphs skip recomposition. */
 @Composable
-private fun MarkdownParagraph(block: MdBlock.Paragraph, style: MarkdownStyle) {
-    MarkdownInlineText(block.content, style.body, style)
+private fun MarkdownParagraph(block: MdBlock.Paragraph, style: MarkdownStyle, leafKey: String) {
+    MarkdownInlineText(block.content, style.body, style, leafKey = leafKey)
 }
 
 /** Wrapper taking `@Immutable` [MdBlock.Heading] so unchanged headings skip recomposition. */
 @Composable
-private fun MarkdownHeading(block: MdBlock.Heading, isFirst: Boolean, style: MarkdownStyle) {
+private fun MarkdownHeading(
+    block: MdBlock.Heading,
+    isFirst: Boolean,
+    style: MarkdownStyle,
+    leafKey: String,
+) {
     MarkdownInlineText(
         content = block.content,
         textStyle = style.heading(block.level),
         style = style,
+        leafKey = leafKey,
         // A heading belongs to what follows it, so it sits further from what is above.
         modifier = if (isFirst) Modifier else Modifier.padding(top = 6.dp),
     )
 }
 
 @Composable
-private fun MarkdownQuote(quote: MdBlock.Quote, style: MarkdownStyle, listDepth: Int) {
+private fun MarkdownQuote(
+    quote: MdBlock.Quote,
+    style: MarkdownStyle,
+    listDepth: Int,
+    leafPath: String,
+) {
     val barColor = style.outlineColor
     MarkdownBlocks(
         blocks = quote.blocks,
         style = remember(style) { style.copy(textColor = style.mutedColor) },
         listDepth = listDepth,
+        leafPath = leafPath,
         modifier =
             Modifier.fillMaxWidth()
                 .drawBehind {
@@ -397,7 +420,12 @@ private fun rememberListMarkerWidth(
 }
 
 @Composable
-private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth: Int) {
+private fun MarkdownList(
+    list: MdBlock.ItemList,
+    style: MarkdownStyle,
+    listDepth: Int,
+    leafPath: String,
+) {
     val density = LocalDensity.current
     val lineHeight = with(density) { style.body.lineHeight.toDp() }
     val markerStyle =
@@ -438,6 +466,7 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
                     style = style,
                     spacing = spacing,
                     listDepth = listDepth + 1,
+                    leafPath = childMarkdownLeafPath(leafPath, index.toString()),
                     modifier = Modifier.weight(1f),
                 )
             }

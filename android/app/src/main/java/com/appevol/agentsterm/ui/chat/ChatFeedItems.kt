@@ -63,12 +63,14 @@ import com.appevol.agentsterm.ui.WorkingPulseDots
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownSearchHighlight
 import com.appevol.agentsterm.ui.markdown.MarkdownStyle
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunk
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockHeader
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownListItem
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownTableRow
+import com.appevol.agentsterm.ui.markdown.applyPlainTextSearchHighlight
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -249,14 +251,31 @@ private fun UserMessageBubble(
                         )
                     }
                     if (message.text.isNotBlank() || reply == null) {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                            color =
-                                MaterialTheme.colorScheme.onPrimaryContainer.copy(
-                                    alpha = bubbleAlpha,
-                                ),
-                        )
+                        val searchHighlight = LocalMarkdownSearchHighlight.current
+                        val textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp)
+                        val textColor =
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha)
+                        if (searchHighlight != null) {
+                            val activeSearchIdx = searchHighlight.activeMatchIndexFor("")
+                            val highlighted =
+                                remember(
+                                    message.text,
+                                    searchHighlight.matcher,
+                                    activeSearchIdx,
+                                    searchHighlight.matchBackground,
+                                    searchHighlight.activeMatchBackground,
+                                    searchHighlight.activeMatchContentColor,
+                                ) {
+                                    applyPlainTextSearchHighlight(
+                                        text = message.text,
+                                        highlight = searchHighlight,
+                                        leafKey = "",
+                                    )
+                                }
+                            Text(text = highlighted, style = textStyle, color = textColor)
+                        } else {
+                            Text(text = message.text, style = textStyle, color = textColor)
+                        }
                     }
                     if (formattedTime != null) {
                         MessageTimestampText(
@@ -712,11 +731,36 @@ private fun AssistantErrorBanner(error: String) {
                 tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(18.dp),
             )
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-            )
+            val searchHighlight = LocalMarkdownSearchHighlight.current
+            if (searchHighlight != null) {
+                val activeSearchIdx = searchHighlight.activeMatchIndexFor("")
+                val highlighted =
+                    remember(
+                        error,
+                        searchHighlight.matcher,
+                        activeSearchIdx,
+                        searchHighlight.matchBackground,
+                        searchHighlight.activeMatchBackground,
+                        searchHighlight.activeMatchContentColor,
+                    ) {
+                        applyPlainTextSearchHighlight(
+                            text = error,
+                            highlight = searchHighlight,
+                            leafKey = "",
+                        )
+                    }
+                Text(
+                    text = highlighted,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            } else {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
         }
     }
 }

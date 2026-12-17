@@ -31,7 +31,11 @@ private val MATH_CANVAS_SAFETY_PAD_DP = 2.dp
  * horizontal scrolling and per-tab [MathLayoutCache] reuse.
  */
 @Composable
-internal fun MarkdownMathBlock(block: MdBlock.MathBlock, style: MarkdownStyle) {
+internal fun MarkdownMathBlock(
+    block: MdBlock.MathBlock,
+    style: MarkdownStyle,
+    leafKey: String = "",
+) {
     val density = LocalDensity.current
     val baseFontSizePx = with(density) { MATH_DISPLAY_FONT_SIZE.toPx() }
     val safetyPadPx = with(density) { MATH_CANVAS_SAFETY_PAD_DP.toPx() }
@@ -48,10 +52,32 @@ internal fun MarkdownMathBlock(block: MdBlock.MathBlock, style: MarkdownStyle) {
     val widthDp = with(density) { ceil(layoutBox.width + safetyPadPx * 2f).toDp() }
     val heightDp = with(density) { ceil(layoutBox.height + safetyPadPx * 2f).toDp() }
 
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val isActiveSearchMatch =
+        searchHighlight != null && searchHighlight.activeMatchIndexFor(leafKey) >= 0
+    val hasAnySearchMatch =
+        searchHighlight != null &&
+            remember(block.text, searchHighlight.matcher) {
+                searchHighlight.matcher.findAll(block.text, maxMatches = 1).isNotEmpty()
+            }
+    val containerColor =
+        when {
+            isActiveSearchMatch -> searchHighlight.activeMatchBackground.copy(alpha = 0.28f)
+            hasAnySearchMatch -> searchHighlight.matchBackground
+            else -> style.codeBackground.copy(alpha = 0.45f)
+        }
+    val borderStroke =
+        when {
+            isActiveSearchMatch -> BorderStroke(1.5.dp, searchHighlight.activeMatchBackground)
+            hasAnySearchMatch ->
+                BorderStroke(1.dp, searchHighlight.activeMatchBackground.copy(alpha = 0.6f))
+            else -> BorderStroke(1.dp, style.outlineColor)
+        }
+
     Surface(
         shape = themedCorner(10.dp),
-        color = style.codeBackground.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, style.outlineColor),
+        color = containerColor,
+        border = borderStroke,
         modifier =
             Modifier.fillMaxWidth().semantics {
                 contentDescription = block.text

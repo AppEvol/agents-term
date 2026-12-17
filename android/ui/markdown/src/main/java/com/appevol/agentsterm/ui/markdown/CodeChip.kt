@@ -305,6 +305,7 @@ internal fun MarkdownInlineText(
     style: MarkdownStyle,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
+    leafKey: String = "",
 ) {
     val inlineCache =
         LocalInlineTextCache.current ?: LocalMarkdownRenderCache.current?.inlineTextCache
@@ -318,9 +319,31 @@ internal fun MarkdownInlineText(
                     linkHandler = fallbackLinkHandler,
                 )
         }
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val activeSearchIdx = searchHighlight?.activeMatchIndexFor(leafKey) ?: -1
+    val displayText =
+        if (searchHighlight == null) {
+            built.text
+        } else {
+            remember(
+                built.text,
+                searchHighlight.matcher,
+                activeSearchIdx,
+                searchHighlight.matchBackground,
+                searchHighlight.activeMatchBackground,
+                searchHighlight.activeMatchContentColor,
+                leafKey,
+            ) {
+                applyAnnotatedSearchHighlight(
+                    text = built.text,
+                    highlight = searchHighlight,
+                    leafKey = leafKey,
+                )
+            }
+        }
     if (!built.hasCode) {
         Text(
-            text = built.text,
+            text = displayText,
             style = textStyle,
             color = style.textColor,
             textAlign = textAlign,
@@ -342,7 +365,7 @@ internal fun MarkdownInlineText(
     val path = remember { Path() }
     val codeBackground = style.codeBackground
     Text(
-        text = built.text,
+        text = displayText,
         style = textStyle,
         color = style.textColor,
         textAlign = textAlign,

@@ -675,3 +675,40 @@ fun withoutLayoutOnlyChars(text: String): String =
     text.replace(CHIP_PAD_START, "").replace(CHIP_PAD_END, "").filterNot {
         it == BREAK_HINT || it == NO_BREAK
     }
+
+/**
+ * Visible text stripped of Markdown layout-only characters alongside a per-character mapping back
+ * into the raw [AnnotatedString] indices.
+ */
+internal class LayoutFreeTextMap(
+    val cleanText: String,
+    val cleanToRawIndex: IntArray,
+)
+
+/**
+ * Strips invisible Markdown layout characters from [raw] and builds an index map back to [raw],
+ * returning `null` when [raw] contains no layout-only characters (identity mapping fast path).
+ */
+internal fun extractLayoutFreeTextWithMap(raw: String): LayoutFreeTextMap? {
+    if (raw.indexOf(NO_BREAK) < 0 && raw.indexOf(BREAK_HINT) < 0) return null
+    val len = raw.length
+    val clean = StringBuilder(len)
+    val map = IntArray(len)
+    var cleanLen = 0
+    var i = 0
+    while (i < len) {
+        val ch = raw[i]
+        val next = if (i + 1 < len) raw[i + 1] else '\u0000'
+        when {
+            ch == CHIP_PAD && next == NO_BREAK -> i += 2
+            ch == NO_BREAK && next == CHIP_PAD -> i += 2
+            ch == BREAK_HINT || ch == NO_BREAK -> i += 1
+            else -> {
+                clean.append(ch)
+                map[cleanLen++] = i
+                i += 1
+            }
+        }
+    }
+    return LayoutFreeTextMap(cleanText = clean.toString(), cleanToRawIndex = map)
+}

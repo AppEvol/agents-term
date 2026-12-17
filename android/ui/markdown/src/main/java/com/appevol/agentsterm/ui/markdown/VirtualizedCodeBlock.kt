@@ -300,6 +300,24 @@ fun VirtualizedCodeBlockChunk(
             }
         }
 
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val activeSearchIdx = searchHighlight?.activeMatchIndexFor("") ?: -1
+    val highlightedText =
+        if (searchHighlight == null) {
+            null
+        } else {
+            remember(
+                spec.text,
+                searchHighlight.matcher,
+                activeSearchIdx,
+                searchHighlight.matchBackground,
+                searchHighlight.activeMatchBackground,
+                searchHighlight.activeMatchContentColor,
+            ) {
+                applyPlainTextSearchHighlight(spec.text, searchHighlight, leafKey = "")
+            }
+        }
+
     Layout(
         modifier =
             modifier
@@ -318,11 +336,19 @@ fun VirtualizedCodeBlockChunk(
                     )
                 },
         content = {
-            Text(
-                text = spec.text,
-                style = codeTextStyle,
-                softWrap = false,
-            )
+            if (highlightedText != null) {
+                Text(
+                    text = highlightedText,
+                    style = codeTextStyle,
+                    softWrap = false,
+                )
+            } else {
+                Text(
+                    text = spec.text,
+                    style = codeTextStyle,
+                    softWrap = false,
+                )
+            }
         },
         measurePolicy = measurePolicy,
     )

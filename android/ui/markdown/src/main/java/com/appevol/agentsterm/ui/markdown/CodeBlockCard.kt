@@ -39,9 +39,27 @@ import kotlinx.coroutines.delay
 
 /** A fenced code block: language label, copy button, and code that scrolls sideways. */
 @Composable
-internal fun CodeBlockCard(language: String, code: String) {
+internal fun CodeBlockCard(language: String, code: String, leafKey: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val searchHighlight = LocalMarkdownSearchHighlight.current
+    val activeSearchIdx = searchHighlight?.activeMatchIndexFor(leafKey) ?: -1
+    val highlightedCode =
+        if (searchHighlight == null) {
+            null
+        } else {
+            remember(
+                code,
+                searchHighlight.matcher,
+                activeSearchIdx,
+                searchHighlight.matchBackground,
+                searchHighlight.activeMatchBackground,
+                searchHighlight.activeMatchContentColor,
+                leafKey,
+            ) {
+                applyPlainTextSearchHighlight(code, searchHighlight, leafKey)
+            }
+        }
 
     if (copied) {
         LaunchedEffect(Unit) {
@@ -99,15 +117,31 @@ internal fun CodeBlockCard(language: String, code: String) {
                     )
                 }
             }
-            Text(
-                text = code,
-                fontFamily = MarkdownMonoFont,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier =
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
-            )
+            if (highlightedCode != null) {
+                Text(
+                    text = highlightedCode,
+                    fontFamily = MarkdownMonoFont,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(12.dp),
+                )
+            } else {
+                Text(
+                    text = code,
+                    fontFamily = MarkdownMonoFont,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(12.dp),
+                )
+            }
         }
     }
 }

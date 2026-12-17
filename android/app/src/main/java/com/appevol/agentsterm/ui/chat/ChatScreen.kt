@@ -81,14 +81,18 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.AttachMarkdownLinkHandler
+import com.appevol.agentsterm.ui.markdown.CompiledTextSearch
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownSearchHighlight
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
 import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
+import com.appevol.agentsterm.ui.markdown.MarkdownSearchHighlight
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
+import com.appevol.agentsterm.ui.theme.AppTheme
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -224,6 +228,13 @@ private class SelectionSheetStateHolder {
 }
 
 @Immutable
+data class ChatSearchControl(
+    val isOpen: Boolean = false,
+    val focusNonce: Int = 0,
+    val onDismiss: () -> Unit = {},
+)
+
+@Immutable
 data class ChatWorkspaceActions(
     val onSendMessage: (String) -> Unit = {},
     val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
@@ -295,6 +306,7 @@ fun ChatWorkspace(
     replyTarget: MessageReplyRef? = null,
     forwardableTabs: List<TabRecord> =
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
+    searchControl: ChatSearchControl = ChatSearchControl(),
 ) {
     val standaloneFeed =
         rememberStandaloneChatFeed(
@@ -326,6 +338,7 @@ fun ChatWorkspace(
         pinnedMessages = pinnedMessages,
         replyTarget = replyTarget,
         forwardableTabs = forwardableTabs,
+        searchControl = searchControl,
     )
 }
 
@@ -452,6 +465,7 @@ internal fun ChatWorkspaceContent(
     replyTarget: MessageReplyRef? = null,
     forwardableTabs: List<TabRecord> =
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
+    searchControl: ChatSearchControl = ChatSearchControl(),
 ) {
     val listState =
         rememberSaveable(tab.id, saver = tabScopedLazyListStateSaver(tab.id)) {
@@ -526,6 +540,83 @@ internal fun ChatWorkspaceContent(
         )
 
     val messageUi = rememberChatMessageUiState(tab.id)
+    val searchUi = remember(tab.id) { ChatSearchUiState() }
+    val searchOpen = searchControl.isOpen
+    LaunchedEffect(tab.id, searchOpen) {
+        if (!searchOpen) {
+            searchUi.reset()
+        } else if (messageUi.isMultiSelectActive) {
+            messageUi.selectedMessageIds = emptySet()
+        }
+    }
+    LaunchedEffect(messageUi.isMultiSelectActive) {
+        if (messageUi.isMultiSelectActive && searchOpen) {
+            searchControl.onDismiss()
+        }
+    }
+    val searchToolDetails =
+        if (searchOpen && searchUi.query.isNotEmpty() && toolCallDetailsFlow != null) {
+            toolCallDetailsFlow.collectAsStateWithLifecycle().value
+        } else {
+            emptyMap()
+        }
+    val searchResults =
+        remember(searchOpen, feedItems, searchUi.query, searchUi.options, searchToolDetails) {
+            if (!searchOpen || searchUi.query.isEmpty()) {
+                ChatSearchResults.Empty
+            } else {
+                searchChatFeedItems(
+                    feedItems = feedItems,
+                    query = searchUi.query,
+                    options = searchUi.options,
+                    toolCallDetails = searchToolDetails,
+                )
+            }
+        }
+    ChatSearchEffects(
+        tabId = tab.id,
+        isOpen = searchOpen,
+        searchUi = searchUi,
+        searchResults = searchResults,
+        headerItemCount = headerItemCount,
+        listState = listState,
+        autoScroll = autoScroll,
+    )
+    val warningColor = AppTheme.colors.warning
+    val onWarningColor = AppTheme.colors.onWarning
+    val compiledSearch = searchResults.compiled as? CompiledTextSearch.Valid
+    val passiveSearchHighlight =
+        remember(searchOpen, compiledSearch, warningColor, onWarningColor) {
+            if (!searchOpen || compiledSearch == null) {
+                null
+            } else {
+                MarkdownSearchHighlight(
+                    matcher = compiledSearch,
+                    activeLeafKey = null,
+                    activeMatchIndexInLeaf = -1,
+                    matchBackground = warningColor.copy(alpha = 0.28f),
+                    activeMatchBackground = warningColor,
+                    activeMatchContentColor = onWarningColor,
+                )
+            }
+        }
+    val activeSearchMatch =
+        if (searchOpen) searchResults.matches.getOrNull(searchUi.activeMatchIndex) else null
+    val activeItemSearchHighlight =
+        remember(
+            passiveSearchHighlight,
+            activeSearchMatch?.leafKey,
+            activeSearchMatch?.matchIndexInLeaf,
+        ) {
+            if (passiveSearchHighlight == null || activeSearchMatch == null) {
+                null
+            } else {
+                passiveSearchHighlight.copy(
+                    activeLeafKey = activeSearchMatch.leafKey,
+                    activeMatchIndexInLeaf = activeSearchMatch.matchIndexInLeaf,
+                )
+            }
+        }
     val effectiveReplyTarget =
         if (tab.agent.isShell) null
         else if (actions.onSetReplyTarget != null) replyTarget else messageUi.localReplyTarget
@@ -544,6 +635,9 @@ internal fun ChatWorkspaceContent(
 
     BackHandler(enabled = messageUi.isMultiSelectActive) {
         messageUi.selectedMessageIds = emptySet()
+    }
+    BackHandler(enabled = searchOpen && !messageUi.isMultiSelectActive) {
+        searchControl.onDismiss()
     }
 
     ChatMessageJumpEffects(
@@ -661,6 +755,46 @@ internal fun ChatWorkspaceContent(
                     messageUi.selectedMessageIds = if (allSelected) emptySet() else selectableIds
                 },
             )
+        } else if (searchOpen) {
+            ChatSearchBar(
+                uiState =
+                    ChatSearchBarUiState(
+                        query = searchUi.query,
+                        options = searchUi.options,
+                        activeMatchIndex = searchUi.activeMatchIndex,
+                        matchCount = searchResults.matches.size,
+                        truncated = searchResults.truncated,
+                        invalidRegexMessage =
+                            (searchResults.compiled as? CompiledTextSearch.InvalidRegex)?.message,
+                        hasMoreBefore = showLoadEarlierHeader,
+                        isLoadingOlder = historyState.isLoadingOlder,
+                        focusNonce = searchControl.focusNonce,
+                    ),
+                actions =
+                    ChatSearchBarActions(
+                        onQueryChange = searchUi::updateQuery,
+                        onClearQuery = { searchUi.updateQuery("") },
+                        onPreviousMatch = {
+                            searchUi.stepMatch(
+                                matchCount = searchResults.matches.size,
+                                delta = -1,
+                                matches = searchResults.matches,
+                            )
+                        },
+                        onNextMatch = {
+                            searchUi.stepMatch(
+                                matchCount = searchResults.matches.size,
+                                delta = 1,
+                                matches = searchResults.matches,
+                            )
+                        },
+                        onToggleCaseSensitive = searchUi::toggleCaseSensitive,
+                        onToggleWholeWord = searchUi::toggleWholeWord,
+                        onToggleRegex = searchUi::toggleRegex,
+                        onLoadOlderMessages = actions.onLoadOlderMessages,
+                        onClose = searchControl.onDismiss,
+                    ),
+            )
         } else if (pinnedMessages.isNotEmpty()) {
             ChatPinnedBanner(
                 pinnedMessages = pinnedMessages,
@@ -772,17 +906,32 @@ internal fun ChatWorkspaceContent(
                             Box(
                                 modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp),
                             ) {
-                                if (isMultiSelectActive || isHighlighted) {
-                                    ChatFeedDecoratedItem(
-                                        item = item,
-                                        isMultiSelectActive = isMultiSelectActive,
-                                        isSelected =
-                                            isMultiSelectActive &&
-                                                actionMsgId != null &&
-                                                actionMsgId in selectedMessageIds,
-                                        isHighlighted = isHighlighted,
-                                        onToggleSelection = messageUi::toggleSelection,
-                                    ) {
+                                val renderFeedItem: @Composable () -> Unit = {
+                                    if (isMultiSelectActive || isHighlighted) {
+                                        ChatFeedDecoratedItem(
+                                            item = item,
+                                            isMultiSelectActive = isMultiSelectActive,
+                                            isSelected =
+                                                isMultiSelectActive &&
+                                                    actionMsgId != null &&
+                                                    actionMsgId in selectedMessageIds,
+                                            isHighlighted = isHighlighted,
+                                            onToggleSelection = messageUi::toggleSelection,
+                                        ) {
+                                            ChatFeedItemContent(
+                                                item = item,
+                                                markdownStyle = markdownStyle,
+                                                actions = actions,
+                                                agentLabel = agentLabel,
+                                                activeStatusDetailFlow = activeStatusDetailFlow,
+                                                onSelectMessage = openSelectionForMessage,
+                                                onSelectMessageById = openSelectionByMessageId,
+                                                onJumpToMessage =
+                                                    if (isMultiSelectActive) null
+                                                    else jumpToMessage,
+                                            )
+                                        }
+                                    } else {
                                         ChatFeedItemContent(
                                             item = item,
                                             markdownStyle = markdownStyle,
@@ -791,21 +940,27 @@ internal fun ChatWorkspaceContent(
                                             activeStatusDetailFlow = activeStatusDetailFlow,
                                             onSelectMessage = openSelectionForMessage,
                                             onSelectMessageById = openSelectionByMessageId,
-                                            onJumpToMessage =
-                                                if (isMultiSelectActive) null else jumpToMessage,
+                                            onJumpToMessage = jumpToMessage,
                                         )
                                     }
+                                }
+                                if (passiveSearchHighlight != null) {
+                                    val itemSearchHighlight =
+                                        if (
+                                            activeSearchMatch != null &&
+                                                activeSearchMatch.feedItemKey == item.key
+                                        ) {
+                                            activeItemSearchHighlight
+                                        } else {
+                                            passiveSearchHighlight
+                                        }
+                                    CompositionLocalProvider(
+                                        LocalMarkdownSearchHighlight provides itemSearchHighlight,
+                                    ) {
+                                        renderFeedItem()
+                                    }
                                 } else {
-                                    ChatFeedItemContent(
-                                        item = item,
-                                        markdownStyle = markdownStyle,
-                                        actions = actions,
-                                        agentLabel = agentLabel,
-                                        activeStatusDetailFlow = activeStatusDetailFlow,
-                                        onSelectMessage = openSelectionForMessage,
-                                        onSelectMessageById = openSelectionByMessageId,
-                                        onJumpToMessage = jumpToMessage,
-                                    )
+                                    renderFeedItem()
                                 }
                             }
                         }
@@ -1045,4 +1200,52 @@ private fun ActiveChatComposer(
         attachments = attachments,
         skills = skills,
     )
+}
+
+@Composable
+private fun ChatSearchEffects(
+    tabId: String,
+    isOpen: Boolean,
+    searchUi: ChatSearchUiState,
+    searchResults: ChatSearchResults,
+    headerItemCount: Int,
+    listState: LazyListState,
+    autoScroll: ChatAutoScrollState,
+) {
+    LaunchedEffect(tabId, isOpen, searchResults.matches) {
+        if (!isOpen) return@LaunchedEffect
+        val previousAnchor = searchUi.activeMatchAnchor
+        val firstVisibleFeedIndex =
+            (listState.firstVisibleItemIndex - headerItemCount).coerceAtLeast(0)
+        val nextIndex =
+            resolveActiveSearchMatchIndex(
+                matches = searchResults.matches,
+                previousMatch = previousAnchor,
+                firstVisibleFeedIndex = firstVisibleFeedIndex,
+            )
+        val nextMatch = searchResults.matches.getOrNull(nextIndex)
+        searchUi.activeMatchIndex = nextIndex
+        searchUi.activeMatchAnchor = nextMatch
+        if (
+            nextMatch != null &&
+                (previousAnchor == null || !nextMatch.sameLocationAs(previousAnchor))
+        ) {
+            searchUi.scrollRequestNonce++
+        }
+    }
+
+    if (isOpen && searchUi.scrollRequestNonce > 0) {
+        LaunchedEffect(tabId, searchUi.scrollRequestNonce) {
+            val targetMatch =
+                searchResults.matches.getOrNull(searchUi.activeMatchIndex) ?: return@LaunchedEffect
+            val scrollTargetIndex = headerItemCount + targetMatch.feedItemIndex
+            autoScroll.autoScrollPinned = false
+            autoScroll.isProgrammaticScroll = true
+            try {
+                listState.animateScrollToItem(scrollTargetIndex)
+            } finally {
+                autoScroll.isProgrammaticScroll = false
+            }
+        }
+    }
 }
