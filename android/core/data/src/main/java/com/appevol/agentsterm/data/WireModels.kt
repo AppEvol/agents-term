@@ -617,14 +617,16 @@ data class HostHealth(
 @JsonClass(generateAdapter = true)
 data class HostHealthDetailsResponse(
     val health: HostHealth,
-    /** 5-minute load average from `/proc/loadavg`. */
-    val loadAvg5m: Double,
-    /** 15-minute load average from `/proc/loadavg`. */
-    val loadAvg15m: Double,
     /** Used swap in bytes (`SwapTotal - SwapFree`). */
     val swapUsedBytes: Long,
     /** Total swap in bytes (`SwapTotal`). */
     val swapTotalBytes: Long,
+    /** Used bytes on the filesystem containing `$HOME`. */
+    val diskUsedBytes: Long,
+    /** Bytes available to non-root processes on the filesystem containing `$HOME`. */
+    val diskAvailableBytes: Long,
+    /** Total bytes on the filesystem containing `$HOME`. */
+    val diskTotalBytes: Long,
     /** Host uptime in seconds from `/proc/uptime`. */
     val uptimeSecs: Long,
     /** Top processes sorted by CPU usage (descending). */

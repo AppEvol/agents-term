@@ -550,6 +550,7 @@ fn host_health_records_history_and_pushes_only_to_subscribed_clients() {
     assert_eq!(st, 200, "GET /api/system/health failed: {details}");
     assert!(details["health"]["cpuCores"].as_u64().unwrap_or(0) >= 1);
     assert!(details["health"]["history"].as_array().is_some());
+    assert!(details["diskTotalBytes"].as_u64().unwrap_or(0) > 0);
     assert!(details["uptimeSecs"].as_u64().unwrap_or(0) > 0);
     assert!(
         !details["topMemoryProcesses"]

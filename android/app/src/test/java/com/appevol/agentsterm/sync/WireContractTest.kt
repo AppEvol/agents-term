@@ -457,6 +457,8 @@ class WireContractTest {
         assertEquals(8, hostHealthDetails.health.cpuCores)
         assertEquals(HostHealthLevel.NORMAL, hostHealthDetails.health.cpuLevel)
         assertEquals(3, hostHealthDetails.health.history?.size)
+        assertEquals(3_408_486_047_744L, hostHealthDetails.diskTotalBytes)
+        assertEquals(2_968_681_394_176L, hostHealthDetails.diskAvailableBytes)
         assertEquals(2, hostHealthDetails.topCpuProcesses.size)
         assertEquals(2, hostHealthDetails.topMemoryProcesses.size)
         assertEquals("cargo", hostHealthDetails.topCpuProcesses.first().name)

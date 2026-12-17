@@ -114,10 +114,14 @@
     <string name="drawer_health_open_details">Inspect CPU and memory details</string>
     <string name="host_health_details_title">Machine Health</string>
     <string name="host_health_details_refresh">Refresh health details</string>
-    <string name="host_health_details_load_avg">Load avg</string>
+    <string name="host_health_details_cpu_queue">CPU Queue</string>
     <string name="host_health_details_swap">Swap</string>
     <string name="host_health_details_swap_off">Off</string>
-    <string name="host_health_details_uptime">Uptime</string>
+    <string name="host_health_details_disk">Disk</string>
+    <string name="host_health_details_disk_used">Disk · %1$d%%</string>
+    <string name="host_health_details_disk_free">%1$s free</string>
+    <string name="host_health_details_disk_na">—</string>
+    <string name="host_health_details_uptime_short">up %1$s</string>
     <plurals name="host_health_details_cores">
         <item quantity="one">%1$d core</item>
         <item quantity="other">%1$d cores</item>

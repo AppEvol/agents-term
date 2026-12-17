@@ -81,14 +81,16 @@ pub struct HostProcessInfo {
 #[serde(rename_all = "camelCase")]
 pub struct HostHealthDetailsResponse {
     pub health: HostHealth,
-    /// 5-minute load average from `/proc/loadavg`.
-    pub load_avg_5m: f64,
-    /// 15-minute load average from `/proc/loadavg`.
-    pub load_avg_15m: f64,
     /// Used swap in bytes (`SwapTotal - SwapFree`).
     pub swap_used_bytes: u64,
     /// Total swap in bytes (`SwapTotal`).
     pub swap_total_bytes: u64,
+    /// Used bytes on the filesystem containing `$HOME`.
+    pub disk_used_bytes: u64,
+    /// Bytes available to non-root processes on the filesystem containing `$HOME`.
+    pub disk_available_bytes: u64,
+    /// Total bytes on the filesystem containing `$HOME`.
+    pub disk_total_bytes: u64,
     /// Host uptime in seconds from `/proc/uptime`.
     pub uptime_secs: u64,
     /// Top processes sorted by CPU usage (descending).
