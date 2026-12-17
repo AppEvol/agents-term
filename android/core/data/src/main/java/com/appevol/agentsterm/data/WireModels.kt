@@ -578,6 +578,98 @@ data class FsListResponse(
     val totalCount: Int = 0,
 )
 
+/** Snapshot of VM CPU and RAM health plus its rolling 6-hour 3-state history. */
+@JsonClass(generateAdapter = true)
+data class HostHealth(
+    /** Current CPU utilization percentage (0.0..=100.0). */
+    val cpuPercent: Double,
+    /** Logical CPU core count. */
+    val cpuCores: Int,
+    /** 1-minute load average from `/proc/loadavg`. */
+    val loadAvg1m: Double,
+    val cpuLevel: HostHealthLevel,
+    /** Epoch milliseconds when CPU entered `cpu_level`. */
+    val cpuLevelSince: Long,
+    /** Used RAM in bytes (`MemTotal - MemAvailable`). */
+    val memoryUsedBytes: Long,
+    /** Total RAM in bytes (`MemTotal`). */
+    val memoryTotalBytes: Long,
+    /** Current RAM utilization percentage (0.0..=100.0). */
+    val memoryPercent: Double,
+    val memoryLevel: HostHealthLevel,
+    /** Epoch milliseconds when RAM entered `memory_level`. */
+    val memoryLevelSince: Long,
+    /** Interval in seconds between recorded history buckets (180 = 3 minutes). */
+    val historyIntervalSecs: Int,
+    /** Rolling history window covered by `history` in seconds (21600 = 6 hours). */
+    val historyWindowSecs: Int,
+    /** Epoch milliseconds when this reading was taken. */
+    val sampledAt: Long,
+    /**
+     * Rolling 6-hour history of 3-minute health states (oldest to newest). Included on snapshot,
+     * subscribe, and when a new 3-minute bucket is recorded; omitted on unchanged live ticks so
+     * clients retain their cached history.
+     */
+    val history: List<HostHealthSample>? = null,
+)
+
+/** Detailed host health snapshot fetched on demand when tapping the drawer health summary. */
+@JsonClass(generateAdapter = true)
+data class HostHealthDetailsResponse(
+    val health: HostHealth,
+    /** 5-minute load average from `/proc/loadavg`. */
+    val loadAvg5m: Double,
+    /** 15-minute load average from `/proc/loadavg`. */
+    val loadAvg15m: Double,
+    /** Used swap in bytes (`SwapTotal - SwapFree`). */
+    val swapUsedBytes: Long,
+    /** Total swap in bytes (`SwapTotal`). */
+    val swapTotalBytes: Long,
+    /** Host uptime in seconds from `/proc/uptime`. */
+    val uptimeSecs: Long,
+    /** Top processes sorted by CPU usage (descending). */
+    val topCpuProcesses: List<HostProcessInfo> = emptyList(),
+    /** Top processes sorted by resident memory (descending). */
+    val topMemoryProcesses: List<HostProcessInfo> = emptyList(),
+)
+
+/** Health severity bucket for host CPU or memory utilization. */
+@JsonClass(generateAdapter = false)
+enum class HostHealthLevel(val wireValue: String) {
+    @Json(name = "normal") NORMAL("normal"),
+    @Json(name = "elevated") ELEVATED("elevated"),
+    @Json(name = "critical") CRITICAL("critical");
+
+    companion object {
+        fun fromWireValue(raw: String): HostHealthLevel? = entries.firstOrNull {
+            it.wireValue == raw
+        }
+    }
+}
+
+/** One historical health sample recorded on the daemon's 3-minute cadence. */
+@JsonClass(generateAdapter = true)
+data class HostHealthSample(
+    /** Epoch milliseconds when this sample was recorded. */
+    val ts: Long,
+    val cpuLevel: HostHealthLevel,
+    val memoryLevel: HostHealthLevel,
+)
+
+/** Summary of a running process on the VM, returned on demand by `GET /api/system/health`. */
+@JsonClass(generateAdapter = true)
+data class HostProcessInfo(
+    val pid: Int,
+    val name: String,
+    val command: String = "",
+    /** Instantaneous CPU utilization percentage (100% = one full core). */
+    val cpuPercent: Double,
+    /** Resident memory in bytes (RSS). */
+    val memoryBytes: Long,
+    /** Share of total host RAM (0.0..=100.0). */
+    val memoryPercent: Double,
+)
+
 @JsonClass(generateAdapter = true)
 data class HtmlArtifact(
     val id: String,
@@ -1403,6 +1495,14 @@ sealed interface WsClientMessage {
         val tabId: String? = null,
     ) : WsClientMessage
 
+    /**
+     * Enables or disables live `host_health` pushes for this socket while the drawer is visible.
+     */
+    @JsonClass(generateAdapter = true)
+    data class HostHealthSubscribe(
+        val enabled: Boolean = false,
+    ) : WsClientMessage
+
     /** Phone response to `WsServerEvent::PhoneNotesRequest`. */
     @JsonClass(generateAdapter = true)
     data class PhoneNotesResponse(
@@ -1418,6 +1518,7 @@ sealed interface WsServerEvent {
         val closedTabs: List<ClosedTabSummary> = emptyList(),
         val desktop: com.appevol.agentsterm.data.DesktopStatus =
             com.appevol.agentsterm.data.DesktopStatus(),
+        val hostHealth: com.appevol.agentsterm.data.HostHealth? = null,
         val pendingDeletedReminderIds: List<String> = emptyList(),
         val reminders: List<ReminderNote> = emptyList(),
         val server: ServerInfo = ServerInfo(),
@@ -1549,6 +1650,12 @@ sealed interface WsServerEvent {
     ) : WsServerEvent
 
     @JsonClass(generateAdapter = true)
+    data class HostHealth(
+        val health: com.appevol.agentsterm.data.HostHealth,
+        val ts: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
     data class ReminderCreated(
         val reminder: ReminderNote,
     ) : WsServerEvent
@@ -1669,6 +1776,7 @@ private fun wsClientMessageAdapterFactory(): PolymorphicJsonAdapterFactory<WsCli
         .withSubtype(WsClientMessage.SendStdin::class.java, "send_stdin")
         .withSubtype(WsClientMessage.TabSubscribe::class.java, "tab_subscribe")
         .withSubtype(WsClientMessage.TabUnsubscribe::class.java, "tab_unsubscribe")
+        .withSubtype(WsClientMessage.HostHealthSubscribe::class.java, "host_health_subscribe")
         .withSubtype(WsClientMessage.PhoneNotesResponse::class.java, "phone_notes_response")
 
 private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServerEvent> =
@@ -1689,6 +1797,7 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.ModelThroughput::class.java, "model_throughput")
         .withSubtype(WsServerEvent.DaemonUpdateStatus::class.java, "daemon_update_status")
         .withSubtype(WsServerEvent.DesktopStatus::class.java, "desktop_status")
+        .withSubtype(WsServerEvent.HostHealth::class.java, "host_health")
         .withSubtype(WsServerEvent.ReminderCreated::class.java, "reminder_created")
         .withSubtype(WsServerEvent.ReminderUpdated::class.java, "reminder_updated")
         .withSubtype(WsServerEvent.ReminderDeleted::class.java, "reminder_deleted")

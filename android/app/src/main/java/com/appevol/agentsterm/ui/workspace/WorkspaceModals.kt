@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +47,7 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ShellMode
@@ -559,6 +561,44 @@ internal fun WorkspaceModalHost(
                             onDismiss()
                         },
                     ),
+            )
+        }
+
+        WorkspaceModal.HostHealthDetails -> {
+            val currentHealth by viewModel.hostHealth.collectAsStateWithLifecycle()
+            var details by remember { mutableStateOf<HostHealthDetailsResponse?>(null) }
+            var isLoading by remember { mutableStateOf(true) }
+            var errorMessage by remember { mutableStateOf<String?>(null) }
+            var refreshKey by remember { mutableIntStateOf(0) }
+
+            LaunchedEffect(refreshKey) {
+                isLoading = true
+                errorMessage = null
+                viewModel
+                    .fetchHostHealthDetails()
+                    .onSuccess { resp ->
+                        details = resp
+                        isLoading = false
+                    }
+                    .onFailure { err ->
+                        errorMessage = err.message
+                        isLoading = false
+                    }
+            }
+
+            val hostname =
+                state.serverInfo?.hostname?.ifBlank { state.config.host } ?: state.config.host
+            HostHealthDetailsSheet(
+                uiState =
+                    HostHealthDetailsUiState(
+                        hostname = hostname,
+                        fallbackHealth = currentHealth,
+                        details = details,
+                        isLoading = isLoading,
+                        errorMessage = errorMessage,
+                    ),
+                onRefresh = { refreshKey += 1 },
+                onDismiss = onDismiss,
             )
         }
 

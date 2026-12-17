@@ -462,3 +462,111 @@ exit 1
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn host_health_records_history_and_pushes_only_to_subscribed_clients() {
+    let home = make_temp_dir("agentsterm-host-health");
+    let daemon = crate::common::daemon::DaemonBuilder::new(&home)
+        .env("AGENTSTERM_HEALTH_HISTORY_INTERVAL_MS", "150")
+        .env("AGENTSTERM_HEALTH_LIVE_INTERVAL_MS", "80")
+        .start();
+
+    // Wait past the 500ms warm-up + at least two history buckets.
+    thread::sleep(Duration::from_millis(900));
+
+    let mut ws =
+        TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).expect("connect /ws");
+    let snap = read_ws_event_of_type(&mut ws, "snapshot");
+    let snap_health = &snap["hostHealth"];
+    assert!(
+        snap_health.is_object(),
+        "snapshot should carry initial hostHealth after warm-up: {snap}"
+    );
+    assert!(snap_health["cpuCores"].as_u64().unwrap_or(0) >= 1);
+    assert!(snap_health["memoryTotalBytes"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(snap_health["historyIntervalSecs"].as_u64(), Some(180));
+    assert_eq!(snap_health["historyWindowSecs"].as_u64(), Some(21_600));
+    let initial_history_len = snap_health["history"].as_array().map_or(0, Vec::len);
+    assert!(
+        initial_history_len >= 2,
+        "expected >= 2 history buckets recorded while unsubscribed, got {initial_history_len}"
+    );
+
+    // Unsubscribed client must not receive unsolicited host_health pushes.
+    ws.stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_millis(350);
+    while Instant::now() < deadline {
+        if let Some(TestWsFrame::Text(txt)) = ws.read_frame() {
+            let val: serde_json::Value = serde_json::from_str(&txt).unwrap();
+            assert_ne!(
+                val["type"].as_str(),
+                Some("host_health"),
+                "unsubscribed client should not receive host_health frames"
+            );
+        }
+    }
+    ws.stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    // Subscribing immediately pushes a host_health frame with full history, then live ticks.
+    ws.send_text(&json!({ "type": "host_health_subscribe", "enabled": true }).to_string());
+    let first_push = read_ws_event_of_type(&mut ws, "host_health");
+    assert!(
+        first_push["health"]["history"].as_array().is_some(),
+        "initial subscribe response should include history: {first_push}"
+    );
+    let second_push = read_ws_event_of_type(&mut ws, "host_health");
+    assert!(
+        second_push["health"]["sampledAt"].as_i64().unwrap_or(0)
+            >= first_push["health"]["sampledAt"].as_i64().unwrap_or(0),
+        "live push should advance sampledAt"
+    );
+
+    // Unsubscribing stops further host_health pushes.
+    ws.send_text(&json!({ "type": "host_health_subscribe", "enabled": false }).to_string());
+    // Drain any in-flight frame sent before the daemon processed unsubscribe.
+    thread::sleep(Duration::from_millis(200));
+    ws.stream
+        .set_read_timeout(Some(Duration::from_millis(30)))
+        .unwrap();
+    while ws.read_frame().is_some() {}
+    let quiet_until = Instant::now() + Duration::from_millis(350);
+    while Instant::now() < quiet_until {
+        if let Some(TestWsFrame::Text(txt)) = ws.read_frame() {
+            let val: serde_json::Value = serde_json::from_str(&txt).unwrap();
+            assert_ne!(
+                val["type"].as_str(),
+                Some("host_health"),
+                "client should stop receiving host_health frames after unsubscribe"
+            );
+        }
+    }
+
+    // On-demand details endpoint returns load averages, swap, uptime, and top processes.
+    let (st, details) = daemon.api("GET", "/api/system/health", None);
+    assert_eq!(st, 200, "GET /api/system/health failed: {details}");
+    assert!(details["health"]["cpuCores"].as_u64().unwrap_or(0) >= 1);
+    assert!(details["health"]["history"].as_array().is_some());
+    assert!(details["uptimeSecs"].as_u64().unwrap_or(0) > 0);
+    assert!(
+        !details["topMemoryProcesses"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty(),
+        "expected topMemoryProcesses to list at least the daemon itself: {details}"
+    );
+    assert!(
+        !details["topCpuProcesses"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .is_empty(),
+        "expected topCpuProcesses to be populated: {details}"
+    );
+
+    drop(ws);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}

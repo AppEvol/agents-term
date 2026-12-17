@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -205,6 +206,7 @@ fun ThemedPanelHeaderCard(
     emblem: (@Composable () -> Unit)? = null,
     contentPadding: PaddingValues =
         PaddingValues(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+    footer: (@Composable (PanelHeaderTokens) -> Unit)? = null,
     content: @Composable RowScope.(PanelHeaderTokens) -> Unit,
 ) {
     val header = AppTheme.chrome.panelHeader
@@ -250,21 +252,24 @@ fun ThemedPanelHeaderCard(
                 .clip(shape)
                 .barBackground(header),
     ) {
-        Row(
-            modifier = Modifier.padding(contentPadding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val showEmblem =
-                when (panels) {
-                    is PanelStyle.Inked -> true
-                    PanelStyle.Material,
-                    PanelStyle.Retro -> false
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(contentPadding),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val showEmblem =
+                    when (panels) {
+                        is PanelStyle.Inked -> true
+                        PanelStyle.Material,
+                        PanelStyle.Retro -> false
+                    }
+                if (emblem != null && showEmblem) {
+                    emblem()
+                    Spacer(Modifier.width(8.dp))
                 }
-            if (emblem != null && showEmblem) {
-                emblem()
-                Spacer(Modifier.width(8.dp))
+                content(tokens)
             }
-            content(tokens)
+            footer?.invoke(tokens)
         }
     }
 }

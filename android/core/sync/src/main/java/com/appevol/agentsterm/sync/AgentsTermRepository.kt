@@ -20,6 +20,8 @@ import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeleteReminderResponse
 import com.appevol.agentsterm.data.EnvelopeResult
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.MessageAttachment
@@ -571,6 +573,7 @@ class AgentsTermRepository(
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = store.activeArtifacts
     val activePinnedMessages: StateFlow<List<PinnedMessageSummary>> = store.activePinnedMessages
     val activeTabHistory: StateFlow<TabHistoryUiState> = store.activeHistory
+    val hostHealth: StateFlow<HostHealth?> = store.hostHealth
 
     fun tabStore(tabId: String): TabStore? = store.tabStore(tabId)
 
@@ -608,6 +611,7 @@ class AgentsTermRepository(
     private var reconnectJob: Job? = null
     private var shouldStayConnected = false
     private var isInForeground = true
+    private var hostHealthSubscribed = false
     private var reconnectAttempt = 0
     private var socketGeneration = 0L
     private var receivedSnapshotForGeneration = 0L
@@ -736,6 +740,7 @@ class AgentsTermRepository(
             tabMessageSync.onSocketResetLocked(clearCachedSync = false)
             socketToClose = webSocket
             webSocket = null
+            store.clearHostHealth()
             store.updateChrome { it.copy(connectionState = ConnectionState.DISCONNECTED) }
         }
         socketToClose?.close(1000, "User disconnected")
@@ -755,13 +760,49 @@ class AgentsTermRepository(
         scope.cancel()
     }
 
-    fun onBackground() {
-        synchronized(socketLock) {
-            isInForeground = false
-            reconnectJob?.cancel()
-            reconnectJob = null
-            tabMessageSync.unsubscribeActiveTabLocked()
+    fun setHostHealthSubscribed(subscribed: Boolean) {
+        val frameToSend =
+            synchronized(socketLock) {
+                if (hostHealthSubscribed == subscribed) return
+                hostHealthSubscribed = subscribed
+                if (webSocket != null && isInForeground) {
+                    webSocket to
+                        encodeAgentsTermJson<WsClientMessage>(
+                            WsClientMessage.HostHealthSubscribe(enabled = subscribed),
+                        )
+                } else {
+                    null
+                }
+            }
+        frameToSend?.let { (socket, payload) -> socket?.send(payload) }
+    }
+
+    suspend fun fetchHostHealthDetails(): Result<HostHealthDetailsResponse> {
+        val config = store.chromeState.value.config
+        if (!config.isValid) {
+            return Result.failure(IllegalStateException("Not connected to a VM"))
         }
+        return runCatching { api.getHostHealthDetails(config) }
+            .onSuccess { details -> store.updateHostHealth(details.health) }
+    }
+
+    fun onBackground() {
+        val unsubscribeFrame =
+            synchronized(socketLock) {
+                isInForeground = false
+                reconnectJob?.cancel()
+                reconnectJob = null
+                tabMessageSync.unsubscribeActiveTabLocked()
+                if (hostHealthSubscribed && webSocket != null) {
+                    webSocket to
+                        encodeAgentsTermJson<WsClientMessage>(
+                            WsClientMessage.HostHealthSubscribe(enabled = false),
+                        )
+                } else {
+                    null
+                }
+            }
+        unsubscribeFrame?.let { (socket, payload) -> socket?.send(payload) }
     }
 
     fun ensureConnectedOnForeground() {
@@ -770,17 +811,33 @@ class AgentsTermRepository(
             synchronized(socketLock) { isInForeground = true }
             return
         }
-        val action =
+        val (action, resubscribeHealth) =
             synchronized(socketLock) {
                 isInForeground = true
-                resolveForegroundAction(
-                    connectionState = chrome.connectionState,
-                    shouldStayConnected = shouldStayConnected,
-                    hasActiveSocket = webSocket != null,
-                    msSinceConnectAttempt = clockMs() - lastConnectAttemptMs,
-                    graceMs = FOREGROUND_CONNECT_GRACE_MS,
-                )
+                val act =
+                    resolveForegroundAction(
+                        connectionState = chrome.connectionState,
+                        shouldStayConnected = shouldStayConnected,
+                        hasActiveSocket = webSocket != null,
+                        msSinceConnectAttempt = clockMs() - lastConnectAttemptMs,
+                        graceMs = FOREGROUND_CONNECT_GRACE_MS,
+                    )
+                val healthFrame =
+                    if (
+                        act != ForegroundAction.RECONNECT &&
+                            hostHealthSubscribed &&
+                            webSocket != null
+                    ) {
+                        webSocket to
+                            encodeAgentsTermJson<WsClientMessage>(
+                                WsClientMessage.HostHealthSubscribe(enabled = true),
+                            )
+                    } else {
+                        null
+                    }
+                act to healthFrame
             }
+        resubscribeHealth?.let { (socket, payload) -> socket?.send(payload) }
         when (action) {
             ForegroundAction.RECONNECT -> connect(chrome.config)
             ForegroundAction.REFRESH_ACTIVE_TAB ->
@@ -876,6 +933,7 @@ class AgentsTermRepository(
                                 }
                             }
                             sendAppHello()
+                            sendHostHealthSubscriptionIfNeeded()
                         },
                     )
                     ?.let { markTabRead(config, it) }
@@ -925,6 +983,17 @@ class AgentsTermRepository(
                                 tabMessageSync.subscribeTabLocked(it)
                             }
                         }
+                        if (
+                            receivedSnapshotForGeneration == generation &&
+                                hostHealthSubscribed &&
+                                isInForeground
+                        ) {
+                            newSocket.send(
+                                encodeAgentsTermJson<WsClientMessage>(
+                                    WsClientMessage.HostHealthSubscribe(enabled = true),
+                                ),
+                            )
+                        }
                     }
                     false
                 }
@@ -958,6 +1027,21 @@ class AgentsTermRepository(
         val handler = appStateHandler ?: return
         val socket = synchronized(socketLock) { webSocket } ?: return
         socket.send(handler.helloJson())
+    }
+
+    private fun sendHostHealthSubscriptionIfNeeded() {
+        val pair =
+            synchronized(socketLock) {
+                if (hostHealthSubscribed && isInForeground && webSocket != null) {
+                    webSocket to
+                        encodeAgentsTermJson<WsClientMessage>(
+                            WsClientMessage.HostHealthSubscribe(enabled = true),
+                        )
+                } else {
+                    null
+                }
+            }
+        pair?.let { (socket, payload) -> socket?.send(payload) }
     }
 
     private fun handleAppStateRequest(event: WsServerEvent.AppStateRequest, generation: Long) {

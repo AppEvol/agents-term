@@ -17,6 +17,7 @@
 
 mod desktop;
 mod enums;
+mod health;
 mod http;
 mod reminders;
 mod server_info;
@@ -33,6 +34,7 @@ pub use enums::{
     AgentKind, DaemonUpdatePhase, MessageRole, MessageSegmentType, MessageStatus, PermissionMode,
     ShellMode, TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,
 };
+pub use health::*;
 pub use http::*;
 pub use reminders::*;
 pub use server_info::*;

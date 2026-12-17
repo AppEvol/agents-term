@@ -70,6 +70,84 @@ class WorkspaceStoreTest {
     }
 
     @Test
+    fun hostHealthFollowsSnapshotsLiveMergesAndDisconnectsWithoutTouchingChrome() {
+        val store = WorkspaceStore()
+        assertEquals(null, store.hostHealth.value)
+
+        val bucket1 =
+            HostHealthSample(
+                ts = 1_700_000_000_000L,
+                cpuLevel = HostHealthLevel.NORMAL,
+                memoryLevel = HostHealthLevel.NORMAL,
+            )
+        val initial =
+            HostHealth(
+                cpuPercent = 22.0,
+                cpuCores = 8,
+                loadAvg1m = 1.1,
+                cpuLevel = HostHealthLevel.NORMAL,
+                cpuLevelSince = 1_699_990_000_000L,
+                memoryUsedBytes = 16L * 1024 * 1024 * 1024,
+                memoryTotalBytes = 32L * 1024 * 1024 * 1024,
+                memoryPercent = 50.0,
+                memoryLevel = HostHealthLevel.NORMAL,
+                memoryLevelSince = 1_699_990_000_000L,
+                historyIntervalSecs = 180,
+                historyWindowSecs = 21_600,
+                sampledAt = 1_700_000_000_000L,
+                history = listOf(bucket1),
+            )
+
+        store.applyEvent(
+            WsServerEvent.Snapshot(
+                tabs = listOf(tab("t1")),
+                activeTabId = "t1",
+                hostHealth = initial,
+            ),
+        )
+        assertEquals(initial, store.hostHealth.value)
+
+        // Routine live tick omits history -> preserves previous history and does NOT touch
+        // chromeState.
+        val chromeRef = store.chromeState.value
+        val liveTick =
+            initial.copy(
+                cpuPercent = 82.0,
+                cpuLevel = HostHealthLevel.ELEVATED,
+                cpuLevelSince = 1_700_000_003_000L,
+                sampledAt = 1_700_000_003_000L,
+                history = null,
+            )
+        store.applyEvent(WsServerEvent.HostHealth(health = liveTick, ts = 1_700_000_003_000L))
+        assertSame(chromeRef, store.chromeState.value)
+        assertEquals(82.0, store.hostHealth.value?.cpuPercent)
+        assertEquals(listOf(bucket1), store.hostHealth.value?.history)
+
+        // New 3-minute bucket replaces history cleanly.
+        val bucket2 =
+            HostHealthSample(
+                ts = 1_700_000_180_000L,
+                cpuLevel = HostHealthLevel.ELEVATED,
+                memoryLevel = HostHealthLevel.NORMAL,
+            )
+        val bucketTick =
+            liveTick.copy(
+                sampledAt = 1_700_000_180_000L,
+                history = listOf(bucket1, bucket2),
+            )
+        store.applyEvent(WsServerEvent.HostHealth(health = bucketTick, ts = 1_700_000_180_000L))
+        assertEquals(listOf(bucket1, bucket2), store.hostHealth.value?.history)
+
+        // Switching to a different host clears stale hostHealth.
+        store.applyConnectingState(
+            config = ConnectionConfig(host = "10.0.0.2", port = 7501, token = "t"),
+            hostChanged = true,
+            resolvedLastCwd = null,
+        )
+        assertEquals(null, store.hostHealth.value)
+    }
+
+    @Test
     fun ephemeralTabStatusAndTabUpdatedSkipChromeStateWhileUpdatingTabStoreAndSnapshot() {
         val store = WorkspaceStore()
         val t1 = tab("t1", status = TabStatus.WORKING, statusDetail = "Booting…", updatedAt = 10L)

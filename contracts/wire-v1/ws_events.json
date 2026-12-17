@@ -77,6 +77,42 @@
     "ts": 1700000027000,
     "type": "desktop_status"
   },
+  "host_health": {
+    "health": {
+      "cpuCores": 8,
+      "cpuLevel": "normal",
+      "cpuLevelSince": 1699992000000,
+      "cpuPercent": 24.5,
+      "history": [
+        {
+          "cpuLevel": "normal",
+          "memoryLevel": "normal",
+          "ts": 1699999665000
+        },
+        {
+          "cpuLevel": "elevated",
+          "memoryLevel": "normal",
+          "ts": 1699999845000
+        },
+        {
+          "cpuLevel": "normal",
+          "memoryLevel": "normal",
+          "ts": 1700000025000
+        }
+      ],
+      "historyIntervalSecs": 180,
+      "historyWindowSecs": 21600,
+      "loadAvg1m": 1.42,
+      "memoryLevel": "normal",
+      "memoryLevelSince": 1699985000000,
+      "memoryPercent": 59.4,
+      "memoryTotalBytes": 34359738368,
+      "memoryUsedBytes": 20401094656,
+      "sampledAt": 1700000025000
+    },
+    "ts": 1700000027500,
+    "type": "host_health"
+  },
   "message_created": {
     "message": {
       "attachments": [
@@ -436,6 +472,38 @@
       "state": "running",
       "width": 1280,
       "xauthority": "/home/tester/.agents-term/desktop/Xauthority"
+    },
+    "hostHealth": {
+      "cpuCores": 8,
+      "cpuLevel": "normal",
+      "cpuLevelSince": 1699992000000,
+      "cpuPercent": 24.5,
+      "history": [
+        {
+          "cpuLevel": "normal",
+          "memoryLevel": "normal",
+          "ts": 1699999665000
+        },
+        {
+          "cpuLevel": "elevated",
+          "memoryLevel": "normal",
+          "ts": 1699999845000
+        },
+        {
+          "cpuLevel": "normal",
+          "memoryLevel": "normal",
+          "ts": 1700000025000
+        }
+      ],
+      "historyIntervalSecs": 180,
+      "historyWindowSecs": 21600,
+      "loadAvg1m": 1.42,
+      "memoryLevel": "normal",
+      "memoryLevelSince": 1699985000000,
+      "memoryPercent": 59.4,
+      "memoryTotalBytes": 34359738368,
+      "memoryUsedBytes": 20401094656,
+      "sampledAt": 1700000025000
     },
     "reminders": [
       {

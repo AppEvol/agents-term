@@ -1,0 +1,75 @@
+{
+  "health": {
+    "cpuCores": 8,
+    "cpuLevel": "normal",
+    "cpuLevelSince": 1699992000000,
+    "cpuPercent": 24.5,
+    "history": [
+      {
+        "cpuLevel": "normal",
+        "memoryLevel": "normal",
+        "ts": 1699999665000
+      },
+      {
+        "cpuLevel": "elevated",
+        "memoryLevel": "normal",
+        "ts": 1699999845000
+      },
+      {
+        "cpuLevel": "normal",
+        "memoryLevel": "normal",
+        "ts": 1700000025000
+      }
+    ],
+    "historyIntervalSecs": 180,
+    "historyWindowSecs": 21600,
+    "loadAvg1m": 1.42,
+    "memoryLevel": "normal",
+    "memoryLevelSince": 1699985000000,
+    "memoryPercent": 59.4,
+    "memoryTotalBytes": 34359738368,
+    "memoryUsedBytes": 20401094656,
+    "sampledAt": 1700000025000
+  },
+  "loadAvg15m": 0.95,
+  "loadAvg5m": 1.18,
+  "swapTotalBytes": 8589934592,
+  "swapUsedBytes": 536870912,
+  "topCpuProcesses": [
+    {
+      "command": "cargo test --manifest-path daemon/Cargo.toml",
+      "cpuPercent": 145.2,
+      "memoryBytes": 2147483648,
+      "memoryPercent": 6.3,
+      "name": "cargo",
+      "pid": 4242
+    },
+    {
+      "command": "node /usr/local/bin/claude",
+      "cpuPercent": 12.4,
+      "memoryBytes": 4294967296,
+      "memoryPercent": 12.5,
+      "name": "node",
+      "pid": 5100
+    }
+  ],
+  "topMemoryProcesses": [
+    {
+      "command": "node /usr/local/bin/claude",
+      "cpuPercent": 12.4,
+      "memoryBytes": 4294967296,
+      "memoryPercent": 12.5,
+      "name": "node",
+      "pid": 5100
+    },
+    {
+      "command": "cargo test --manifest-path daemon/Cargo.toml",
+      "cpuPercent": 145.2,
+      "memoryBytes": 2147483648,
+      "memoryPercent": 6.3,
+      "name": "cargo",
+      "pid": 4242
+    }
+  ],
+  "uptimeSecs": 345600
+}

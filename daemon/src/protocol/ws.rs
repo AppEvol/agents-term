@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, DesktopStatus, HtmlArtifact,
+    ChatMessage, ClosedTabSummary, DaemonUpdateStatus, DesktopStatus, HostHealth, HtmlArtifact,
     ModelThroughput, PinnedMessageSummary, ReminderNote, ServerInfo, TabRecord, TabStatus,
     TabSyncMode, ToolCallItem,
 };
@@ -27,6 +27,8 @@ pub enum WsServerEvent {
         stream_epoch: String,
         #[serde(default)]
         desktop: DesktopStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_health: Option<HostHealth>,
         #[serde(default)]
         reminders: Vec<ReminderNote>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -157,6 +159,12 @@ pub enum WsServerEvent {
         ts: i64,
     },
     #[serde(rename_all = "camelCase")]
+    HostHealth {
+        health: HostHealth,
+        #[serde(default)]
+        ts: i64,
+    },
+    #[serde(rename_all = "camelCase")]
     ReminderCreated { reminder: ReminderNote },
     #[serde(rename_all = "camelCase")]
     ReminderUpdated { reminder: ReminderNote },
@@ -260,6 +268,12 @@ pub enum WsClientMessage {
     TabUnsubscribe {
         #[serde(default)]
         tab_id: Option<String>,
+    },
+    /// Enables or disables live `host_health` pushes for this socket while the drawer is visible.
+    #[serde(rename_all = "camelCase")]
+    HostHealthSubscribe {
+        #[serde(default)]
+        enabled: bool,
     },
     /// Phone response to `WsServerEvent::PhoneNotesRequest`.
     #[serde(rename_all = "camelCase")]

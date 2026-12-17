@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.HostHealth
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
@@ -101,6 +102,7 @@ import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.sidebarBackdrop
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun TabDrawerContent(
@@ -125,6 +127,9 @@ fun TabDrawerContent(
     onSelectNotes: () -> Unit = {},
     savedVmCount: Int = 0,
     onOpenVmSwitcher: (() -> Unit)? = null,
+    hostHealth: HostHealth? = null,
+    hostHealthFlow: StateFlow<HostHealth?>? = null,
+    onOpenHostHealthDetails: (() -> Unit)? = null,
 ) {
     ModalDrawerSheet(
         drawerContainerColor = AppTheme.surfaces.sidebarContainer,
@@ -152,6 +157,9 @@ fun TabDrawerContent(
             onSelectNotes = onSelectNotes,
             savedVmCount = savedVmCount,
             onOpenVmSwitcher = onOpenVmSwitcher,
+            hostHealth = hostHealth,
+            hostHealthFlow = hostHealthFlow,
+            onOpenHostHealthDetails = onOpenHostHealthDetails,
         )
     }
 }
@@ -183,6 +191,9 @@ fun TabSidebarBody(
     onSelectNotes: () -> Unit = {},
     savedVmCount: Int = 0,
     onOpenVmSwitcher: (() -> Unit)? = null,
+    hostHealth: HostHealth? = null,
+    hostHealthFlow: StateFlow<HostHealth?>? = null,
+    onOpenHostHealthDetails: (() -> Unit)? = null,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -239,6 +250,16 @@ fun TabSidebarBody(
                     imageVector = AppIcons.Terminal,
                     contentDescription = null,
                     modifier = Modifier.size(26.dp),
+                )
+            },
+            footer = { header ->
+                DrawerHostHealthFooter(
+                    connected = state.connectionState == ConnectionState.CONNECTED,
+                    hostHealthFlow = hostHealthFlow,
+                    staticHostHealth = hostHealth,
+                    tokens = header,
+                    nowMs = nowMs,
+                    onOpenDetails = onOpenHostHealthDetails,
                 )
             },
         ) { header ->

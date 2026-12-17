@@ -32,6 +32,8 @@ import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.EditMessageRequest
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
+import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegmentType
@@ -450,6 +452,16 @@ class WireContractTest {
         assertEquals("The desktop needs TigerVNC on the VM.", unavailable.detail)
         assertEquals(0, unavailable.width)
 
+        val hostHealthDetails =
+            decodeAgentsTermJson<HostHealthDetailsResponse>(readFixture("host_health_details.json"))
+        assertEquals(8, hostHealthDetails.health.cpuCores)
+        assertEquals(HostHealthLevel.NORMAL, hostHealthDetails.health.cpuLevel)
+        assertEquals(3, hostHealthDetails.health.history?.size)
+        assertEquals(2, hostHealthDetails.topCpuProcesses.size)
+        assertEquals(2, hostHealthDetails.topMemoryProcesses.size)
+        assertEquals("cargo", hostHealthDetails.topCpuProcesses.first().name)
+        assertEquals("node", hostHealthDetails.topMemoryProcesses.first().name)
+
         // The stream is binary, so its fixture holds the bytes the daemon writes as hex.
         val stream = readObjectFixture("desktop_stream.json")
         val expected = stream["tile"] as Map<*, *>
@@ -502,6 +514,7 @@ class WireContractTest {
                 "model_throughput" to WsServerEvent.ModelThroughput::class.java,
                 "daemon_update_status" to WsServerEvent.DaemonUpdateStatus::class.java,
                 "desktop_status" to WsServerEvent.DesktopStatus::class.java,
+                "host_health" to WsServerEvent.HostHealth::class.java,
                 "reminder_created" to WsServerEvent.ReminderCreated::class.java,
                 "reminder_updated" to WsServerEvent.ReminderUpdated::class.java,
                 "reminder_deleted" to WsServerEvent.ReminderDeleted::class.java,
@@ -748,6 +761,8 @@ class WireContractTest {
                 ),
             "tabUnsubscribe" to
                 encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = "tab_abc123")),
+            "hostHealthSubscribe" to
+                encodeAgentsTermJson(WsClientMessage.HostHealthSubscribe(enabled = true)),
             "appHello" to
                 encodeAgentsTermJson(
                     WsClientMessage.AppHello(

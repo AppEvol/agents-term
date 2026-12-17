@@ -446,6 +446,41 @@ fn sample_desktop_status() -> DesktopStatus {
     }
 }
 
+fn sample_host_health() -> HostHealth {
+    HostHealth {
+        cpu_percent: 24.5,
+        cpu_cores: 8,
+        load_avg_1m: 1.42,
+        cpu_level: HostHealthLevel::Normal,
+        cpu_level_since: 1_699_992_000_000,
+        memory_used_bytes: 20_401_094_656,
+        memory_total_bytes: 34_359_738_368,
+        memory_percent: 59.4,
+        memory_level: HostHealthLevel::Normal,
+        memory_level_since: 1_699_985_000_000,
+        history_interval_secs: 180,
+        history_window_secs: 21_600,
+        sampled_at: 1_700_000_025_000,
+        history: Some(vec![
+            HostHealthSample {
+                ts: 1_699_999_665_000,
+                cpu_level: HostHealthLevel::Normal,
+                memory_level: HostHealthLevel::Normal,
+            },
+            HostHealthSample {
+                ts: 1_699_999_845_000,
+                cpu_level: HostHealthLevel::Elevated,
+                memory_level: HostHealthLevel::Normal,
+            },
+            HostHealthSample {
+                ts: 1_700_000_025_000,
+                cpu_level: HostHealthLevel::Normal,
+                memory_level: HostHealthLevel::Normal,
+            },
+        ]),
+    }
+}
+
 fn sample_update_status() -> DaemonUpdateStatus {
     DaemonUpdateStatus {
         state: DaemonUpdatePhase::PendingRestart,
@@ -647,11 +682,41 @@ fn sample_scheduled_occurrence() -> ScheduledOccurrence {
     }
 }
 
+fn sample_host_health_details() -> HostHealthDetailsResponse {
+    let cargo = HostProcessInfo {
+        pid: 4242,
+        name: "cargo".to_string(),
+        command: "cargo test --manifest-path daemon/Cargo.toml".to_string(),
+        cpu_percent: 145.2,
+        memory_bytes: 2_147_483_648,
+        memory_percent: 6.3,
+    };
+    let node = HostProcessInfo {
+        pid: 5100,
+        name: "node".to_string(),
+        command: "node /usr/local/bin/claude".to_string(),
+        cpu_percent: 12.4,
+        memory_bytes: 4_294_967_296,
+        memory_percent: 12.5,
+    };
+    HostHealthDetailsResponse {
+        health: sample_host_health(),
+        load_avg_5m: 1.18,
+        load_avg_15m: 0.95,
+        swap_used_bytes: 536_870_912,
+        swap_total_bytes: 8_589_934_592,
+        uptime_secs: 345_600,
+        top_cpu_processes: vec![cargo.clone(), node.clone()],
+        top_memory_processes: vec![node, cargo],
+    }
+}
+
 #[test]
 fn server_http_contract_fixtures_match_rust_serialization() {
     verify_or_update_fixture("server_info.json", &sample_server_info());
     verify_or_update_fixture("daemon_update_status.json", &sample_update_status());
     verify_or_update_fixture("desktop_status.json", &sample_desktop_status());
+    verify_or_update_fixture("host_health_details.json", &sample_host_health_details());
     verify_or_update_fixture(
         "desktop_status_unavailable.json",
         &DesktopStatus {
@@ -898,7 +963,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 21] = [
+    let ws_cases: [(&str, WsServerEvent); 22] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -909,6 +974,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 throughput: vec![sample_throughput()],
                 stream_epoch: "epoch_0123456789ab".to_string(),
                 desktop: sample_desktop_status(),
+                host_health: Some(sample_host_health()),
                 reminders: vec![sample_reminder_note()],
                 pending_deleted_reminder_ids: Vec::new(),
                 ts: 1_700_000_025_000,
@@ -1039,6 +1105,13 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             WsServerEvent::DesktopStatus {
                 desktop: sample_desktop_status(),
                 ts: 1_700_000_027_000,
+            },
+        ),
+        (
+            "host_health",
+            WsServerEvent::HostHealth {
+                health: sample_host_health(),
+                ts: 1_700_000_027_500,
             },
         ),
         (
@@ -1372,6 +1445,13 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         WsClientMessage::TabUnsubscribe {
             tab_id: Some("tab_abc123".to_string()),
         }
+    );
+
+    let health_sub: WsClientMessage =
+        serde_json::from_value(root["hostHealthSubscribe"].clone()).expect("hostHealthSubscribe");
+    assert_eq!(
+        health_sub,
+        WsClientMessage::HostHealthSubscribe { enabled: true }
     );
 
     let app_hello: WsClientMessage =

@@ -78,6 +78,11 @@ fn register_app_wire_types(
     add::<AgentUsageItem>(generator, field_orders);
     add::<DaemonUpdateStatus>(generator, field_orders);
     add::<DesktopStatus>(generator, field_orders);
+    add::<HostHealth>(generator, field_orders);
+    add::<HostHealthSample>(generator, field_orders);
+    add::<HostHealthLevel>(generator, field_orders);
+    add::<HostProcessInfo>(generator, field_orders);
+    add::<HostHealthDetailsResponse>(generator, field_orders);
     add::<DaemonUpdateRequest>(generator, field_orders);
     add::<DaemonRollbackRequest>(generator, field_orders);
     add::<ErrorResponse>(generator, field_orders);

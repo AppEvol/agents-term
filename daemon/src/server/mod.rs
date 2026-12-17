@@ -2,6 +2,7 @@ pub(crate) mod auth;
 pub(crate) mod debug_dumps;
 mod desktop_ws;
 mod fs;
+mod health;
 mod info;
 mod pty_ws;
 mod routes;
@@ -55,19 +56,20 @@ pub(crate) use debug_dumps::sanitize_dump_segment;
 pub(crate) use debug_dumps::save_debug_dump_in;
 
 use desktop_ws::desktop_ws_handler;
+use health::{spawn_host_health_sampler, HostHealthMonitor};
 use info::{build_server_info, build_server_info_with_probes, ServerInfoProbeCache};
 use pty_ws::pty_ws_handler;
 use routes::{
     delete_daemon_update, delete_debug_trace, delete_reminder, delete_reminder_media, delete_tab,
     delete_tab_note, delete_tab_queue_item, get_app_status, get_closed_tabs, get_daemon_update,
     get_desktop, get_dumps, get_fs, get_info, get_models, get_reminder, get_reminder_media,
-    get_reminders, get_reminders_upcoming, get_tab_artifact, get_tab_artifact_content,
-    get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call, get_tab_messages, get_tabs,
-    get_usage, not_found, patch_reminder, patch_tab, patch_tab_message, post_app_command,
-    post_daemon_rollback, post_daemon_update, post_debug_trace, post_desktop_start,
-    post_desktop_stop, post_dumps, post_reminder_ack, post_reminder_ack_handoff,
-    post_reminder_media_artifact, post_reminder_media_image, post_reminders,
-    post_reminders_conflicts, post_revive_closed_tab, post_tab_artifact,
+    get_reminders, get_reminders_upcoming, get_system_health, get_tab_artifact,
+    get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call,
+    get_tab_messages, get_tabs, get_usage, not_found, patch_reminder, patch_tab, patch_tab_message,
+    post_app_command, post_daemon_rollback, post_daemon_update, post_debug_trace,
+    post_desktop_start, post_desktop_stop, post_dumps, post_reminder_ack,
+    post_reminder_ack_handoff, post_reminder_media_artifact, post_reminder_media_image,
+    post_reminders, post_reminders_conflicts, post_revive_closed_tab, post_tab_artifact,
     post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt, post_tab_message_edit,
     post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
     put_reminder_media, put_tab_artifact,
@@ -155,8 +157,15 @@ impl TabArtifactsCache {
 pub(super) struct WsClientHandle {
     pub(super) tx: mpsc::Sender<String>,
     pub(super) subscribed_tab_id: Option<String>,
+    pub(super) subscribed_host_health: bool,
     evicted: Arc<AtomicBool>,
     disconnect: Arc<Notify>,
+}
+
+enum WsBroadcastTarget<'a> {
+    All,
+    Tab(&'a str),
+    HostHealth,
 }
 
 pub(super) struct AppState {
@@ -168,6 +177,7 @@ pub(super) struct AppState {
     pub(super) runner: AgentRunner,
     pty: PtyManager,
     pub(super) desktop: DesktopManager,
+    pub(super) host_health: HostHealthMonitor,
     pub(super) update_manager: Arc<UpdateManager>,
     pub(super) info_probe_cache: Arc<ServerInfoProbeCache>,
     artifacts_cache: TabArtifactsCache,
@@ -185,7 +195,13 @@ impl AppState {
         }
     }
 
-    fn broadcast_raw_filtered(&self, raw: String, target_tab: Option<&str>) {
+    pub(super) fn has_host_health_subscribers(&self) -> bool {
+        lock_or_recover(&self.ws_clients)
+            .values()
+            .any(|c| c.subscribed_host_health)
+    }
+
+    fn broadcast_raw_filtered(&self, raw: String, target: WsBroadcastTarget<'_>) {
         let mut span = trace::span("ws.broadcast");
         span.arg_int("bytes", raw.len() as i64);
         let mut dropped = Vec::new();
@@ -193,10 +209,15 @@ impl AppState {
             let mut clients = lock_or_recover(&self.ws_clients);
             span.arg_int("clients", clients.len() as i64);
             clients.retain(|id, client| {
-                if let Some(tab_id) = target_tab {
-                    if client.subscribed_tab_id.as_deref() != Some(tab_id) {
-                        return true;
+                let matches = match target {
+                    WsBroadcastTarget::All => true,
+                    WsBroadcastTarget::Tab(tab_id) => {
+                        client.subscribed_tab_id.as_deref() == Some(tab_id)
                     }
+                    WsBroadcastTarget::HostHealth => client.subscribed_host_health,
+                };
+                if !matches {
+                    return true;
                 }
                 match client.tx.try_send(raw.clone()) {
                     Ok(()) => true,
@@ -224,8 +245,7 @@ impl AppState {
     }
 
     pub(super) fn broadcast_event(&self, event: &WsServerEvent) {
-        let target_tab = event.subscribed_tab_filter();
-        if let Some(tab_id) = target_tab {
+        let target = if let Some(tab_id) = event.subscribed_tab_filter() {
             // Skip JSON serialization entirely when no connected client is viewing this tab.
             let has_subscriber = lock_or_recover(&self.ws_clients)
                 .values()
@@ -233,9 +253,17 @@ impl AppState {
             if !has_subscriber {
                 return;
             }
-        }
+            WsBroadcastTarget::Tab(tab_id)
+        } else if matches!(event, WsServerEvent::HostHealth { .. }) {
+            if !self.has_host_health_subscribers() {
+                return;
+            }
+            WsBroadcastTarget::HostHealth
+        } else {
+            WsBroadcastTarget::All
+        };
         if let Ok(raw) = serde_json::to_string(event) {
-            self.broadcast_raw_filtered(raw, target_tab);
+            self.broadcast_raw_filtered(raw, target);
         }
     }
 
@@ -429,6 +457,7 @@ fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
         .route("/api/info", get(get_info))
+        .route("/api/system/health", get(get_system_health))
         .route(
             "/api/daemon/update",
             get(get_daemon_update)
@@ -620,6 +649,7 @@ pub async fn run_daemon(
             runner,
             pty: PtyManager::new(),
             desktop,
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -634,6 +664,7 @@ pub async fn run_daemon(
     }));
 
     spawn_trace_sampler(state.clone());
+    spawn_host_health_sampler(state.clone());
     // Looks for a display server in the background so that the first snapshot can already say
     // whether the desktop is available.
     let desktop_probe = state.desktop.clone();
@@ -905,6 +936,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -922,6 +954,7 @@ mod tests {
             WsClientHandle {
                 tx: slow_tx,
                 subscribed_tab_id: None,
+                subscribed_host_health: false,
                 evicted: slow_evicted.clone(),
                 disconnect: slow_disconnect.clone(),
             },
@@ -937,6 +970,7 @@ mod tests {
             WsClientHandle {
                 tx: fast_tx,
                 subscribed_tab_id: None,
+                subscribed_host_health: false,
                 evicted: fast_evicted.clone(),
                 disconnect: fast_disconnect,
             },
@@ -956,7 +990,7 @@ mod tests {
         let notified = slow_disconnect.notified();
         tokio::pin!(notified);
         for i in 0..(WS_CLIENT_QUEUE_CAPACITY + 5) {
-            state.broadcast_raw_filtered(format!(r#"{{"seq":{i}}}"#), None);
+            state.broadcast_raw_filtered(format!(r#"{{"seq":{i}}}"#), WsBroadcastTarget::All);
             tokio::task::yield_now().await;
         }
 
@@ -1070,6 +1104,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1259,6 +1294,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1432,6 +1468,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1626,6 +1663,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1744,6 +1782,7 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
             update_manager,
             info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
             artifacts_cache: TabArtifactsCache::default(),
@@ -1864,6 +1903,7 @@ mod tests {
                 runner,
                 pty: PtyManager::new(),
                 desktop: DesktopManager::new(Arc::new(|_| {})),
+                host_health: HostHealthMonitor::new(),
                 update_manager,
                 info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
                 artifacts_cache: TabArtifactsCache::default(),

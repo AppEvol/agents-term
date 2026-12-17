@@ -138,6 +138,10 @@
     "type": "tab_unsubscribe",
     "tabId": "tab_abc123"
   },
+  "hostHealthSubscribe": {
+    "type": "host_health_subscribe",
+    "enabled": true
+  },
   "appHello": {
     "type": "app_hello",
     "reporter": {

@@ -102,6 +102,7 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         MutableStateFlow<List<PinnedMessageSummary>>(emptyList())
     internal val mutableActiveHistory = MutableStateFlow(TabHistoryUiState())
     internal val mutableActiveStatusDetail = MutableStateFlow<String?>(null)
+    internal val mutableHostHealth = MutableStateFlow<HostHealth?>(null)
 
     val chromeState: StateFlow<WorkspaceChromeState> = mutableChromeState.asStateFlow()
     val activeMessages: StateFlow<List<ChatMessage>> = mutableActiveMessages.asStateFlow()
@@ -112,6 +113,7 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         mutableActivePinnedMessages.asStateFlow()
     val activeHistory: StateFlow<TabHistoryUiState> = mutableActiveHistory.asStateFlow()
     val activeStatusDetail: StateFlow<String?> = mutableActiveStatusDetail.asStateFlow()
+    val hostHealth: StateFlow<HostHealth?> = mutableHostHealth.asStateFlow()
 
     val tabStoreCount: Int
         get() = synchronized(stateLock) { tabStores.size }
@@ -156,6 +158,14 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         synchronized(stateLock) {
             tabStores[tabId]?.history?.value ?: TabHistoryUiState(isSynced = false)
         }
+
+    fun clearHostHealth() {
+        synchronized(stateLock) { mutableHostHealth.value = null }
+    }
+
+    fun updateHostHealth(health: HostHealth) {
+        synchronized(stateLock) { applyHostHealthLocked(this, health) }
+    }
 
     fun updateChrome(
         transform: (WorkspaceChromeState) -> WorkspaceChromeState,
@@ -414,7 +424,10 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
     ) {
         synchronized(stateLock) {
             val cur = mutableChromeState.value
-            if (hostChanged) tabStores.clear()
+            if (hostChanged) {
+                tabStores.clear()
+                mutableHostHealth.value = null
+            }
             mutableChromeState.value =
                 cur.copy(
                     config = config,
@@ -446,6 +459,11 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         val nextError =
             if (nextState == ConnectionState.DISCONNECTED && stayConnected) null
             else reason ?: "Disconnected from VM"
+        synchronized(stateLock) {
+            if (!stayConnected) {
+                mutableHostHealth.value = null
+            }
+        }
         updateChrome { it.copy(connectionState = nextState, connectionError = nextError) }
     }
 
@@ -985,6 +1003,7 @@ private fun applyEventToStoreLocked(
             }
         is WsServerEvent.DesktopStatus ->
             updateChromeIfChangedLocked(store) { it.copy(desktopStatus = event.desktop) }
+        is WsServerEvent.HostHealth -> applyHostHealthLocked(store, event.health)
         is WsServerEvent.ArtifactCreated -> {
             applyArtifactEventLocked(store, event.tabId, event.artifact)
             null
@@ -1001,6 +1020,15 @@ private fun applyEventToStoreLocked(
         is WsServerEvent.PhoneNotesRequest,
         is WsServerEvent.Unknown -> null
     }
+
+private fun applyHostHealthLocked(store: WorkspaceStore, incoming: HostHealth): String? {
+    val prev = store.mutableHostHealth.value
+    val merged = if (incoming.history != null) incoming else incoming.copy(history = prev?.history)
+    if (merged != prev) {
+        store.mutableHostHealth.value = merged
+    }
+    return null
+}
 
 private fun upsertReminder(
     existing: List<ReminderNote>,
@@ -1080,6 +1108,7 @@ private fun applySnapshotEventLocked(
         )
     }
 
+    store.mutableHostHealth.value = event.hostHealth
     store.mutableChromeState.value =
         cur.copy(
             connectionState = ConnectionState.CONNECTED,
