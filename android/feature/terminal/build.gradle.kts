@@ -65,7 +65,7 @@ dependencies {
 val buildGhosttyVtHostNative =
     tasks.register<Exec>("buildGhosttyVtHostNative") {
         description =
-            "Builds libghostty-vt 1.0.2 and the host Linux JNI library for JVM unit tests."
+            "Builds libghostty-vt 1.1.0 and the host Linux JNI library for JVM unit tests."
         workingDir = rootProject.projectDir
         environment("GHOSTTY_VT_OUT_DIR", layout.buildDirectory.dir("ghostty-vt").get().asFile.path)
         commandLine(
@@ -80,7 +80,7 @@ val buildGhosttyVtHostNative =
 
 val buildGhosttyVtAndroidNative =
     tasks.register<Exec>("buildGhosttyVtAndroidNative") {
-        description = "Cross-builds libghostty-vt 1.0.2 and the Android JNI libraries."
+        description = "Cross-builds libghostty-vt 1.1.0 and the Android JNI libraries."
         workingDir = rootProject.projectDir
         environment("GHOSTTY_VT_OUT_DIR", layout.buildDirectory.dir("ghostty-vt").get().asFile.path)
         commandLine(

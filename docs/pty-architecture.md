@@ -48,7 +48,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
 │   └── GhosttyTerminalEngine (GhosttyVtNative.kt / TerminalFrame.kt)       │
 │                       │ JNI (compact binary dirty-row frames)             │
 │                       ▼                                                   │
-│  ghostty_vt_jni.c ──▶ static libghostty-vt 1.0.2 (arm64/armv7/x86_64)     │
+│  ghostty_vt_jni.c ──▶ static libghostty-vt 1.1.0 (arm64/armv7/x86_64)     │
 └───────────────────────┬───────────────────────────────────────────────────┘
                         │
                         │ WS /api/tabs/:id/pty (Tailscale, Bearer auth)
@@ -197,13 +197,13 @@ Client                                                    Daemon
 
 ---
 
-## Android `libghostty-vt` 1.0.2 Native Build & JNI Bridge
+## Android `libghostty-vt` 1.1.0 Native Build & JNI Bridge
 
 ### Reproducible Native Build (`scripts/build-libghostty-vt.sh`)
 
-[`scripts/build-libghostty-vt.sh`](../scripts/build-libghostty-vt.sh) builds and caches `libghostty-vt` `1.0.2` and compiles the thin C JNI wrapper [`android/app/src/main/jni/ghostty_vt_jni.c`](../android/app/src/main/jni/ghostty_vt_jni.c):
+[`scripts/build-libghostty-vt.sh`](../scripts/build-libghostty-vt.sh) builds and caches `libghostty-vt` `1.1.0` and compiles the thin C JNI wrapper [`android/app/src/main/jni/ghostty_vt_jni.c`](../android/app/src/main/jni/ghostty_vt_jni.c):
 
-- **Pinned, SHA-256 verified inputs:** Downloads and verifies `libghostty-vt` `1.0.2` source and offline dependency bundle (`--system "$DEPS_ROOT"`), plus Zig `0.17.0` (`x86_64-linux` and `aarch64-linux`).
+- **Pinned, SHA-256 verified inputs:** Downloads and verifies `libghostty-vt` `1.1.0` source and offline dependency bundle (`--system "$DEPS_ROOT"`), plus Zig `0.17.0` (`x86_64-linux` and `aarch64-linux`).
 - **Android NDK resolution:** Targets NDK `29.0.14206865` (`ANDROID_NDK_VERSION`, min API `24`), checking `GHOSTTY_VT_ANDROID_NDK_HOME`, `$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION`, major-version-matching `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`, then highest available NDK under `$ANDROID_HOME/ndk`.
 - **Cache & `flock` serialization:** Stores downloaded toolchains and compiled static libraries (`libghostty-vt.a` + headers) under `~/.cache/agentsterm-ghostty-vt` (`GHOSTTY_VT_CACHE_DIR`). Static builds are serialized with an exclusive `flock` on `$CACHE_DIR/.lock` so concurrent Gradle tasks or parallel worktrees on the same machine never corrupt shared cache entries. Per-target `.libghostty_vt_jni.stamp` files (`<version>:<zig_target>:<sha256(ghostty_vt_jni.c)>`) skip unnecessary recompiles.
 - **Targets & 16 KB ELF alignment:**
@@ -286,7 +286,7 @@ All PTY tests run in GitHub Actions (`.github/workflows/ci.yml`) and are require
 
 ### CI Caching & Local Toolchains
 
-- Both `android-build-and-unit` and `android-e2e` cache `~/.cache/agentsterm-ghostty-vt` keyed by `hashFiles('scripts/build-libghostty-vt.sh')` so Zig `0.17.0` and the compiled `libghostty-vt` `1.0.2` static archives are reused across runs.
+- Both `android-build-and-unit` and `android-e2e` cache `~/.cache/agentsterm-ghostty-vt` keyed by `hashFiles('scripts/build-libghostty-vt.sh')` so Zig `0.17.0` and the compiled `libghostty-vt` `1.1.0` static archives are reused across runs.
 - [`install_deps.sh`](../install_deps.sh) installs `ndk;29.0.14206865` alongside the Android SDK platform and build tools so local Android builds match CI.
 
 ---
