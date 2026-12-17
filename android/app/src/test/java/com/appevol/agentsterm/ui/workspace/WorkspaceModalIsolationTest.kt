@@ -19,6 +19,10 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
+import com.appevol.agentsterm.data.HostHealthLevel
+import com.appevol.agentsterm.data.HostProcessInfo
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.debug.DebugSharingSettings
@@ -173,5 +177,121 @@ class WorkspaceModalIsolationTest {
 
         secondOpenRefreshGate.complete(cachedListing)
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun hostHealthDetailsModalIsolatesBackgroundChromeUpdatesAndReusesWarmCache() {
+        val config = ConnectionConfig(host = "vm.ts.net", port = 7501, token = "tok-1")
+        val container =
+            TestAppContainer(
+                dispatcher = Dispatchers.Unconfined,
+                artifactCacheDir = tempFolder.root,
+                initialConfig = config,
+            )
+        val health =
+            HostHealth(
+                cpuPercent = 35.0,
+                cpuCores = 16,
+                loadAvg1m = 2.4,
+                cpuLevel = HostHealthLevel.NORMAL,
+                cpuLevelSince = 1_000L,
+                memoryUsedBytes = 12L * 1024 * 1024 * 1024,
+                memoryTotalBytes = 64L * 1024 * 1024 * 1024,
+                memoryPercent = 18.8,
+                memoryLevel = HostHealthLevel.NORMAL,
+                memoryLevelSince = 1_000L,
+                historyIntervalSecs = 180,
+                historyWindowSecs = 21_600,
+                sampledAt = 10_000L,
+            )
+        val cachedDetails =
+            HostHealthDetailsResponse(
+                health = health,
+                swapUsedBytes = 0L,
+                swapTotalBytes = 8L * 1024 * 1024 * 1024,
+                diskUsedBytes = 100L * 1024 * 1024 * 1024,
+                diskAvailableBytes = 900L * 1024 * 1024 * 1024,
+                diskTotalBytes = 1_000L * 1024 * 1024 * 1024,
+                uptimeSecs = 7_200L,
+                topCpuProcesses =
+                    listOf(
+                        HostProcessInfo(
+                            pid = 101,
+                            name = "cargo",
+                            command = "cargo test",
+                            cpuPercent = 80.0,
+                            memoryBytes = 1024L * 1024 * 1024,
+                            memoryPercent = 1.6,
+                        ),
+                    ),
+                topMemoryProcesses = emptyList(),
+            )
+        var detailsCalls = 0
+        val reopenRefreshGate = CompletableDeferred<HostHealthDetailsResponse>()
+        container.fakeApi.onGetHostHealthDetails = {
+            detailsCalls += 1
+            if (detailsCalls == 1) cachedDetails else reopenRefreshGate.await()
+        }
+
+        val store = ViewModelStore()
+        openStores += store
+        val viewModel =
+            ViewModelProvider(store, MainViewModel.Factory(container))[MainViewModel::class.java]
+
+        val chromeState =
+            mutableStateOf(
+                WorkspaceChromeState(
+                    config = config,
+                    connectionState = ConnectionState.CONNECTED,
+                    serverInfo = ServerInfo(version = "1.0.0", hostname = "vm.ts.net"),
+                ),
+            )
+        val activeModalState = mutableStateOf<WorkspaceModal?>(null)
+        var parentRecompositions = 0
+
+        composeRule.setContent {
+            SideEffect { parentRecompositions += 1 }
+            val snackbarHostState = remember { SnackbarHostState() }
+            val dismissModal = remember { { activeModalState.value = null } }
+            AgentsTermTheme {
+                Text("Workspace Body", modifier = Modifier.testTag("workspace_sibling"))
+                WorkspaceModalHost(
+                    activeModalState = activeModalState,
+                    state = chromeState.value,
+                    viewModel = viewModel,
+                    debugSettings = DebugSharingSettings(),
+                    appUpdateState = AppUpdateUiState(),
+                    snackbarHostState = snackbarHostState,
+                    onDismiss = dismissModal,
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val initialRecompositions = parentRecompositions
+
+        // Opening HostHealthDetails modal must not recompose the parent workspace scope.
+        composeRule.runOnIdle { activeModalState.value = WorkspaceModal.HostHealthDetails }
+        composeRule.waitForIdle()
+        assertEquals(initialRecompositions, parentRecompositions)
+        composeRule.onNodeWithTag("host_health_details_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_tile_cpu_queue").assertIsDisplayed()
+        assertEquals(1, detailsCalls)
+
+        // Closing and reopening after freshness expires renders cached tiles on frame 0 while
+        // the background refresh is still pending.
+        composeRule.runOnIdle { activeModalState.value = null }
+        composeRule.waitForIdle()
+        container.nowMs += 5_000L
+        composeRule.runOnIdle { activeModalState.value = WorkspaceModal.HostHealthDetails }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("host_health_details_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("host_health_tile_cpu_queue").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_details_refresh_spinner").assertIsDisplayed()
+
+        reopenRefreshGate.complete(cachedDetails)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("host_health_details_refresh_spinner").assertDoesNotExist()
+        assertEquals(2, detailsCalls)
     }
 }

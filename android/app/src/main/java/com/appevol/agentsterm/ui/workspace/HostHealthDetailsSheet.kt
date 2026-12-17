@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -37,7 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +62,9 @@ import kotlin.math.roundToInt
 private const val BYTES_PER_MIB = 1024L * 1024L
 private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
 private const val BYTES_PER_TIB = 1024L * 1024L * 1024L * 1024L
+private const val SKELETON_PROCESS_ROWS = 5
+private val STAT_TILE_MIN_HEIGHT = 48.dp
+private val PROCESS_ROW_MIN_HEIGHT = 44.dp
 
 @Immutable
 internal data class HostHealthDetailsUiState(
@@ -74,12 +81,13 @@ internal fun HostHealthDetailsSheet(
     uiState: HostHealthDetailsUiState,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
-    nowMs: Long = System.currentTimeMillis(),
+    nowMs: Long? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         HostHealthDetailsContent(
@@ -94,78 +102,22 @@ internal fun HostHealthDetailsSheet(
 internal fun HostHealthDetailsContent(
     uiState: HostHealthDetailsUiState,
     onRefresh: () -> Unit,
-    nowMs: Long = System.currentTimeMillis(),
+    nowMs: Long? = null,
 ) {
     val health = uiState.details?.health ?: uiState.fallbackHealth
     val details = uiState.details
-    val semantic = AppTheme.colors
 
     Column(
         modifier =
             Modifier.fillMaxWidth().navigationBarsPadding().testTag("host_health_details_sheet"),
     ) {
-        // Pinned header row: title + hostname/cores/uptime + Refresh button
-        Row(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 10.dp)
-                    .testTag("host_health_details_header"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.host_health_details_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = buildString {
-                    if (uiState.hostname.isNotBlank()) append(uiState.hostname)
-                    if (health != null && health.cpuCores > 0) {
-                        if (isNotEmpty()) append(" · ")
-                        append(
-                            pluralStringResource(
-                                R.plurals.host_health_details_cores,
-                                health.cpuCores,
-                                health.cpuCores,
-                            ),
-                        )
-                    }
-                    if (details != null && details.uptimeSecs > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append(
-                            stringResource(
-                                R.string.host_health_details_uptime_short,
-                                formatHealthDuration(details.uptimeSecs * 1000L),
-                            ),
-                        )
-                    }
-                }
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = MonoFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(
-                onClick = onRefresh,
-                enabled = !uiState.isLoading,
-                modifier = Modifier.testTag("host_health_details_refresh_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = stringResource(R.string.host_health_details_refresh),
-                )
-            }
-        }
+        HostHealthDetailsHeader(
+            hostname = uiState.hostname,
+            cpuCores = health?.cpuCores ?: 0,
+            uptimeSecs = details?.uptimeSecs ?: 0L,
+            isLoading = uiState.isLoading,
+            onRefresh = onRefresh,
+        )
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
@@ -175,78 +127,45 @@ internal fun HostHealthDetailsContent(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(top = 12.dp, bottom = 24.dp),
+                    .padding(top = 10.dp, bottom = 16.dp)
+                    .testTag("host_health_details_body"),
         ) {
             if (health != null) {
                 HostHealthSummaryCard(health = health, nowMs = nowMs)
             }
 
-            if (details != null) {
-                Spacer(Modifier.height(10.dp))
-                HostHealthSystemMetricsRow(details = details)
-            }
-
-            Spacer(Modifier.height(14.dp))
-
             when {
                 uiState.isLoading && details == null -> {
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .padding(vertical = 20.dp)
-                                .testTag("host_health_details_loading"),
-                        horizontalArrangement =
-                            Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = stringResource(R.string.host_health_details_loading),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    HostHealthLoadingSkeleton()
                 }
 
                 uiState.errorMessage != null && details == null -> {
-                    Surface(
-                        shape = themedCorner(12.dp),
-                        color = semantic.danger.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth().testTag("host_health_details_error"),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text =
-                                    uiState.errorMessage.ifBlank {
-                                        stringResource(R.string.host_health_details_error)
-                                    },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = semantic.danger,
-                                modifier = Modifier.weight(1f).padding(end = 10.dp),
-                            )
-                            ThemedOutlinedButton(onClick = onRefresh) {
-                                Text(stringResource(R.string.host_health_details_retry))
-                            }
-                        }
-                    }
+                    Spacer(Modifier.height(12.dp))
+                    HostHealthDetailsErrorBanner(
+                        errorMessage = uiState.errorMessage,
+                        onRetry = onRefresh,
+                    )
                 }
 
                 details != null -> {
+                    Spacer(Modifier.height(10.dp))
+                    HostHealthSystemMetricsRow(details = details)
+                    if (uiState.errorMessage != null) {
+                        Spacer(Modifier.height(10.dp))
+                        HostHealthDetailsErrorBanner(
+                            errorMessage = uiState.errorMessage,
+                            onRetry = onRefresh,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                     HostProcessSection(
                         title = stringResource(R.string.host_health_details_top_cpu),
                         processes = details.topCpuProcesses,
                         mode = ProcessMetricMode.CPU,
                         sectionTag = "host_health_top_cpu_section",
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     HostProcessSection(
                         title = stringResource(R.string.host_health_details_top_ram),
                         processes = details.topMemoryProcesses,
@@ -260,12 +179,278 @@ internal fun HostHealthDetailsContent(
 }
 
 @Composable
-private fun HostHealthSummaryCard(
-    health: HostHealth,
-    nowMs: Long,
+private fun HostHealthDetailsHeader(
+    hostname: String,
+    cpuCores: Int,
+    uptimeSecs: Long,
+    isLoading: Boolean,
+    onRefresh: () -> Unit,
+) {
+    val refreshLabel = stringResource(R.string.host_health_details_refresh)
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 8.dp)
+                .testTag("host_health_details_header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = stringResource(R.string.host_health_details_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            HostHealthHeaderSubtitle(
+                hostname = hostname,
+                cpuCores = cpuCores,
+                uptimeSecs = uptimeSecs,
+            )
+        }
+        IconButton(
+            onClick = onRefresh,
+            enabled = !isLoading,
+            modifier =
+                Modifier.testTag("host_health_details_refresh_button").semantics {
+                    contentDescription = refreshLabel
+                },
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp).testTag("host_health_details_refresh_spinner"),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostHealthHeaderSubtitle(
+    hostname: String,
+    cpuCores: Int,
+    uptimeSecs: Long,
+) {
+    val trimmedHost = hostname.trim()
+    val metaText = buildString {
+        if (cpuCores > 0) {
+            append(
+                pluralStringResource(
+                    R.plurals.host_health_details_cores,
+                    cpuCores,
+                    cpuCores,
+                ),
+            )
+        }
+        if (uptimeSecs > 0L) {
+            if (isNotEmpty()) append(" · ")
+            append(
+                stringResource(
+                    R.string.host_health_details_uptime_short,
+                    formatHealthDuration(uptimeSecs * 1000L),
+                ),
+            )
+        }
+    }
+    if (trimmedHost.isEmpty() && metaText.isEmpty()) return
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("host_health_details_subtitle"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (trimmedHost.isNotEmpty()) {
+            Text(
+                text = trimmedHost,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = MonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (metaText.isNotEmpty()) {
+            Text(
+                text = if (trimmedHost.isNotEmpty()) " · $metaText" else metaText,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = MonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.testTag("host_health_details_subtitle_meta"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HostHealthDetailsErrorBanner(
+    errorMessage: String,
+    onRetry: () -> Unit,
 ) {
     val semantic = AppTheme.colors
-    val effectiveNowMs = maxOf(nowMs, health.sampledAt)
+    Surface(
+        shape = themedCorner(12.dp),
+        color = semantic.danger.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().testTag("host_health_details_error"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text =
+                    errorMessage.ifBlank {
+                        stringResource(R.string.host_health_details_error)
+                    },
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.danger,
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+            )
+            ThemedOutlinedButton(onClick = onRetry) {
+                Text(stringResource(R.string.host_health_details_retry))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostHealthLoadingSkeleton() {
+    val loadingLabel = stringResource(R.string.host_health_details_loading)
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    Column(
+        modifier =
+            Modifier.fillMaxWidth().testTag("host_health_details_loading").semantics {
+                contentDescription = loadingLabel
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            repeat(3) {
+                Surface(
+                    shape = themedCorner(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.weight(1f).heightIn(min = STAT_TILE_MIN_HEIGHT),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier.width(54.dp)
+                                    .height(10.dp)
+                                    .clip(themedCorner(4.dp))
+                                    .background(barColor),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier =
+                                Modifier.width(68.dp)
+                                    .height(13.dp)
+                                    .clip(themedCorner(4.dp))
+                                    .background(barColor),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HostProcessSectionSkeleton(
+            title = stringResource(R.string.host_health_details_top_cpu),
+            barColor = barColor,
+        )
+        Spacer(Modifier.height(10.dp))
+        HostProcessSectionSkeleton(
+            title = stringResource(R.string.host_health_details_top_ram),
+            barColor = barColor,
+        )
+    }
+}
+
+@Composable
+private fun HostProcessSectionSkeleton(
+    title: String,
+    barColor: Color,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = sectionCaptionStyle(SectionCaptionRole.LIST_SECTION),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        Surface(
+            shape = themedCorner(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                repeat(SKELETON_PROCESS_ROWS) { index ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                    }
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = PROCESS_ROW_MIN_HEIGHT)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(
+                                modifier =
+                                    Modifier.width(104.dp)
+                                        .height(11.dp)
+                                        .clip(themedCorner(4.dp))
+                                        .background(barColor),
+                            )
+                            Box(
+                                modifier =
+                                    Modifier.width(176.dp)
+                                        .height(9.dp)
+                                        .clip(themedCorner(4.dp))
+                                        .background(barColor.copy(alpha = 0.7f)),
+                            )
+                        }
+                        Box(
+                            modifier =
+                                Modifier.width(44.dp)
+                                    .height(12.dp)
+                                    .clip(themedCorner(4.dp))
+                                    .background(barColor),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostHealthSummaryCard(
+    health: HostHealth,
+    nowMs: Long?,
+) {
+    val semantic = AppTheme.colors
+    val effectiveNowMs = if (nowMs != null) maxOf(nowMs, health.sampledAt) else health.sampledAt
     val cpuPct = health.cpuPercent.roundToInt().coerceIn(0, 100)
     val ramPct = health.memoryPercent.roundToInt().coerceIn(0, 100)
     val ramCompact = formatMemoryUsageCompact(health.memoryUsedBytes, health.memoryTotalBytes)
@@ -305,7 +490,7 @@ private fun HostHealthSummaryCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().testTag("host_health_details_summary_card"),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             DetailMetricBlock(
                 label = stringResource(R.string.drawer_health_cpu_label),
                 primaryValue = "$cpuPct%",
@@ -315,7 +500,7 @@ private fun HostHealthSummaryCard(
                 level = health.cpuLevel,
                 slots = cpuSlots,
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             DetailMetricBlock(
                 label = stringResource(R.string.drawer_health_ram_label),
                 primaryValue = "$ramPct%",
@@ -542,9 +727,13 @@ private fun SystemStatTile(
         shape = themedCorner(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.semantics(mergeDescendants = true) {},
+        modifier =
+            modifier.heightIn(min = STAT_TILE_MIN_HEIGHT).semantics(mergeDescendants = true) {},
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -646,9 +835,12 @@ private fun HostProcessRow(
 
     Row(
         modifier =
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).semantics(
-                mergeDescendants = true,
-            ) {},
+            Modifier.fillMaxWidth()
+                .heightIn(min = PROCESS_ROW_MIN_HEIGHT)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .semantics(
+                    mergeDescendants = true,
+                ) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

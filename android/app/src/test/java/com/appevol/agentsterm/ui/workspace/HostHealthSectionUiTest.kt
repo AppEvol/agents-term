@@ -1,12 +1,15 @@
 package com.appevol.agentsterm.ui.workspace
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -28,6 +31,8 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.assertAccessible
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
+import kotlin.math.abs
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -295,5 +300,151 @@ class HostHealthSectionUiTest {
 
         composeRule.onNodeWithTag("host_health_details_refresh_button").performClick()
         assertEquals(1, refreshClicks)
+    }
+
+    @Test
+    fun hostHealthDetailsSheetMaintainsStableHeightFromLoadingToLoadedAndKeepsUptimeVisible() {
+        val nowMs = 1_700_000_000_000L
+        val health = sampleHealth(nowMs).copy(cpuCores = 20, loadAvg1m = 1.8)
+        val kernelRow =
+            HostProcessInfo(
+                pid = 946,
+                name = "irq/152-iwlwifi:default_queue",
+                command = "irq/152-iwlwifi:default_queue",
+                cpuPercent = 3.9,
+                memoryBytes = 0L,
+                memoryPercent = 0.0,
+            )
+        val twoLineRows =
+            (1..5).map { idx ->
+                HostProcessInfo(
+                    pid = 4000 + idx,
+                    name = "worker-$idx",
+                    command = "/usr/bin/worker-$idx --profile=prod --threads=4",
+                    cpuPercent = 40.0 - idx * 5.0,
+                    memoryBytes = (6L - idx) * 1024 * 1024 * 1024,
+                    memoryPercent = 18.0 - idx * 2.0,
+                )
+            }
+        val mixedDetails =
+            HostHealthDetailsResponse(
+                health = health,
+                swapUsedBytes = 0L,
+                swapTotalBytes = 8L * 1024 * 1024 * 1024,
+                diskUsedBytes = 224_412_041_216L,
+                diskAvailableBytes = 2_968_681_394_176L,
+                diskTotalBytes = 3_408_486_047_744L,
+                uptimeSecs = 21 * 3600L + 40 * 60L,
+                topCpuProcesses =
+                    listOf(twoLineRows[0], kernelRow, kernelRow, twoLineRows[1], twoLineRows[2]),
+                topMemoryProcesses = twoLineRows,
+            )
+        val allTwoLineDetails = mixedDetails.copy(topCpuProcesses = twoLineRows)
+        var uiState by
+            mutableStateOf(
+                HostHealthDetailsUiState(
+                    hostname = "ned-ThinkStation-P360-Tower",
+                    fallbackHealth = health,
+                    details = null,
+                    isLoading = true,
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.CHRISTMAS) {
+                HostHealthDetailsSheet(
+                    uiState = uiState,
+                    onRefresh = {},
+                    onDismiss = {},
+                    nowMs = nowMs,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("host_health_details_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_details_refresh_spinner").assertIsDisplayed()
+        val loadingBounds = composeRule.onNodeWithTag("host_health_details_sheet").getBoundsInRoot()
+        composeRule.assertAccessible("HostHealthDetailsSheet_Loading")
+
+        composeRule.runOnIdle {
+            uiState = uiState.copy(details = mixedDetails, isLoading = false)
+        }
+        composeRule.waitForIdle()
+
+        val loadedBounds = composeRule.onNodeWithTag("host_health_details_sheet").getBoundsInRoot()
+        val loadHeightDeltaDp = abs(loadedBounds.height.value - loadingBounds.height.value)
+        assertTrue(
+            "Expected skeleton cold-open height (${loadingBounds.height}) to stay within 24dp of " +
+                "loaded height (${loadedBounds.height}), delta=${loadHeightDeltaDp}dp",
+            loadHeightDeltaDp <= 24f,
+        )
+
+        val headerBounds = composeRule.onNodeWithTag("host_health_details_header").getBoundsInRoot()
+        val metaNode =
+            composeRule
+                .onNodeWithTag("host_health_details_subtitle_meta")
+                .assertIsDisplayed()
+                .assertTextContains("20 cores · up 21h40m", substring = true)
+        val metaBounds = metaNode.getBoundsInRoot()
+        assertTrue(
+            "Expected subtitle meta ($metaBounds) to fit inside header ($headerBounds) without clipping uptime",
+            metaBounds.right <= headerBounds.right,
+        )
+        composeRule.assertAccessible("HostHealthDetailsSheet_Loaded")
+
+        // Swapping 1-line kernel threads for 2-line processes on Refresh must not jump height.
+        composeRule.runOnIdle { uiState = uiState.copy(details = allTwoLineDetails) }
+        composeRule.waitForIdle()
+        val refreshedBounds =
+            composeRule.onNodeWithTag("host_health_details_sheet").getBoundsInRoot()
+        val refreshHeightDeltaDp = abs(refreshedBounds.height.value - loadedBounds.height.value)
+        assertTrue(
+            "Expected refresh row swap not to shift sheet height (${loadedBounds.height} -> ${refreshedBounds.height})",
+            refreshHeightDeltaDp <= 12f,
+        )
+    }
+
+    @Test
+    fun compactDrawerPrefetchesAndClosesBeforeOpeningHostHealthDetails() {
+        val health = sampleHealth()
+        val connectedState =
+            WorkspaceChromeState(
+                config = ConnectionConfig(host = "100.89.152.76", port = 7501, token = "tok"),
+                connectionState = ConnectionState.CONNECTED,
+                serverInfo = ServerInfo(version = "1.0.0", hostname = "ned-ThinkStation-P"),
+            )
+        val healthFlow = MutableStateFlow<HostHealth?>(health)
+        val events = mutableListOf<String>()
+        var drawerOpenWhenModalOpened: Boolean? = null
+
+        composeRule.setContent {
+            val drawerState = rememberDrawerState(DrawerValue.Open)
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                WorkspaceNavigationShell(
+                    isExpanded = false,
+                    drawerState = drawerState,
+                    state = connectedState,
+                    debugSharingEnabled = false,
+                    revivingClosedTabId = null,
+                    actions =
+                        WorkspaceActions(
+                            onPrefetchHostHealthDetails = { events += "prefetch" },
+                            onOpenHostHealthDetails = {
+                                drawerOpenWhenModalOpened = drawerState.isOpen
+                                events += "open"
+                            },
+                        ),
+                    hostHealthFlow = healthFlow,
+                ) {}
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("drawer_host_health_section").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("prefetch", "open"), events)
+        assertEquals(false, drawerOpenWhenModalOpened)
     }
 }

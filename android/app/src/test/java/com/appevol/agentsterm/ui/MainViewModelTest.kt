@@ -26,6 +26,9 @@ import com.appevol.agentsterm.data.DesktopState
 import com.appevol.agentsterm.data.DesktopStatus
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.HostHealth
+import com.appevol.agentsterm.data.HostHealthDetailsResponse
+import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_SAVED_VM_HOSTS
 import com.appevol.agentsterm.data.MessageRole
@@ -83,6 +86,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1055,6 +1059,97 @@ class MainViewModelTest {
         assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
     }
 
+    @Test
+    fun hostHealthDetailsPrefetchDeduplicatesCachesWarmReopenAndEvictsOnEndpointChange() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val configA = ConnectionConfig(host = "100.89.152.76", port = 7501, token = "tok-a")
+        val configB = ConnectionConfig(host = "100.96.232.23", port = 7501, token = "tok-b")
+        val container = createContainer(dispatcher = dispatcher, initialConfig = configA)
+        val firstGate = CompletableDeferred<HostHealthDetailsResponse>()
+        val secondGate = CompletableDeferred<HostHealthDetailsResponse>()
+        var apiCalls = 0
+        val healthA =
+            HostHealth(
+                cpuPercent = 24.0,
+                cpuCores = 20,
+                loadAvg1m = 1.8,
+                cpuLevel = HostHealthLevel.NORMAL,
+                cpuLevelSince = 1_000L,
+                memoryUsedBytes = 8L * 1024 * 1024 * 1024,
+                memoryTotalBytes = 64L * 1024 * 1024 * 1024,
+                memoryPercent = 12.5,
+                memoryLevel = HostHealthLevel.NORMAL,
+                memoryLevelSince = 1_000L,
+                historyIntervalSecs = 180,
+                historyWindowSecs = 21_600,
+                sampledAt = 10_000L,
+            )
+        val respA1 =
+            HostHealthDetailsResponse(
+                health = healthA,
+                swapUsedBytes = 0L,
+                swapTotalBytes = 8L * 1024 * 1024 * 1024,
+                diskUsedBytes = 100L * 1024 * 1024 * 1024,
+                diskAvailableBytes = 900L * 1024 * 1024 * 1024,
+                diskTotalBytes = 1_000L * 1024 * 1024 * 1024,
+                uptimeSecs = 3600L,
+            )
+        val respA2 = respA1.copy(health = healthA.copy(cpuPercent = 55.0), uptimeSecs = 3700L)
+        val respB =
+            respA1.copy(
+                health = healthA.copy(cpuCores = 4, cpuPercent = 12.0),
+                uptimeSecs = 120L,
+            )
+        container.fakeApi.onGetHostHealthDetails = { cfg ->
+            apiCalls += 1
+            when {
+                cfg.host == configB.host -> respB
+                apiCalls == 1 -> firstGate.await()
+                else -> secondGate.await()
+            }
+        }
+
+        val (vm, _) = createManagedViewModel(container)
+        val controller = vm.hostHealthDetailsController
+        assertNull(controller.cachedDetails())
+        assertTrue(controller.needsRefreshForOpen())
+
+        // Prefetch followed by loadForOpen while in-flight shares a single HTTP call.
+        controller.prefetch()
+        val openDeferred = async { controller.loadForOpen() }
+        advanceUntilIdle()
+        assertEquals(1, apiCalls)
+        firstGate.complete(respA1)
+        assertEquals(respA1, openDeferred.await().getOrThrow())
+        assertEquals(respA1, controller.cachedDetails())
+
+        // Immediate reopen within freshness window serves cache with zero extra HTTP call.
+        assertFalse(controller.needsRefreshForOpen())
+        assertEquals(respA1, controller.loadForOpen().getOrThrow())
+        assertEquals(1, apiCalls)
+
+        // After freshness window expires, warm cache remains readable while refresh runs.
+        container.nowMs += HostHealthDetailsController.OPEN_FRESHNESS_WINDOW_MS + 500L
+        assertEquals(respA1, controller.cachedDetails())
+        assertTrue(controller.needsRefreshForOpen())
+        controller.prefetch()
+        advanceUntilIdle()
+        assertEquals(2, apiCalls)
+
+        // Switching VM endpoint while previous fetch is in-flight evicts old cache and prevents
+        // stale responses from polluting the new VM's cache.
+        vm.connectToVm(configB)
+        advanceUntilIdle()
+        assertNull(controller.cachedDetails())
+        secondGate.complete(respA2)
+        advanceUntilIdle()
+        assertNull(controller.cachedDetails())
+
+        assertEquals(respB, controller.loadForOpen().getOrThrow())
+        assertEquals(respB, controller.cachedDetails())
+    }
+
     private fun sampleTab(
         id: String,
         status: TabStatus = TabStatus.IDLE,
@@ -1430,6 +1525,7 @@ internal class FakeViewModelApiClient(
     var onListDirectories: (suspend (ConnectionConfig, String?, String?, Int?) -> FsListResponse)? =
         null
     var onCreateTab: (suspend (ConnectionConfig, CreateTabRequest) -> TabRecord)? = null
+    var onGetHostHealthDetails: (suspend (ConnectionConfig) -> HostHealthDetailsResponse)? = null
 
     val desktopRequests = CopyOnWriteArrayList<String>()
     var onDesktopRequest: () -> DesktopStatus = { DesktopStatus() }
@@ -1476,6 +1572,38 @@ internal class FakeViewModelApiClient(
     override suspend fun getInfo(config: ConnectionConfig): ServerInfo {
         nextGetInfoError?.let { throw it }
         return ServerInfo(version = "0.3.0", hostname = config.host)
+    }
+
+    override suspend fun getHostHealthDetails(
+        config: ConnectionConfig,
+    ): HostHealthDetailsResponse {
+        onGetHostHealthDetails?.let {
+            return it(config)
+        }
+        return HostHealthDetailsResponse(
+            health =
+                HostHealth(
+                    cpuPercent = 10.0,
+                    cpuCores = 8,
+                    loadAvg1m = 0.5,
+                    cpuLevel = HostHealthLevel.NORMAL,
+                    cpuLevelSince = 1_000L,
+                    memoryUsedBytes = 2L * 1024 * 1024 * 1024,
+                    memoryTotalBytes = 16L * 1024 * 1024 * 1024,
+                    memoryPercent = 12.5,
+                    memoryLevel = HostHealthLevel.NORMAL,
+                    memoryLevelSince = 1_000L,
+                    historyIntervalSecs = 180,
+                    historyWindowSecs = 21_600,
+                    sampledAt = 10_000L,
+                ),
+            swapUsedBytes = 0L,
+            swapTotalBytes = 0L,
+            diskUsedBytes = 0L,
+            diskAvailableBytes = 0L,
+            diskTotalBytes = 0L,
+            uptimeSecs = 600L,
+        )
     }
 
     override suspend fun uploadDebugDump(

@@ -47,7 +47,6 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.FsListResponse
-import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ShellMode
@@ -570,39 +569,11 @@ internal fun WorkspaceModalHost(
         }
 
         WorkspaceModal.HostHealthDetails -> {
-            val currentHealth by viewModel.hostHealth.collectAsStateWithLifecycle()
-            var details by remember { mutableStateOf<HostHealthDetailsResponse?>(null) }
-            var isLoading by remember { mutableStateOf(true) }
-            var errorMessage by remember { mutableStateOf<String?>(null) }
-            var refreshKey by remember { mutableIntStateOf(0) }
-
-            LaunchedEffect(refreshKey) {
-                isLoading = true
-                errorMessage = null
-                viewModel
-                    .fetchHostHealthDetails()
-                    .onSuccess { resp ->
-                        details = resp
-                        isLoading = false
-                    }
-                    .onFailure { err ->
-                        errorMessage = err.message
-                        isLoading = false
-                    }
-            }
-
             val hostname =
                 state.serverInfo?.hostname?.ifBlank { state.config.host } ?: state.config.host
-            HostHealthDetailsSheet(
-                uiState =
-                    HostHealthDetailsUiState(
-                        hostname = hostname,
-                        fallbackHealth = currentHealth,
-                        details = details,
-                        isLoading = isLoading,
-                        errorMessage = errorMessage,
-                    ),
-                onRefresh = { refreshKey += 1 },
+            HostHealthDetailsModalHost(
+                hostname = hostname,
+                viewModel = viewModel,
                 onDismiss = onDismiss,
             )
         }
@@ -911,5 +882,69 @@ private fun QuickDebugDumpDialog(
                 }
             }
         },
+    )
+}
+
+@Composable
+private fun HostHealthDetailsModalHost(
+    hostname: String,
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit,
+) {
+    val controller = viewModel.hostHealthDetailsController
+    var details by remember(controller) { mutableStateOf(controller.cachedDetails()) }
+    var isLoading by remember(controller) { mutableStateOf(controller.needsRefreshForOpen()) }
+    var errorMessage by remember(controller) { mutableStateOf<String?>(null) }
+    var refreshKey by remember(controller) { mutableIntStateOf(0) }
+
+    val fallbackHealth =
+        if (details == null) {
+            viewModel.hostHealth.collectAsStateWithLifecycle().value
+        } else {
+            null
+        }
+
+    LaunchedEffect(controller, refreshKey) {
+        val forceRefresh = refreshKey > 0
+        if (!forceRefresh && !controller.needsRefreshForOpen()) {
+            controller.cachedDetails()?.let { cached ->
+                details = cached
+                errorMessage = null
+                isLoading = false
+                return@LaunchedEffect
+            }
+        }
+        isLoading = true
+        errorMessage = null
+        val result =
+            if (forceRefresh) {
+                controller.fetchDetails(forceRefresh = true)
+            } else {
+                controller.loadForOpen()
+            }
+        result
+            .onSuccess { resp ->
+                details = resp
+                errorMessage = null
+                isLoading = false
+            }
+            .onFailure { err ->
+                errorMessage = err.message
+                isLoading = false
+            }
+    }
+
+    val onRefresh = remember(controller) { { refreshKey += 1 } }
+    HostHealthDetailsSheet(
+        uiState =
+            HostHealthDetailsUiState(
+                hostname = hostname,
+                fallbackHealth = fallbackHealth,
+                details = details,
+                isLoading = isLoading,
+                errorMessage = errorMessage,
+            ),
+        onRefresh = onRefresh,
+        onDismiss = onDismiss,
     )
 }
