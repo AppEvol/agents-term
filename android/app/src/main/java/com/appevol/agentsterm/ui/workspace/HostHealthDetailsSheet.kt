@@ -57,6 +57,7 @@ import kotlin.math.roundToInt
 
 private const val BYTES_PER_MIB = 1024L * 1024L
 private const val BYTES_PER_GIB = 1024L * 1024L * 1024L
+private const val BYTES_PER_TIB = 1024L * 1024L * 1024L * 1024L
 
 @Immutable
 internal data class HostHealthDetailsUiState(
@@ -101,16 +102,15 @@ internal fun HostHealthDetailsContent(
 
     Column(
         modifier =
-            Modifier.fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .testTag("host_health_details_sheet"),
+            Modifier.fillMaxWidth().navigationBarsPadding().testTag("host_health_details_sheet"),
     ) {
-        // Header row: title + hostname/cores + Refresh button
+        // Pinned header row: title + hostname/cores/uptime + Refresh button
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 10.dp)
+                    .testTag("host_health_details_header"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -131,6 +131,15 @@ internal fun HostHealthDetailsContent(
                                 R.plurals.host_health_details_cores,
                                 health.cpuCores,
                                 health.cpuCores,
+                            ),
+                        )
+                    }
+                    if (details != null && details.uptimeSecs > 0L) {
+                        if (isNotEmpty()) append(" · ")
+                        append(
+                            stringResource(
+                                R.string.host_health_details_uptime_short,
+                                formatHealthDuration(details.uptimeSecs * 1000L),
                             ),
                         )
                     }
@@ -158,83 +167,93 @@ internal fun HostHealthDetailsContent(
             }
         }
 
-        if (health != null) {
-            Spacer(Modifier.height(12.dp))
-            HostHealthSummaryCard(health = health, nowMs = nowMs)
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-        if (details != null) {
-            Spacer(Modifier.height(10.dp))
-            HostHealthSystemMetricsRow(details = details)
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        when {
-            uiState.isLoading && details == null -> {
-                Row(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .padding(vertical = 20.dp)
-                            .testTag("host_health_details_loading"),
-                    horizontalArrangement =
-                        Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = stringResource(R.string.host_health_details_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        Column(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 12.dp, bottom = 24.dp),
+        ) {
+            if (health != null) {
+                HostHealthSummaryCard(health = health, nowMs = nowMs)
             }
 
-            uiState.errorMessage != null && details == null -> {
-                Surface(
-                    shape = themedCorner(12.dp),
-                    color = semantic.danger.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth().testTag("host_health_details_error"),
-                ) {
+            if (details != null) {
+                Spacer(Modifier.height(10.dp))
+                HostHealthSystemMetricsRow(details = details)
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            when {
+                uiState.isLoading && details == null -> {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(vertical = 20.dp)
+                                .testTag("host_health_details_loading"),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text =
-                                uiState.errorMessage.ifBlank {
-                                    stringResource(R.string.host_health_details_error)
-                                },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.danger,
-                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
                         )
-                        ThemedOutlinedButton(onClick = onRefresh) {
-                            Text(stringResource(R.string.host_health_details_retry))
+                        Text(
+                            text = stringResource(R.string.host_health_details_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                uiState.errorMessage != null && details == null -> {
+                    Surface(
+                        shape = themedCorner(12.dp),
+                        color = semantic.danger.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth().testTag("host_health_details_error"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text =
+                                    uiState.errorMessage.ifBlank {
+                                        stringResource(R.string.host_health_details_error)
+                                    },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.danger,
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            )
+                            ThemedOutlinedButton(onClick = onRefresh) {
+                                Text(stringResource(R.string.host_health_details_retry))
+                            }
                         }
                     }
                 }
-            }
 
-            details != null -> {
-                HostProcessSection(
-                    title = stringResource(R.string.host_health_details_top_cpu),
-                    processes = details.topCpuProcesses,
-                    mode = ProcessMetricMode.CPU,
-                    sectionTag = "host_health_top_cpu_section",
-                )
-                Spacer(Modifier.height(12.dp))
-                HostProcessSection(
-                    title = stringResource(R.string.host_health_details_top_ram),
-                    processes = details.topMemoryProcesses,
-                    mode = ProcessMetricMode.MEMORY,
-                    sectionTag = "host_health_top_ram_section",
-                )
+                details != null -> {
+                    HostProcessSection(
+                        title = stringResource(R.string.host_health_details_top_cpu),
+                        processes = details.topCpuProcesses,
+                        mode = ProcessMetricMode.CPU,
+                        sectionTag = "host_health_top_cpu_section",
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    HostProcessSection(
+                        title = stringResource(R.string.host_health_details_top_ram),
+                        processes = details.topMemoryProcesses,
+                        mode = ProcessMetricMode.MEMORY,
+                        sectionTag = "host_health_top_ram_section",
+                    )
+                }
             }
         }
     }
@@ -430,40 +449,84 @@ private fun HealthLegendDot(color: Color, label: String) {
 
 @Composable
 private fun HostHealthSystemMetricsRow(details: HostHealthDetailsResponse) {
+    val semantic = AppTheme.colors
+    val defaultValueColor = MaterialTheme.colorScheme.onSurface
+    val cores = details.health.cpuCores.coerceAtLeast(1)
+    val load1m = details.health.loadAvg1m.coerceAtLeast(0.0)
+    val queueText = formatCpuQueue(load1m, cores)
+    val queueRatio = load1m / cores.toDouble()
+    val queueColor =
+        when {
+            queueRatio >= 1.5 -> semantic.danger
+            queueRatio >= 1.0 -> semantic.warning
+            else -> defaultValueColor
+        }
+
     val swapText =
         if (details.swapTotalBytes > 0L) {
             formatMemoryUsageCompact(details.swapUsedBytes, details.swapTotalBytes)
         } else {
             stringResource(R.string.host_health_details_swap_off)
         }
-    val loadText =
-        String.format(
-            Locale.US,
-            "%.2f · %.2f · %.2f",
-            details.health.loadAvg1m,
-            details.loadAvg5m,
-            details.loadAvg15m,
-        )
-    val uptimeText = formatHealthDuration(details.uptimeSecs * 1000L)
+    val swapPct =
+        if (details.swapTotalBytes > 0L) {
+            (details.swapUsedBytes.toDouble() / details.swapTotalBytes.toDouble()) * 100.0
+        } else {
+            0.0
+        }
+    val swapColor =
+        when {
+            swapPct >= 80.0 -> semantic.danger
+            swapPct >= 50.0 -> semantic.warning
+            else -> defaultValueColor
+        }
+
+    val hasDisk = details.diskTotalBytes > 0L
+    val diskUsedPct = computeDiskUsedPercent(details.diskUsedBytes, details.diskAvailableBytes)
+    val diskLabel =
+        if (hasDisk) {
+            stringResource(R.string.host_health_details_disk_used, diskUsedPct)
+        } else {
+            stringResource(R.string.host_health_details_disk)
+        }
+    val diskValue =
+        if (hasDisk) {
+            stringResource(
+                R.string.host_health_details_disk_free,
+                formatBytesCompact(details.diskAvailableBytes),
+            )
+        } else {
+            stringResource(R.string.host_health_details_disk_na)
+        }
+    val diskColor =
+        when {
+            !hasDisk -> defaultValueColor
+            diskUsedPct >= 95 -> semantic.danger
+            diskUsedPct >= 85 -> semantic.warning
+            else -> defaultValueColor
+        }
 
     Row(
         modifier = Modifier.fillMaxWidth().testTag("host_health_system_metrics_row"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SystemStatTile(
-            label = stringResource(R.string.host_health_details_load_avg),
-            value = loadText,
-            modifier = Modifier.weight(1.45f),
+            label = stringResource(R.string.host_health_details_cpu_queue),
+            value = queueText,
+            valueColor = queueColor,
+            modifier = Modifier.weight(1f).testTag("host_health_tile_cpu_queue"),
         )
         SystemStatTile(
             label = stringResource(R.string.host_health_details_swap),
             value = swapText,
-            modifier = Modifier.weight(0.95f),
+            valueColor = swapColor,
+            modifier = Modifier.weight(1f).testTag("host_health_tile_swap"),
         )
         SystemStatTile(
-            label = stringResource(R.string.host_health_details_uptime),
-            value = uptimeText,
-            modifier = Modifier.weight(0.85f),
+            label = diskLabel,
+            value = diskValue,
+            valueColor = diskColor,
+            modifier = Modifier.weight(1f).testTag("host_health_tile_disk"),
         )
     }
 }
@@ -473,6 +536,7 @@ private fun SystemStatTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Surface(
         shape = themedCorner(12.dp),
@@ -486,6 +550,7 @@ private fun SystemStatTile(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
@@ -494,7 +559,9 @@ private fun SystemStatTile(
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
+                color = valueColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -644,11 +711,40 @@ internal fun formatProcessCpu(cpuPercent: Double): String =
         String.format(Locale.US, "%.1f%%", cpuPercent.coerceAtLeast(0.0))
     }
 
+internal fun formatCpuQueue(loadAvg1m: Double, cpuCores: Int): String {
+    val safeLoad = loadAvg1m.coerceAtLeast(0.0)
+    val safeCores = cpuCores.coerceAtLeast(1)
+    val loadStr =
+        if (safeLoad >= 100.0) {
+            safeLoad.roundToInt().toString()
+        } else {
+            String.format(Locale.US, "%.1f", safeLoad)
+        }
+    return "$loadStr/${safeCores}c"
+}
+
+internal fun computeDiskUsedPercent(usedBytes: Long, availableBytes: Long): Int {
+    val used = usedBytes.coerceAtLeast(0L)
+    val avail = availableBytes.coerceAtLeast(0L)
+    val usable = used + avail
+    if (usable <= 0L) return 0
+    return ((used.toDouble() / usable.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+}
+
 internal fun formatBytesCompact(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
+    if (safe == 0L) return "0M"
     if (safe < BYTES_PER_GIB) {
         val mb = (safe.toDouble() / BYTES_PER_MIB).roundToInt().coerceAtLeast(1)
         return "${mb}M"
+    }
+    if (safe >= BYTES_PER_TIB) {
+        val tb = safe.toDouble() / BYTES_PER_TIB
+        return if (tb >= 10.0) {
+            String.format(Locale.US, "%.0fT", tb)
+        } else {
+            String.format(Locale.US, "%.1fT", tb)
+        }
     }
     val gb = safe.toDouble() / BYTES_PER_GIB
     return if (gb >= 10.0) {

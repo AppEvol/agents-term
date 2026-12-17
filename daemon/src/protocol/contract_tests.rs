@@ -701,10 +701,11 @@ fn sample_host_health_details() -> HostHealthDetailsResponse {
     };
     HostHealthDetailsResponse {
         health: sample_host_health(),
-        load_avg_5m: 1.18,
-        load_avg_15m: 0.95,
         swap_used_bytes: 536_870_912,
         swap_total_bytes: 8_589_934_592,
+        disk_used_bytes: 224_412_041_216,
+        disk_available_bytes: 2_968_681_394_176,
+        disk_total_bytes: 3_408_486_047_744,
         uptime_secs: 345_600,
         top_cpu_processes: vec![cargo.clone(), node.clone()],
         top_memory_processes: vec![node, cargo],

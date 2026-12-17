@@ -1407,10 +1407,11 @@ class AgentsTermRepositoryReconnectTest {
             api.hostHealthDetailsResponse =
                 HostHealthDetailsResponse(
                     health = sample.copy(cpuPercent = 88.0, cpuLevel = HostHealthLevel.ELEVATED),
-                    loadAvg5m = 2.0,
-                    loadAvg15m = 1.5,
                     swapUsedBytes = 0L,
                     swapTotalBytes = 0L,
+                    diskUsedBytes = 200L * 1024 * 1024 * 1024,
+                    diskAvailableBytes = 800L * 1024 * 1024 * 1024,
+                    diskTotalBytes = 1000L * 1024 * 1024 * 1024,
                     uptimeSecs = 3600L,
                 )
 

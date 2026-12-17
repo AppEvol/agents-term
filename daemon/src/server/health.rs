@@ -1,7 +1,10 @@
 //! Host CPU and RAM health sampling with a rolling 6-hour 3-minute history ring buffer.
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::CString;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -10,6 +13,7 @@ use crate::protocol::{
     HostHealth, HostHealthDetailsResponse, HostHealthLevel, HostHealthSample, HostProcessInfo,
     WsServerEvent,
 };
+use crate::sys::config::home_dir;
 use crate::sys::util::{lock_or_recover, now_ms};
 
 use super::AppState;
@@ -194,19 +198,6 @@ pub fn parse_proc_meminfo(raw: &str) -> Option<(u64, u64)> {
     Some((used, total))
 }
 
-/// Parses `(load_1m, load_5m, load_15m)` from `/proc/loadavg`.
-pub fn parse_proc_loadavg_all(raw: &str) -> Option<(f64, f64, f64)> {
-    let mut parts = raw.split_whitespace();
-    let l1 = parts.next()?.parse::<f64>().ok()?;
-    let l5 = parts.next()?.parse::<f64>().ok()?;
-    let l15 = parts.next()?.parse::<f64>().ok()?;
-    if !l1.is_finite() || !l5.is_finite() || !l15.is_finite() || l1 < 0.0 || l5 < 0.0 || l15 < 0.0 {
-        return None;
-    }
-    let round2 = |v: f64| (v * 100.0).round() / 100.0;
-    Some((round2(l1), round2(l5), round2(l15)))
-}
-
 /// Parses 1-minute load average from `/proc/loadavg`.
 pub fn parse_proc_loadavg(raw: &str) -> Option<f64> {
     let first = raw.split_whitespace().next()?;
@@ -215,6 +206,31 @@ pub fn parse_proc_loadavg(raw: &str) -> Option<f64> {
         return None;
     }
     Some((val * 100.0).round() / 100.0)
+}
+
+/// Reads `(used_bytes, available_bytes, total_bytes)` for the filesystem holding `path`.
+pub fn read_disk_usage_bytes(path: &Path) -> Option<(u64, u64, u64)> {
+    let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c_path` is a valid NUL-terminated path and `stat` is a valid writable `statvfs`.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if rc != 0 {
+        return None;
+    }
+    #[allow(clippy::unnecessary_cast)] // Field widths vary across Linux targets/musl.
+    let block_size = if stat.f_frsize > 0 {
+        stat.f_frsize as u64
+    } else {
+        stat.f_bsize as u64
+    };
+    #[allow(clippy::unnecessary_cast)]
+    let total = (stat.f_blocks as u64).saturating_mul(block_size);
+    #[allow(clippy::unnecessary_cast)]
+    let free = (stat.f_bfree as u64).saturating_mul(block_size).min(total);
+    #[allow(clippy::unnecessary_cast)]
+    let available = (stat.f_bavail as u64).saturating_mul(block_size).min(total);
+    let used = total.saturating_sub(free);
+    Some((used, available, total))
 }
 
 /// Parses `(swap_used_bytes, swap_total_bytes)` from `/proc/meminfo`.
@@ -596,9 +612,12 @@ impl HostHealthMonitor {
             let (after_cpu, cpu_cores) = parse_proc_stat(&stat_raw)?;
             let (memory_used_bytes, memory_total_bytes) = parse_proc_meminfo(&mem_raw)?;
             let (swap_used_bytes, swap_total_bytes) = parse_proc_swap(&mem_raw);
-            let (load_1m, load_5m, load_15m) =
-                parse_proc_loadavg_all(&load_raw).unwrap_or((0.0, 0.0, 0.0));
+            let load_1m = parse_proc_loadavg(&load_raw).unwrap_or(0.0);
             let uptime_secs = parse_proc_uptime(&uptime_raw).unwrap_or(0);
+            let (disk_used_bytes, disk_available_bytes, disk_total_bytes) =
+                read_disk_usage_bytes(&home_dir())
+                    .or_else(|| read_disk_usage_bytes(Path::new("/")))
+                    .unwrap_or((0, 0, 0));
 
             let total_cpu_delta = after_cpu.total.saturating_sub(before_cpu.total);
             let (top_cpu_processes, top_memory_processes) = build_top_processes(
@@ -617,10 +636,11 @@ impl HostHealthMonitor {
                     memory_used_bytes,
                     memory_total_bytes,
                 },
-                load_5m,
-                load_15m,
                 swap_used_bytes,
                 swap_total_bytes,
+                disk_used_bytes,
+                disk_available_bytes,
+                disk_total_bytes,
                 uptime_secs,
                 top_cpu_processes,
                 top_memory_processes,
@@ -631,10 +651,11 @@ impl HostHealthMonitor {
 
         let (
             proc_sample,
-            load_avg_5m,
-            load_avg_15m,
             swap_used_bytes,
             swap_total_bytes,
+            disk_used_bytes,
+            disk_available_bytes,
+            disk_total_bytes,
             uptime_secs,
             top_cpu_processes,
             top_memory_processes,
@@ -643,10 +664,11 @@ impl HostHealthMonitor {
         let health = self.sample_live(proc_sample, now_ms(), true);
         Some(HostHealthDetailsResponse {
             health,
-            load_avg_5m,
-            load_avg_15m,
             swap_used_bytes,
             swap_total_bytes,
+            disk_used_bytes,
+            disk_available_bytes,
+            disk_total_bytes,
             uptime_secs,
             top_cpu_processes,
             top_memory_processes,
@@ -850,16 +872,18 @@ Cached:          3000000 kB
     }
 
     #[test]
-    fn parses_proc_loadavg() {
+    fn parses_proc_loadavg_and_reads_disk_usage() {
         assert_eq!(
             parse_proc_loadavg("2.34 1.80 1.50 3/842 12345\n"),
             Some(2.34)
         );
-        assert_eq!(
-            parse_proc_loadavg_all("2.34 1.80 1.50 3/842 12345\n"),
-            Some((2.34, 1.80, 1.50))
-        );
         assert_eq!(parse_proc_loadavg("bad"), None);
+
+        let (used, available, total) =
+            read_disk_usage_bytes(Path::new("/")).expect("statvfs on root");
+        assert!(total > 0);
+        assert!(used <= total);
+        assert!(available <= total);
     }
 
     #[test]

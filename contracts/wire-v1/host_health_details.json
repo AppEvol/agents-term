@@ -1,4 +1,7 @@
 {
+  "diskAvailableBytes": 2968681394176,
+  "diskTotalBytes": 3408486047744,
+  "diskUsedBytes": 224412041216,
   "health": {
     "cpuCores": 8,
     "cpuLevel": "normal",
@@ -31,8 +34,6 @@
     "memoryUsedBytes": 20401094656,
     "sampledAt": 1700000025000
   },
-  "loadAvg15m": 0.95,
-  "loadAvg5m": 1.18,
   "swapTotalBytes": 8589934592,
   "swapUsedBytes": 536870912,
   "topCpuProcesses": [

@@ -94,6 +94,11 @@ class HostHealthSectionUiTest {
             formatMemoryUsageCompact(25L * 1024 * 1024 * 1024, 32L * 1024 * 1024 * 1024),
         )
         assertEquals("-6h", formatHealthWindowLabel(21_600))
+        assertEquals("22.1/20c", formatCpuQueue(22.09, 20))
+        assertEquals("125/20c", formatCpuQueue(124.8, 20))
+        assertEquals("0M", formatBytesCompact(0L))
+        assertEquals("2.7T", formatBytesCompact(2_968_681_394_176L))
+        assertEquals(7, computeDiskUsedPercent(224_412_041_216L, 2_968_681_394_176L))
 
         // Two samples in the same 3-minute bucket keep the worst severity.
         val now = 1_700_000_000_000L
@@ -222,11 +227,12 @@ class HostHealthSectionUiTest {
         val health = sampleHealth(nowMs)
         val details =
             HostHealthDetailsResponse(
-                health = health,
-                loadAvg5m = 11.4,
-                loadAvg15m = 8.9,
+                health = health.copy(loadAvg1m = 22.09, cpuCores = 20),
                 swapUsedBytes = 1024L * 1024 * 1024,
                 swapTotalBytes = 8L * 1024 * 1024 * 1024,
+                diskUsedBytes = 224_412_041_216L,
+                diskAvailableBytes = 2_968_681_394_176L,
+                diskTotalBytes = 3_408_486_047_744L,
                 uptimeSecs = 345_600L,
                 topCpuProcesses =
                     listOf(
@@ -271,8 +277,15 @@ class HostHealthSectionUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("host_health_details_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_details_header").assertIsDisplayed()
         composeRule.onNodeWithTag("host_health_details_summary_card").assertIsDisplayed()
         composeRule.onNodeWithTag("host_health_system_metrics_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_tile_cpu_queue").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_tile_swap").assertIsDisplayed()
+        composeRule.onNodeWithTag("host_health_tile_disk").assertIsDisplayed()
+        composeRule.onNodeWithText("22.1/20c", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2.7T free", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("up 4d", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("host_health_top_cpu_section").assertIsDisplayed()
         composeRule.onNodeWithTag("host_health_top_ram_section").assertIsDisplayed()
         composeRule.onNodeWithText("cargo", substring = true).assertIsDisplayed()
