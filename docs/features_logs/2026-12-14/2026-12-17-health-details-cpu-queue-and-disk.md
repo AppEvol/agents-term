@@ -1,0 +1,3 @@
+- **Machine Health details sheet tiles & pinned header** ([PR #509](https://github.com/AppEvol/agents-term/pull/509)):
+  - Replaced the 3-number `Load avg` and `Uptime` tiles with **CPU Queue** (`<1m load>/<cores>c`), **Swap**, and **Disk · N%** (`<free> free` from `$HOME` via `statvfs`), with severity tinting when approaching saturation.
+  - Moved uptime into the sheet subtitle (`hostname · N cores · up <duration>`) and pinned the header and refresh button above the scrollable content area.
