@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds and caches libghostty-vt (pinned to 1.0.2) and the thin JNI bridge
+# Builds and caches libghostty-vt (pinned to 1.1.0) and the thin JNI bridge
 # (android/feature/terminal/src/main/jni/ghostty_vt_jni.c) for Android ABIs and/or the Linux host
 # JVM used by unit tests.
 set -euo pipefail
 
-GHOSTTY_VT_VERSION="1.0.2"
-GHOSTTY_VT_SRC_SHA256="1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e"
-GHOSTTY_VT_DEPS_SHA256="c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d"
+GHOSTTY_VT_VERSION="1.1.0"
+GHOSTTY_VT_SRC_SHA256="e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570"
+GHOSTTY_VT_DEPS_SHA256="a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8"
 
 ZIG_VERSION="0.17.0"
 ZIG_X86_64_SHA256="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"

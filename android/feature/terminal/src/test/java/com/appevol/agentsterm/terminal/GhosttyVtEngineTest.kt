@@ -14,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Exercises the real `libghostty-vt` 1.0.2 native library through [GhosttyTerminalEngine] on the
+ * Exercises the real `libghostty-vt` 1.1.0 native library through [GhosttyTerminalEngine] on the
  * host JVM: VT parsing, styled cells, dirty-row batching, WRITE_PTY reply suppression on replay,
  * mode-synchronized key encoding, bracketed paste, alternate screen, and snapshots.
  */

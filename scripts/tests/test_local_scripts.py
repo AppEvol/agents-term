@@ -334,7 +334,7 @@ class LocalScriptsTest(unittest.TestCase):
 
         cache_dir = self.tmp / "ghostty-cache"
         out_dir = self.tmp / "ghostty-out"
-        prefix = cache_dir / "built-1.0.2" / f"{host_zig_target}-ReleaseFast"
+        prefix = cache_dir / "built-1.1.0" / f"{host_zig_target}-ReleaseFast"
         (prefix / "lib").mkdir(parents=True)
         (prefix / "include" / "ghostty").mkdir(parents=True)
         (prefix / "lib" / "libghostty-vt.a").write_bytes(b"fake-archive")
@@ -400,7 +400,7 @@ class LocalScriptsTest(unittest.TestCase):
 
         cache_dir = self.tmp / "ghostty-hardened-cache"
         out_dir = self.tmp / "ghostty-hardened-out"
-        prefix = cache_dir / "built-1.0.2" / f"{host_zig_target}-ReleaseFast"
+        prefix = cache_dir / "built-1.1.0" / f"{host_zig_target}-ReleaseFast"
         (prefix / "lib").mkdir(parents=True)
         (prefix / "include" / "ghostty").mkdir(parents=True)
         (prefix / "lib" / "libghostty-vt.a").write_bytes(b"fake-archive")
