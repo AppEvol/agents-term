@@ -243,4 +243,52 @@ class AttachmentApiTest {
         assertNull(attachmentLimitsForTab(null, agentTab))
         assertNull(attachmentLimitsForTab(newDaemon, null))
     }
+
+    @Test
+    fun downloadTabInlineImageHandlesOkNotModifiedNotFoundAndUnsupportedMedia() = runBlocking {
+        val bytes =
+            byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "image/png")
+                .setHeader("ETag", "\"etag-1\"")
+                .setBody(Buffer().write(bytes)),
+        )
+        server.enqueue(MockResponse().setResponseCode(304).setHeader("ETag", "\"etag-1\""))
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setResponseCode(415))
+
+        val ok = api.downloadTabInlineImage(config, "tab_9", "screens/shot.png")
+        assertTrue(ok is AgentsTermApiClient.InlineImageDownloadResult.Ok)
+        ok as AgentsTermApiClient.InlineImageDownloadResult.Ok
+        assertArrayEquals(bytes, ok.bytes)
+        assertEquals("image/png", ok.mimeType)
+        assertEquals("\"etag-1\"", ok.etag)
+        val firstReq = server.takeRequest()
+        assertEquals("/api/tabs/tab_9/image?path=screens%2Fshot.png", firstReq.path)
+        assertEquals("Bearer secret-token", firstReq.getHeader("Authorization"))
+
+        val notMod =
+            api.downloadTabInlineImage(
+                config,
+                "tab_9",
+                "screens/shot.png",
+                ifNoneMatch = "\"etag-1\"",
+            )
+        assertEquals(
+            AgentsTermApiClient.InlineImageDownloadResult.NotModified("\"etag-1\""),
+            notMod,
+        )
+        assertEquals("\"etag-1\"", server.takeRequest().getHeader("If-None-Match"))
+
+        assertEquals(
+            AgentsTermApiClient.InlineImageDownloadResult.NotFound,
+            api.downloadTabInlineImage(config, "tab_9", "missing.png"),
+        )
+        assertEquals(
+            AgentsTermApiClient.InlineImageDownloadResult.UnsupportedMedia,
+            api.downloadTabInlineImage(config, "tab_9", "secret.txt"),
+        )
+    }
 }

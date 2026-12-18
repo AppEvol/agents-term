@@ -8,6 +8,9 @@ use crate::content::attachments::{
     read_attachment_async, referenced_attachment_ids, remove_attachment_files_async,
     stage_attachment_async, StageError, MAX_ATTACHMENT_BYTES, MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
+use crate::content::inline_images::{
+    read_inline_image_async, InlineImageError, InlineImageOutcome, MAX_INLINE_IMAGE_BYTES,
+};
 use crate::content::replies::normalize_reply_to_message_id;
 use crate::protocol::{
     normalize_client_mutation_id, EditMessageRequest, SendMessageRequest, SingleMessageResponse,
@@ -353,4 +356,81 @@ pub(in crate::server) async fn get_tab_attachment(
         }
         None => error_status(StatusCode::NOT_FOUND, "Attachment not found"),
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(in crate::server) struct TabImageQuery {
+    #[serde(default)]
+    pub(in crate::server) path: String,
+}
+
+pub(in crate::server) async fn get_tab_image(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+    Query(query): Query<TabImageQuery>,
+) -> Response {
+    let Some(tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let if_none_match = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    match read_inline_image_async(tab.cwd, query.path, if_none_match).await {
+        Ok(InlineImageOutcome::NotModified { mime_type, etag }) => {
+            let resp_headers = inline_image_headers(&mime_type, &etag);
+            (StatusCode::NOT_MODIFIED, resp_headers).into_response()
+        }
+        Ok(InlineImageOutcome::Image {
+            bytes,
+            mime_type,
+            etag,
+        }) => {
+            let resp_headers = inline_image_headers(&mime_type, &etag);
+            (StatusCode::OK, resp_headers, bytes).into_response()
+        }
+        Err(InlineImageError::InvalidPath) => error_status(StatusCode::BAD_REQUEST, "Invalid path"),
+        Err(InlineImageError::NotFound) => error_status(StatusCode::NOT_FOUND, "Image not found"),
+        Err(InlineImageError::PermissionDenied) => {
+            error_status(StatusCode::FORBIDDEN, "Permission denied")
+        }
+        Err(InlineImageError::TooLarge) => error_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "Images can be at most {} MB",
+                MAX_INLINE_IMAGE_BYTES / (1024 * 1024)
+            ),
+        ),
+        Err(InlineImageError::UnsupportedMediaType) => error_status(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "File is not a supported image",
+        ),
+        Err(InlineImageError::Io(reason)) => {
+            log_warn(&format!("Failed to read an inline image: {reason}"));
+            error_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The VM could not read the image",
+            )
+        }
+    }
+}
+
+fn inline_image_headers(mime_type: &str, etag: &str) -> HeaderMap {
+    let mut resp_headers = HeaderMap::new();
+    if let Ok(ct) = axum::http::HeaderValue::from_str(mime_type) {
+        resp_headers.insert(axum::http::header::CONTENT_TYPE, ct);
+    }
+    if let Ok(tag) = axum::http::HeaderValue::from_str(etag) {
+        resp_headers.insert(axum::http::header::ETAG, tag);
+    }
+    resp_headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-cache"),
+    );
+    resp_headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    resp_headers
 }

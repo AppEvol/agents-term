@@ -151,9 +151,21 @@ class MarkdownParserTest {
                 Text(" "),
                 Link("https://example.com/a", text("https://example.com/a")),
                 Text(". "),
-                Link("https://e.com/i.png", text("alt text")),
+                MdInline.Image("https://e.com/i.png", "alt text"),
             ),
             inlines,
+        )
+    }
+
+    @Test
+    fun standaloneImageParagraphPromotesToImageBlock() {
+        assertEquals(
+            listOf(MdBlock.Image("/tmp/garden.jpg", "Garden Tea Connect")),
+            parse("![Garden Tea Connect](/tmp/garden.jpg)"),
+        )
+        assertEquals(
+            listOf(MdBlock.Image("file:///home/ned/shot.png", "")),
+            parse("![](file:///home/ned/shot.png)"),
         )
     }
 
@@ -280,15 +292,15 @@ class MarkdownParserTest {
         val inlines = (parse(doc).single() as Paragraph).content
         assertEquals(
             listOf(
-                Link("https://e.com/1.png", text("plain")),
+                MdInline.Image("https://e.com/1.png", "plain"),
                 Text(" "),
-                Link("https://e.com/2.png", text("bold and code end")),
+                MdInline.Image("https://e.com/2.png", "bold and code end"),
                 Text(" "),
-                Link("https://e.com/3.png", text("https://e.com/3.png")),
+                MdInline.Image("https://e.com/3.png", ""),
                 Text(" "),
-                Link("https://e.com/4.png", text("https://e.com/4.png")),
+                MdInline.Image("https://e.com/4.png", ""),
                 Text(" "),
-                Link("https://e.com/5.png", text("outer inner")),
+                MdInline.Image("https://e.com/5.png", "outer inner"),
             ),
             inlines,
         )

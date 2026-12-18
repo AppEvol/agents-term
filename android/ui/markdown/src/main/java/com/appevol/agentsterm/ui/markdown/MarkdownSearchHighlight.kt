@@ -255,6 +255,7 @@ private fun appendInlinePlainText(sb: StringBuilder, content: List<MdInline>) {
             is MdInline.Code -> sb.append(inline.code)
             is MdInline.Styled -> appendInlinePlainText(sb, inline.children)
             is MdInline.Link -> appendInlinePlainText(sb, inline.children)
+            is MdInline.Image -> sb.append(inline.alt.ifBlank { inline.target })
             MdInline.LineBreak -> sb.append('\n')
         }
     }
@@ -279,6 +280,11 @@ fun collectMdBlockSearchLeaves(
 
         is MdBlock.CodeBlock -> {
             if (block.code.isNotEmpty()) out.add(MarkdownSearchLeaf(pathPrefix, block.code))
+        }
+
+        is MdBlock.Image -> {
+            val label = block.alt.ifBlank { block.target }
+            if (label.isNotEmpty()) out.add(MarkdownSearchLeaf(pathPrefix, label))
         }
 
         is MdBlock.MathBlock -> {

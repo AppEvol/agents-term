@@ -90,6 +90,17 @@ case "$prompt" in
     printf '{"type":"result","session_id":"%s","subtype":"success","is_error":false,"result":"Claude working slowly... Finished slow.","duration_ms":10000}\n' "$session_id"
     exit 0
     ;;
+  *INLINE_IMAGE_DEMO*)
+    # Write two valid 8x8 RGBA PNG files on the VM (one absolute, one cwd-relative) using pure POSIX printf.
+    # shellcheck disable=SC2059
+    printf '\211\120\116\107\015\012\032\012\000\000\000\015\111\110\104\122\000\000\000\010\000\000\000\010\010\006\000\000\000\304\017\276\213\000\000\000\022\111\104\101\124\170\234\143\360\255\212\372\217\017\063\214\014\005\000\346\123\210\001\066\201\310\263\000\000\000\000\111\105\116\104\256\102\140\202' > /tmp/e2e_inline_banner.png
+    cp /tmp/e2e_inline_banner.png ./e2e_inline_linked.png
+    inline_reply='Generated inline theme previews:\n\n![E2E Banner Preview](/tmp/e2e_inline_banner.png)\n\n- [e2e_inline_linked.png](e2e_inline_linked.png) — Relative linked preview'
+    printf '{"type":"stream_event","session_id":"%s","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}\n' "$session_id"
+    printf '{"type":"stream_event","session_id":"%s","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"%s"}}}\n' "$session_id" "$inline_reply"
+    printf '{"type":"result","session_id":"%s","subtype":"success","is_error":false,"result":"%s","duration_ms":120,"total_cost_usd":0.001,"usage":{"input_tokens":8,"output_tokens":16},"permission_denials":[]}\n' "$session_id" "$inline_reply"
+    exit 0
+    ;;
 esac
 
 if [ "$skip_perms" -eq 0 ]; then

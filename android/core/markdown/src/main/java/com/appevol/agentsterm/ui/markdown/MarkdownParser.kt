@@ -277,7 +277,10 @@ object MarkdownParser {
 
     private fun block(node: Node, state: ConversionState?): MdBlock? =
         when (node) {
-            is Paragraph -> MdBlock.Paragraph(inlines(node))
+            is Paragraph -> {
+                val content = inlines(node)
+                extractStandaloneImage(content) ?: MdBlock.Paragraph(content)
+            }
 
             is Heading -> MdBlock.Heading(node.level, inlines(node))
 
@@ -443,7 +446,7 @@ object MarkdownParser {
 
             is Link -> listOf(MdInline.Link(node.destination.orEmpty(), inlines(node)))
 
-            is Image -> listOf(imageLink(node))
+            is Image -> listOf(imageInline(node))
 
             is SoftLineBreak,
             is HardLineBreak -> SINGLE_LINE_BREAK
@@ -549,8 +552,7 @@ object MarkdownParser {
 
             is Link -> MdInline.Link(node.destination.orEmpty(), inlines(node))
 
-            // No image loading in chat: an image is a link to itself, labelled with its alt text.
-            is Image -> imageLink(node)
+            is Image -> imageInline(node)
 
             is SoftLineBreak,
             is HardLineBreak,
@@ -590,7 +592,26 @@ object MarkdownParser {
         }
     }
 
-    private fun imageLink(node: Image): MdInline.Link {
+    private fun extractStandaloneImage(content: List<MdInline>): MdBlock.Image? {
+        var found: MdInline.Image? = null
+        for (inline in content) {
+            when (inline) {
+                is MdInline.Image -> {
+                    if (found != null) return null
+                    found = inline
+                }
+
+                MdInline.LineBreak -> Unit
+
+                is MdInline.Text -> if (inline.text.isNotBlank()) return null
+
+                else -> return null
+            }
+        }
+        return found?.let { MdBlock.Image(target = it.target, alt = it.alt) }
+    }
+
+    private fun imageInline(node: Image): MdInline.Image {
         val destination = node.destination.orEmpty()
         val first = node.firstChild
         val rawAlt =
@@ -599,8 +620,7 @@ object MarkdownParser {
                 first is Text && first.next == null -> first.literal.orEmpty()
                 else -> StringBuilder().also { appendPlainText(node, it) }.toString()
             }
-        val alt = rawAlt.ifBlank { destination }
-        return MdInline.Link(destination, listOf(MdInline.Text(alt)))
+        return MdInline.Image(target = destination, alt = rawAlt.trim())
     }
 
     private fun appendPlainText(parent: Node, out: StringBuilder) {

@@ -271,6 +271,10 @@ class MainViewModel(
     val attachmentImages =
         container.createAttachmentImageStore(readConfig = { chromeState.value.config })
 
+    /** VM-local images rendered inline inside agent Markdown messages. */
+    val vmInlineImages =
+        container.createVmInlineImageStore(readConfig = { chromeState.value.config })
+
     /** Cached HTML artifact payloads and Secret Gist publishing for in-app preview & sharing. */
     val artifacts =
         container.createArtifactController(
@@ -318,6 +322,7 @@ class MainViewModel(
             viewModelScope.launch(container.ioDispatcher) {
                 container.debugPlatform.recording.cleanupStale()
                 attachmentImages.pruneDiskCache()
+                vmInlineImages.pruneDiskCache()
             }
         }
     }

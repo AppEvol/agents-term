@@ -192,6 +192,7 @@ private fun appendExpandedBlock(
             )
 
         is MdBlock.CodeBlock,
+        is MdBlock.Image,
         is MdBlock.MathBlock,
         MdBlock.Rule -> out.add(block)
     }
@@ -268,6 +269,7 @@ private fun containsSpatialToken(inlines: List<MdInline>, markerStart: Char): Bo
             is MdInline.Styled -> containsSpatialToken(inline.children, markerStart)
             is MdInline.Link -> containsSpatialToken(inline.children, markerStart)
             is MdInline.Code,
+            is MdInline.Image,
             MdInline.LineBreak -> false
         }
     }
@@ -295,6 +297,7 @@ private fun replaceTokensInInline(inline: MdInline, tokens: SpatialMathTokens): 
         is MdInline.Link -> inline.copy(children = replaceTokensInInlines(inline.children, tokens))
 
         is MdInline.Code,
+        is MdInline.Image,
         MdInline.LineBreak -> inline
     }
 

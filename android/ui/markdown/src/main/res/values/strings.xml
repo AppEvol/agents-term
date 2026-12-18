@@ -4,4 +4,8 @@
     <string name="markdown_path_copied">Copied VM path: %1$s</string>
     <string name="markdown_task_done">Done</string>
     <string name="markdown_task_open">Not done</string>
+    <string name="markdown_image_content_desc">Image: %1$s</string>
+    <string name="markdown_image_open_label">View %1$s full screen</string>
+    <string name="markdown_image_unavailable">Image unavailable</string>
+    <string name="markdown_image_retry">Could not load image · Tap to retry</string>
 </resources>

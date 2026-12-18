@@ -758,6 +758,57 @@ open class AgentsTermApiClient(
         throw lastError ?: IOException("Attachment download failed")
     }
 
+    sealed interface InlineImageDownloadResult {
+        class Ok(val bytes: ByteArray, val mimeType: String, val etag: String?) :
+            InlineImageDownloadResult
+
+        data class NotModified(val etag: String?) : InlineImageDownloadResult
+
+        data object NotFound : InlineImageDownloadResult
+
+        data object UnsupportedMedia : InlineImageDownloadResult
+    }
+
+    open suspend fun downloadTabInlineImage(
+        config: ConnectionConfig,
+        tabId: String,
+        path: String,
+        ifNoneMatch: String? = null,
+    ): InlineImageDownloadResult {
+        var lastError: IOException? = null
+        val url =
+            buildApiUrl(
+                config,
+                "api",
+                "tabs",
+                tabId,
+                "image",
+                queryParams = mapOf("path" to path),
+            )
+        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .apply {
+                        if (!ifNoneMatch.isNullOrBlank()) {
+                            header("If-None-Match", ifNoneMatch)
+                        }
+                        if (attempt > 1) header("Connection", "close")
+                    }
+                    .get()
+                    .build()
+            try {
+                return executeInlineImageDownload(req)
+            } catch (err: HttpStatusException) {
+                throw err
+            } catch (err: IOException) {
+                lastError = err
+            }
+        }
+        throw lastError ?: IOException("Inline image download failed")
+    }
+
     open suspend fun listTabArtifacts(
         config: ConnectionConfig,
         tabId: String,
@@ -908,6 +959,104 @@ open class AgentsTermApiClient(
                 },
             )
         }
+
+    private suspend fun executeInlineImageDownload(request: Request): InlineImageDownloadResult =
+        suspendCancellableCoroutine { cont ->
+            val (correlatedReq, reqId) = request.withCorrelationId()
+            val startMs = System.currentTimeMillis()
+            val endpoint = "${correlatedReq.method} ${correlatedReq.url.encodedPath}"
+            val call = attachmentDownloadClient.newCall(correlatedReq)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (call.isCanceled() || !cont.isActive) return
+                        val durationMs = System.currentTimeMillis() - startMs
+                        debugRecorder?.record(
+                            category = "http",
+                            event = "http_exception",
+                            detail =
+                                "$endpoint failed (${durationMs}ms, req=$reqId): ${e.message ?: e::class.java.simpleName}",
+                            requestId = reqId,
+                        )
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use { resp ->
+                                val durationMs = System.currentTimeMillis() - startMs
+                                val resolvedId =
+                                    resp.header(REQUEST_ID_HEADER)?.trim()?.takeIf {
+                                        it.isNotEmpty()
+                                    } ?: reqId
+                                val result =
+                                    parseInlineImageResponse(resp, endpoint, durationMs, resolvedId)
+                                if (cont.isActive) cont.resume(result)
+                            }
+                        } catch (err: HttpStatusException) {
+                            if (cont.isActive) cont.resumeWithException(err)
+                        } catch (err: IOException) {
+                            if (call.isCanceled() || !cont.isActive) return
+                            val durationMs = System.currentTimeMillis() - startMs
+                            debugRecorder?.record(
+                                category = "http",
+                                event = "http_exception",
+                                detail =
+                                    "$endpoint failed (${durationMs}ms, req=$reqId): ${err.message ?: err::class.java.simpleName}",
+                                requestId = reqId,
+                            )
+                            if (cont.isActive) cont.resumeWithException(err)
+                        }
+                    }
+                },
+            )
+        }
+
+    private fun parseInlineImageResponse(
+        resp: Response,
+        endpoint: String,
+        durationMs: Long,
+        resolvedId: String,
+    ): InlineImageDownloadResult {
+        val etag = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+        val result =
+            when (resp.code) {
+                304 -> InlineImageDownloadResult.NotModified(etag)
+                400,
+                403,
+                404 -> InlineImageDownloadResult.NotFound
+                413,
+                415 -> InlineImageDownloadResult.UnsupportedMedia
+                in 200..299 -> {
+                    val bytes =
+                        resp.body?.bytes() ?: throw IOException("Empty inline image response")
+                    val mimeType =
+                        resp.header("Content-Type")?.substringBefore(';')?.trim()?.takeIf {
+                            it.isNotEmpty()
+                        } ?: "image/png"
+                    InlineImageDownloadResult.Ok(bytes, mimeType, etag)
+                }
+                else -> {
+                    val errMsg = "HTTP ${resp.code}: ${resp.message}"
+                    debugRecorder?.record(
+                        category = "http",
+                        event = "http_error",
+                        detail =
+                            "$endpoint -> ${resp.code} (${durationMs}ms, req=$resolvedId): $errMsg",
+                        requestId = resolvedId,
+                    )
+                    throw HttpStatusException(resp.code, errMsg)
+                }
+            }
+        debugRecorder?.record(
+            category = "http",
+            event = "http_ok",
+            detail = "$endpoint -> ${resp.code} (${durationMs}ms, req=$resolvedId)",
+            requestId = resolvedId,
+        )
+        return result
+    }
 
     open suspend fun interruptTab(
         config: ConnectionConfig,

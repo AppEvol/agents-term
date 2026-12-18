@@ -209,6 +209,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         method: "GET",
+        pattern: "/api/tabs/{id}/image",
+        kind: RouteKind::ReadOrDelete,
+    },
+    RouteSpec {
+        method: "GET",
         pattern: "/api/tabs/{id}/artifacts",
         kind: RouteKind::ReadOrDelete,
     },
@@ -788,6 +793,98 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
     let (st, closed_resp) = daemon.json_api("GET", "/api/tabs/closed", None);
     assert_eq!(st, 200);
     assert_eq!(closed_resp["closedTabs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn inline_image_route_serves_real_images_supports_etag_and_blocks_non_images() {
+    let daemon = TestDaemon::start_scratch("agentsterm-inline-image-route");
+    let work_dir = make_temp_dir("agentsterm-inline-image-cwd");
+    let png_bytes: &[u8] = &[
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xde,
+    ];
+    let img_dir = work_dir.join("screens");
+    fs::create_dir_all(&img_dir).expect("create screens dir");
+    let img_path = img_dir.join("theme.png");
+    fs::write(&img_path, png_bytes).expect("write png");
+    let secret_path = work_dir.join("secret.txt");
+    fs::write(&secret_path, b"TOP_SECRET_DATA").expect("write secret");
+
+    let (st, tab_resp) = daemon.json_api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "claude",
+            "title": "Inline Image Tab",
+            "cwd": work_dir.to_string_lossy(),
+        })),
+    );
+    assert_eq!(st, 200, "create tab: {tab_resp}");
+    let tab_id = tab_resp["tab"]["id"].as_str().unwrap().to_string();
+    let bearer = format!("Bearer {}", daemon.token);
+
+    // Relative path resolves against tab cwd and serves sniffed PNG with ETag + nosniff.
+    let rel_url = format!("/api/tabs/{tab_id}/image?path=screens%2Ftheme.png");
+    let (status, head, body) = daemon.api_raw("GET", &rel_url, Some(&daemon.token), None);
+    assert_eq!(status, 200);
+    assert_eq!(body, png_bytes);
+    assert!(head.contains("content-type: image/png"), "head={head}");
+    assert!(
+        head.contains("x-content-type-options: nosniff"),
+        "head={head}"
+    );
+    let etag = head
+        .lines()
+        .find_map(|line| line.strip_prefix("etag:"))
+        .map(str::trim)
+        .expect("ETag header must be present")
+        .to_string();
+
+    // Matching If-None-Match returns 304 with empty body.
+    let (cached_code, cached_body) = daemon.raw_request(
+        "GET",
+        &rel_url,
+        &[
+            ("Authorization", bearer.as_str()),
+            ("If-None-Match", etag.as_str()),
+        ],
+        b"",
+    );
+    assert_eq!(cached_code, 304);
+    assert!(cached_body.is_empty());
+
+    // Non-image file returns 415 and never leaks file contents.
+    let secret_url = format!("/api/tabs/{tab_id}/image?path=secret.txt");
+    let (code, body) = daemon.raw_request(
+        "GET",
+        &secret_url,
+        &[("Authorization", bearer.as_str())],
+        b"",
+    );
+    assert_eq!(code, 415);
+    assert!(
+        !body.contains("TOP_SECRET_DATA"),
+        "non-image response must never leak file contents"
+    );
+
+    // Missing file returns 404; empty path returns 400.
+    let (code, _) = daemon.raw_request(
+        "GET",
+        &format!("/api/tabs/{tab_id}/image?path=nope.png"),
+        &[("Authorization", bearer.as_str())],
+        b"",
+    );
+    assert_eq!(code, 404);
+    let (code, _) = daemon.raw_request(
+        "GET",
+        &format!("/api/tabs/{tab_id}/image?path="),
+        &[("Authorization", bearer.as_str())],
+        b"",
+    );
+    assert_eq!(code, 400);
+
+    let _ = fs::remove_dir_all(&work_dir);
 }
 
 #[test]
