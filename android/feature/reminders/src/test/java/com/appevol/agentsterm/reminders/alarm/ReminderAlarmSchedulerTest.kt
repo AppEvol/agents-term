@@ -15,6 +15,7 @@ import com.appevol.agentsterm.data.ReminderSchedule
 import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.reminders.ReminderMirrorStore
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -340,17 +341,28 @@ class ReminderAlarmSchedulerTest {
 
     @Test
     fun triggerReceiver_offlineSnoozeAndDone_updateMirrorAndRearm() {
+        val beforeSnoozeMs = System.currentTimeMillis()
+        val futureDailyCal =
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = beforeSnoozeMs + 6 * 60 * 60_000L
+            }
+        val futureDailyTime =
+            "%02d:%02d"
+                .format(
+                    Locale.US,
+                    futureDailyCal.get(Calendar.HOUR_OF_DAY),
+                    futureDailyCal.get(Calendar.MINUTE),
+                )
         val note =
             dailyNote(
                     id = "ack-note",
                     title = "Stretch break",
-                    time = "14:00",
+                    time = futureDailyTime,
                     alertType = AlertType.NOTIFICATION,
                 )
                 .copy(lockedByTabId = "tab_agent_1")
         mirrorStore.saveNotes(listOf(note))
 
-        val beforeSnoozeMs = System.currentTimeMillis()
         val snoozeIntent =
             Intent(app, ReminderTriggerReceiver::class.java).apply {
                 action = ReminderTriggerReceiver.ACTION_SNOOZE

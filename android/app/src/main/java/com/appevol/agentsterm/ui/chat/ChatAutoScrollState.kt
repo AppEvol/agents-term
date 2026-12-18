@@ -431,6 +431,28 @@ internal fun rememberChatAutoScrollState(
             }
     }
 
+    // Re-pin to the bottom when the viewport shrinks (e.g. soft keyboard opening) while
+    // auto-scroll is active; otherwise LazyColumn anchors to the top and pushes the latest
+    // streaming item offscreen below the fold.
+    LaunchedEffect(tabId, listState, scrollState) {
+        var prevViewportHeight = 0
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+        }
+            .collect { viewportHeight ->
+                val shrank = prevViewportHeight > 0 && viewportHeight in 1 until prevViewportHeight
+                val hasBottomBelow =
+                    scrollState.latestFeedItemCount > 0 && listState.canScrollForward
+                if (shrank && scrollState.autoScrollPinned && hasBottomBelow) {
+                    scrollState.autoScrollChannel.trySend(Unit)
+                }
+                if (viewportHeight > 0) {
+                    prevViewportHeight = viewportHeight
+                }
+            }
+    }
+
     // Auto-scroll to the bottom sentinel when pinned and new messages or streaming deltas arrive.
     SideEffect {
         scrollState.onContentUpdated(

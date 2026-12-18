@@ -92,7 +92,25 @@ if [ -n "$TRACE_DIR" ]; then
   DOCKER_ARGS+=(-e "TRACE_DIR=/var/tmp/agentsterm-traces")
 fi
 
-docker build -q --target "$TARGET" -t "$IMAGE_TAG" "$SCRIPT_DIR" >/dev/null
+DOCKER_BUILD_MAX_ATTEMPTS="${DOCKER_BUILD_MAX_ATTEMPTS:-3}"
+attempt=1
+while [ "$attempt" -le "$DOCKER_BUILD_MAX_ATTEMPTS" ]; do
+  build_log="$(mktemp "${TMPDIR:-/tmp}/agentsterm-docker-build.XXXXXX")"
+  if docker build --progress=plain --target "$TARGET" -t "$IMAGE_TAG" "$SCRIPT_DIR" >"$build_log" 2>&1; then
+    rm -f "$build_log"
+    break
+  else
+    rc=$?
+    echo "ERROR: docker build failed for target=${TARGET} (attempt ${attempt}/${DOCKER_BUILD_MAX_ATTEMPTS}, rc=${rc}):" >&2
+    cat "$build_log" >&2
+    rm -f "$build_log"
+    if [ "$attempt" -eq "$DOCKER_BUILD_MAX_ATTEMPTS" ]; then
+      exit "$rc"
+    fi
+    sleep $((attempt * 5))
+    attempt=$((attempt + 1))
+  fi
+done
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run "${DOCKER_ARGS[@]}" "$IMAGE_TAG" >/dev/null
 

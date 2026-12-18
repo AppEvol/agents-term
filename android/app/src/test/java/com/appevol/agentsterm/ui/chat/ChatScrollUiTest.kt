@@ -1,11 +1,15 @@
 package com.appevol.agentsterm.ui.chat
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -425,5 +429,59 @@ class ChatScrollUiTest {
         composeRule.onNodeWithTag("scroll_to_bottom_fab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
+    }
+
+    @Test
+    fun shrinkingViewportWhilePinnedKeepsStreamingStatusVisibleAndDoesNotYankWhenScrolledUp() {
+        var viewportHeight by mutableStateOf(915.dp)
+        val streamingMessages =
+            multiTurnConversation() +
+                listOf(
+                    ChatMessage(
+                        id = "u_stream",
+                        tabId = testTab.id,
+                        role = MessageRole.USER,
+                        text = "hold_working stop only",
+                    ),
+                    ChatMessage(
+                        id = "a_stream",
+                        tabId = testTab.id,
+                        role = MessageRole.ASSISTANT,
+                        text = "",
+                        status = MessageStatus.STREAMING,
+                    ),
+                )
+        val workingTab =
+            testTab.copy(
+                status = TabStatus.WORKING,
+                statusDetail = "Processing prompt...",
+            )
+
+        composeRule.setContent {
+            Box(modifier = Modifier.fillMaxWidth().height(viewportHeight)) {
+                TestChatWorkspace(tab = workingTab, messages = streamingMessages)
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Processing prompt...").assertIsDisplayed()
+
+        // Shrinking the viewport (e.g. soft keyboard opening) while pinned must keep the latest
+        // inline streaming status visible without showing the scroll-to-bottom FAB.
+        viewportHeight = 420.dp
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Processing prompt...").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
+
+        // Restore height and scroll up; shrinking the viewport while unpinned must NOT yank back.
+        viewportHeight = 915.dp
+        composeRule.waitForIdle()
+        scrollUp(times = 6)
+        composeRule.onNodeWithText("FIRST_USER_TURN_MARKER").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
+
+        viewportHeight = 420.dp
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("FIRST_USER_TURN_MARKER").assertIsDisplayed()
     }
 }
