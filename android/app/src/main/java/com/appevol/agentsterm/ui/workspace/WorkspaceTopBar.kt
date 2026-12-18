@@ -51,12 +51,19 @@ import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
+import com.appevol.agentsterm.ui.theme.titleBarHasFramedPanel
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
 
 /**
  * ~30% shorter than Material 3's default 64.dp top bar so chat messages get more vertical space.
  */
 private val WorkspaceTopBarHeight = 46.dp
+
+/**
+ * The bar's height in themes that draw a framed panel behind its contents: the frame's inset and
+ * outline would otherwise leave the two-line title touching the panel's edge.
+ */
+private val FramedWorkspaceTopBarHeight = 50.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,10 +76,12 @@ internal fun WorkspaceTopBar(
     actions: WorkspaceActions,
 ) {
     val titleBar = AppTheme.titleBar
-    TitleBarBackground(barHeight = WorkspaceTopBarHeight) {
+    val barHeight =
+        if (titleBarHasFramedPanel) FramedWorkspaceTopBarHeight else WorkspaceTopBarHeight
+    TitleBarBackground(barHeight = barHeight) {
         TopAppBar(
             modifier = Modifier.testTag("workspace_top_bar"),
-            expandedHeight = WorkspaceTopBarHeight,
+            expandedHeight = barHeight,
             colors = titleBarColors(),
             navigationIcon = {
                 if (!isExpanded) {

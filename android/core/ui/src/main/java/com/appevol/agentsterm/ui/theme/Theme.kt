@@ -19,6 +19,7 @@ import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,14 +66,34 @@ fun AgentsTermTheme(
     }
 }
 
-/** Paints the theme's title bar behind a top app bar that uses [titleBarColors]. */
+/**
+ * Whether the theme seats the title bar's contents on a framed panel (the comic and steampunk sky
+ * bars). The frame and its drop shadow take room from the bar, so a compact bar needs to be taller
+ * in these themes to keep the same clearance around its contents.
+ */
+val titleBarHasFramedPanel: Boolean
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.titleBar.sky != null
+
+/**
+ * Paints the theme's title bar behind a top app bar of height [barHeight] that uses
+ * [titleBarColors].
+ *
+ * A framed panel casts a drop shadow below itself, so the bar grows by the shadow's depth there:
+ * that keeps the contents centered on the panel rather than on the panel plus its shadow.
+ */
 @Composable
 fun TitleBarBackground(
     modifier: Modifier = Modifier,
     barHeight: Dp = 64.dp,
     content: @Composable () -> Unit,
 ) {
-    Box(modifier = modifier.barBackground(AppTheme.chrome.titleBar, barHeight = barHeight)) {
+    val shadow = if (titleBarHasFramedPanel) ComicShadowOffset else 0.dp
+    Box(
+        modifier =
+            modifier
+                .barBackground(AppTheme.chrome.titleBar, barHeight = barHeight + shadow)
+                .padding(bottom = shadow),
+    ) {
         content()
     }
 }
