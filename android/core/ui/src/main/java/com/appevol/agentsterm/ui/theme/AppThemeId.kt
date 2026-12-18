@@ -23,8 +23,8 @@ enum class AppThemeId(val storageKey: String) {
     /** A brass workshop: parchment panels in riveted frames, gears, and an airship overhead. */
     STEAMPUNK("steampunk"),
 
-    /** Frosted, see-through panels over a night sky lit by violet and blue lights. */
-    NIGHT_GLASS("night_glass"),
+    /** Neo-Tokyo obsidian panels with chamfered neon cyan and magenta HUD framing. */
+    CYBERPUNK("cyberpunk"),
 
     /** Evergreen winter night with holly crimson, candlelight gold, fairy lights and snow. */
     CHRISTMAS("christmas"),
@@ -36,9 +36,14 @@ enum class AppThemeId(val storageKey: String) {
     SYSTEM("system");
 
     companion object {
+        private const val LEGACY_NIGHT_GLASS_KEY = "night_glass"
+
         val Default = RETRO_DESKTOP
 
         fun fromStorageKey(key: String?): AppThemeId =
-            entries.firstOrNull { it.storageKey == key } ?: Default
+            when (key) {
+                LEGACY_NIGHT_GLASS_KEY -> CYBERPUNK
+                else -> entries.firstOrNull { it.storageKey == key } ?: Default
+            }
     }
 }

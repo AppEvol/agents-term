@@ -131,22 +131,28 @@ internal fun currentDrawerChrome(): DrawerChrome {
                     ),
                 settingsIconOverride = null,
             )
-        PanelStyle.Material ->
+        PanelStyle.Material -> {
+            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
             DrawerChrome(
                 finishedCountBadge =
                     StatusBadgeChrome(
                         containerColor = semantic.success.copy(alpha = 0.16f),
                         contentColor = semantic.success,
-                        border = null,
+                        border =
+                            if (isCyber) BorderStroke(1.dp, semantic.success.copy(alpha = 0.6f))
+                            else null,
                     ),
                 closedCountBadge =
                     StatusBadgeChrome(
                         containerColor = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
-                        border = null,
+                        border =
+                            if (isCyber) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
+                            else null,
                     ),
                 settingsIconOverride = null,
             )
+        }
     }
 }
 
@@ -162,7 +168,9 @@ fun ThemedPanelHeaderCard(
 ) {
     val header = AppTheme.chrome.panelHeader
     val panels = AppTheme.chrome.panels
-    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
+    val backdrop = AppTheme.chrome.backdrop
+    val isBotanical = backdrop is Backdrop.Botanical
+    val isCyber = backdrop is Backdrop.CyberCircuit
     val shape =
         when (panels) {
             PanelStyle.Retro -> RetroHeaderShape
@@ -189,7 +197,7 @@ fun ThemedPanelHeaderCard(
             when {
                 panels is PanelStyle.Inked -> null
                 panels is PanelStyle.Retro -> RetroWindowBorderStroke
-                isBotanical -> null
+                isBotanical || isCyber -> null
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -204,7 +212,13 @@ fun ThemedPanelHeaderCard(
                 )
                 .clip(shape)
                 .barBackground(header)
-                .then(if (isBotanical) Modifier.porcelainFrame(16.dp) else Modifier),
+                .then(
+                    when {
+                        isBotanical -> Modifier.porcelainFrame(16.dp)
+                        isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                        else -> Modifier
+                    },
+                ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -236,6 +250,7 @@ fun ThemedCompactActionChip(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
+    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
     val shape = themedCorner(8.dp)
     Surface(
         shape = shape,
@@ -251,7 +266,11 @@ fun ThemedCompactActionChip(
                 // Note: uses inks.ink (not inks.outline) so Steampunk uses SteamInk (0xFF2B1A0E).
                 is PanelStyle.Inked -> BorderStroke(1.5.dp, panels.inks.ink)
                 PanelStyle.Material ->
-                    BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
+                    BorderStroke(
+                        1.dp,
+                        if (isCyber) CyberpunkNeonCyan.copy(alpha = 0.78f)
+                        else AppTheme.colors.success.copy(alpha = 0.4f),
+                    )
             },
         modifier =
             modifier
@@ -278,7 +297,7 @@ fun ThemedCompactActionChip(
                 when (panels) {
                     PanelStyle.Retro -> RetroInk
                     is PanelStyle.Inked -> panels.inks.panel
-                    PanelStyle.Material -> AppTheme.colors.success
+                    PanelStyle.Material -> if (isCyber) CyberpunkCyan else AppTheme.colors.success
                 },
             maxLines = 1,
             softWrap = false,
@@ -380,6 +399,7 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material,
             is PanelStyle.Inked -> themedCorner(14.dp)
         }
+    val isCyber = chrome.backdrop is Backdrop.CyberCircuit
     val bg =
         when (panels) {
             is PanelStyle.Inked -> Color.Transparent
@@ -396,6 +416,12 @@ fun ThemedDrawerTabCard(
                         when {
                             selected -> scheme.primaryContainer
                             finished -> GardenTeaSageWash.copy(alpha = 0.78f)
+                            else -> scheme.surfaceContainer
+                        }
+                    isCyber ->
+                        when {
+                            selected -> CyberpunkSecondaryContainer.copy(alpha = 0.65f)
+                            finished -> CyberpunkMint.copy(alpha = 0.12f)
                             else -> scheme.surfaceContainer
                         }
                     selected -> scheme.primaryContainer.copy(alpha = 0.6f)
@@ -419,6 +445,12 @@ fun ThemedDrawerTabCard(
                         when {
                             selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
                             finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
+                            else -> BorderStroke(1.dp, scheme.outlineVariant)
+                        }
+                    isCyber ->
+                        when {
+                            selected -> null
+                            finished -> BorderStroke(1.25.dp, CyberpunkMint.copy(alpha = 0.72f))
                             else -> BorderStroke(1.dp, scheme.outlineVariant)
                         }
                     selected -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
@@ -486,7 +518,17 @@ fun ThemedDrawerTabCard(
                                 else panels.inks.cardShade,
                             )
                         PanelStyle.Material,
-                        PanelStyle.Retro -> Modifier
+                        PanelStyle.Retro ->
+                            if (isCyber && selected) {
+                                Modifier.cyberpunkHudFrame(
+                                    cut = CyberpunkMaxCut,
+                                    accentStart = CyberpunkNeonMagenta,
+                                    accentEnd = CyberpunkNeonCyan,
+                                    showTicks = false,
+                                )
+                            } else {
+                                Modifier
+                            }
                     },
                 )
                 .then(

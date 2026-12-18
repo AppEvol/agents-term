@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -37,6 +38,15 @@ import androidx.compose.ui.text.font.FontStyle as TextFontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * This container color for something that floats over content: laid on the theme's surface, so a
+ * translucent one becomes opaque. Colors that are already solid come back unchanged.
+ */
+@Composable
+@ReadOnlyComposable
+internal fun Color.solid(): Color =
+    if (alpha == 1f) this else compositeOver(MaterialTheme.colorScheme.surface)
 
 /**
  * Semantic surface container colors that adapt to translucent glass, textured paper, and retro
@@ -163,18 +173,24 @@ internal fun currentComposerChrome(): ComposerChrome {
                 actionButtonBorder = inkBorder(panels.inks, 1.5.dp),
                 attachButtonFill = panels.inks.action,
             )
-        PanelStyle.Material ->
+        PanelStyle.Material -> {
+            val isCyber = chrome.backdrop is Backdrop.CyberCircuit
             ComposerChrome(
                 dockColor = if (clearDock) Color.Transparent else scheme.surface,
                 dockTonalElevation = if (clearDock) 0.dp else 4.dp,
-                inputColor = scheme.surfaceContainerHigh,
-                inputBorderColor = scheme.outlineVariant,
-                inputBorderWidth = 1.dp,
-                inputAlertBorderWidth = 1.25.dp,
+                inputColor =
+                    if (isCyber) CyberpunkSurfaceContainer else scheme.surfaceContainerHigh,
+                inputBorderColor =
+                    if (isCyber) CyberpunkNeonCyan.copy(alpha = 0.78f) else scheme.outlineVariant,
+                inputBorderWidth = if (isCyber) 1.25.dp else 1.dp,
+                inputAlertBorderWidth = 1.5.dp,
                 actionButtonShape = CircleShape,
-                actionButtonBorder = null,
+                actionButtonBorder =
+                    if (isCyber) BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.55f))
+                    else null,
                 attachButtonFill = scheme.surfaceContainerHighest,
             )
+        }
     }
 }
 
@@ -281,7 +297,9 @@ fun ThemedSummaryCard(
     content: @Composable () -> Unit,
 ) {
     val panels = AppTheme.chrome.panels
-    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
+    val backdrop = AppTheme.chrome.backdrop
+    val isBotanical = backdrop is Backdrop.Botanical
+    val isCyber = backdrop is Backdrop.CyberCircuit
     val shape = themedCorner(14.dp)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
     Surface(
@@ -290,7 +308,7 @@ fun ThemedSummaryCard(
         border =
             when {
                 panels is PanelStyle.Inked -> inkBorder(panels.inks)
-                isBotanical -> null
+                isBotanical || isCyber -> null
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -301,6 +319,7 @@ fun ThemedSummaryCard(
                             .background(surfaceColor)
                             .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
                     isBotanical -> Modifier.porcelainFrame(14.dp)
+                    isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                     else -> Modifier
                 },
             ),
@@ -324,17 +343,31 @@ fun ThemedHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
-    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
+    val backdrop = AppTheme.chrome.backdrop
+    val isBotanical = backdrop is Backdrop.Botanical
+    val isCyber = backdrop is Backdrop.CyberCircuit
     Surface(
         shape = themedCorner(22.dp),
-        color = if (isBotanical) GardenTeaPorcelain else DarkBackground,
+        color =
+            when {
+                isBotanical -> GardenTeaPorcelain
+                isCyber -> CyberpunkObsidian
+                else -> DarkBackground
+            },
         border =
             when {
                 panels is PanelStyle.Inked -> inkBorder(panels.inks)
-                isBotanical -> null
+                isBotanical || isCyber -> null
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
-        modifier = modifier.then(if (isBotanical) Modifier.porcelainFrame(22.dp) else Modifier),
+        modifier =
+            modifier.then(
+                when {
+                    isBotanical -> Modifier.porcelainFrame(22.dp)
+                    isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                    else -> Modifier
+                },
+            ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (panels) {
@@ -351,7 +384,6 @@ fun ThemedHeroCard(
                 }
                 PanelStyle.Retro -> RetroHillBackdrop(modifier = Modifier.fillMaxSize())
                 PanelStyle.Material -> {
-                    val backdrop = AppTheme.chrome.backdrop
                     when (backdrop) {
                         is Backdrop.CodeRain ->
                             CodeRain(
@@ -369,10 +401,14 @@ fun ThemedHeroCard(
                                 texture = backdrop.texture,
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_garden"),
                             )
+                        is Backdrop.CyberCircuit ->
+                            CyberpunkHeroScene(
+                                texture = backdrop.texture,
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_cyber"),
+                            )
                         Backdrop.Plain,
                         is Backdrop.Paper,
-                        is Backdrop.Gearwork,
-                        is Backdrop.Glow ->
+                        is Backdrop.Gearwork ->
                             Image(
                                 painter = painterResource(id = backdropImageRes),
                                 contentDescription = title,
@@ -382,9 +418,24 @@ fun ThemedHeroCard(
                     }
                     if (!isBotanical) {
                         val isSnowfall = backdrop is Backdrop.Snowfall
-                        val scrimBase = if (isSnowfall) ChristmasNight else DarkBackground
-                        val scrimStartAlpha = if (isSnowfall) 0.88f else 0.92f
-                        val scrimMidAlpha = if (isSnowfall) 0.50f else 0.65f
+                        val scrimBase =
+                            when {
+                                isSnowfall -> ChristmasNight
+                                isCyber -> CyberpunkObsidian
+                                else -> DarkBackground
+                            }
+                        val scrimStartAlpha =
+                            when {
+                                isSnowfall -> 0.88f
+                                isCyber -> 0.94f
+                                else -> 0.92f
+                            }
+                        val scrimMidAlpha =
+                            when {
+                                isSnowfall -> 0.50f
+                                isCyber -> 0.72f
+                                else -> 0.65f
+                            }
                         Box(
                             modifier =
                                 Modifier.fillMaxSize()
@@ -410,29 +461,33 @@ fun ThemedHeroCard(
                     is PanelStyle.Inked -> HeroBanner(text = bannerText, inks = panels.inks)
                     PanelStyle.Material,
                     PanelStyle.Retro -> {
-                        val isSnowfall = AppTheme.chrome.backdrop is Backdrop.Snowfall
+                        val isSnowfall = backdrop is Backdrop.Snowfall
                         val badgeContainer =
                             when {
                                 isBotanical -> GardenTeaHeroBadgeBg
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.22f)
+                                isCyber -> CyberpunkHeroBadgeBg
                                 else -> AgentsTermBlue.copy(alpha = 0.22f)
                             }
                         val badgeBorder =
                             when {
                                 isBotanical -> GardenTeaGilt.copy(alpha = 0.7f)
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.45f)
+                                isCyber -> CyberpunkHeroBadgeBorder.copy(alpha = 0.75f)
                                 else -> AgentsTermBlue.copy(alpha = 0.45f)
                             }
                         val iconTint =
                             when {
                                 isBotanical -> GardenTeaGiltLight
                                 isSnowfall -> ChristmasGold
+                                isCyber -> CyberpunkMint
                                 else -> AgentsTermEmerald
                             }
                         val badgeText =
                             when {
                                 isBotanical -> GardenTeaHeroBadgeText
                                 isSnowfall -> ChristmasSnow
+                                isCyber -> CyberpunkInk
                                 else -> DarkOnSurface
                             }
                         Surface(
@@ -465,6 +520,7 @@ fun ThemedHeroCard(
                     when {
                         panels is PanelStyle.Inked -> panels.inks.ink
                         isBotanical -> GardenTeaInk
+                        isCyber -> CyberpunkInk
                         else -> DarkOnSurface
                     }
                 Column(
@@ -474,7 +530,7 @@ fun ThemedHeroCard(
                             panels is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
                             isBotanical -> Modifier.fillMaxWidth(0.68f)
                             panels is PanelStyle.Material &&
-                                AppTheme.chrome.backdrop is Backdrop.Snowfall ->
+                                (backdrop is Backdrop.Snowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)
                             else -> Modifier
                         },

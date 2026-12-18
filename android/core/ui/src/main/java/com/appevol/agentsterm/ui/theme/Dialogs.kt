@@ -207,21 +207,26 @@ fun ThemedDropdownMenu(
                 content = content,
             )
         PanelStyle.Material,
-        PanelStyle.Retro ->
+        PanelStyle.Retro -> {
+            val backdrop = AppTheme.chrome.backdrop
+            val isCyber = backdrop is Backdrop.CyberCircuit
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = onDismissRequest,
                 modifier = modifier,
-                shape = MenuDefaults.shape,
+                shape = if (isCyber) themedCorner(10.dp) else MenuDefaults.shape,
                 containerColor = MenuDefaults.containerColor.solid(),
                 border =
-                    if (AppTheme.chrome.backdrop is Backdrop.Botanical) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    } else {
-                        null
+                    when (backdrop) {
+                        is Backdrop.Botanical ->
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        is Backdrop.CyberCircuit ->
+                            BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.6f))
+                        else -> null
                     },
                 content = content,
             )
+        }
     }
 }
 

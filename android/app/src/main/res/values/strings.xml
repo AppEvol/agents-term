@@ -265,8 +265,8 @@
     <string name="theme_comic_description">A bright comic page: inked panels, halftone dots and a caped robot.</string>
     <string name="theme_steampunk_name">Steampunk</string>
     <string name="theme_steampunk_description">A brass workshop: riveted parchment panels, gears and an airship overhead.</string>
-    <string name="theme_night_glass_name">Night Glass</string>
-    <string name="theme_night_glass_description">Frosted glass panels over a violet night glow.</string>
+    <string name="theme_cyberpunk_name">Cyberpunk</string>
+    <string name="theme_cyberpunk_description">Neo-Tokyo obsidian panels with chamfered neon cyan and magenta HUD trim.</string>
     <string name="theme_christmas_name">Christmas</string>
     <string name="theme_christmas_description">Evergreen winter night with holly crimson, candlelight gold and snow.</string>
     <string name="theme_garden_tea_name">Garden Tea</string>

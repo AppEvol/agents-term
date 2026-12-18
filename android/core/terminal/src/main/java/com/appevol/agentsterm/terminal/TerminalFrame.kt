@@ -515,30 +515,32 @@ data class TerminalThemePalette(
                     ),
             )
 
-        /** The Night Glass app theme's night sky, with the stock dark colors leaning violet. */
-        val NightGlass =
+        /**
+         * Neo-Tokyo obsidian terminal with electric cyan, hot magenta, and cyber-yellow accents.
+         */
+        val Cyberpunk =
             TerminalThemePalette(
-                foregroundRgb = 0xE9E6FF,
-                backgroundRgb = 0x0B0A1C,
-                cursorRgb = 0xB7A6FF,
+                foregroundRgb = 0xF0F6FF,
+                backgroundRgb = 0x080914,
+                cursorRgb = 0x2AEFFF,
                 ansi16Rgb =
                     intArrayOf(
-                        0x4A4770,
-                        0xFF6B81,
-                        0x4ADE80,
-                        0xFBBF24,
-                        0x7AA2FF,
-                        0xC4A1FF,
-                        0x5EDCE6,
-                        0xC2BDE6,
-                        0x7672A0,
-                        0xFF9CAB,
-                        0x7CF0A4,
-                        0xFFD866,
-                        0xA5C0FF,
-                        0xE0A8FF,
-                        0x8EEBF2,
-                        0xF1EEFF,
+                        0x262B4A,
+                        0xFF4D6D,
+                        0x1EF5A0,
+                        0xFFD32A,
+                        0x2AEFFF,
+                        0xFF63AB,
+                        0x00D4E6,
+                        0xC4D0EE,
+                        0x5A648E,
+                        0xFF7A94,
+                        0x5CFFB9,
+                        0xFFE466,
+                        0x7AF7FF,
+                        0xFF94C8,
+                        0x66EEFF,
+                        0xF0F6FF,
                     ),
             )
 
