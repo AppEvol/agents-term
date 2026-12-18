@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -44,7 +42,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.ClipEntry
@@ -80,6 +77,7 @@ import com.appevol.agentsterm.ui.markdown.applyPlainTextSearchHighlight
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -811,7 +809,9 @@ private fun ToolCallDetailBlock(
                         if (wrapLines) {
                             Modifier.fillMaxWidth()
                         } else {
-                            Modifier.fillMaxWidth().horizontalScroll(scrollState)
+                            Modifier.fillMaxWidth()
+                                .horizontalFadingEdges(scrollState)
+                                .horizontalScroll(scrollState)
                         }
                     val detailStyle =
                         MaterialTheme.typography.bodySmall.copy(
@@ -857,37 +857,6 @@ private fun ToolCallDetailBlock(
                             softWrap = wrapLines,
                             modifier = detailModifier,
                         )
-                    }
-                }
-                if (!wrapLines && (scrollState.canScrollBackward || scrollState.canScrollForward)) {
-                    Box(modifier = Modifier.matchParentSize()) {
-                        if (scrollState.canScrollBackward) {
-                            Box(
-                                modifier =
-                                    Modifier.align(Alignment.CenterStart)
-                                        .fillMaxHeight()
-                                        .width(20.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(surfaceColor, Color.Transparent),
-                                            ),
-                                        ),
-                            )
-                        }
-                        if (scrollState.canScrollForward) {
-                            Box(
-                                modifier =
-                                    Modifier.align(Alignment.CenterEnd)
-                                        .fillMaxHeight()
-                                        .width(24.dp)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(Color.Transparent, surfaceColor),
-                                            ),
-                                        )
-                                        .testTag("tool_detail_overflow_${kind}_$toolCallId"),
-                            )
-                        }
                     }
                 }
             }

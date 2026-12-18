@@ -29,7 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 /** Longest `/query` that still opens the suggestions; skill ids are at most 64 characters. */
 private const val MAX_SLASH_QUERY_CHARS = 64
@@ -131,10 +133,12 @@ internal fun SlashSkillSuggestions(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth().testTag("slash_skill_suggestions"),
     ) {
+        val scrollState = rememberScrollState()
         Column(
             modifier =
                 Modifier.heightIn(max = 264.dp)
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(scrollState, StripFadeLength)
+                    .verticalScroll(scrollState)
                     .padding(vertical = 6.dp),
         ) {
             for (skill in matches) {

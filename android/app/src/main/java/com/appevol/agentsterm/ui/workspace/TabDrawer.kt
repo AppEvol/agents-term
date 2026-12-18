@@ -100,6 +100,7 @@ import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.sidebarBackdrop
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -472,7 +473,7 @@ fun TabSidebarBody(
                     LaunchedEffect(trimmedQuery) { listState.scrollToItem(0) }
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().verticalFadingEdges(listState),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(pinnedTabs, key = { it.id }) { tab ->

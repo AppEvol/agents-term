@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.LinkedHashMap
 
@@ -1037,6 +1038,7 @@ private fun Modifier.tableContainer(
         .then(
             if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier,
         )
+        .horizontalFadingEdges(scrollState)
         .horizontalScroll(scrollState)
         .drawBehind {
             drawTableChrome(

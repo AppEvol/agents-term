@@ -84,12 +84,15 @@ import com.appevol.agentsterm.reminders.ui.NotePickerSheet
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedSwitch
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -427,7 +430,10 @@ internal fun NewTabSheetContent(
         LazyColumn(
             state = listState,
             modifier =
-                Modifier.fillMaxWidth().weight(1f, fill = false).testTag("new_tab_sheet_list"),
+                Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalFadingEdges(listState)
+                    .testTag("new_tab_sheet_list"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -792,10 +798,12 @@ internal fun NewTabSheetContent(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val modelScrollState = rememberScrollState()
                         Row(
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
+                                    .horizontalFadingEdges(modelScrollState, StripFadeLength)
+                                    .horizontalScroll(modelScrollState)
                                     .selectableGroup(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -1233,7 +1241,10 @@ private fun DirectorySubfoldersSection(
         val normalizedCwd = currentCwd.trim().trimEnd('/')
         LazyRow(
             state = dirRowState,
-            modifier = Modifier.fillMaxWidth().testTag("new_tab_dir_chips"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .horizontalFadingEdges(dirRowState, StripFadeLength)
+                    .testTag("new_tab_dir_chips"),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(visibleDirs, key = { it.path }) { dir ->

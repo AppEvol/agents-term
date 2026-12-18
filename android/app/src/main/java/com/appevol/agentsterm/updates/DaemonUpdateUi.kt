@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -78,6 +79,7 @@ import com.appevol.agentsterm.ui.credentialDialogSecurePolicy
 import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -85,6 +87,7 @@ import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 @Composable
 internal fun formatUpdatePhaseLabel(status: DaemonUpdateStatus): String {
@@ -575,8 +578,12 @@ internal fun BreakglassSshRollbackDialog(
             )
         },
         text = {
+            val dialogScrollState = rememberScrollState()
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .verticalFadingEdges(dialogScrollState, CompactFadeLength)
+                        .verticalScroll(dialogScrollState),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -724,15 +731,19 @@ internal fun BreakglassSshRollbackDialog(
                 }
 
                 if (sshRollbackState.logs.isNotEmpty()) {
+                    val logsScrollState = rememberScrollState()
+                    val logsShape = themedCorner(8.dp)
                     Column(
                         modifier =
                             Modifier.fillMaxWidth()
                                 .heightIn(max = 150.dp)
-                                .verticalScroll(rememberScrollState())
+                                .clip(logsShape)
                                 .background(
                                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    shape = themedCorner(8.dp),
+                                    shape = logsShape,
                                 )
+                                .verticalFadingEdges(logsScrollState, CompactFadeLength)
+                                .verticalScroll(logsScrollState)
                                 .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {

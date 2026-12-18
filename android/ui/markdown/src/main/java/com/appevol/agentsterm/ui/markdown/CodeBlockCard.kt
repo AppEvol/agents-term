@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.markdown.ui.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
 
@@ -117,6 +118,12 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
                     )
                 }
             }
+            val scrollState = rememberScrollState()
+            val codeModifier =
+                Modifier.fillMaxWidth()
+                    .horizontalFadingEdges(scrollState)
+                    .horizontalScroll(scrollState)
+                    .padding(12.dp)
             if (highlightedCode != null) {
                 Text(
                     text = highlightedCode,
@@ -124,10 +131,7 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp),
+                    modifier = codeModifier,
                 )
             } else {
                 Text(
@@ -136,10 +140,7 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp),
+                    modifier = codeModifier,
                 )
             }
         }

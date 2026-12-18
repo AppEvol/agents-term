@@ -334,7 +334,8 @@ fun VirtualizedCodeBlockChunk(
                         borderWidthPx = CodeBlockBorderWidth.toPx(),
                         cornerRadiusPx = effectiveCorner.toPx(),
                     )
-                },
+                }
+                .sharedHorizontalFadingEdges(scrollState),
         content = {
             if (highlightedText != null) {
                 Text(

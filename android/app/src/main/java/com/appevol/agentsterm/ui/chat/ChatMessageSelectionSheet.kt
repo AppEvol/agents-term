@@ -67,6 +67,7 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -406,11 +407,13 @@ internal fun ChatMessageSelectionSheetContent(
             modifier = Modifier.padding(top = 12.dp),
         )
 
+        val bodyScrollState = rememberScrollState()
         Column(
             modifier =
                 Modifier.fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(bodyScrollState)
+                    .verticalScroll(bodyScrollState)
                     .padding(horizontal = 20.dp, vertical = 16.dp)
                     .testTag("select_text_sheet_body"),
         ) {

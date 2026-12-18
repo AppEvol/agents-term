@@ -59,6 +59,7 @@ import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,12 +155,14 @@ internal fun ModelPickerSheetContent(
     val showUsagePanel =
         usageState.isLoading || usageState.response != null || usageState.error != null
 
+    val scrollState = rememberScrollState()
     Column(
         modifier =
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalFadingEdges(scrollState)
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .testTag("model_picker_sheet"),

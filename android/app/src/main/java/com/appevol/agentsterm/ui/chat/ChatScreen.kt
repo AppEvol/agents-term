@@ -93,6 +93,7 @@ import com.appevol.agentsterm.ui.markdown.MarkdownSearchHighlight
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -841,6 +842,7 @@ internal fun ChatWorkspaceContent(
                     state = listState,
                     modifier =
                         Modifier.fillMaxSize()
+                            .verticalFadingEdges(listState)
                             .nestedScroll(autoScroll.nestedScrollConnection)
                             .chatFeedLongPressToSelect(
                                 listState = listState,

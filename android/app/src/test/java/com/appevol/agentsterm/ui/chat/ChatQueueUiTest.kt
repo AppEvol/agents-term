@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -473,8 +474,16 @@ class ChatQueueUiTest {
             .performClick()
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("queued_tray_scroll_fade_bottom").assertIsDisplayed()
-        composeRule.onNodeWithTag("queued_tray_scroll_fade_top").assertDoesNotExist()
+        val scrollRange =
+            composeRule
+                .onNodeWithTag("queued_messages_list")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+        assertEquals(0f, scrollRange.value(), 0.01f)
+        assertTrue(
+            "Expected expanded queued list to overflow vertically",
+            scrollRange.maxValue() > 0f,
+        )
     }
 
     @Test

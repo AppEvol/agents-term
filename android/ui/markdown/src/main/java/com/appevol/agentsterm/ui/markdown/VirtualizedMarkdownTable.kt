@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -298,26 +299,32 @@ fun VirtualizedMarkdownTableRow(
 
     Layout(
         modifier =
-            modifier.clip(rowShape).sharedHorizontalScrollable(scrollState).drawWithContent {
-                drawVirtualizedRowBackgroundAndDividers(
-                    holder = chromeHolder,
-                    scrollOffsetPx = scrollState.offsetPx,
-                    isHeader = spec.isHeader,
-                    isFirstRow = spec.isFirstRow,
-                    headerBackground = tableStyle.headerBackground,
-                    borderColor = tableStyle.borderColor,
-                )
-                drawContent()
-                drawSlicedCardBorder(
-                    isFirst = spec.isFirstRow,
-                    isLast = spec.isLastRow,
-                    borderColor = tableStyle.borderColor,
-                    borderWidthPx = chromeHolder.lineWidthPx.toFloat(),
-                    cornerRadiusPx = effectiveCorner.toPx(),
-                    widthPx = chromeHolder.viewportWidth.toFloat(),
-                    heightPx = chromeHolder.rowHeight.toFloat(),
-                )
-            },
+            modifier
+                .clip(rowShape)
+                .sharedHorizontalScrollable(scrollState)
+                .drawWithContent {
+                    drawContent()
+                    drawSlicedCardBorder(
+                        isFirst = spec.isFirstRow,
+                        isLast = spec.isLastRow,
+                        borderColor = tableStyle.borderColor,
+                        borderWidthPx = chromeHolder.lineWidthPx.toFloat(),
+                        cornerRadiusPx = effectiveCorner.toPx(),
+                        widthPx = chromeHolder.viewportWidth.toFloat(),
+                        heightPx = chromeHolder.rowHeight.toFloat(),
+                    )
+                }
+                .sharedHorizontalFadingEdges(scrollState)
+                .drawBehind {
+                    drawVirtualizedRowBackgroundAndDividers(
+                        holder = chromeHolder,
+                        scrollOffsetPx = scrollState.offsetPx,
+                        isHeader = spec.isHeader,
+                        isFirstRow = spec.isFirstRow,
+                        headerBackground = tableStyle.headerBackground,
+                        borderColor = tableStyle.borderColor,
+                    )
+                },
         content = {
             for (column in 0 until columnCount) {
                 val align = (alignments.getOrNull(column) ?: MdAlign.Start).toTextAlign()

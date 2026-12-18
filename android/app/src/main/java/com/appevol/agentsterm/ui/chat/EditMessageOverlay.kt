@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -80,7 +81,9 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -592,8 +595,10 @@ private fun EditMessageComposerPill(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val textScrollState = rememberScrollState()
                     BasicTextField(
                         state = draft,
+                        scrollState = textScrollState,
                         enabled = !isSubmitting,
                         textStyle =
                             MaterialTheme.typography.bodyLarge.copy(
@@ -608,6 +613,7 @@ private fun EditMessageComposerPill(
                             ),
                         modifier =
                             Modifier.fillMaxWidth()
+                                .verticalFadingEdges(textScrollState, CompactFadeLength)
                                 .focusRequester(focusRequester)
                                 .testTag("edit_message_input"),
                     )

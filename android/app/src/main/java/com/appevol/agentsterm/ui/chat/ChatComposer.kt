@@ -72,7 +72,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -117,9 +116,12 @@ import com.appevol.agentsterm.skills.matchSlashSkills
 import com.appevol.agentsterm.skills.slashSkillQuery
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -185,6 +187,7 @@ private fun ComposerTextField(
     // into the old draft.
     key(draft, keyboard) {
         val interactionSource = remember { MutableInteractionSource() }
+        val textScrollState = rememberScrollState()
         val colors =
             TextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
@@ -202,6 +205,7 @@ private fun ComposerTextField(
             }
         BasicTextField(
             state = draft,
+            scrollState = textScrollState,
             textStyle =
                 keyboard.textStyle(
                     LocalTextStyle.current.merge(color = MaterialTheme.colorScheme.onSurface),
@@ -213,7 +217,15 @@ private fun ComposerTextField(
             decorator = { innerTextField ->
                 TextFieldDefaults.DecorationBox(
                     value = draft.text.toString(),
-                    innerTextField = innerTextField,
+                    innerTextField = {
+                        Box(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .verticalFadingEdges(textScrollState, CompactFadeLength),
+                        ) {
+                            innerTextField()
+                        }
+                    },
                     enabled = true,
                     singleLine = false,
                     visualTransformation = VisualTransformation.None,
@@ -254,7 +266,6 @@ internal fun queuedMessageLabel(item: QueuedMessage): String {
 private const val QUEUED_TRAY_COLLAPSED_LIMIT = 3
 private val QueuedTrayCollapsedMaxHeight = 160.dp
 private val QueuedTrayExpandedMaxHeight = 260.dp
-private val QueuedTrayScrollFadeHeight = 16.dp
 private val QueuedTrayScrollbarWidth = 3.dp
 
 @Composable
@@ -295,10 +306,6 @@ private fun QueuedMessagesTray(
         }
     }
     val hasScrollOverflow by remember(scrollState) { derivedStateOf { scrollState.maxValue > 0 } }
-    val canScrollBackward by
-        remember(scrollState) { derivedStateOf { scrollState.canScrollBackward } }
-    val canScrollForward by
-        remember(scrollState) { derivedStateOf { scrollState.canScrollForward } }
     val trayColor = MaterialTheme.colorScheme.surfaceContainer
     val scrollbarColor = AppTheme.colors.info.copy(alpha = 0.45f)
     val scrollbarTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -387,6 +394,7 @@ private fun QueuedMessagesTray(
                 Column(
                     modifier =
                         Modifier.fillMaxWidth()
+                            .verticalFadingEdges(scrollState, StripFadeLength)
                             .verticalScroll(scrollState)
                             .padding(end = if (hasScrollOverflow) 6.dp else 0.dp)
                             .testTag("queued_messages_list"),
@@ -482,34 +490,6 @@ private fun QueuedMessagesTray(
                             onDismiss = onDismissPending,
                         )
                     }
-                }
-                if (canScrollBackward) {
-                    Box(
-                        modifier =
-                            Modifier.align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .height(QueuedTrayScrollFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(trayColor, Color.Transparent),
-                                    ),
-                                )
-                                .testTag("queued_tray_scroll_fade_top"),
-                    )
-                }
-                if (canScrollForward) {
-                    Box(
-                        modifier =
-                            Modifier.align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(QueuedTrayScrollFadeHeight)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, trayColor),
-                                    ),
-                                )
-                                .testTag("queued_tray_scroll_fade_bottom"),
-                    )
                 }
             }
             if (expanded || hiddenCount > 0) {

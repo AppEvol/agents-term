@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -82,6 +83,7 @@ import com.appevol.agentsterm.ui.SecureWindowEffect
 import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -98,6 +100,7 @@ import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -476,11 +479,13 @@ fun ConnectScreen(
             modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding().imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
+            val screenScrollState = rememberScrollState()
             Column(
                 modifier =
                     Modifier.fillMaxWidth()
                         .widthIn(max = 580.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalFadingEdges(screenScrollState)
+                        .verticalScroll(screenScrollState)
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -1439,15 +1444,18 @@ private fun BootstrapConsoleCard(
             }
 
             if (state.logs.isNotEmpty()) {
+                val logsShape = themedCorner(10.dp)
                 Column(
                     modifier =
                         Modifier.fillMaxWidth()
                             .heightIn(max = 280.dp)
-                            .verticalScroll(logScrollState)
+                            .clip(logsShape)
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                shape = themedCorner(10.dp),
+                                shape = logsShape,
                             )
+                            .verticalFadingEdges(logScrollState, CompactFadeLength)
+                            .verticalScroll(logScrollState)
                             .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
