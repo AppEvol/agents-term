@@ -54,5 +54,6 @@ internal fun Modifier.background(gradient: BandedGradient): Modifier = drawBehin
 internal fun Modifier.barBackground(style: BarStyle, barHeight: Dp = 64.dp): Modifier {
     val base = if (style.bands != null) background(style.bands) else background(style.background)
     val withSky = style.sky?.let { base.skyBar(it, barHeight) } ?: base
-    return style.garland?.let { withSky.garlandBar(it) } ?: withSky
+    val withGarland = style.garland?.let { withSky.garlandBar(it) } ?: withSky
+    return style.botanical?.let { withGarland.botanicalBar(it) } ?: withGarland
 }

@@ -568,5 +568,34 @@ data class TerminalThemePalette(
                         0xFFFBF0,
                     ),
             )
+
+        /**
+         * Warm porcelain cream with deep forest-espresso text and botanical garden ANSI accents.
+         */
+        val GardenTea =
+            TerminalThemePalette(
+                foregroundRgb = 0x222A1F,
+                backgroundRgb = 0xFAF5E8,
+                cursorRgb = 0x8C464F,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x2C3528,
+                        0xA5333A,
+                        0x3A6B3E,
+                        0x9A6314,
+                        0x2F5E8A,
+                        0x6E4D82,
+                        0x2D6D67,
+                        0xD6CCB6,
+                        0x5A6454,
+                        0xC24A52,
+                        0x4E8752,
+                        0xB37A22,
+                        0x4478A8,
+                        0x87639C,
+                        0x3F8780,
+                        0xFFFDF8,
+                    ),
+            )
     }
 }

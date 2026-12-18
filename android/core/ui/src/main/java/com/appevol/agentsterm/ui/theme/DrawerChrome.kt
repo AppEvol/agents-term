@@ -162,6 +162,7 @@ fun ThemedPanelHeaderCard(
 ) {
     val header = AppTheme.chrome.panelHeader
     val panels = AppTheme.chrome.panels
+    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
     val shape =
         when (panels) {
             PanelStyle.Retro -> RetroHeaderShape
@@ -185,10 +186,11 @@ fun ThemedPanelHeaderCard(
         color = Color.Transparent,
         contentColor = header.content,
         border =
-            when (panels) {
-                is PanelStyle.Inked -> null
-                PanelStyle.Retro -> RetroWindowBorderStroke
-                PanelStyle.Material -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            when {
+                panels is PanelStyle.Inked -> null
+                panels is PanelStyle.Retro -> RetroWindowBorderStroke
+                isBotanical -> null
+                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
             modifier
@@ -201,7 +203,8 @@ fun ThemedPanelHeaderCard(
                     },
                 )
                 .clip(shape)
-                .barBackground(header),
+                .barBackground(header)
+                .then(if (isBotanical) Modifier.porcelainFrame(16.dp) else Modifier),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -389,6 +392,12 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> Color.Transparent
+                    chrome.backdrop is Backdrop.Botanical ->
+                        when {
+                            selected -> scheme.primaryContainer
+                            finished -> GardenTeaSageWash.copy(alpha = 0.78f)
+                            else -> scheme.surfaceContainer
+                        }
                     selected -> scheme.primaryContainer.copy(alpha = 0.6f)
                     finished -> semantic.success.copy(alpha = 0.08f)
                     else -> Color.Transparent
@@ -406,6 +415,12 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> null
+                    chrome.backdrop is Backdrop.Botanical ->
+                        when {
+                            selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
+                            finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
+                            else -> BorderStroke(1.dp, scheme.outlineVariant)
+                        }
                     selected -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
                     finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
                     else -> null

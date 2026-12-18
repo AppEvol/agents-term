@@ -62,6 +62,26 @@ internal data class BarStyle(
      * When set, the bar is trimmed with draped fairy lights and an accent edge. See Christmas.kt.
      */
     val garland: GarlandTrim? = null,
+    /**
+     * When set, the bar is trimmed with a gilded botanical vine and rosebuds (or corner flourishes
+     * when [BotanicalTrim.subtle]). See GardenTea.kt.
+     */
+    val botanical: BotanicalTrim? = null,
+)
+
+/**
+ * Gilded botanical vine with sage leaves and tiny rosebuds along the bottom edge of a title bar, or
+ * a gentle sage header wash with corner flourishes when [subtle] is true. See GardenTea.kt.
+ */
+@Immutable
+internal data class BotanicalTrim(
+    val vine: Color,
+    val leaf: Color,
+    val blossom: Color,
+    val blossomLight: Color,
+    val accentEdge: Color,
+    val headerWash: Color? = null,
+    val subtle: Boolean = false,
 )
 
 /**
@@ -170,6 +190,18 @@ internal data class SnowfallTexture(
 )
 
 /**
+ * A sunlit English garden linen backdrop: whisper-soft botanical [leaf] line art, blush [blossom]
+ * petals, warm [sunlight] glow, and soft [sageMist] washes. See GardenTea.kt.
+ */
+@Immutable
+internal data class BotanicalTexture(
+    val leaf: Color,
+    val blossom: Color,
+    val sunlight: Color,
+    val sageMist: Color,
+)
+
+/**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
  * [warm] at the bottom, over faint [stain]s.
  */
@@ -202,6 +234,9 @@ internal sealed interface Backdrop {
 
     /** Quiet winter snowfall on screens and a festive night scene on the connect hero. */
     data class Snowfall(val texture: SnowfallTexture) : Backdrop
+
+    /** Sunlit botanical linen watermarks on screens and an afternoon tea garden connect hero. */
+    data class Botanical(val texture: BotanicalTexture) : Backdrop
 }
 
 /**
@@ -263,12 +298,13 @@ internal sealed interface PrimaryActionStyle {
 
     /**
      * Filled with [brush], and so is every button a screen expects you to press. A disabled one
-     * falls back to [fill].
+     * falls back to [fill]. When [border] is set, a crisp hairline trim outlines the button.
      */
     data class Brushed(
         val brush: Brush,
         override val content: Color,
         override val fill: Color,
+        val border: Color? = null,
     ) : PrimaryActionStyle
 }
 
@@ -306,7 +342,8 @@ internal data class ChromeStyle(
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> false
                 is Backdrop.Glow,
-                is Backdrop.Snowfall -> true
+                is Backdrop.Snowfall,
+                is Backdrop.Botanical -> true
             }
 }
 
@@ -323,6 +360,9 @@ internal enum class FontStyle {
 
     /** Hand lettering, like a comic. */
     COMIC,
+
+    /** Classic serif titles and headings paired with readable sans-serif body text. */
+    SERIF,
 }
 
 /**

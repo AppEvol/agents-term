@@ -59,7 +59,7 @@ style:
         reason: 'AppThemeSpec belongs in ui/theme/. Use AppTheme semantic tokens or ThemePreviewSwatch.'
       - value: 'com.appevol.agentsterm.ui.theme.appThemeSpec'
         reason: 'appThemeSpec belongs in ui/theme/. Use ThemePreviewSwatch for theme previews.'
-    forbiddenPatterns: '^com\.appevol\.agentsterm\.ui\.theme\.((Backdrop|PanelStyle|PrimaryActionStyle|PanelFrame|FontStyle)(\.|$)|Retro|Comic|Brass|Steam|Hacking90s|Glass|Christmas|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|Gearwork|Glow|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|inkPanel|inkBorder|panelEdges|halftoneEnds|popStrokes|barBackground|background$|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|retroTab)'
+    forbiddenPatterns: '^com\.appevol\.agentsterm\.ui\.theme\.((Backdrop|PanelStyle|PrimaryActionStyle|PanelFrame|FontStyle)(\.|$)|Retro|Comic|Brass|Steam|Hacking90s|Glass|Christmas|GardenTea|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Glow|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|inkPanel|inkBorder|porcelainFrame|panelEdges|halftoneEnds|popStrokes|barBackground|background$|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|retroTab)'
 
 complexity:
   LargeClass:
