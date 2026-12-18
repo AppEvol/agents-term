@@ -8,7 +8,6 @@ import android.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -149,16 +148,8 @@ class RealVmDockerE2ETest {
     }
 
     private fun createTab(agentType: String, name: String) {
-        val hasEmptyButton =
-            composeRule
-                .onAllNodes(hasTestTag("empty_new_tab_button"))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        if (hasEmptyButton) {
-            composeRule.onNodeWithTag("empty_new_tab_button").performClick()
-        } else {
-            composeRule.onNodeWithTag("quick_tab_new_button").performClick()
-        }
+        waitForTag("quick_tab_new_button")
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
         if (agentType == "shell") {
@@ -339,7 +330,6 @@ class RealVmDockerE2ETest {
         // real Docker VM and references them via Markdown image + file link; app fetches both via
         // GET /api/tabs/{id}/image, renders them inline, and opens the full-screen zoom viewer.
         sendComposerMessage("INLINE_IMAGE_DEMO")
-        waitForText("Generated inline theme previews:", substring = true, timeoutMs = 20_000L)
         waitForCondition("2 inline VM images rendered from real daemon", timeoutMs = 25_000L) {
             composeRule
                 .onAllNodesWithTag("markdown_inline_image")
@@ -354,6 +344,10 @@ class RealVmDockerE2ETest {
         waitForTag("inline_image_viewer_copy_path", timeoutMs = 10_000L)
         composeRule.onNodeWithTag("inline_image_viewer_close").performClick()
         waitForTagGone("inline_image_viewer", timeoutMs = 10_000L)
+        composeRule
+            .onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasText("Generated inline theme previews:", substring = true))
+        waitForText("Generated inline theme previews:", substring = true, timeoutMs = 10_000L)
     }
 
     @Test
@@ -361,16 +355,8 @@ class RealVmDockerE2ETest {
         bootstrapOverRealSsh()
 
         // Create a Shell tab using the default Interactive terminal (PTY) mode.
-        val hasEmptyButton =
-            composeRule
-                .onAllNodes(hasTestTag("empty_new_tab_button"))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        if (hasEmptyButton) {
-            composeRule.onNodeWithTag("empty_new_tab_button").performClick()
-        } else {
-            composeRule.onNodeWithTag("quick_tab_new_button").performClick()
-        }
+        waitForTag("quick_tab_new_button")
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         waitForTag("new_tab_shell_mode_pty")
