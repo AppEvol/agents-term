@@ -57,12 +57,32 @@ internal class FakeDaemonExtraRoutes(
         val html: String,
     )
 
+    private data class StoredInlineImage(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val etag: String,
+    )
+
     private val attachmentCounter = AtomicInteger(0)
     private val artifactCounter = AtomicInteger(0)
     private val attachmentsByTab = mutableMapOf<String, LinkedHashMap<String, StoredAttachment>>()
+    private val inlineImagesByTab = mutableMapOf<String, MutableMap<String, StoredInlineImage>>()
     private val artifactsByTab = mutableMapOf<String, LinkedHashMap<String, StoredArtifact>>()
     private val ptyInitialBytesByTab = mutableMapOf<String, ByteArray>()
     val recordedPtyInputs: MutableList<Pair<String, ByteArray>> = CopyOnWriteArrayList()
+
+    fun seedInlineImage(
+        tabId: String,
+        path: String,
+        bytes: ByteArray,
+        mimeType: String = "image/png",
+        etag: String = "\"fake-${path.hashCode()}\"",
+    ) {
+        synchronized(lock) {
+            inlineImagesByTab.getOrPut(tabId) { LinkedHashMap() }[path] =
+                StoredInlineImage(bytes = bytes.copyOf(), mimeType = mimeType, etag = etag)
+        }
+    }
 
     fun seedPtyOutput(tabId: String, bytes: ByteArray) {
         synchronized(lock) { ptyInitialBytesByTab[tabId] = bytes.copyOf() }
@@ -89,6 +109,7 @@ internal class FakeDaemonExtraRoutes(
         request: RecordedRequest,
     ): MockResponse? =
         handleAttachmentsRoute(method, path, request)
+            ?: handleInlineImageRoute(method, path, request)
             ?: handleArtifactsRoute(method, path, request)
             ?: handlePtyRoute(method, path)
 
@@ -286,6 +307,49 @@ internal class FakeDaemonExtraRoutes(
             .setResponseCode(200)
             .addHeader("Content-Type", stored.meta.mimeType)
             .addHeader("Cache-Control", "private, max-age=31536000, immutable")
+            .setBody(Buffer().write(stored.bytes))
+    }
+
+    private fun handleInlineImageRoute(
+        method: String,
+        path: String,
+        request: RecordedRequest,
+    ): MockResponse? {
+        val match = Regex("^/api/tabs/([^/]+)/image$").matchEntire(path) ?: return null
+        if (method != "GET") {
+            return jsonResponse(405, """{"error":"Method not allowed"}""")
+        }
+        val tabId = match.groupValues[1]
+        val tab =
+            synchronized(lock) { findTabLocked(tabId) }
+                ?: return jsonResponse(404, """{"error":"Tab not found"}""")
+        val requestedPath = request.requestUrl?.queryParameter("path")?.trim().orEmpty()
+        if (requestedPath.isEmpty()) {
+            return jsonResponse(400, """{"error":"Invalid path"}""")
+        }
+        val stored =
+            synchronized(lock) {
+                inlineImagesByTab[tab.id]?.get(requestedPath)
+                    ?: inlineImagesByTab[tab.id]?.get("${tab.cwd.trimEnd('/')}/$requestedPath")
+            } ?: return jsonResponse(404, """{"error":"Image not found"}""")
+        if (sniffImageType(stored.bytes) == null) {
+            return jsonResponse(415, """{"error":"File is not a supported image"}""")
+        }
+        val ifNoneMatch = request.getHeader("If-None-Match")?.trim()
+        if (ifNoneMatch != null && ifNoneMatch == stored.etag) {
+            return MockResponse()
+                .setResponseCode(304)
+                .addHeader("Content-Type", stored.mimeType)
+                .addHeader("ETag", stored.etag)
+                .addHeader("Cache-Control", "private, no-cache")
+                .addHeader("X-Content-Type-Options", "nosniff")
+        }
+        return MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", stored.mimeType)
+            .addHeader("ETag", stored.etag)
+            .addHeader("Cache-Control", "private, no-cache")
+            .addHeader("X-Content-Type-Options", "nosniff")
             .setBody(Buffer().write(stored.bytes))
     }
 

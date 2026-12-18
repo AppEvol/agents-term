@@ -155,6 +155,14 @@ class FakeAgentsTermDaemon(
 
     fun seedPtyOutput(tabId: String, bytes: ByteArray) = extraRoutes.seedPtyOutput(tabId, bytes)
 
+    fun seedInlineImage(
+        tabId: String,
+        path: String,
+        bytes: ByteArray,
+        mimeType: String = "image/png",
+        etag: String = "\"fake-${path.hashCode()}\"",
+    ) = extraRoutes.seedInlineImage(tabId, path, bytes, mimeType, etag)
+
     fun recordedPtyInputs(): List<Pair<String, ByteArray>> = extraRoutes.recordedPtyInputs.toList()
 
     private fun withMessageMetaLocked(tab: TabRecord): TabRecord {

@@ -219,6 +219,7 @@ class MarkdownSecurityFuzzTest {
                 block.header.cells.forEach(visit)
                 block.rows.forEach { row -> row.cells.forEach(visit) }
             }
+            is MdBlock.Image -> visit(listOf(MdInline.Image(block.target, block.alt)))
             is MdBlock.CodeBlock,
             is MdBlock.MathBlock,
             MdBlock.Rule -> Unit

@@ -34,6 +34,7 @@ import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
+import com.appevol.agentsterm.ui.chat.LocalVmInlineImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,6 +86,7 @@ class BenchmarkActivity : ComponentActivity() {
             AgentsTermTheme(theme = theme) {
                 CompositionLocalProvider(
                     LocalAttachmentImages provides viewModel.attachmentImages,
+                    LocalVmInlineImages provides viewModel.vmInlineImages,
                 ) {
                     Box(
                         modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },

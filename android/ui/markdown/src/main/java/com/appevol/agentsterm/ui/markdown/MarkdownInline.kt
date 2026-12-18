@@ -387,7 +387,7 @@ private val ENV_ASSIGNMENT_PREFIX = Regex("^[A-Za-z_][A-Za-z0-9_]*=")
 private val BARE_FILENAME =
     Regex("^(?:\\.[A-Za-z0-9][A-Za-z0-9._-]*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+)$")
 
-private fun isWebUrl(url: String): Boolean =
+internal fun isWebUrl(url: String): Boolean =
     !hasForbiddenControlChar(url) && webSchemes.any { url.startsWith(it, ignoreCase = true) }
 
 /**
@@ -630,6 +630,20 @@ private fun AnnotatedString.Builder.appendInline(
             } else {
                 appendLink(inline, style, linkHandler)
             }
+
+        is MdInline.Image -> {
+            val label = inline.alt.ifBlank { inline.target }
+            if (inline.target.isEmpty()) {
+                append(label)
+                false
+            } else {
+                appendLink(
+                    link = MdInline.Link(inline.target, listOf(MdInline.Text(label))),
+                    style = style,
+                    linkHandler = linkHandler,
+                )
+            }
+        }
 
         MdInline.LineBreak -> {
             append('\n')

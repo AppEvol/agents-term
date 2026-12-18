@@ -753,6 +753,34 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._app_cli_json("tap", "--tag", "attachment_viewer_close")
         self._wait_for_tag_gone("attachment_viewer", timeout=10.0)
 
+        # Verify inline VM image rendering + full-screen zoom viewer in the R8-minified APK.
+        self._app_cli_json("type", "--tag", "composer_input", "--replace", "INLINE_IMAGE_DEMO")
+        self._wait_for_tag("send_button", timeout=10.0)
+        self._app_cli_json("tap", "--tag", "send_button")
+
+        def _inline_reply_ready() -> bool:
+            ws = self._app_cli_json("state")["result"]["workspace"]
+            if ws.get("selectedTabId") != tab_id:
+                return False
+            return any(
+                msg.get("role") == "assistant"
+                and not msg.get("streaming")
+                and "Generated inline theme previews:" in str(msg.get("text", ""))
+                for msg in ws.get("activeTabMessages", [])
+            )
+
+        self._wait_until("Claude inline image reply", _inline_reply_ready, timeout=30.0)
+        self._wait_until(
+            "2 inline VM images rendered",
+            lambda: len(self._ui_nodes(tag="markdown_inline_image")) >= 2,
+            timeout=25.0,
+        )
+        self._app_cli_json("tap", "--tag", "markdown_inline_image", "--index", "0")
+        self._wait_for_tag("inline_image_viewer", timeout=15.0)
+        self._wait_for_tag("inline_image_viewer_image", timeout=30.0)
+        self._app_cli_json("tap", "--tag", "inline_image_viewer_close")
+        self._wait_for_tag_gone("inline_image_viewer", timeout=10.0)
+
     def test_07_html_artifact_preview_viewer_and_file_share(self) -> None:
         """Verify HTML artifact creation, offscreen `artifact-preview`, viewer WebView, and `.html` share."""
         self._ensure_ready_on_workspace()

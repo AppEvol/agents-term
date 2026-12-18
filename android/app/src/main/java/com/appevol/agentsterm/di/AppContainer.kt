@@ -5,6 +5,8 @@ import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.artifacts.HtmlArtifactController
 import com.appevol.agentsterm.attachments.AttachmentController
 import com.appevol.agentsterm.attachments.AttachmentImageStore
+import com.appevol.agentsterm.attachments.VmInlineImageFetchResult
+import com.appevol.agentsterm.attachments.VmInlineImageStore
 import com.appevol.agentsterm.attachments.attachmentControllerFor
 import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -85,6 +87,15 @@ interface AppContainer {
     fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore
 
     fun createAttachmentImageStore(readConfig: () -> ConnectionConfig): AttachmentImageStore
+
+    fun createVmInlineImageStore(readConfig: () -> ConnectionConfig): VmInlineImageStore =
+        VmInlineImageStore(
+            cacheDir = null,
+            ioDispatcher = ioDispatcher,
+            clockMs = clockMs,
+        ) { _, _, _ ->
+            VmInlineImageFetchResult.NotFound
+        }
 
     fun createAttachmentController(
         scope: CoroutineScope,
@@ -207,6 +218,30 @@ class DefaultAppContainer(
             clockMs = clockMs,
         ) { tabId, attachmentId ->
             runCatching { api.downloadAttachment(readConfig(), tabId, attachmentId) }
+        }
+
+    override fun createVmInlineImageStore(
+        readConfig: () -> ConnectionConfig,
+    ): VmInlineImageStore =
+        VmInlineImageStore(
+            cacheDir = application.cacheDir,
+            ioDispatcher = ioDispatcher,
+            clockMs = clockMs,
+        ) { tabId, path, ifNoneMatch ->
+            runCatching {
+                when (
+                    val res = api.downloadTabInlineImage(readConfig(), tabId, path, ifNoneMatch)
+                ) {
+                    is AgentsTermApiClient.InlineImageDownloadResult.Ok ->
+                        VmInlineImageFetchResult.Ok(res.bytes, res.mimeType, res.etag)
+                    is AgentsTermApiClient.InlineImageDownloadResult.NotModified ->
+                        VmInlineImageFetchResult.NotModified(res.etag)
+                    AgentsTermApiClient.InlineImageDownloadResult.NotFound,
+                    AgentsTermApiClient.InlineImageDownloadResult.UnsupportedMedia ->
+                        VmInlineImageFetchResult.NotFound
+                }
+            }
+                .getOrElse { err -> VmInlineImageFetchResult.Error(err.message) }
         }
 
     override fun createAttachmentController(

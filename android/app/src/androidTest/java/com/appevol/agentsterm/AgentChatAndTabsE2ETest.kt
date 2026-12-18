@@ -1,5 +1,7 @@
 package com.appevol.agentsterm
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -31,6 +33,7 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.sync.AgentsTermApiClient
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -726,5 +729,81 @@ class AgentChatAndTabsE2ETest {
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun inlineVmImagesAndImageLinksRenderInAgentTabAndOpenFullScreenViewer() {
+        val tab =
+            TabRecord(
+                id = "tab_inline_e2e",
+                title = "Garden Tea Preview",
+                agent = AgentKind.Claude,
+                cwd = "/home/ci/projects",
+            )
+        val assistantMsg =
+            ChatMessage(
+                id = "msg_inline_1",
+                tabId = tab.id,
+                role = MessageRole.ASSISTANT,
+                text =
+                    """
+                    Generated concept screens:
+
+                    ![Garden Tea Connect](/tmp/e2e/connect.png)
+
+                    - [drawer_mockup.png](file:///tmp/e2e/drawer_mockup.png) — Navigation drawer
+                    - [missing_draft.png](file:///tmp/e2e/missing_draft.png) — Missing file
+                    """
+                        .trimIndent(),
+                status = MessageStatus.COMPLETE,
+            )
+        val activeDaemon =
+            harness.startDaemon(
+                initialTabs = listOf(tab),
+                initialMessages = mapOf(tab.id to listOf(assistantMsg)),
+            )
+        activeDaemon.seedInlineImage(
+            tabId = tab.id,
+            path = "/tmp/e2e/connect.png",
+            bytes = solidPngBytes(240, 360, Color.rgb(93, 123, 97)),
+        )
+        activeDaemon.seedInlineImage(
+            tabId = tab.id,
+            path = "/tmp/e2e/drawer_mockup.png",
+            bytes = solidPngBytes(320, 200, Color.rgb(140, 90, 106)),
+        )
+
+        harness.launchWithPairingUri(activeDaemon)
+        harness.waitForText("Generated concept screens:")
+
+        composeRule.waitUntil(timeoutMillis = 15_000L) {
+            composeRule.onAllNodesWithTag("markdown_inline_image").fetchSemanticsNodes().size == 2
+        }
+        composeRule.onNodeWithText("Garden Tea Connect").assertIsDisplayed()
+        assertTrue(
+            "Missing VM image link should collapse quietly",
+            composeRule
+                .onAllNodesWithTag("markdown_inline_image_missing")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        composeRule
+            .onAllNodesWithTag("markdown_inline_image")[0]
+            .performSemanticsAction(SemanticsActions.OnClick)
+        harness.waitForTag("inline_image_viewer")
+        harness.waitForTag("inline_image_viewer_image", timeoutMs = 15_000L)
+        composeRule.onNodeWithTag("inline_image_viewer_copy_path").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_image_viewer_share").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_image_viewer_close").performClick()
+        harness.waitForTagGone("inline_image_viewer")
+    }
+
+    private fun solidPngBytes(width: Int, height: Int, color: Int): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(color)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
     }
 }

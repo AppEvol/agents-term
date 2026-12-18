@@ -334,6 +334,26 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForText("resumed=yes", substring = true, timeoutMs = 20_000L)
         composeRule.onNodeWithContentDescription("Sent image 1 of 1").assertExists()
+
+        // Inline VM image rendering: agent writes an absolute PNG and a cwd-relative PNG on the
+        // real Docker VM and references them via Markdown image + file link; app fetches both via
+        // GET /api/tabs/{id}/image, renders them inline, and opens the full-screen zoom viewer.
+        sendComposerMessage("INLINE_IMAGE_DEMO")
+        waitForText("Generated inline theme previews:", substring = true, timeoutMs = 20_000L)
+        waitForCondition("2 inline VM images rendered from real daemon", timeoutMs = 25_000L) {
+            composeRule
+                .onAllNodesWithTag("markdown_inline_image")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .size == 2
+        }
+        composeRule
+            .onAllNodesWithTag("markdown_inline_image")[0]
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("inline_image_viewer", timeoutMs = 15_000L)
+        waitForTag("inline_image_viewer_image", timeoutMs = 30_000L)
+        waitForTag("inline_image_viewer_copy_path", timeoutMs = 10_000L)
+        composeRule.onNodeWithTag("inline_image_viewer_close").performClick()
+        waitForTagGone("inline_image_viewer", timeoutMs = 10_000L)
     }
 
     @Test

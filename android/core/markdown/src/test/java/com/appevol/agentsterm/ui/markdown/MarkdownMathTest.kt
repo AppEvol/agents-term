@@ -25,6 +25,7 @@ class MarkdownMathTest {
             is Paragraph -> inlinesPlain(block.content)
             is MdBlock.Heading -> inlinesPlain(block.content)
             is MdBlock.CodeBlock -> block.code
+            is MdBlock.Image -> block.alt.ifBlank { block.target }
             is MathBlock -> block.text
             is MdBlock.Quote -> block.blocks.joinToString("\n") { blockPlain(it) }
             is ItemList ->
@@ -45,6 +46,7 @@ class MarkdownMathTest {
                 is Code -> inline.code
                 is Styled -> inlinesPlain(inline.children)
                 is Link -> "${inlinesPlain(inline.children)} (${inline.target})"
+                is MdInline.Image -> "${inline.alt.ifBlank { inline.target }} (${inline.target})"
                 LineBreak -> "\n"
             }
         }

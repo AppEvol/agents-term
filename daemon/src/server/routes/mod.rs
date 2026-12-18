@@ -28,8 +28,8 @@ pub(super) use desktop::{
 #[cfg(test)]
 pub(super) use messages::UploadAttachmentQuery;
 pub(super) use messages::{
-    get_tab_attachment, get_tab_message_tool_call, get_tab_messages, patch_tab_message,
-    post_tab_attachment, post_tab_message_edit, post_tab_messages,
+    get_tab_attachment, get_tab_image, get_tab_message_tool_call, get_tab_messages,
+    patch_tab_message, post_tab_attachment, post_tab_message_edit, post_tab_messages,
 };
 use reminders::{dedup_note_ids, reminder_error_response};
 pub(super) use reminders::{

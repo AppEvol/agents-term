@@ -136,6 +136,32 @@ class FakeAgentsTermDaemonContractTest {
             val downloaded = client.downloadAttachment(cfg, agentTab.id, uploaded.id)
             assertTrue(pngHeader.contentEquals(downloaded))
 
+            // Inline VM image download: 200 OK, 304 NotModified with ETag, and 404 NotFound.
+            daemon.seedInlineImage(
+                tabId = agentTab.id,
+                path = "/home/ci/projects/preview.png",
+                bytes = pngHeader,
+                etag = "\"e2e-etag-1\"",
+            )
+            val inlineOk =
+                client.downloadTabInlineImage(cfg, agentTab.id, "preview.png")
+                    as AgentsTermApiClient.InlineImageDownloadResult.Ok
+            assertTrue(pngHeader.contentEquals(inlineOk.bytes))
+            assertEquals("\"e2e-etag-1\"", inlineOk.etag)
+            assertEquals(
+                AgentsTermApiClient.InlineImageDownloadResult.NotModified("\"e2e-etag-1\""),
+                client.downloadTabInlineImage(
+                    cfg,
+                    agentTab.id,
+                    "preview.png",
+                    ifNoneMatch = "\"e2e-etag-1\"",
+                ),
+            )
+            assertEquals(
+                AgentsTermApiClient.InlineImageDownloadResult.NotFound,
+                client.downloadTabInlineImage(cfg, agentTab.id, "missing.png"),
+            )
+
             // HTML artifact create, get, update, content, list, and publish-gist.
             val createReq =
                 Request.Builder()

@@ -171,11 +171,18 @@ internal fun rememberMarkdownLinkHandler(): MarkdownLinkHandler {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val resources = LocalResources.current
-    return remember(uriHandler, clipboard, context, resources) {
+    val imageLoader = LocalMarkdownInlineImageLoader.current
+    return remember(uriHandler, clipboard, context, resources, imageLoader) {
         MarkdownLinkHandler { target, isWeb ->
             if (isWeb) {
                 // No app can handle some URIs; that must not crash the chat.
                 runCatching { uriHandler.openUri(target) }
+            } else if (
+                imageLoader != null &&
+                    isVmImagePath(target) &&
+                    imageLoader.cachedPreview(target) !is MarkdownInlineImageResult.NotFound
+            ) {
+                imageLoader.onOpenImage(target, null)
             } else {
                 clipboard.setText(AnnotatedString(target))
                 Toast.makeText(
@@ -198,6 +205,7 @@ fun MdBlock.contentType(): String =
         is MdBlock.Paragraph -> "md_paragraph"
         is MdBlock.Heading -> "md_heading"
         is MdBlock.CodeBlock -> "md_code"
+        is MdBlock.Image -> "md_image"
         is MdBlock.MathBlock -> "md_math"
         is MdBlock.Quote -> "md_quote"
         is MdBlock.ItemList -> "md_list"
@@ -324,6 +332,8 @@ private fun MarkdownBlockContent(
         is MdBlock.CodeBlock ->
             CodeBlockCard(language = block.language, code = block.code, leafKey = leafPath)
 
+        is MdBlock.Image -> MarkdownImageBlock(block = block, style = style, leafKey = leafPath)
+
         is MdBlock.MathBlock -> MarkdownMathBlock(block = block, style = style, leafKey = leafPath)
 
         is MdBlock.Quote -> MarkdownQuote(block, style, listDepth, leafPath = leafPath)
@@ -343,7 +353,34 @@ private fun MarkdownBlockContent(
 /** Wrapper taking `@Immutable` [MdBlock.Paragraph] so unchanged paragraphs skip recomposition. */
 @Composable
 private fun MarkdownParagraph(block: MdBlock.Paragraph, style: MarkdownStyle, leafKey: String) {
-    MarkdownInlineText(block.content, style.body, style, leafKey = leafKey)
+    val imageLoader = LocalMarkdownInlineImageLoader.current
+    val vmImages =
+        if (imageLoader != null) {
+            remember(block.content) { InlineImageList(extractParagraphVmImages(block.content)) }
+        } else {
+            null
+        }
+    if (vmImages == null || vmImages.items.isEmpty()) {
+        MarkdownInlineText(block.content, style.body, style, leafKey = leafKey)
+        return
+    }
+    val imagesOnly = remember(block.content) { isVmImagesOnlyParagraph(block.content) }
+    if (imagesOnly) {
+        MarkdownParagraphInlineImages(
+            images = vmImages,
+            loader = imageLoader!!,
+            style = style,
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MarkdownInlineText(block.content, style.body, style, leafKey = leafKey)
+            MarkdownParagraphInlineImages(
+                images = vmImages,
+                loader = imageLoader!!,
+                style = style,
+            )
+        }
+    }
 }
 
 /** Wrapper taking `@Immutable` [MdBlock.Heading] so unchanged headings skip recomposition. */

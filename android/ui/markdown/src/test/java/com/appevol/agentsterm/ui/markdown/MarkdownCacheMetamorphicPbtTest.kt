@@ -761,6 +761,7 @@ class MarkdownCacheMetamorphicPbtTest {
             is MdInline.Code -> MdInline.Code(item.code)
             is MdInline.Styled -> MdInline.Styled(item.emphasis, deepCopyInlines(item.children))
             is MdInline.Link -> MdInline.Link(item.target, deepCopyInlines(item.children))
+            is MdInline.Image -> MdInline.Image(item.target, item.alt)
             MdInline.LineBreak -> MdInline.LineBreak
         }
     }

@@ -84,6 +84,11 @@
     <string name="skills_remove_chip">Remove %1$s skill</string>
     <string name="action_remove_attachment">Remove attachment</string>
     <string name="action_close_image">Close image</string>
+    <string name="inline_image_copy_path">Copy VM path</string>
+    <string name="inline_image_path_copied">Copied VM path: %1$s</string>
+    <string name="inline_image_share">Share image</string>
+    <string name="inline_image_share_chooser">Share image</string>
+    <string name="inline_image_tap_retry">Could not load image · Tap to retry</string>
     <string name="attachment_uploading">Uploading image</string>
     <string name="attachment_failed">Image failed to upload</string>
     <string name="attachment_ready">Attached image</string>

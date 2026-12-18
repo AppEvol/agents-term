@@ -83,6 +83,7 @@ import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.AttachMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.CompiledTextSearch
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownInlineImageLoader
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSearchHighlight
@@ -472,7 +473,17 @@ internal fun ChatWorkspaceContent(
         rememberSaveable(tab.id, saver = tabScopedLazyListStateSaver(tab.id)) {
             LazyListState()
         }
-    AttachMarkdownLinkHandler(renderCache.linkRouter)
+    var openInlineImage by remember(tab.id) { mutableStateOf<OpenInlineImageState?>(null) }
+    val onOpenInlineImage: (String, String?) -> Unit =
+        remember(tab.id) {
+            { path, caption -> openInlineImage = OpenInlineImageState(path, caption) }
+        }
+    val inlineImageLoader =
+        LocalMarkdownInlineImageLoader.current
+            ?: rememberTabInlineImageLoader(tabId = tab.id, onOpenImage = onOpenInlineImage)
+    CompositionLocalProvider(LocalMarkdownInlineImageLoader provides inlineImageLoader) {
+        AttachMarkdownLinkHandler(renderCache.linkRouter)
+    }
     val textMeasurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
@@ -834,6 +845,7 @@ internal fun ChatWorkspaceContent(
                 LocalMarkdownRenderCache provides renderCache,
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
+                LocalMarkdownInlineImageLoader provides inlineImageLoader,
                 LocalChatIconPainters provides chatIconPainters,
                 LocalMessageTimeFormatter provides messageTimeFormatter,
                 LocalToolCallDetailsFlow provides toolCallDetailsFlow,
@@ -1163,6 +1175,14 @@ internal fun ChatWorkspaceContent(
                 skills = skills,
             )
         }
+    }
+
+    openInlineImage?.let { target ->
+        VmInlineImageViewerDialog(
+            tabId = tab.id,
+            target = target,
+            onDismiss = { openInlineImage = null },
+        )
     }
 }
 

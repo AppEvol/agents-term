@@ -624,6 +624,9 @@ instead of launching another browser, and set `DISPLAY` and `XAUTHORITY` for oth
 (`agentsterm-daemon desktop --help`). The user can also tap and type on that desktop from the app \
 (**Control** in its full-screen view), so ask them to do a sign-in, 2FA prompt or CAPTCHA there \
 rather than asking for the secret in chat.\n\n\
+Inline images: to show a local image on the VM inline in chat, embed it with standard Markdown \
+image syntax (`![caption](/path/to/image.png)`, a `file://` URI, or a path relative to your \
+working directory); Markdown links to local image files also preview inline.\n\n\
 VM state rule: treat `{}/` as read-only — never create, edit, or delete files inside it directly; \
 only `agentsterm-daemon` manages files in that directory.",
         dumps_latest.display(),

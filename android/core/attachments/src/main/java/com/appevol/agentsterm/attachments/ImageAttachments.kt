@@ -121,6 +121,13 @@ object ImageAttachmentPreparer {
         return PreparedImage(bytes, mime, thumbnail)
     }
 
+    /** Decodes [bytes] into an upright bitmap whose long edge is at most about [maxEdge]. */
+    fun decodeUprightSampled(bytes: ByteArray, maxEdge: Int): Bitmap? {
+        val decoded = decodeSampled(bytes, maxEdge) ?: return null
+        val rotation = exifRotationDegrees(bytes)
+        return rotate(decoded, rotation)
+    }
+
     /** Decodes [bytes] into a bitmap whose long edge is at most about [maxEdge]. */
     fun decodeSampled(bytes: ByteArray, maxEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

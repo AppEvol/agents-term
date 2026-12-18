@@ -31,6 +31,9 @@ sealed interface MdInline {
     /** [target] is the raw link destination: a web URL, or a path on the VM. */
     data class Link(val target: String, val children: List<MdInline>) : MdInline
 
+    /** An inline image `![alt](target)`; [alt] is plain text (or empty when omitted). */
+    data class Image(val target: String, val alt: String) : MdInline
+
     data object LineBreak : MdInline
 }
 
@@ -46,6 +49,9 @@ sealed interface MdBlock {
     data class Heading(val level: Int, val content: List<MdInline>) : MdBlock
 
     data class CodeBlock(val language: String, val code: String) : MdBlock
+
+    /** A standalone image paragraph (`![alt](target)`). */
+    data class Image(val target: String, val alt: String) : MdBlock
 
     /** Structured TeX display math block rendered on a single pre-measured Canvas. */
     @Immutable
