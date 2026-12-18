@@ -231,10 +231,28 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         from_lines = [line.strip() for line in dockerfile.splitlines() if line.strip().startswith("FROM ")]
         self.assertGreaterEqual(len(from_lines), 7)
         for line in from_lines:
-            self.assertRegex(
-                line,
-                r"^FROM\s+\S+@sha256:[0-9a-f]{64}\s+AS\s+\S+$",
+            match = re.match(r"^FROM\s+(\S+)@sha256:[0-9a-f]{64}\s+AS\s+\S+$", line)
+            self.assertIsNotNone(
+                match,
                 f"Docker E2E base image must pin a sha256 digest: {line!r}",
+            )
+            assert match is not None
+            image_ref = match.group(1)
+            self.assertIn(
+                "/",
+                image_ref,
+                f"Docker E2E base image must specify an explicit registry host: {line!r}",
+            )
+            registry = image_ref.split("/", 1)[0]
+            self.assertIn(
+                ".",
+                registry,
+                f"Docker E2E base image must specify an explicit non-Docker-Hub registry host: {line!r}",
+            )
+            self.assertNotIn(
+                "docker.io",
+                registry.lower(),
+                f"Docker E2E base image must not pull from Docker Hub directly: {line!r}",
             )
 
     def test_emulator_kvm_setup_is_ci_guarded_and_never_world_writable(self) -> None:
