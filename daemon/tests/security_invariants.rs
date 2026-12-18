@@ -243,6 +243,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
         kind: RouteKind::JsonWithBody,
     },
     RouteSpec {
+        method: "PATCH",
+        pattern: "/api/tabs/{id}/queue/{item}",
+        kind: RouteKind::JsonWithBody,
+    },
+    RouteSpec {
         method: "DELETE",
         pattern: "/api/tabs/{id}/queue/{item}",
         kind: RouteKind::ReadOrDelete,

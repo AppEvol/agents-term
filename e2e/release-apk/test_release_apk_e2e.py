@@ -770,6 +770,14 @@ class ReleaseApkE2ETest(unittest.TestCase):
             )
 
         self._wait_until("Claude inline image reply", _inline_reply_ready, timeout=30.0)
+        ui_resp = self._app_cli_json("ui")
+        header = ui_resp.get("result", {}).get("header", {})
+        if isinstance(header, dict) and isinstance(header.get("ime"), dict) and header["ime"].get("visible"):
+            self._app_cli_json("key", "back")
+            time.sleep(0.35)
+        if self._ui_nodes(tag="scroll_to_bottom_fab"):
+            self._app_cli_json("tap", "--tag", "scroll_to_bottom_fab")
+            time.sleep(0.35)
         self._wait_until(
             "2 inline VM images rendered",
             lambda: len(self._ui_nodes(tag="markdown_inline_image")) >= 2,

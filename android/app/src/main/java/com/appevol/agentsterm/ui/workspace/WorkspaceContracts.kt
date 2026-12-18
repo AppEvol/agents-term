@@ -20,6 +20,7 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
@@ -208,11 +209,19 @@ internal data class WorkspaceChatActions(
     val onClearReplyTarget: (() -> Unit)? = null,
     val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
     val onPrepareEditMessage: ((ChatMessage) -> Unit)? = null,
+    val onPrepareEditQueuedMessage: ((QueuedMessage) -> Unit)? = null,
     val onCancelEditMessage: (() -> Unit)? = null,
     val onEditMessage:
         (suspend (message: ChatMessage, editedText: String, replyToMessageId: String?) -> Result<
                 Unit,
             >)? =
+        null,
+    val onEditQueuedMessage:
+        (suspend (
+            queuedMessage: QueuedMessage,
+            editedText: String,
+            replyToMessageId: String?,
+        ) -> Result<Unit>)? =
         null,
     val editAttachments: ComposerAttachments? = null,
     val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,

@@ -8,13 +8,13 @@ use crate::protocol::{
     normalize_client_mutation_id, AgentKind, ClosedTabsResponse, CreateTabRequest,
     DeleteTabResponse, InterruptTabRequest, OkResponse, PatchOption, QueueActionResponse,
     ReviveTabResponse, SendStdinRequest, ShellMode, SingleTabResponse, TabPatch, TabStatus,
-    UpdateTabRequest, WsServerEvent,
+    UpdateQueuedMessageRequest, UpdateTabRequest, WsServerEvent,
 };
 use crate::reminders::ReminderStoreError;
 use crate::runner::InterruptRequest;
 use crate::store::{
     validate_working_dir_async, CreateTabError, MutationOutcome, ReviveTabError, StateStore,
-    TabPublishLock, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
+    TabPublishLock, UpdateQueuedMessageError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
 };
 use crate::sys::log::log_warn;
 
@@ -388,6 +388,53 @@ pub(in crate::server) async fn post_revive_closed_tab(
     }
 }
 
+pub(in crate::server) async fn patch_tab_queue_item(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, item_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let req: UpdateQueuedMessageRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let text = req.text.as_deref().map(str::trim).unwrap_or("");
+    let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let reply_to = match message_reply_to(&st.store, &tab, req.reply_to_message_id.as_deref()) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    if text.is_empty() && attachments.is_empty() {
+        return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
+    }
+    match st
+        .runner
+        .update_queued_message(&tab_id, &item_id, text, &attachments, reply_to)
+        .await
+    {
+        Ok(updated) => json_status(
+            StatusCode::OK,
+            QueueActionResponse {
+                ok: true,
+                tab: Some(updated),
+            },
+        ),
+        Err(UpdateQueuedMessageError::TabNotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Tab not found")
+        }
+        Err(UpdateQueuedMessageError::QueuedMessageNotFound) => error_status(
+            StatusCode::NOT_FOUND,
+            "Queued message is no longer in the queue",
+        ),
+    }
+}
+
 pub(in crate::server) async fn delete_tab_queue_item(
     State(st): State<Arc<AppState>>,
     AxumPath((tab_id, item_id)): AxumPath<(String, String)>,
@@ -588,4 +635,235 @@ pub(in crate::server) async fn post_tab_read(
         st.broadcast_event(&WsServerEvent::TabUpdated { tab: updated });
     }
     json_status(StatusCode::OK, OkResponse { ok: true })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_state::AppStateBroker;
+    use crate::desktop::DesktopManager;
+    use crate::pty::PtyManager;
+    use crate::reminders::ReminderStore;
+    use crate::runner::{AgentRunner, BroadcastFn};
+    use crate::server::health::HostHealthMonitor;
+    use crate::server::info::ServerInfoProbeCache;
+    use crate::server::routes::post_tab_messages;
+    use crate::server::TabArtifactsCache;
+    use crate::update::UpdateManager;
+    use axum::body::to_bytes;
+    use axum::http::HeaderValue;
+    use serde_json::json;
+    use std::collections::{HashMap, HashSet};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(prefix: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "{prefix}-{}-{}",
+                std::process::id(),
+                crate::sys::util::rand_hex(6)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn patch_tab_queue_item_updates_in_place_validates_and_broadcasts() {
+        let tmp = TempDirGuard::new("agentsterm-patch-queue-http-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+        let capture_broadcast: BroadcastFn = Arc::new(move |ev| {
+            events_sink.lock().unwrap().push(ev);
+        });
+        let runner = AgentRunner::new(store.clone(), capture_broadcast);
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            0,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: None,
+            store: store.clone(),
+            reminders: ReminderStore::load_in(tmp.0.clone(), &HashSet::new()),
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let tab = store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let shell_tab = store
+            .create_tab(
+                "shell",
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(ShellMode::Command),
+            )
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        let send1 = post_tab_messages(
+            State(state.clone()),
+            None,
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            serde_json::to_vec(&json!({ "text": "/model sonnet" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(send1.status(), StatusCode::OK);
+        let parsed1: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&to_bytes(send1.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let a1_id = match parsed1 {
+            crate::protocol::SendMessageResponse::Immediate {
+                assistant_message, ..
+            } => assistant_message.id,
+            other => panic!("expected immediate turn, got {other:?}"),
+        };
+
+        let (_, q1) = store
+            .enqueue_message(&tab.id, "first queued", None, &[], &[], None, None)
+            .unwrap();
+        let (_, q2) = store
+            .enqueue_message(&tab.id, "second queued", None, &[], &[], None, None)
+            .unwrap();
+        let (_, sq1) = store
+            .enqueue_message(&shell_tab.id, "echo one", None, &[], &[], None, None)
+            .unwrap();
+
+        let empty_resp = patch_tab_queue_item(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath((tab.id.clone(), q1.id.clone())),
+            serde_json::to_vec(&json!({ "text": "   " }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+
+        let missing_tab = patch_tab_queue_item(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(("tab_missing".to_string(), q1.id.clone())),
+            serde_json::to_vec(&json!({ "text": "updated" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(missing_tab.status(), StatusCode::NOT_FOUND);
+
+        let missing_item = patch_tab_queue_item(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath((tab.id.clone(), "q_missing".to_string())),
+            serde_json::to_vec(&json!({ "text": "updated" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(missing_item.status(), StatusCode::NOT_FOUND);
+
+        events.lock().unwrap().clear();
+
+        let ok_resp = patch_tab_queue_item(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath((tab.id.clone(), q1.id.clone())),
+            serde_json::to_vec(&json!({
+                "text": "  updated queued prompt  ",
+                "replyToMessageId": a1_id,
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let body: QueueActionResponse =
+            serde_json::from_slice(&to_bytes(ok_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(body.ok);
+        let updated_tab = body.tab.expect("updated tab");
+        assert_eq!(updated_tab.queued_messages.len(), 2);
+        assert_eq!(updated_tab.queued_messages[0].id, q1.id);
+        assert_eq!(updated_tab.queued_messages[0].text, "updated queued prompt");
+        assert_eq!(
+            updated_tab.queued_messages[0]
+                .reply_to
+                .as_ref()
+                .map(|r| r.message_id.as_str()),
+            Some(a1_id.as_str())
+        );
+        assert_eq!(updated_tab.queued_messages[1].id, q2.id);
+
+        let captured = events.lock().unwrap().clone();
+        assert!(captured.iter().any(|ev| matches!(
+            ev,
+            WsServerEvent::TabUpdated { tab: t } if t.id == tab.id && t.queued_messages[0].text == "updated queued prompt"
+        )));
+
+        let shell_bad_reply = patch_tab_queue_item(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath((shell_tab.id.clone(), sq1.id.clone())),
+            serde_json::to_vec(&json!({
+                "text": "echo two",
+                "replyToMessageId": a1_id,
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await;
+        assert_eq!(shell_bad_reply.status(), StatusCode::BAD_REQUEST);
+
+        let shell_ok = patch_tab_queue_item(
+            State(state.clone()),
+            headers,
+            AxumPath((shell_tab.id.clone(), sq1.id.clone())),
+            serde_json::to_vec(&json!({ "text": "echo two" }))
+                .unwrap()
+                .into(),
+        )
+        .await;
+        assert_eq!(shell_ok.status(), StatusCode::OK);
+        assert_eq!(
+            store.get_tab(&shell_tab.id).unwrap().queued_messages[0].text,
+            "echo two"
+        );
+    }
 }

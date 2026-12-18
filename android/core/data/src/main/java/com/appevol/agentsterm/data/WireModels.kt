@@ -1373,6 +1373,14 @@ data class UpdateMessageRequest(
     val pinned: Boolean? = null,
 )
 
+/** Body of `PATCH /api/tabs/:id/queue/:item`. */
+@JsonClass(generateAdapter = true)
+data class UpdateQueuedMessageRequest(
+    val text: String? = null,
+    val attachments: List<String>? = null,
+    val replyToMessageId: String? = null,
+)
+
 @JsonClass(generateAdapter = true)
 data class UpdateReminderRequest(
     val title: String? = null,

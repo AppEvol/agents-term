@@ -28,6 +28,7 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -586,46 +587,47 @@ class MainViewModel(
         }
     }
 
-    fun prepareEditMessage(tabId: String, message: ChatMessage) {
+    fun prepareEditMessage(tabId: String, message: ChatMessage) =
         editAttachments.seedReady(tabId, message.attachments)
-    }
 
-    fun clearEditAttachments(tabId: String) {
-        editAttachments.clear(tabId)
-    }
+    fun prepareEditQueuedMessage(tabId: String, queuedMessage: QueuedMessage) =
+        editAttachments.seedReady(tabId, queuedMessage.attachments)
+
+    fun clearEditAttachments(tabId: String) = editAttachments.clear(tabId)
+
+    suspend fun updateQueuedMessage(
+        tabId: String,
+        queuedMessage: QueuedMessage,
+        editedText: String,
+        replyToMessageId: String?,
+    ): Result<Unit> =
+        submitQueuedMessageEdit(
+            chromeState = chromeState.value,
+            editAttachments = editAttachments,
+            repo = repo,
+            tabId = tabId,
+            queuedMessage = queuedMessage,
+            editedText = editedText,
+            replyToMessageId = replyToMessageId,
+        )
 
     suspend fun editMessage(
         tabId: String,
         message: ChatMessage,
         editedText: String,
         replyToMessageId: String?,
-    ): Result<Unit> {
-        val currentState = chromeState.value
-        val readyAttachments = editAttachments.readyAttachments(tabId)
-        val trimmed = editedText.trim()
-        if (trimmed.isEmpty() && readyAttachments.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Message text cannot be empty"))
-        }
-        val resolvedSkills =
-            skills.resolveAvailablePayloads(
-                message.skills,
-                currentState.serverInfo,
-                currentState.desktopStatus,
-            )
-        return repo
-            .editMessage(
-                tabId = tabId,
-                messageId = message.id,
-                text = trimmed,
-                attachmentIds = readyAttachments.map { it.id },
-                skills = resolvedSkills,
-                replyToMessageId = replyToMessageId,
-            )
-            .map {
-                editAttachments.clear(tabId)
-                clearReplyTarget(tabId)
-            }
-    }
+    ): Result<Unit> =
+        submitMessageEdit(
+            chromeState = chromeState.value,
+            editAttachments = editAttachments,
+            skills = skills,
+            repo = repo,
+            tabId = tabId,
+            message = message,
+            editedText = editedText,
+            replyToMessageId = replyToMessageId,
+            onSuccess = { clearReplyTarget(tabId) },
+        )
 
     fun sendMessage(text: String, overridePermissionMode: PermissionMode? = null) {
         val currentState = chromeState.value
@@ -780,6 +782,72 @@ class MainViewModel(
 }
 
 private const val KEY_ROUTE_KIND = "nav_route_kind"
+
+@Suppress("LongParameterList")
+private suspend fun submitMessageEdit(
+    chromeState: WorkspaceChromeState,
+    editAttachments: com.appevol.agentsterm.attachments.AttachmentController,
+    skills: SkillController,
+    repo: AgentsTermRepository,
+    tabId: String,
+    message: ChatMessage,
+    editedText: String,
+    replyToMessageId: String?,
+    onSuccess: () -> Unit,
+): Result<Unit> {
+    val readyAttachments = editAttachments.readyAttachments(tabId)
+    val trimmed = editedText.trim()
+    if (trimmed.isEmpty() && readyAttachments.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Message text cannot be empty"))
+    }
+    val resolvedSkills =
+        skills.resolveAvailablePayloads(
+            message.skills,
+            chromeState.serverInfo,
+            chromeState.desktopStatus,
+        )
+    return repo
+        .editMessage(
+            tabId = tabId,
+            messageId = message.id,
+            text = trimmed,
+            attachmentIds = readyAttachments.map { it.id },
+            skills = resolvedSkills,
+            replyToMessageId = replyToMessageId,
+        )
+        .map {
+            editAttachments.clear(tabId)
+            onSuccess()
+        }
+}
+
+@Suppress("LongParameterList")
+private suspend fun submitQueuedMessageEdit(
+    chromeState: WorkspaceChromeState,
+    editAttachments: com.appevol.agentsterm.attachments.AttachmentController,
+    repo: AgentsTermRepository,
+    tabId: String,
+    queuedMessage: QueuedMessage,
+    editedText: String,
+    replyToMessageId: String?,
+): Result<Unit> {
+    val isShell = chromeState.tabs.firstOrNull { it.id == tabId }?.agent?.isShell == true
+    val readyAttachments = if (isShell) emptyList() else editAttachments.readyAttachments(tabId)
+    val trimmed = editedText.trim()
+    if (trimmed.isEmpty() && readyAttachments.isEmpty()) {
+        return Result.failure(IllegalArgumentException("Message text cannot be empty"))
+    }
+    return repo
+        .updateQueuedMessage(
+            tabId = tabId,
+            queuedId = queuedMessage.id,
+            text = trimmed,
+            attachmentIds = readyAttachments.map { it.id },
+            replyToMessageId = if (isShell) null else replyToMessageId,
+        )
+        .map { editAttachments.clear(tabId) }
+}
+
 private const val KEY_ROUTE_PREFER_SSH = "nav_route_prefer_ssh"
 private const val KEY_ROUTE_RETURN_KIND = "nav_route_return_kind"
 private const val KEY_ROUTE_RETURN_PREFER_SSH = "nav_route_return_prefer_ssh"

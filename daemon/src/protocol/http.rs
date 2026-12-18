@@ -195,6 +195,19 @@ pub struct EditMessageRequest {
     pub client_mutation_id: Option<String>,
 }
 
+/// Body of `PATCH /api/tabs/:id/queue/:item`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateQueuedMessageRequest {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<String>>,
+    #[serde(default)]
+    pub reply_to_message_id: Option<String>,
+}
+
 /// Response for single-message mutations such as `PATCH /api/tabs/:id/messages/:message`.
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -161,6 +161,7 @@ internal data class ChatComposerActions(
     val onSend: () -> Unit = {},
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onEditQueuedMessage: ((QueuedMessage) -> Unit)? = null,
     val onRetryPendingOutgoing: (String) -> Unit = {},
     val onDismissPendingOutgoing: (String) -> Unit = {},
     val onClearReplyTarget: () -> Unit = {},
@@ -275,9 +276,12 @@ private fun QueuedMessagesTray(
     pendingQueuedMessages: List<PendingOutgoingMessage>,
     isWorking: Boolean,
     onRemove: (String) -> Unit,
+    onEdit: ((QueuedMessage) -> Unit)?,
     onRetryPending: (String) -> Unit,
     onDismissPending: (String) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val editQueuedLabel = stringResource(R.string.action_edit_queued)
     val totalCount = queuedMessages.size + pendingQueuedMessages.size
     val canCollapse = totalCount > QUEUED_TRAY_COLLAPSED_LIMIT
     var expanded by remember(tabId) { mutableStateOf(false) }
@@ -401,9 +405,27 @@ private fun QueuedMessagesTray(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     visibleQueued.forEachIndexed { idx, item ->
+                        val rowEditModifier =
+                            if (onEdit != null) {
+                                Modifier.clip(themedCorner(8.dp))
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(
+                                                HapticFeedbackType.LongPress,
+                                            )
+                                            onEdit(item)
+                                        },
+                                        onLongClickLabel = editQueuedLabel,
+                                    )
+                            } else {
+                                Modifier
+                            }
                         Row(
                             modifier =
-                                Modifier.fillMaxWidth().testTag("queued_message_item_${item.id}"),
+                                Modifier.fillMaxWidth()
+                                    .then(rowEditModifier)
+                                    .testTag("queued_message_item_${item.id}"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -888,6 +910,7 @@ internal fun ChatComposer(
                         pendingQueuedMessages = state.pendingQueuedMessages,
                         isWorking = state.isWorking,
                         onRemove = actions.onRemoveQueuedMessage,
+                        onEdit = actions.onEditQueuedMessage,
                         onRetryPending = actions.onRetryPendingOutgoing,
                         onDismissPending = actions.onDismissPendingOutgoing,
                     )

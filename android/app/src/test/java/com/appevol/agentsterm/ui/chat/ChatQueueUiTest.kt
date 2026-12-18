@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -18,10 +19,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.OutgoingDeliveryState
@@ -531,5 +534,100 @@ class ChatQueueUiTest {
             .onNodeWithTag("queued_tray_expand_toggle")
             .assertIsDisplayed()
             .assertTextEquals("+1 more queued")
+    }
+
+    @Test
+    fun longPressingQueuedMessageOpensEditOverlayAndSubmitsUpdatedText() {
+        val original =
+            QueuedMessage(
+                id = "q_1",
+                text = "Original queued prompt",
+                replyTo =
+                    MessageReplyRef(
+                        messageId = "msg_a1",
+                        role = MessageRole.ASSISTANT,
+                        preview = "Previous answer",
+                    ),
+            )
+        var preparedId: String? = null
+        var submitted: Triple<String, String, String?>? = null
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab.copy(queuedMessages = listOf(original)),
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                    actions =
+                        ChatWorkspaceActions(
+                            onPrepareEditQueuedMessage = { preparedId = it.id },
+                            onEditQueuedMessage = { queued, editedText, replyToId ->
+                                submitted = Triple(queued.id, editedText, replyToId)
+                                Result.success(Unit)
+                            },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("queued_message_item_q_1").performTouchInput { longClick() }
+
+        assertEquals("q_1", preparedId)
+        composeRule.onNodeWithTag("edit_message_overlay").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("edit_message_title")
+            .assertIsDisplayed()
+            .assertTextEquals("Edit queued message")
+        composeRule.onNodeWithTag("edit_message_notice").assertDoesNotExist()
+        composeRule.onNodeWithTag("edit_message_reply_strip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("edit_message_clear_reply").performClick()
+        composeRule.onNodeWithTag("edit_message_reply_strip").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("edit_message_input").performTextClearance()
+        composeRule.onNodeWithTag("edit_message_input").performTextInput("Updated queued prompt")
+        composeRule.onNodeWithTag("edit_message_send").performClick()
+
+        composeRule.waitForIdle()
+        assertEquals(Triple("q_1", "Updated queued prompt", null), submitted)
+        composeRule.onNodeWithTag("edit_message_overlay").assertDoesNotExist()
+    }
+
+    @Test
+    fun editQueuedOverlayShowsNoticeAndDisablesSaveIfQueuedMessageDrainsWhileEditing() {
+        var tab by
+            mutableStateOf(
+                workingTab.copy(
+                    queuedMessages = listOf(QueuedMessage(id = "q_1", text = "Follow-up")),
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = tab,
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                    actions =
+                        ChatWorkspaceActions(
+                            onEditQueuedMessage = { _, _, _ -> Result.success(Unit) },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("queued_message_item_q_1").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("edit_message_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_notice").assertDoesNotExist()
+
+        // Simulate daemon draining the queue while user is still editing.
+        tab = tab.copy(queuedMessages = emptyList())
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("edit_message_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_message_send").assertIsNotEnabled()
     }
 }

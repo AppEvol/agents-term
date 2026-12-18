@@ -1,0 +1,3 @@
+- **Edit queued messages via long press** ([PR #518](https://github.com/AppEvol/agents-term/pull/518)):
+  - Added `PATCH /api/tabs/{id}/queue/{item}` on the VM daemon to edit queued message text, attachments, and reply targets in place while preserving queue order, metadata, permission overrides, and queued skills, with `submit_lock` serialization, orphaned-attachment cleanup, and `tab_updated` broadcasts.
+  - Added long-press-to-edit on confirmed queued message rows in `QueuedMessagesTray`, opening `EditQueuedMessageOverlay` (text, voice input, attachments, reply clearing, shell queue-mode support, and a live notice if the item drains while editing).

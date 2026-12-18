@@ -230,6 +230,36 @@ class AgentsTermApiClientTest {
     }
 
     @Test
+    fun updateQueuedMessageSendsPatchWithEscapedPathAndBody() = runBlocking {
+        val api = AgentsTermApiClient()
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"ok":true,"tab":{"id":"tab/1","title":"T","agent":"claude","cwd":"/","queuedMessages":[{"id":"q/2?z#3","text":"Edited queued"}]}}""",
+                ),
+        )
+
+        val updated =
+            api.updateQueuedMessage(
+                config = config,
+                tabId = "tab/1",
+                queuedId = "q/2?z#3",
+                text = "Edited queued",
+                attachmentIds = listOf("att_0123456789abcdef"),
+                replyToMessageId = "msg_a0",
+            )
+
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/api/tabs/tab%2F1/queue/q%2F2%3Fz%233", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"text\":\"Edited queued\""))
+        assertTrue(body.contains("\"attachments\":[\"att_0123456789abcdef\"]"))
+        assertTrue(body.contains("\"replyToMessageId\":\"msg_a0\""))
+        assertEquals("Edited queued", updated?.queuedMessages?.single()?.text)
+    }
+
+    @Test
     fun ptyWsUrlEncodesPathSegmentWithPercent20() {
         val cfg = ConnectionConfig(host = "100.71.219.26", port = 7501)
         val url =

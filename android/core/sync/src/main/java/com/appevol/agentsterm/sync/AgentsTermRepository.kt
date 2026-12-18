@@ -1393,6 +1393,42 @@ class AgentsTermRepository(
         )
     }
 
+    suspend fun updateQueuedMessage(
+        tabId: String,
+        queuedId: String,
+        text: String,
+        attachmentIds: List<String> = emptyList(),
+        replyToMessageId: String? = null,
+    ): Result<TabRecord> {
+        val chrome = store.chromeState.value
+        debugRecorder?.record(
+            "ui",
+            "update_queued_message",
+            "Updating queued=$queuedId on tab=$tabId len=${text.length} attachments=${attachmentIds.size} replyTo=${replyToMessageId ?: "none"}",
+            payload = sendMessageDebugPayload(chrome, tabId, text),
+        )
+        return runCatchingCancellable {
+            val updated =
+                api.updateQueuedMessage(
+                    config = chrome.config,
+                    tabId = tabId,
+                    queuedId = queuedId,
+                    text = text,
+                    attachmentIds = attachmentIds,
+                    replyToMessageId = replyToMessageId,
+                ) ?: error("Server did not return updated tab")
+            store.applyTabReplaced(updated)
+            updated
+        }
+            .onFailure { err ->
+                debugRecorder?.record(
+                    "error",
+                    "update_queued_message_failed",
+                    "Update queued message failed tab=$tabId queued=$queuedId: ${err.message ?: err::class.java.simpleName}",
+                )
+            }
+    }
+
     suspend fun removeQueuedMessage(tabId: String, queuedId: String) {
         val cfg = store.chromeState.value.config
         debugRecorder?.record(

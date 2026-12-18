@@ -66,13 +66,13 @@ use routes::{
     get_reminders, get_reminders_upcoming, get_system_health, get_tab_artifact,
     get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_image,
     get_tab_message_tool_call, get_tab_messages, get_tabs, get_usage, not_found, patch_reminder,
-    patch_tab, patch_tab_message, post_app_command, post_daemon_rollback, post_daemon_update,
-    post_debug_trace, post_desktop_start, post_desktop_stop, post_dumps, post_reminder_ack,
-    post_reminder_ack_handoff, post_reminder_media_artifact, post_reminder_media_image,
-    post_reminders, post_reminders_conflicts, post_revive_closed_tab, post_tab_artifact,
-    post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt, post_tab_message_edit,
-    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
-    put_reminder_media, put_tab_artifact,
+    patch_tab, patch_tab_message, patch_tab_queue_item, post_app_command, post_daemon_rollback,
+    post_daemon_update, post_debug_trace, post_desktop_start, post_desktop_stop, post_dumps,
+    post_reminder_ack, post_reminder_ack_handoff, post_reminder_media_artifact,
+    post_reminder_media_image, post_reminders, post_reminders_conflicts, post_revive_closed_tab,
+    post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
+    post_tab_message_edit, post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in,
+    post_tab_stdin, post_tabs, put_reminder_media, put_tab_artifact,
 };
 use ws::ws_handler;
 
@@ -538,7 +538,10 @@ fn build_router(state: Arc<AppState>) -> Router {
             "/api/tabs/{id}/artifacts/{artifact}/publish-gist",
             post(post_tab_artifact_publish_gist),
         )
-        .route("/api/tabs/{id}/queue/{item}", delete(delete_tab_queue_item))
+        .route(
+            "/api/tabs/{id}/queue/{item}",
+            patch(patch_tab_queue_item).delete(delete_tab_queue_item),
+        )
         .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
         .route("/api/tabs/{id}/sign-in", post(post_tab_sign_in))
         .route("/api/tabs/{id}/stdin", post(post_tab_stdin))

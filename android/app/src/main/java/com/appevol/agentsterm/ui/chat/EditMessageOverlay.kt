@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -76,8 +78,11 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.QueuedMessage
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -87,21 +92,53 @@ import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Full-screen overlay for editing a previously sent user message and restarting the conversation
- * from that point. Matches the ChatGPT mobile edit flow: circular close button, centered title,
- * restart notice card, and an auto-focused composer docked above the keyboard.
- */
+internal data class EditMessageSeed(
+    val id: String,
+    val text: String,
+    val attachments: List<MessageAttachment> = emptyList(),
+    val replyTo: MessageReplyRef? = null,
+)
+
+internal data class EditMessagePresentation(
+    val title: String,
+    val placeholder: String,
+    val submitDescription: String,
+    val genericError: String,
+    val notice: String? = null,
+    val submitIcon: ImageVector,
+    val canSubmit: Boolean = true,
+)
+
 @Composable
-internal fun EditMessageOverlay(
-    message: ChatMessage,
-    agentLabel: String,
-    isConnected: Boolean,
-    attachments: ComposerAttachments?,
-    onSubmit: suspend (editedText: String, replyToMessageId: String?) -> Result<Unit>,
+private fun sentMessageEditPresentation(): EditMessagePresentation =
+    EditMessagePresentation(
+        title = stringResource(R.string.edit_message_title),
+        placeholder = stringResource(R.string.edit_message_placeholder),
+        submitDescription = stringResource(R.string.edit_message_send),
+        genericError = stringResource(R.string.edit_message_error_generic),
+        notice = stringResource(R.string.edit_message_notice),
+        submitIcon = AppIcons.ArrowUpward,
+        canSubmit = true,
+    )
+
+@Composable
+private fun queuedMessageEditPresentation(isStillQueued: Boolean): EditMessagePresentation =
+    EditMessagePresentation(
+        title = stringResource(R.string.edit_queued_message_title),
+        placeholder = stringResource(R.string.edit_queued_message_placeholder),
+        submitDescription = stringResource(R.string.edit_queued_message_save),
+        genericError = stringResource(R.string.edit_queued_message_error_generic),
+        notice =
+            if (isStillQueued) null else stringResource(R.string.edit_queued_message_gone_notice),
+        submitIcon = Icons.Rounded.Check,
+        canSubmit = isStillQueued,
+    )
+
+@Composable
+private fun EditMessageDialogHost(
     onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    val keyboard = ComposerKeyboard.forAgent(AgentKind.Claude)
     Dialog(
         onDismissRequest = onDismiss,
         properties =
@@ -118,11 +155,67 @@ internal fun EditMessageOverlay(
             @Suppress("DEPRECATION")
             window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
+        content()
+    }
+}
+
+/**
+ * Full-screen overlay for editing a previously sent user message and restarting the conversation
+ * from that point. Matches the ChatGPT mobile edit flow: circular close button, centered title,
+ * restart notice card, and an auto-focused composer docked above the keyboard.
+ */
+@Composable
+internal fun EditMessageOverlay(
+    message: ChatMessage,
+    agentLabel: String,
+    isConnected: Boolean,
+    attachments: ComposerAttachments?,
+    onSubmit: suspend (editedText: String, replyToMessageId: String?) -> Result<Unit>,
+    onDismiss: () -> Unit,
+) {
+    val keyboard = ComposerKeyboard.forAgent(AgentKind.Claude)
+    EditMessageDialogHost(onDismiss = onDismiss) {
         EditMessageOverlayContent(
             message = message,
             agentLabel = agentLabel,
             isConnected = isConnected,
             attachments = attachments,
+            keyboard = keyboard,
+            onSubmit = onSubmit,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+/** Full-screen overlay for editing a queued message in place before it is sent. */
+@Composable
+internal fun EditQueuedMessageOverlay(
+    queuedMessage: QueuedMessage,
+    isStillQueued: Boolean,
+    agent: AgentKind,
+    agentLabel: String,
+    isConnected: Boolean,
+    attachments: ComposerAttachments?,
+    onSubmit: suspend (editedText: String, replyToMessageId: String?) -> Result<Unit>,
+    onDismiss: () -> Unit,
+) {
+    val isShell = agent.isShell
+    val keyboard = ComposerKeyboard.forAgent(agent)
+    val seed =
+        EditMessageSeed(
+            id = queuedMessage.id,
+            text = queuedMessage.text,
+            attachments = if (isShell) emptyList() else queuedMessage.attachments,
+            replyTo = if (isShell) null else queuedMessage.replyTo,
+        )
+    val presentation = queuedMessageEditPresentation(isStillQueued = isStillQueued)
+    EditMessageDialogHost(onDismiss = onDismiss) {
+        EditMessageOverlayBody(
+            seed = seed,
+            presentation = presentation,
+            agentLabel = agentLabel,
+            isConnected = isConnected,
+            attachments = if (isShell) null else attachments,
             keyboard = keyboard,
             onSubmit = onSubmit,
             onDismiss = onDismiss,
@@ -141,30 +234,62 @@ internal fun EditMessageOverlayContent(
     modifier: Modifier = Modifier,
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(AgentKind.Claude),
 ) {
+    EditMessageOverlayBody(
+        seed =
+            EditMessageSeed(
+                id = message.id,
+                text = message.text,
+                attachments = message.attachments,
+                replyTo = message.replyTo,
+            ),
+        presentation = sentMessageEditPresentation(),
+        agentLabel = agentLabel,
+        isConnected = isConnected,
+        attachments = attachments,
+        onSubmit = onSubmit,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        keyboard = keyboard,
+    )
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun EditMessageOverlayBody(
+    seed: EditMessageSeed,
+    presentation: EditMessagePresentation,
+    agentLabel: String,
+    isConnected: Boolean,
+    attachments: ComposerAttachments?,
+    onSubmit: suspend (editedText: String, replyToMessageId: String?) -> Result<Unit>,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(AgentKind.Claude),
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val voiceRecognizerFactory = LocalVoiceRecognizerFactory.current
     val hasRecordAudioPermission = LocalHasRecordAudioPermission.current
-    val genericError = stringResource(R.string.edit_message_error_generic)
+    val genericError = presentation.genericError
 
     val draft: TextFieldState =
-        key(message.id) {
-            rememberSaveable(message.id, saver = TextFieldState.Saver) {
+        key(seed.id) {
+            rememberSaveable(seed.id, saver = TextFieldState.Saver) {
                 TextFieldState(
-                    initialText = message.text,
-                    initialSelection = TextRange(message.text.length),
+                    initialText = seed.text,
+                    initialSelection = TextRange(seed.text.length),
                 )
             }
         }
-    var replyCleared by key(message.id) { rememberSaveable(message.id) { mutableStateOf(false) } }
-    val replyTarget = if (replyCleared) null else message.replyTo
-    var isSubmitting by remember(message.id) { mutableStateOf(false) }
-    var errorMessage by remember(message.id) { mutableStateOf<String?>(null) }
+    var replyCleared by key(seed.id) { rememberSaveable(seed.id) { mutableStateOf(false) } }
+    val replyTarget = if (replyCleared) null else seed.replyTo
+    var isSubmitting by remember(seed.id) { mutableStateOf(false) }
+    var errorMessage by remember(seed.id) { mutableStateOf<String?>(null) }
 
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(message.id) {
+    LaunchedEffect(seed.id) {
         focusRequester.requestFocus()
         keyboardController?.show()
     }
@@ -173,17 +298,18 @@ internal fun EditMessageOverlayContent(
     val currentReplyTarget by rememberUpdatedState(replyTarget)
     val currentAttachments by rememberUpdatedState(attachments)
     val currentIsConnected by rememberUpdatedState(isConnected)
+    val currentCanSubmit by rememberUpdatedState(presentation.canSubmit)
     val currentIsSubmitting by rememberUpdatedState(isSubmitting)
     val currentOnSubmit by rememberUpdatedState(onSubmit)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     fun submitEdit() {
-        if (currentIsSubmitting || !currentIsConnected) return
+        if (currentIsSubmitting || !currentIsConnected || !currentCanSubmit) return
         val atts = currentAttachments
         if (atts?.isUploading == true) return
         val trimmed = currentDraft.text.toString().trim()
         val hasAttachments =
-            atts?.hasReady == true || (atts == null && message.attachments.isNotEmpty())
+            atts?.hasReady == true || (atts == null && seed.attachments.isNotEmpty())
         if (trimmed.isEmpty() && !hasAttachments) return
         isSubmitting = true
         errorMessage = null
@@ -255,9 +381,9 @@ internal fun EditMessageOverlayContent(
     }
 
     val hasAttachments =
-        attachments?.hasReady == true || (attachments == null && message.attachments.isNotEmpty())
+        attachments?.hasReady == true || (attachments == null && seed.attachments.isNotEmpty())
     val hasContent = (draft.text.isNotBlank() || hasAttachments) && attachments?.isUploading != true
-    val canSend = isConnected && !isSubmitting && hasContent
+    val canSend = isConnected && presentation.canSubmit && !isSubmitting && hasContent
 
     Column(
         modifier =
@@ -270,6 +396,7 @@ internal fun EditMessageOverlayContent(
                 .testTag("edit_message_overlay"),
     ) {
         EditMessageTopBar(
+            title = presentation.title,
             enabled = !isSubmitting,
             onClose = {
                 voiceController.cancel()
@@ -277,9 +404,12 @@ internal fun EditMessageOverlayContent(
             },
         )
 
-        EditMessageRestartNotice(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        presentation.notice?.let { noticeText ->
+            EditMessageNoticeCard(
+                text = noticeText,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
 
         Spacer(modifier = Modifier.weight(1f))
 
@@ -330,6 +460,9 @@ internal fun EditMessageOverlayContent(
                         isConnected = isConnected,
                         isSubmitting = isSubmitting,
                         canSend = canSend,
+                        placeholder = presentation.placeholder,
+                        submitDescription = presentation.submitDescription,
+                        submitIcon = presentation.submitIcon,
                     ),
                 callbacks =
                     EditMessageComposerCallbacks(
@@ -350,6 +483,7 @@ internal fun EditMessageOverlayContent(
 
 @Composable
 private fun EditMessageTopBar(
+    title: String,
     enabled: Boolean,
     onClose: () -> Unit,
 ) {
@@ -384,7 +518,7 @@ private fun EditMessageTopBar(
         }
 
         Text(
-            text = stringResource(R.string.edit_message_title),
+            text = title,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.align(Alignment.Center).testTag("edit_message_title"),
@@ -393,7 +527,10 @@ private fun EditMessageTopBar(
 }
 
 @Composable
-private fun EditMessageRestartNotice(modifier: Modifier = Modifier) {
+private fun EditMessageNoticeCard(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Surface(
         shape = themedCorner(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -416,7 +553,7 @@ private fun EditMessageRestartNotice(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 1.dp).size(22.dp),
             )
             Text(
-                text = stringResource(R.string.edit_message_notice),
+                text = text,
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -513,6 +650,9 @@ private data class EditMessageComposerUiState(
     val isConnected: Boolean,
     val isSubmitting: Boolean,
     val canSend: Boolean,
+    val placeholder: String,
+    val submitDescription: String,
+    val submitIcon: ImageVector,
 )
 
 private data class EditMessageComposerCallbacks(
@@ -537,8 +677,8 @@ private fun EditMessageComposerPill(
     val isSubmitting = composerState.isSubmitting
     val canSend = composerState.canSend
     val composer = AppTheme.composer
-    val sendDesc = stringResource(R.string.edit_message_send)
-    val placeholder = stringResource(R.string.edit_message_placeholder)
+    val sendDesc = composerState.submitDescription
+    val placeholder = composerState.placeholder
 
     Surface(
         shape = themedCorner(22.dp),
@@ -661,7 +801,7 @@ private fun EditMessageComposerPill(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = AppIcons.ArrowUpward,
+                                    imageVector = composerState.submitIcon,
                                     contentDescription = null,
                                     tint = buttonFg,
                                     modifier = Modifier.size(19.dp),
