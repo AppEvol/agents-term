@@ -176,6 +176,7 @@ private fun BrushButton(
             modifier
                 .clip(shape)
                 .background(style.brush)
+                .then(style.border?.let { Modifier.border(1.25.dp, it, shape) } ?: Modifier)
                 .defaultMinSize(minWidth = 58.dp, minHeight = minHeight)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(contentPadding),

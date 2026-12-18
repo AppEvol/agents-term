@@ -29,6 +29,9 @@ enum class AppThemeId(val storageKey: String) {
     /** Evergreen winter night with holly crimson, candlelight gold, fairy lights and snow. */
     CHRISTMAS("christmas"),
 
+    /** Sunlit English garden afternoon tea: porcelain cream, sage green, dusty rose and gilt. */
+    GARDEN_TEA("garden_tea"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

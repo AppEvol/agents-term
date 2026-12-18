@@ -264,6 +264,8 @@
     <string name="theme_night_glass_description">Frosted glass panels over a violet night glow.</string>
     <string name="theme_christmas_name">Christmas</string>
     <string name="theme_christmas_description">Evergreen winter night with holly crimson, candlelight gold and snow.</string>
+    <string name="theme_garden_tea_name">Garden Tea</string>
+    <string name="theme_garden_tea_description">Sunlit English garden afternoon tea: porcelain cream, sage green, dusty rose and gilt trim.</string>
     <string name="comic_banner">AGENTS TERM</string>
     <string name="theme_system_name">Match system</string>
     <string name="theme_system_description">Daylight or Midnight, following your phone\'s dark mode.</string>

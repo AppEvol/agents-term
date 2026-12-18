@@ -291,6 +291,43 @@ private val ChristmasColors =
         onError = ChristmasOnHollyRed,
     )
 
+// Warm porcelain cream and clotted-cream linen, botanical sage primary, dusty English rose
+// selection containers, antique teacup gold borders, and deep forest-espresso ink.
+private val GardenTeaColors =
+    lightColorScheme(
+        primary = GardenTeaSage,
+        onPrimary = GardenTeaOnSage,
+        primaryContainer = GardenTeaRoseBlush,
+        onPrimaryContainer = GardenTeaOnRoseBlush,
+        inversePrimary = GardenTeaActionStart,
+        secondary = GardenTeaRosewood,
+        onSecondary = GardenTeaOnRosewood,
+        secondaryContainer = GardenTeaRoseBlushChip,
+        onSecondaryContainer = GardenTeaOnRoseBlush,
+        tertiary = GardenTeaGold,
+        onTertiary = GardenTeaOnGold,
+        background = GardenTeaLinen,
+        onBackground = GardenTeaInk,
+        surface = GardenTeaSurface,
+        onSurface = GardenTeaInk,
+        surfaceVariant = GardenTeaBiscuit,
+        onSurfaceVariant = GardenTeaInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = GardenTeaInverseSurface,
+        inverseOnSurface = GardenTeaInverseOnSurface,
+        surfaceBright = GardenTeaPorcelainLowest,
+        surfaceDim = GardenTeaLinenDeep,
+        surfaceContainerLowest = GardenTeaPorcelainLowest,
+        surfaceContainerLow = GardenTeaPorcelainLow,
+        surfaceContainer = GardenTeaPorcelain,
+        surfaceContainerHigh = GardenTeaBiscuit,
+        surfaceContainerHighest = GardenTeaLinenDeep,
+        outline = GardenTeaOutline,
+        outlineVariant = GardenTeaOutlineVariant,
+        error = GardenTeaRosehipRed,
+        onError = GardenTeaOnRosewood,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -379,6 +416,28 @@ private val ChristmasSemantic =
         danger = ChristmasBerryRed,
         accent = ChristmasPlum,
         idle = ChristmasSnowFaint,
+    )
+
+private val GardenTeaSemantic =
+    SemanticColors(
+        info = GardenTeaDelphinium,
+        success = GardenTeaBotanicalGreen,
+        warning = GardenTeaEarlGreyAmber,
+        onWarning = GardenTeaOnGold,
+        danger = GardenTeaRosehipRed,
+        accent = GardenTeaLavenderPlum,
+        idle = GardenTeaInkFaint,
+    )
+
+private val GardenTeaTitleBarSemantic =
+    SemanticColors(
+        info = GardenTeaBarInfo,
+        success = GardenTeaBarSuccess,
+        warning = GardenTeaBarWarning,
+        onWarning = GardenTeaInk,
+        danger = GardenTeaBarDanger,
+        accent = GardenTeaBarAccent,
+        idle = GardenTeaOnBarMuted,
     )
 
 private val RetroTitleBarSemantic =
@@ -849,6 +908,79 @@ internal val ChristmasTheme =
         terminalPalette = TerminalThemePalette.Christmas,
     )
 
+private val GardenTeaFlatChrome = flatChrome(GardenTeaColors, GardenTeaSemantic, isDark = false)
+
+internal val GardenTeaTheme =
+    AppThemeSpec(
+        id = AppThemeId.GARDEN_TEA,
+        isDark = false,
+        colorScheme = GardenTeaColors,
+        colors = GardenTeaSemantic,
+        chrome =
+            GardenTeaFlatChrome.copy(
+                titleBar =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(listOf(GardenTeaBarTop, GardenTeaBarBottom)),
+                        content = GardenTeaOnBar,
+                        mutedContent = GardenTeaOnBarMuted,
+                        semantic = GardenTeaTitleBarSemantic,
+                        botanical =
+                            BotanicalTrim(
+                                vine = GardenTeaGiltLight,
+                                leaf = GardenTeaVineLeaf,
+                                blossom = GardenTeaRosebud,
+                                blossomLight = GardenTeaRosebudCream,
+                                accentEdge = GardenTeaGilt.copy(alpha = 0.62f),
+                            ),
+                    ),
+                panelHeader =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(GardenTeaPorcelain, GardenTeaPorcelainLow),
+                            ),
+                        content = GardenTeaInk,
+                        mutedContent = GardenTeaInkMuted,
+                        semantic = GardenTeaSemantic,
+                        botanical =
+                            BotanicalTrim(
+                                vine = GardenTeaGilt,
+                                leaf = GardenTeaFrameSage,
+                                blossom = GardenTeaRosebud,
+                                blossomLight = GardenTeaRosebudCream,
+                                accentEdge = Color.Transparent,
+                                headerWash = GardenTeaHeaderWash,
+                                subtle = true,
+                            ),
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(GardenTeaActionStart, GardenTeaActionEnd),
+                            ),
+                        content = GardenTeaOnRosewood,
+                        fill = GardenTeaActionStart,
+                        border = GardenTeaGiltEdge,
+                    ),
+                lightStatusBarIcons = true,
+                backdrop =
+                    Backdrop.Botanical(
+                        BotanicalTexture(
+                            leaf = GardenTeaWatermarkLeaf,
+                            blossom = GardenTeaWatermarkRose,
+                            sunlight = GardenTeaSunlight,
+                            sageMist = GardenTeaSageMist,
+                        ),
+                    ),
+            ),
+        typography = GardenTeaTypography,
+        shapes = RoundedShapes,
+        fonts = FontStyle.SERIF,
+        terminalPalette = TerminalThemePalette.GardenTea,
+    )
+
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
@@ -860,5 +992,6 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.STEAMPUNK -> SteampunkTheme
         AppThemeId.NIGHT_GLASS -> NightGlassTheme
         AppThemeId.CHRISTMAS -> ChristmasTheme
+        AppThemeId.GARDEN_TEA -> GardenTeaTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

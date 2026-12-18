@@ -44,13 +44,13 @@ class ThemeEncapsulationTest {
             ),
             Rule(
                 name = "Theme FontStyle branch (use AppTheme.markdownFonts)",
-                regex = Regex("""\bFontStyle\.(BRAND|SYSTEM|MONO|COMIC)\b"""),
+                regex = Regex("""\bFontStyle\.(BRAND|SYSTEM|MONO|COMIC|SERIF)\b"""),
             ),
             Rule(
                 name = "Fully-qualified ui.theme internal symbol",
                 regex =
                     Regex(
-                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Glass|Christmas|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|Gearwork|Glow|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|barBackground)""",
+                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Glass|Christmas|GardenTea|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Glow|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|barBackground)""",
                     ),
             ),
             Rule(
@@ -58,7 +58,7 @@ class ThemeEncapsulationTest {
                     "Direct AppThemeId enum reference (allowed only in ui/settings/ThemePicker.kt)",
                 regex =
                     Regex(
-                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|NIGHT_GLASS|CHRISTMAS|SYSTEM)\b""",
+                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|NIGHT_GLASS|CHRISTMAS|GARDEN_TEA|SYSTEM)\b""",
                     ),
                 allowedPaths = setOf("ui/settings/ThemePicker.kt"),
             ),

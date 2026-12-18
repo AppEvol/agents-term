@@ -214,7 +214,12 @@ fun ThemedDropdownMenu(
                 modifier = modifier,
                 shape = MenuDefaults.shape,
                 containerColor = MenuDefaults.containerColor.solid(),
-                border = null,
+                border =
+                    if (AppTheme.chrome.backdrop is Backdrop.Botanical) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    } else {
+                        null
+                    },
                 content = content,
             )
     }

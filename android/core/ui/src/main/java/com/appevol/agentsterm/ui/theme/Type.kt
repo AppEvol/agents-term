@@ -54,6 +54,9 @@ internal val ComicFontFamily =
 internal val AgentsTermTypography =
     appTypography(display = DisplayFontFamily, body = BodyFontFamily)
 
+/** Classic editorial serif display/title typography paired with clean sans-serif body text. */
+internal val GardenTeaTypography = appTypography(display = FontFamily.Serif, body = BodyFontFamily)
+
 private fun style(
     family: FontFamily,
     weight: FontWeight,
@@ -128,6 +131,8 @@ private val MonoMarkdownFonts =
     )
 private val ComicMarkdownFonts =
     MarkdownFontTokens(body = ComicFontFamily, heading = ComicFontFamily)
+private val SerifMarkdownFonts =
+    MarkdownFontTokens(body = MarkdownBrandBodyFont, heading = FontFamily.Serif)
 
 internal fun FontStyle.toMarkdownFonts(): MarkdownFontTokens =
     when (this) {
@@ -135,4 +140,5 @@ internal fun FontStyle.toMarkdownFonts(): MarkdownFontTokens =
         FontStyle.SYSTEM -> SystemMarkdownFonts
         FontStyle.MONO -> MonoMarkdownFonts
         FontStyle.COMIC -> ComicMarkdownFonts
+        FontStyle.SERIF -> SerifMarkdownFonts
     }

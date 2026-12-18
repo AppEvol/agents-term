@@ -281,26 +281,27 @@ fun ThemedSummaryCard(
     content: @Composable () -> Unit,
 ) {
     val panels = AppTheme.chrome.panels
+    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
     val shape = themedCorner(14.dp)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
     Surface(
         shape = shape,
         color = surfaceColor,
         border =
-            when (panels) {
-                is PanelStyle.Inked -> inkBorder(panels.inks)
-                PanelStyle.Material,
-                PanelStyle.Retro -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            when {
+                panels is PanelStyle.Inked -> inkBorder(panels.inks)
+                isBotanical -> null
+                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
             modifier.then(
-                when (panels) {
-                    is PanelStyle.Inked ->
+                when {
+                    panels is PanelStyle.Inked ->
                         Modifier.clip(shape)
                             .background(surfaceColor)
                             .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
-                    PanelStyle.Material,
-                    PanelStyle.Retro -> Modifier
+                    isBotanical -> Modifier.porcelainFrame(14.dp)
+                    else -> Modifier
                 },
             ),
         content = content,
@@ -323,16 +324,17 @@ fun ThemedHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
+    val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
     Surface(
         shape = themedCorner(22.dp),
-        color = DarkBackground,
+        color = if (isBotanical) GardenTeaPorcelain else DarkBackground,
         border =
-            when (panels) {
-                is PanelStyle.Inked -> inkBorder(panels.inks)
-                PanelStyle.Material,
-                PanelStyle.Retro -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            when {
+                panels is PanelStyle.Inked -> inkBorder(panels.inks)
+                isBotanical -> null
+                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
-        modifier = modifier,
+        modifier = modifier.then(if (isBotanical) Modifier.porcelainFrame(22.dp) else Modifier),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (panels) {
@@ -362,6 +364,11 @@ fun ThemedHeroCard(
                                 texture = backdrop.texture,
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_snow"),
                             )
+                        is Backdrop.Botanical ->
+                            GardenTeaHeroScene(
+                                texture = backdrop.texture,
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_garden"),
+                            )
                         Backdrop.Plain,
                         is Backdrop.Paper,
                         is Backdrop.Gearwork,
@@ -373,24 +380,26 @@ fun ThemedHeroCard(
                                 modifier = Modifier.fillMaxSize(),
                             )
                     }
-                    val isSnowfall = backdrop is Backdrop.Snowfall
-                    val scrimBase = if (isSnowfall) ChristmasNight else DarkBackground
-                    val scrimStartAlpha = if (isSnowfall) 0.88f else 0.92f
-                    val scrimMidAlpha = if (isSnowfall) 0.50f else 0.65f
-                    Box(
-                        modifier =
-                            Modifier.fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors =
-                                            listOf(
-                                                scrimBase.copy(alpha = scrimStartAlpha),
-                                                scrimBase.copy(alpha = scrimMidAlpha),
-                                                Color.Transparent,
-                                            ),
+                    if (!isBotanical) {
+                        val isSnowfall = backdrop is Backdrop.Snowfall
+                        val scrimBase = if (isSnowfall) ChristmasNight else DarkBackground
+                        val scrimStartAlpha = if (isSnowfall) 0.88f else 0.92f
+                        val scrimMidAlpha = if (isSnowfall) 0.50f else 0.65f
+                        Box(
+                            modifier =
+                                Modifier.fillMaxSize()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors =
+                                                listOf(
+                                                    scrimBase.copy(alpha = scrimStartAlpha),
+                                                    scrimBase.copy(alpha = scrimMidAlpha),
+                                                    Color.Transparent,
+                                                ),
+                                        ),
                                     ),
-                                ),
-                    )
+                        )
+                    }
                 }
             }
             Column(
@@ -402,13 +411,34 @@ fun ThemedHeroCard(
                     PanelStyle.Material,
                     PanelStyle.Retro -> {
                         val isSnowfall = AppTheme.chrome.backdrop is Backdrop.Snowfall
-                        val badgeTint = if (isSnowfall) ChristmasGold else AgentsTermBlue
-                        val iconTint = if (isSnowfall) ChristmasGold else AgentsTermEmerald
-                        val badgeText = if (isSnowfall) ChristmasSnow else DarkOnSurface
+                        val badgeContainer =
+                            when {
+                                isBotanical -> GardenTeaHeroBadgeBg
+                                isSnowfall -> ChristmasGold.copy(alpha = 0.22f)
+                                else -> AgentsTermBlue.copy(alpha = 0.22f)
+                            }
+                        val badgeBorder =
+                            when {
+                                isBotanical -> GardenTeaGilt.copy(alpha = 0.7f)
+                                isSnowfall -> ChristmasGold.copy(alpha = 0.45f)
+                                else -> AgentsTermBlue.copy(alpha = 0.45f)
+                            }
+                        val iconTint =
+                            when {
+                                isBotanical -> GardenTeaGiltLight
+                                isSnowfall -> ChristmasGold
+                                else -> AgentsTermEmerald
+                            }
+                        val badgeText =
+                            when {
+                                isBotanical -> GardenTeaHeroBadgeText
+                                isSnowfall -> ChristmasSnow
+                                else -> DarkOnSurface
+                            }
                         Surface(
                             shape = themedCorner(10.dp),
-                            color = badgeTint.copy(alpha = 0.22f),
-                            border = BorderStroke(1.dp, badgeTint.copy(alpha = 0.45f)),
+                            color = badgeContainer,
+                            border = BorderStroke(1.dp, badgeBorder),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -432,23 +462,21 @@ fun ThemedHeroCard(
                     }
                 }
                 val heroText =
-                    when (panels) {
-                        is PanelStyle.Inked -> panels.inks.ink
-                        PanelStyle.Material,
-                        PanelStyle.Retro -> DarkOnSurface
+                    when {
+                        panels is PanelStyle.Inked -> panels.inks.ink
+                        isBotanical -> GardenTeaInk
+                        else -> DarkOnSurface
                     }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier =
-                        when (panels) {
-                            is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
-                            PanelStyle.Material ->
-                                if (AppTheme.chrome.backdrop is Backdrop.Snowfall) {
-                                    Modifier.fillMaxWidth(0.68f)
-                                } else {
-                                    Modifier
-                                }
-                            PanelStyle.Retro -> Modifier
+                        when {
+                            panels is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
+                            isBotanical -> Modifier.fillMaxWidth(0.68f)
+                            panels is PanelStyle.Material &&
+                                AppTheme.chrome.backdrop is Backdrop.Snowfall ->
+                                Modifier.fillMaxWidth(0.68f)
+                            else -> Modifier
                         },
                 ) {
                     Text(

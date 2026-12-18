@@ -68,6 +68,7 @@ fun Modifier.screenBackdrop(): Modifier {
         is Backdrop.Gearwork -> gearworkBackdrop(background, backdrop.texture)
         is Backdrop.Glow -> glowBackdrop(background, backdrop.texture)
         is Backdrop.Snowfall -> snowfallBackdrop(background, backdrop.texture)
+        is Backdrop.Botanical -> botanicalBackdrop(background, backdrop.texture)
     }
 }
 
