@@ -1290,6 +1290,15 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some("550e8400-e29b-41d4-a716-446655440009")
     );
 
+    let update_queued: UpdateQueuedMessageRequest =
+        serde_json::from_value(root["updateQueuedMessage"].clone()).expect("updateQueuedMessage");
+    assert_eq!(update_queued.text.as_deref(), Some("Updated queued prompt"));
+    assert_eq!(
+        update_queued.attachments,
+        Some(vec!["att_0123456789abcdef".to_string()])
+    );
+    assert_eq!(update_queued.reply_to_message_id.as_deref(), Some("msg_a0"));
+
     let send_msg_skills: SendMessageRequest =
         serde_json::from_value(root["sendMessageWithSkills"].clone())
             .expect("sendMessageWithSkills");

@@ -72,6 +72,7 @@ import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
+import com.appevol.agentsterm.data.UpdateQueuedMessageRequest
 import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
@@ -702,6 +703,14 @@ class WireContractTest {
                         attachments = listOf("att_0123456789abcdef"),
                         replyToMessageId = "msg_a0",
                         clientMutationId = "550e8400-e29b-41d4-a716-446655440009",
+                    ),
+                ),
+            "updateQueuedMessage" to
+                encodeAgentsTermJson(
+                    UpdateQueuedMessageRequest(
+                        text = "Updated queued prompt",
+                        attachments = listOf("att_0123456789abcdef"),
+                        replyToMessageId = "msg_a0",
                     ),
                 ),
             "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),

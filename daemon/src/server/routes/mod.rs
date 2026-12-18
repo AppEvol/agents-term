@@ -44,7 +44,7 @@ pub(super) use system::{
     post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps,
 };
 pub(super) use tabs::{
-    delete_tab, delete_tab_queue_item, get_closed_tabs, get_tabs, patch_tab,
+    delete_tab, delete_tab_queue_item, get_closed_tabs, get_tabs, patch_tab, patch_tab_queue_item,
     post_revive_closed_tab, post_tab_interrupt, post_tab_read, post_tab_sign_in, post_tab_stdin,
     post_tabs,
 };

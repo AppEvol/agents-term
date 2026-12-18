@@ -108,6 +108,7 @@ fn register_app_wire_types(
     add::<SendMessageResponse>(generator, field_orders);
     add::<UpdateMessageRequest>(generator, field_orders);
     add::<EditMessageRequest>(generator, field_orders);
+    add::<UpdateQueuedMessageRequest>(generator, field_orders);
     add::<SingleMessageResponse>(generator, field_orders);
     add::<InterruptTabRequest>(generator, field_orders);
     add::<SendStdinRequest>(generator, field_orders);

@@ -258,6 +258,131 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
     assert!(after_pop.queued_messages.is_empty());
 }
 
+#[test]
+fn update_queued_message_preserves_order_metadata_skills_and_tracks_orphan_attachments() {
+    use crate::protocol::{
+        MessageAttachment, MessageReplyRef, MessageRole, MessageSkillInput, PermissionMode,
+    };
+
+    let home = TestHome::new();
+    let store = StateStore::open(home.files());
+    let tab_id = create_tab(&store);
+    let att_keep = MessageAttachment {
+        id: "att_0000000000000001".to_string(),
+        name: "keep.png".to_string(),
+        mime_type: "image/png".to_string(),
+        bytes: 128,
+        path: Some("/tmp/keep.png".to_string()),
+    };
+    let att_drop = MessageAttachment {
+        id: "att_0000000000000002".to_string(),
+        name: "drop.png".to_string(),
+        mime_type: "image/png".to_string(),
+        bytes: 256,
+        path: Some("/tmp/drop.png".to_string()),
+    };
+    let att_shared = MessageAttachment {
+        id: "att_0000000000000003".to_string(),
+        name: "shared.png".to_string(),
+        mime_type: "image/png".to_string(),
+        bytes: 512,
+        path: Some("/tmp/shared.png".to_string()),
+    };
+    let skills = vec![MessageSkillInput {
+        id: "html-artifacts".to_string(),
+        name: "HTML Artifacts".to_string(),
+        instructions: "Build HTML artifacts.".to_string(),
+    }];
+    let reply_ref = MessageReplyRef {
+        message_id: "msg_orig".to_string(),
+        role: MessageRole::Assistant,
+        preview: "Original reply".to_string(),
+    };
+
+    let (_, q1) = store
+        .enqueue_message(
+            &tab_id,
+            "first queued",
+            Some(PermissionMode::FullAccess),
+            &[att_keep.clone(), att_drop.clone(), att_shared.clone()],
+            &skills,
+            Some(reply_ref.clone()),
+            Some("mut-q-1"),
+        )
+        .unwrap();
+    let (_, q2) = store
+        .enqueue_message(
+            &tab_id,
+            "second queued",
+            None,
+            std::slice::from_ref(&att_shared),
+            &[],
+            None,
+            Some("mut-q-2"),
+        )
+        .unwrap();
+
+    // Update q1 in place: change text, keep att_keep, drop att_drop and att_shared, clear reply_to.
+    let updated = store
+        .update_queued_message(
+            &tab_id,
+            &q1.id,
+            "first queued (edited)",
+            std::slice::from_ref(&att_keep),
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(updated.tab.queued_messages.len(), 2);
+    assert_eq!(updated.tab.queued_messages[0].id, q1.id);
+    assert_eq!(updated.tab.queued_messages[1].id, q2.id);
+    let edited = &updated.tab.queued_messages[0];
+    assert_eq!(edited.text, "first queued (edited)");
+    assert_eq!(edited.created_at, q1.created_at);
+    assert_eq!(
+        edited.override_permission_mode,
+        Some(PermissionMode::FullAccess)
+    );
+    assert_eq!(edited.client_mutation_id.as_deref(), Some("mut-q-1"));
+    assert_eq!(edited.skills.len(), 1);
+    assert_eq!(edited.skills[0].id, "html-artifacts");
+    assert_eq!(edited.attachments, vec![att_keep.clone()]);
+    assert_eq!(edited.reply_to, None);
+
+    // Only att_drop is orphaned; att_shared is still referenced by q2 and must not be deleted.
+    assert_eq!(updated.removed_attachments, vec![att_drop]);
+
+    // Missing tab or missing queued item returns structured errors.
+    assert_eq!(
+        store
+            .update_queued_message("tab_missing", &q1.id, "x", &[], None)
+            .err(),
+        Some(UpdateQueuedMessageError::TabNotFound)
+    );
+    assert_eq!(
+        store
+            .update_queued_message(&tab_id, "q_missing", "x", &[], None)
+            .err(),
+        Some(UpdateQueuedMessageError::QueuedMessageNotFound)
+    );
+
+    // Persisted state reflects the edit after flushing and reopening, and skill instructions survive.
+    store.save_now().unwrap();
+    let reopened = StateStore::open(home.files());
+    let reopened_tab = reopened.get_tab(&tab_id).unwrap();
+    assert_eq!(
+        reopened_tab.queued_messages[0].text,
+        "first queued (edited)"
+    );
+    assert_eq!(reopened_tab.queued_messages[0].attachments, vec![att_keep]);
+
+    // In-memory store retains queued_skill_instructions for q1 when popping.
+    let (_, popped_q1, popped_skills) = store.pop_next_queued_message(&tab_id).unwrap();
+    assert_eq!(popped_q1.id, q1.id);
+    assert_eq!(popped_q1.text, "first queued (edited)");
+    assert_eq!(popped_skills, skills);
+}
+
 #[tokio::test]
 async fn append_message_delta_mutates_in_place_and_persists_async() {
     let home = TestHome::new();

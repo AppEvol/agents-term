@@ -64,6 +64,7 @@ import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -256,11 +257,19 @@ data class ChatWorkspaceActions(
     val onClearReplyTarget: (() -> Unit)? = null,
     val onTogglePinMessage: ((ChatMessage, Boolean) -> Unit)? = null,
     val onPrepareEditMessage: ((ChatMessage) -> Unit)? = null,
+    val onPrepareEditQueuedMessage: ((QueuedMessage) -> Unit)? = null,
     val onCancelEditMessage: (() -> Unit)? = null,
     val onEditMessage:
         (suspend (message: ChatMessage, editedText: String, replyToMessageId: String?) -> Result<
                 Unit,
             >)? =
+        null,
+    val onEditQueuedMessage:
+        (suspend (
+            queuedMessage: QueuedMessage,
+            editedText: String,
+            replyToMessageId: String?,
+        ) -> Result<Unit>)? =
         null,
     val editAttachments: ComposerAttachments? = null,
     val onForwardToTab: ((tabId: String, text: String) -> Unit)? = null,
@@ -1110,6 +1119,13 @@ internal fun ChatWorkspaceContent(
                         forceInterruptAction(draftText)
                     },
                     onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
+                    onEditQueuedMessage =
+                        actions.onEditQueuedMessage?.let {
+                            { queued ->
+                                actions.onPrepareEditQueuedMessage?.invoke(queued)
+                                messageUi.editingQueuedMessage = queued
+                            }
+                        },
                     onRetryPendingOutgoing = actions.onRetryPendingOutgoing,
                     onDismissPendingOutgoing = actions.onDismissPendingOutgoing,
                     onClearReplyTarget = {

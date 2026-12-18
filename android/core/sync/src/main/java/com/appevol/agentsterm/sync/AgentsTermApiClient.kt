@@ -59,6 +59,7 @@ import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
+import com.appevol.agentsterm.data.UpdateQueuedMessageRequest
 import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
@@ -1085,6 +1086,29 @@ open class AgentsTermApiClient(
                         clientMutationId = normalizedMutationId,
                     ),
                 allowRetry = normalizedMutationId != null,
+            )
+            .tab
+    }
+
+    open suspend fun updateQueuedMessage(
+        config: ConnectionConfig,
+        tabId: String,
+        queuedId: String,
+        text: String,
+        attachmentIds: List<String> = emptyList(),
+        replyToMessageId: String? = null,
+    ): TabRecord? {
+        val normalizedReplyToId = replyToMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        return executeJsonWithBody<UpdateQueuedMessageRequest, QueueActionResponse>(
+                url = buildApiUrl(config, "api", "tabs", tabId, "queue", queuedId),
+                config = config,
+                method = "PATCH",
+                body =
+                    UpdateQueuedMessageRequest(
+                        text = text,
+                        attachments = attachmentIds.takeIf { it.isNotEmpty() },
+                        replyToMessageId = normalizedReplyToId,
+                    ),
             )
             .tab
     }

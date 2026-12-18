@@ -545,6 +545,12 @@
     <string name="edit_message_placeholder">Edit message…</string>
     <string name="edit_message_send">Send edited message</string>
     <string name="edit_message_error_generic">Failed to edit message</string>
+    <string name="action_edit_queued">Edit queued message</string>
+    <string name="edit_queued_message_title">Edit queued message</string>
+    <string name="edit_queued_message_placeholder">Edit queued message…</string>
+    <string name="edit_queued_message_save">Save queued message</string>
+    <string name="edit_queued_message_error_generic">Failed to update queued message</string>
+    <string name="edit_queued_message_gone_notice">This message is no longer in the queue. It may have already been sent.</string>
     <string name="snackbar_message_copied">Message copied</string>
     <plurals name="snackbar_messages_copied">
         <item quantity="one">%1$d message copied</item>

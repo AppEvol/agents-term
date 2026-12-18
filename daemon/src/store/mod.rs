@@ -12,10 +12,12 @@ mod migration;
 mod notes;
 mod page_plan;
 mod persistence;
+mod queue;
 mod tab_messages;
 mod throughput;
 mod truncate;
 
+pub use queue::UpdateQueuedMessageError;
 pub use truncate::TruncateMessagesError;
 
 pub use index::{

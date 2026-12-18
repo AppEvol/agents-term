@@ -41,6 +41,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PinnedMessageSummary
+import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.appendDraftText
@@ -80,6 +81,7 @@ internal data class MessageActionOverlayCallbacks(
 internal class ChatMessageUiState {
     var actionOverlayMessage by mutableStateOf<ChatMessage?>(null)
     var editingMessage by mutableStateOf<ChatMessage?>(null)
+    var editingQueuedMessage by mutableStateOf<QueuedMessage?>(null)
     var infoSheetMessage by mutableStateOf<ChatMessage?>(null)
     var forwardTarget by mutableStateOf<ChatForwardTarget?>(null)
     var showPinnedSheet by mutableStateOf(false)
@@ -445,6 +447,28 @@ internal fun ChatMessageModalsHost(
                 onDismiss = {
                     actions.onCancelEditMessage?.invoke()
                     uiState.editingMessage = null
+                },
+            )
+        }
+    }
+
+    uiState.editingQueuedMessage?.let { target ->
+        val onEditQueuedSubmit = actions.onEditQueuedMessage
+        if (onEditQueuedSubmit != null) {
+            val isStillQueued = tab.queuedMessages.any { it.id == target.id }
+            EditQueuedMessageOverlay(
+                queuedMessage = target,
+                isStillQueued = isStillQueued,
+                agent = tab.agent,
+                agentLabel = agentLabel,
+                isConnected = isConnected,
+                attachments = actions.editAttachments,
+                onSubmit = { editedText, replyToMessageId ->
+                    onEditQueuedSubmit(target, editedText, replyToMessageId)
+                },
+                onDismiss = {
+                    actions.onCancelEditMessage?.invoke()
+                    uiState.editingQueuedMessage = null
                 },
             )
         }

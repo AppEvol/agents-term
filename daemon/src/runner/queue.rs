@@ -10,7 +10,8 @@ use crate::protocol::{
 };
 use crate::pty::shell::signal_process_group;
 use crate::store::{
-    EnqueueMessageError, MutationOutcome, TruncateMessagesError, RESTART_INTERRUPTED_REASON,
+    EnqueueMessageError, MutationOutcome, TruncateMessagesError, UpdateQueuedMessageError,
+    RESTART_INTERRUPTED_REASON,
 };
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
@@ -321,6 +322,28 @@ impl AgentRunner {
         remove_attachment_files_async(tab_id.to_string(), attachments).await;
         self.broadcast_tab_updated(updated.clone(), false);
         Some(updated)
+    }
+
+    pub async fn update_queued_message(
+        &self,
+        tab_id: &str,
+        queued_id: &str,
+        text: &str,
+        attachments: &[MessageAttachment],
+        reply_to: Option<MessageReplyRef>,
+    ) -> Result<TabRecord, UpdateQueuedMessageError> {
+        let result = {
+            let _submit_guard = self.submit_lock.lock_recovered();
+            let res =
+                self.store
+                    .update_queued_message(tab_id, queued_id, text, attachments, reply_to)?;
+            self.broadcast_tab_updated(res.tab.clone(), false);
+            res
+        };
+        if !result.removed_attachments.is_empty() {
+            remove_attachment_files_async(tab_id.to_string(), result.removed_attachments).await;
+        }
+        Ok(result.tab)
     }
 
     pub(super) fn combine_queued_messages(

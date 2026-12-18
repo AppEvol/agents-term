@@ -921,6 +921,11 @@ private fun rememberWorkspaceChatActions(
                     viewModel.prepareEditMessage(tabId, message)
                 }
             },
+            onPrepareEditQueuedMessage = { queuedMessage ->
+                viewModel.chromeState.value.activeTab?.id?.let { tabId ->
+                    viewModel.prepareEditQueuedMessage(tabId, queuedMessage)
+                }
+            },
             onCancelEditMessage = {
                 viewModel.chromeState.value.activeTab?.id?.let { tabId ->
                     viewModel.clearEditAttachments(tabId)
@@ -936,6 +941,19 @@ private fun rememberWorkspaceChatActions(
                     viewModel.editMessage(
                         tabId = tabId,
                         message = message,
+                        editedText = editedText,
+                        replyToMessageId = replyToMessageId,
+                    )
+                }
+            },
+            onEditQueuedMessage = { queuedMessage, editedText, replyToMessageId ->
+                val tabId = viewModel.chromeState.value.activeTab?.id
+                if (tabId == null) {
+                    Result.failure(IllegalStateException("No active tab"))
+                } else {
+                    viewModel.updateQueuedMessage(
+                        tabId = tabId,
+                        queuedMessage = queuedMessage,
                         editedText = editedText,
                         replyToMessageId = replyToMessageId,
                     )

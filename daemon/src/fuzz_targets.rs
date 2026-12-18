@@ -42,7 +42,8 @@ use crate::protocol::{
     DebugDumpUploadRequest, DesktopStartRequest, InterruptTabRequest, MessageReplyRef, MessageRole,
     MessageStatus, PermissionMode, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
     SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
-    TabStatus, UpdateArtifactRequest, UpdateMessageRequest, UpdateTabRequest, WsClientMessage,
+    TabStatus, UpdateArtifactRequest, UpdateMessageRequest, UpdateQueuedMessageRequest,
+    UpdateTabRequest, WsClientMessage,
 };
 use crate::pty::shell::drain_utf8_pending;
 use crate::pty::{
@@ -434,6 +435,7 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     let _ = serde_json::from_slice::<CreateTabRequest>(data);
     let _ = serde_json::from_slice::<UpdateTabRequest>(data);
     let _ = serde_json::from_slice::<UpdateMessageRequest>(data);
+    let _ = serde_json::from_slice::<UpdateQueuedMessageRequest>(data);
     let _ = serde_json::from_slice::<MessageReplyRef>(data);
     let _ = serde_json::from_slice::<SendStdinRequest>(data);
     let _ = serde_json::from_slice::<DaemonUpdateRequest>(data);

@@ -57,6 +57,13 @@
     "replyToMessageId": "msg_a0",
     "clientMutationId": "550e8400-e29b-41d4-a716-446655440009"
   },
+  "updateQueuedMessage": {
+    "text": "Updated queued prompt",
+    "attachments": [
+      "att_0123456789abcdef"
+    ],
+    "replyToMessageId": "msg_a0"
+  },
   "sendMessageWithSkills": {
     "text": "Build a metrics dashboard",
     "overridePermissionMode": "plan",
