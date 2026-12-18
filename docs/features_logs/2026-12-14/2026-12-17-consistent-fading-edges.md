@@ -1,0 +1,4 @@
+- **Consistent soft fading-edge clipping across the app** ([PR #514](https://github.com/AppEvol/agents-term/pull/514)):
+  - Added shared draw-phase fading-edge modifiers (`verticalFadingEdges`, `horizontalFadingEdges`, `fadingEdges`) in `:core-ui` using offscreen `saveLayer` + `BlendMode.DstIn` with smooth proportional ramp-in, RTL support, and zero offscreen overhead when unclipped, so scrolling content dissolves cleanly into any themed backdrop.
+  - Applied consistent edge fades across the chat feed, multi-line composer and edit-message inputs, side drawer tab list, notes list/editor, horizontal chip/attachment strips, Markdown code blocks/tables/math cards (keeping outer borders crisp), PTY toolbar/selection bar, settings, connect screen, dialogs, and bottom sheets.
+  - Unified previous ad-hoc fades (`QuickTabStrip`, `ChatMessageActionOverlay`, `QueuedMessagesTray`, `ChatToolCalls`, `PtyTerminalScreen`) onto the shared primitive.
