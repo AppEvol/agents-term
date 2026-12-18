@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
@@ -67,6 +68,23 @@ internal data class BarStyle(
      * when [BotanicalTrim.subtle]). See GardenTea.kt.
      */
     val botanical: BotanicalTrim? = null,
+    /**
+     * When set, the bar is trimmed with a stepped neon cyan-to-magenta HUD divider line and micro
+     * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
+     */
+    val cyber: CyberTrim? = null,
+)
+
+/**
+ * Stepped cyberpunk HUD neon bar trim along the bottom edge of a title bar, or a subtle cyber
+ * divider wash inside a panel header when [subtle] is true. See Cyberpunk.kt.
+ */
+@Immutable
+internal data class CyberTrim(
+    val primaryNeon: Color,
+    val secondaryNeon: Color,
+    val tickAccent: Color,
+    val subtle: Boolean = false,
 )
 
 /**
@@ -163,20 +181,16 @@ internal data class PanelInks(
 @Immutable internal data class GearworkTexture(val sky: Color, val metal: Color, val stain: Color)
 
 /**
- * One soft light of a [GlowTexture]: [color] at [alpha] in its middle, fading to nothing at
- * [radius]. [x], [y] and [radius] are in screen widths, with [y] measured from the top.
+ * A Neo-Tokyo obsidian backdrop: faint PCB circuit traces, HUD crosshairs, and subtle cyan/magenta
+ * edge atmosphere along screen margins. See Cyberpunk.kt.
  */
 @Immutable
-internal data class GlowOrb(
-    val color: Color,
-    val alpha: Float,
-    val x: Float,
-    val y: Float,
-    val radius: Float,
+internal data class CyberCircuitTexture(
+    val trace: Color,
+    val primaryGlow: Color,
+    val secondaryGlow: Color,
+    val tick: Color,
 )
-
-/** A night sky: soft lights that show through a theme's see-through panes. See Glass.kt. */
-@Immutable internal data class GlowTexture(val orbs: List<GlowOrb>)
 
 /**
  * A winter night backdrop: quiet snow crystals over subtle [warmGlow] and [coolGlow] lights. See
@@ -227,10 +241,9 @@ internal sealed interface Backdrop {
     data class Gearwork(val texture: GearworkTexture) : Backdrop
 
     /**
-     * Soft lights that the theme's panes leave showing: see [ChromeStyle.panesShowBackdrop] and
-     * Glass.kt.
+     * Faint margin PCB circuit traces and a Neo-Tokyo neon skyline connect hero. See Cyberpunk.kt.
      */
-    data class Glow(val texture: GlowTexture) : Backdrop
+    data class CyberCircuit(val texture: CyberCircuitTexture) : Backdrop
 
     /** Quiet winter snowfall on screens and a festive night scene on the connect hero. */
     data class Snowfall(val texture: SnowfallTexture) : Backdrop
@@ -330,9 +343,8 @@ internal data class ChromeStyle(
     val backdrop: Backdrop = Backdrop.Plain,
 ) {
     /**
-     * Whether the theme's panes are see-through, so [backdrop] shows through them and through its
-     * bars. The theme's container colors may then have an alpha, and whatever floats over content
-     * has to be made solid. See Glass.kt.
+     * Whether the theme's panes let [backdrop] show through them and through its inline bars.
+     * Whatever floats over content is made opaque via `Color.solid()`.
      */
     val panesShowBackdrop: Boolean
         get() =
@@ -341,7 +353,7 @@ internal data class ChromeStyle(
                 is Backdrop.CodeRain,
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> false
-                is Backdrop.Glow,
+                is Backdrop.CyberCircuit,
                 is Backdrop.Snowfall,
                 is Backdrop.Botanical -> true
             }
@@ -454,19 +466,39 @@ internal fun BarStyle.toContentColors(): BarContentColors =
 @ReadOnlyComposable
 fun themedCornerRadius(radius: Dp): Dp = radius.coerceAtMost(AppTheme.chrome.maxCorner)
 
-/** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */
+/**
+ * A themed corner shape whose radius the theme may cap. Chamfered 45° corners for Cyberpunk,
+ * rounded corners for other themes. Use this instead of `RoundedCornerShape`.
+ */
 @Composable
 @ReadOnlyComposable
-fun themedCorner(radius: Dp): Shape = RoundedCornerShape(themedCornerRadius(radius))
+fun themedCorner(radius: Dp): Shape {
+    val capped = themedCornerRadius(radius)
+    return if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+        CutCornerShape(capped.coerceAtMost(CyberpunkMaxCut))
+    } else {
+        RoundedCornerShape(capped)
+    }
+}
 
 @Composable
 @ReadOnlyComposable
 fun themedCorner(topStart: Dp, topEnd: Dp, bottomEnd: Dp, bottomStart: Dp): Shape {
     val max = AppTheme.chrome.maxCorner
-    return RoundedCornerShape(
-        topStart = topStart.coerceAtMost(max),
-        topEnd = topEnd.coerceAtMost(max),
-        bottomEnd = bottomEnd.coerceAtMost(max),
-        bottomStart = bottomStart.coerceAtMost(max),
-    )
+    return if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+        val cutMax = max.coerceAtMost(CyberpunkMaxCut)
+        CutCornerShape(
+            topStart = topStart.coerceAtMost(cutMax),
+            topEnd = topEnd.coerceAtMost(cutMax),
+            bottomEnd = bottomEnd.coerceAtMost(cutMax),
+            bottomStart = bottomStart.coerceAtMost(cutMax),
+        )
+    } else {
+        RoundedCornerShape(
+            topStart = topStart.coerceAtMost(max),
+            topEnd = topEnd.coerceAtMost(max),
+            bottomEnd = bottomEnd.coerceAtMost(max),
+            bottomStart = bottomStart.coerceAtMost(max),
+        )
+    }
 }

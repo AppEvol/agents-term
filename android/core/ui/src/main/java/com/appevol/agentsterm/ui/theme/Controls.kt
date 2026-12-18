@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -133,6 +135,9 @@ fun ThemedButton(
                 content = content,
             )
         PanelStyle.Material -> {
+            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val effectiveShape =
+                if (isCyber && shape == ButtonDefaults.shape) CutCornerShape(8.dp) else shape
             val brushed =
                 when (val action = AppTheme.chrome.primaryAction) {
                     is PrimaryActionStyle.Solid,
@@ -141,15 +146,46 @@ fun ThemedButton(
                 }
             // A button with colors of its own keeps them.
             if (brushed != null && colors == ButtonDefaults.buttonColors()) {
-                BrushButton(onClick, modifier, brushed, shape, 40.dp, contentPadding, content)
+                BrushButton(
+                    onClick,
+                    modifier,
+                    brushed,
+                    effectiveShape,
+                    40.dp,
+                    contentPadding,
+                    content,
+                )
                 return
             }
+            val effectiveColors =
+                if (isCyber && !isDefault && colors == ButtonDefaults.buttonColors()) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = CyberpunkPrimaryContainer,
+                        contentColor = CyberpunkInk,
+                        disabledContainerColor = CyberpunkSurfaceContainer,
+                        disabledContentColor = CyberpunkInkFaint,
+                    )
+                } else {
+                    colors
+                }
+            val border =
+                if (isCyber && colors == ButtonDefaults.buttonColors()) {
+                    BorderStroke(
+                        width = if (enabled) 1.25.dp else 1.dp,
+                        color =
+                            if (enabled) CyberpunkNeonCyan.copy(alpha = 0.85f)
+                            else CyberpunkOutlineVariant,
+                    )
+                } else {
+                    null
+                }
             Button(
                 onClick,
                 modifier,
                 enabled,
-                shape,
-                colors,
+                effectiveShape,
+                effectiveColors,
+                border = border,
                 contentPadding = contentPadding,
                 content = content,
             )
@@ -222,17 +258,36 @@ fun ThemedOutlinedButton(
                 contentPadding = contentPadding,
                 content = content,
             )
-        PanelStyle.Material ->
+        PanelStyle.Material -> {
+            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val effectiveShape =
+                if (isCyber && shape == ButtonDefaults.outlinedShape) {
+                    CutCornerShape(8.dp)
+                } else {
+                    shape
+                }
+            val effectiveBorder =
+                if (isCyber && border == ButtonDefaults.outlinedButtonBorder(enabled)) {
+                    BorderStroke(
+                        width = if (enabled) 1.25.dp else 1.dp,
+                        color =
+                            if (enabled) CyberpunkNeonCyan.copy(alpha = 0.88f)
+                            else CyberpunkOutlineVariant,
+                    )
+                } else {
+                    border
+                }
             OutlinedButton(
                 onClick,
                 modifier,
                 enabled,
-                shape,
+                effectiveShape,
                 colors,
-                border = border,
+                border = effectiveBorder,
                 contentPadding = contentPadding,
                 content = content,
             )
+        }
     }
 }
 
@@ -269,7 +324,16 @@ fun ThemedTextButton(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 content = content,
             )
-        PanelStyle.Material -> TextButton(onClick, modifier, enabled, content = content)
+        PanelStyle.Material -> {
+            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val colors =
+                if (isCyber && isDefault) {
+                    ButtonDefaults.textButtonColors(contentColor = CyberpunkMagenta)
+                } else {
+                    ButtonDefaults.textButtonColors()
+                }
+            TextButton(onClick, modifier, enabled, colors = colors, content = content)
+        }
     }
 }
 
@@ -287,8 +351,38 @@ fun ThemedFilterChip(
     when (val panels = AppTheme.chrome.panels) {
         is PanelStyle.Inked ->
             ComicFilterChip(selected, onClick, label, modifier, leadingIcon, panels.inks)
-        PanelStyle.Material ->
-            FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
+        PanelStyle.Material -> {
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                FilterChip(
+                    selected = selected,
+                    onClick = onClick,
+                    label = label,
+                    modifier = modifier,
+                    leadingIcon = leadingIcon,
+                    shape = CutCornerShape(6.dp),
+                    colors =
+                        FilterChipDefaults.filterChipColors(
+                            containerColor = CyberpunkSurfaceContainer,
+                            labelColor = CyberpunkInkMuted,
+                            iconColor = CyberpunkCyan,
+                            selectedContainerColor = CyberpunkSecondaryContainer,
+                            selectedLabelColor = CyberpunkInk,
+                            selectedLeadingIconColor = CyberpunkInk,
+                        ),
+                    border =
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = CyberpunkOutlineVariant,
+                            selectedBorderColor = CyberpunkNeonMagenta,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.25.dp,
+                        ),
+                )
+            } else {
+                FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
+            }
+        }
         PanelStyle.Retro -> RetroFilterChip(selected, onClick, label, modifier, leadingIcon)
     }
 }
@@ -365,6 +459,7 @@ fun PrimaryActionButton(
             )
         PanelStyle.Material -> {
             val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
+            val shape = themedCorner(corner)
             when (action) {
                 is PrimaryActionStyle.Solid ->
                     FilledActionButton(onClick, modifier, enabled, action, corner, null, content)
@@ -374,9 +469,15 @@ fun PrimaryActionButton(
                 }
                 is PrimaryActionStyle.Brushed ->
                     if (enabled) {
-                        val shape = RoundedCornerShape(corner)
-                        val padding = ButtonDefaults.ContentPadding
-                        BrushButton(onClick, modifier, action, shape, 44.dp, padding, content)
+                        BrushButton(
+                            onClick,
+                            modifier,
+                            action,
+                            shape,
+                            44.dp,
+                            ButtonDefaults.ContentPadding,
+                            content,
+                        )
                     } else {
                         FilledActionButton(
                             onClick,
@@ -408,17 +509,21 @@ private fun FilledActionButton(
     glow: Color?,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+    val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
     Button(
         onClick = onClick,
         modifier = if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
         enabled = enabled,
-        shape = RoundedCornerShape(corner),
+        shape = shape,
         colors =
             ButtonDefaults.buttonColors(
                 containerColor = style.fill,
                 contentColor = style.content,
             ),
-        border = glow?.let { BorderStroke(1.5.dp, it) },
+        border =
+            glow?.let { BorderStroke(1.5.dp, it) }
+                ?: if (isCyber && !enabled) BorderStroke(1.dp, CyberpunkOutlineVariant) else null,
         content = content,
     )
 }
@@ -796,6 +901,13 @@ fun ThemedTextField(
 ) {
     val outlinedColors = outlinedTextFieldColors()
     if (outlinedColors != null) {
+        val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+        val effectiveShape =
+            if (isCyber && shape == OutlinedTextFieldDefaults.shape) {
+                CutCornerShape(8.dp)
+            } else {
+                shape
+            }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -815,7 +927,7 @@ fun ThemedTextField(
             singleLine = singleLine,
             maxLines = maxLines,
             minLines = minLines,
-            shape = shape,
+            shape = effectiveShape,
             colors = outlinedColors,
         )
         return
@@ -893,6 +1005,13 @@ fun ThemedTextField(
 ) {
     val outlinedColors = outlinedTextFieldColors()
     if (outlinedColors != null) {
+        val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+        val effectiveShape =
+            if (isCyber && shape == OutlinedTextFieldDefaults.shape) {
+                CutCornerShape(8.dp)
+            } else {
+                shape
+            }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -912,7 +1031,7 @@ fun ThemedTextField(
             singleLine = singleLine,
             maxLines = maxLines,
             minLines = minLines,
-            shape = shape,
+            shape = effectiveShape,
             colors = outlinedColors,
         )
         return
@@ -1067,7 +1186,23 @@ private fun ComicFilterChip(
 @Composable
 private fun outlinedTextFieldColors(): TextFieldColors? =
     when (val panels = AppTheme.chrome.panels) {
-        PanelStyle.Material -> OutlinedTextFieldDefaults.colors()
+        PanelStyle.Material ->
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CyberpunkSurfaceContainer,
+                    unfocusedContainerColor = CyberpunkSurfaceContainer,
+                    errorContainerColor = CyberpunkCrimson.copy(alpha = 0.08f),
+                    focusedBorderColor = CyberpunkNeonCyan,
+                    unfocusedBorderColor = CyberpunkOutlineVariant,
+                    errorBorderColor = CyberpunkCrimson,
+                    focusedLabelColor = CyberpunkCyan,
+                    unfocusedLabelColor = CyberpunkInkMuted,
+                    errorLabelColor = CyberpunkCrimson,
+                    errorSupportingTextColor = CyberpunkCrimson,
+                )
+            } else {
+                OutlinedTextFieldDefaults.colors()
+            }
         is PanelStyle.Inked -> comicTextFieldColors(panels.inks)
         PanelStyle.Retro -> null
     }
@@ -1298,16 +1433,16 @@ fun ThemedSegmentedTab(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
+    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+    val cyberAction =
+        if (isCyber && selected) AppTheme.chrome.primaryAction as? PrimaryActionStyle.Brushed
+        else null
     val contentColor =
-        when (panels) {
-            PanelStyle.Retro -> MaterialTheme.colorScheme.onSurface
-            PanelStyle.Material,
-            is PanelStyle.Inked ->
-                if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+        when {
+            panels is PanelStyle.Retro -> MaterialTheme.colorScheme.onSurface
+            cyberAction != null -> cyberAction.content
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     val shape =
         when (panels) {
@@ -1318,11 +1453,17 @@ fun ThemedSegmentedTab(
     Surface(
         shape = shape,
         color =
-            when (panels) {
-                PanelStyle.Retro -> Color.Transparent
-                PanelStyle.Material,
-                is PanelStyle.Inked ->
-                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+            when {
+                panels is PanelStyle.Retro -> Color.Transparent
+                cyberAction != null -> Color.Transparent
+                selected -> MaterialTheme.colorScheme.primaryContainer
+                else -> Color.Transparent
+            },
+        border =
+            if (cyberAction != null) {
+                BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
+            } else {
+                null
             },
         modifier =
             modifier
@@ -1331,7 +1472,12 @@ fun ThemedSegmentedTab(
                     when (panels) {
                         PanelStyle.Retro -> Modifier.retroTab(selected)
                         PanelStyle.Material,
-                        is PanelStyle.Inked -> Modifier.clip(shape)
+                        is PanelStyle.Inked ->
+                            Modifier.clip(shape)
+                                .then(
+                                    if (cyberAction != null) Modifier.background(cyberAction.brush)
+                                    else Modifier,
+                                )
                     },
                 )
                 .clickable(onClick = onClick),

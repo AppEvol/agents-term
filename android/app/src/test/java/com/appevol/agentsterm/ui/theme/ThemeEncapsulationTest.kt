@@ -50,7 +50,7 @@ class ThemeEncapsulationTest {
                 name = "Fully-qualified ui.theme internal symbol",
                 regex =
                     Regex(
-                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Glass|Christmas|GardenTea|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Glow|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|barBackground)""",
+                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|CyberpunkHeroScene|barBackground)""",
                     ),
             ),
             Rule(
@@ -58,7 +58,7 @@ class ThemeEncapsulationTest {
                     "Direct AppThemeId enum reference (allowed only in ui/settings/ThemePicker.kt)",
                 regex =
                     Regex(
-                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|NIGHT_GLASS|CHRISTMAS|GARDEN_TEA|SYSTEM)\b""",
+                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|CYBERPUNK|CHRISTMAS|GARDEN_TEA|SYSTEM)\b""",
                     ),
                 allowedPaths = setOf("ui/settings/ThemePicker.kt"),
             ),

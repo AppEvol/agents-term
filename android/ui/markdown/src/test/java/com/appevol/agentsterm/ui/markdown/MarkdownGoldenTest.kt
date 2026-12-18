@@ -75,8 +75,10 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
         /** The steampunk theme: the same lettering in walnut ink on parchment. */
         PIXEL_412_STEAMPUNK(widthDp = 412, dpi = 420, theme = AppThemeId.STEAMPUNK),
 
-        /** The night glass theme: near-white text, with see-through code and table fills. */
-        PIXEL_412_NIGHT_GLASS(widthDp = 412, dpi = 420, theme = AppThemeId.NIGHT_GLASS),
+        /**
+         * The cyberpunk theme: ice-white text on obsidian with cyan/magenta code & table accents.
+         */
+        PIXEL_412_CYBERPUNK(widthDp = 412, dpi = 420, theme = AppThemeId.CYBERPUNK),
 
         /** Android's "Font size" setting two steps up, on the Pixel. */
         PIXEL_412_LARGE_FONT(widthDp = 412, dpi = 420, fontScale = 1.3f),

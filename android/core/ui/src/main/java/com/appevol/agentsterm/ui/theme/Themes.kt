@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
@@ -220,40 +221,40 @@ private val SteampunkColors =
         onError = SteamParchmentLight,
     )
 
-// Near-white text on a violet night. The container colors that panels on the page use are
-// see-through; the page, sheets and code blocks are solid, and so are the outlines.
-private val NightGlassColors =
+// Neo-Tokyo obsidian night with crisp electric cyan primary, hot neon magenta secondary,
+// chamfered slate-violet panels, and ice-white lettering.
+private val CyberpunkColors =
     darkColorScheme(
-        primary = GlassViolet,
-        onPrimary = GlassOnViolet,
-        primaryContainer = GlassVioletContainer,
-        onPrimaryContainer = GlassOnVioletContainer,
-        inversePrimary = GlassActionViolet,
-        secondary = GlassOrchid,
-        onSecondary = GlassOnOrchid,
-        secondaryContainer = GlassOrchidContainer,
-        onSecondaryContainer = GlassOnOrchidContainer,
-        tertiary = GlassGreen,
-        onTertiary = GlassOnGreen,
-        background = GlassNight,
-        onBackground = GlassText,
-        surface = GlassNightSurface,
-        onSurface = GlassText,
-        surfaceVariant = GlassPaneHigh,
-        onSurfaceVariant = GlassTextMuted,
-        inverseSurface = GlassInverseSurface,
-        inverseOnSurface = GlassOnInverseSurface,
-        surfaceBright = GlassNightRaised,
-        surfaceDim = GlassNight,
-        surfaceContainerLowest = GlassNightDeep,
-        surfaceContainerLow = GlassNightRaised,
-        surfaceContainer = GlassPane,
-        surfaceContainerHigh = GlassPaneHigh,
-        surfaceContainerHighest = GlassPaneHighest,
-        outline = GlassEdgeBright,
-        outlineVariant = GlassEdge,
-        error = GlassRose,
-        onError = GlassOnRose,
+        primary = CyberpunkCyan,
+        onPrimary = CyberpunkOnCyan,
+        primaryContainer = CyberpunkPrimaryContainer,
+        onPrimaryContainer = CyberpunkOnPrimaryContainer,
+        inversePrimary = CyberpunkActionStart,
+        secondary = CyberpunkMagenta,
+        onSecondary = CyberpunkOnMagenta,
+        secondaryContainer = CyberpunkSecondaryContainer,
+        onSecondaryContainer = CyberpunkOnSecondaryContainer,
+        tertiary = CyberpunkMint,
+        onTertiary = CyberpunkOnMint,
+        background = CyberpunkObsidian,
+        onBackground = CyberpunkInk,
+        surface = CyberpunkSurface,
+        onSurface = CyberpunkInk,
+        surfaceVariant = CyberpunkSurfaceContainerHigh,
+        onSurfaceVariant = CyberpunkInkMuted,
+        inverseSurface = CyberpunkInverseSurface,
+        inverseOnSurface = CyberpunkOnInverseSurface,
+        surfaceBright = CyberpunkSurfaceContainerHighest,
+        surfaceDim = CyberpunkObsidian,
+        surfaceContainerLowest = CyberpunkSurfaceLowest,
+        surfaceContainerLow = CyberpunkSurfaceLow,
+        surfaceContainer = CyberpunkSurfaceContainer,
+        surfaceContainerHigh = CyberpunkSurfaceContainerHigh,
+        surfaceContainerHighest = CyberpunkSurfaceContainerHighest,
+        outline = CyberpunkOutline,
+        outlineVariant = CyberpunkOutlineVariant,
+        error = CyberpunkCrimson,
+        onError = CyberpunkOnCrimson,
     )
 
 // Warm snow on deep evergreen pine, with candlelight gold accents and holly crimson highlights.
@@ -396,15 +397,15 @@ private val SteampunkSemantic =
         idle = SteamInkFaint,
     )
 
-private val NightGlassSemantic =
+private val CyberpunkSemantic =
     SemanticColors(
-        info = GlassBlue,
-        success = GlassGreen,
-        warning = GlassAmber,
-        onWarning = Color.Black,
-        danger = GlassRose,
-        accent = GlassLilac,
-        idle = GlassTextFaint,
+        info = CyberpunkCyan,
+        success = CyberpunkMint,
+        warning = CyberpunkYellow,
+        onWarning = CyberpunkOnYellow,
+        danger = CyberpunkCrimson,
+        accent = CyberpunkMagenta,
+        idle = CyberpunkInkFaint,
     )
 
 private val ChristmasSemantic =
@@ -449,6 +450,16 @@ private val RetroTitleBarSemantic =
         danger = RetroTitleDanger,
         accent = RetroTitleAccent,
         idle = RetroTitleIdle,
+    )
+
+// Chamfered 45° HUD corners across cards, sheets, dialogs, and controls.
+private val CyberpunkShapes =
+    Shapes(
+        extraSmall = CutCornerShape(4.dp),
+        small = CutCornerShape(6.dp),
+        medium = CutCornerShape(8.dp),
+        large = CutCornerShape(10.dp),
+        extraLarge = CutCornerShape(12.dp),
     )
 
 private val RoundedShapes =
@@ -786,59 +797,71 @@ internal val SteampunkTheme =
         fonts = FontStyle.COMIC,
     )
 
-private val NightGlassFlatChrome = flatChrome(NightGlassColors, NightGlassSemantic, isDark = true)
+private val CyberpunkFlatChrome = flatChrome(CyberpunkColors, CyberpunkSemantic, isDark = true)
 
-internal val NightGlassTheme =
+internal val CyberpunkTheme =
     AppThemeSpec(
-        id = AppThemeId.NIGHT_GLASS,
+        id = AppThemeId.CYBERPUNK,
         isDark = true,
-        colorScheme = NightGlassColors,
-        colors = NightGlassSemantic,
+        colorScheme = CyberpunkColors,
+        colors = CyberpunkSemantic,
         chrome =
-            NightGlassFlatChrome.copy(
-                // A wash of violet that fades into the page, so the title bar has no hard edge.
+            CyberpunkFlatChrome.copy(
                 titleBar =
-                    NightGlassFlatChrome.titleBar.copy(
+                    CyberpunkFlatChrome.titleBar.copy(
+                        background =
+                            Brush.verticalGradient(listOf(CyberpunkBarTop, CyberpunkBarBottom)),
+                        titleShadow =
+                            Shadow(
+                                color = CyberpunkNeonCyan.copy(alpha = 0.25f),
+                                offset = Offset.Zero,
+                                blurRadius = 8f,
+                            ),
+                        cyber =
+                            CyberTrim(
+                                primaryNeon = CyberpunkNeonCyan,
+                                secondaryNeon = CyberpunkNeonMagenta,
+                                tickAccent = CyberpunkYellow,
+                            ),
+                    ),
+                panelHeader =
+                    CyberpunkFlatChrome.panelHeader.copy(
                         background =
                             Brush.verticalGradient(
-                                listOf(GlassGlowViolet.copy(alpha = 0.2f), Color.Transparent),
+                                listOf(CyberpunkHeaderTop, CyberpunkHeaderBottom),
+                            ),
+                        cyber =
+                            CyberTrim(
+                                primaryNeon = CyberpunkNeonCyan,
+                                secondaryNeon = CyberpunkNeonMagenta,
+                                tickAccent = CyberpunkYellow,
+                                subtle = true,
                             ),
                     ),
                 primaryAction =
                     PrimaryActionStyle.Brushed(
                         brush =
-                            Brush.horizontalGradient(listOf(GlassActionViolet, GlassActionBlue)),
-                        content = Color.White,
-                        fill = GlassActionViolet,
-                    ),
-                // One light in the top corner, then one down each side. None is bright: text is
-                // read on the panes over them.
-                backdrop =
-                    Backdrop.Glow(
-                        GlowTexture(
-                            listOf(
-                                GlowOrb(
-                                    GlassGlowViolet,
-                                    alpha = 0.26f,
-                                    x = 0.95f,
-                                    y = 0.25f,
-                                    0.75f,
-                                ),
-                                GlowOrb(
-                                    GlassGlowBlue,
-                                    alpha = 0.18f,
-                                    x = 0f,
-                                    y = 1f,
-                                    radius = 0.7f,
-                                ),
-                                GlowOrb(GlassGlowOrchid, alpha = 0.22f, x = 0.9f, y = 1.75f, 0.8f),
+                            Brush.horizontalGradient(
+                                listOf(CyberpunkActionStart, CyberpunkActionEnd),
                             ),
+                        content = Color.White,
+                        fill = CyberpunkActionStart,
+                        border = CyberpunkNeonCyan.copy(alpha = 0.85f),
+                    ),
+                maxCorner = CyberpunkMaxCut,
+                backdrop =
+                    Backdrop.CyberCircuit(
+                        CyberCircuitTexture(
+                            trace = CyberpunkTrace,
+                            primaryGlow = CyberpunkNeonCyan,
+                            secondaryGlow = CyberpunkNeonMagenta,
+                            tick = CyberpunkCyan,
                         ),
                     ),
             ),
         typography = AgentsTermTypography,
-        shapes = RoundedShapes,
-        terminalPalette = TerminalThemePalette.NightGlass,
+        shapes = CyberpunkShapes,
+        terminalPalette = TerminalThemePalette.Cyberpunk,
     )
 
 private val ChristmasFlatChrome = flatChrome(ChristmasColors, ChristmasSemantic, isDark = true)
@@ -990,7 +1013,7 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.HACKING_90S -> Hacking90sTheme
         AppThemeId.COMIC -> ComicTheme
         AppThemeId.STEAMPUNK -> SteampunkTheme
-        AppThemeId.NIGHT_GLASS -> NightGlassTheme
+        AppThemeId.CYBERPUNK -> CyberpunkTheme
         AppThemeId.CHRISTMAS -> ChristmasTheme
         AppThemeId.GARDEN_TEA -> GardenTeaTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme

@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
@@ -28,7 +27,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.terminal.TerminalThemePalette
-import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -141,82 +139,66 @@ class AppThemeTest {
     }
 
     @Test
-    fun nightGlassTextStaysReadableOnEveryPaneOverEveryLight() {
-        var glass = false
+    fun cyberpunkThemeMaintainsReadableContrastAndTerminalPalette() {
         var palette: TerminalThemePalette? = null
-        var menu = Color.Unspecified
-        var sheet = Color.Unspecified
+        var showsBackdrop = false
+        var isDark = false
+        var lightStatusIcons = false
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.NIGHT_GLASS) {
-                glass = AppTheme.chrome.panesShowBackdrop
+            AgentsTermTheme(theme = AppThemeId.CYBERPUNK) {
                 palette = AppTheme.terminalPalette
-                menu = AppTheme.surfaces.floatingContainer
-                sheet = MaterialTheme.colorScheme.surfaceContainerLow.solid()
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+                isDark = AppTheme.isDark
+                lightStatusIcons = AppTheme.lightStatusBarIcons
             }
         }
-        val scheme = NightGlassTheme.colorScheme
-        val chrome = NightGlassTheme.chrome
-        composeRule.runOnIdle {
-            assertTrue(glass)
-            assertEquals(TerminalThemePalette.NightGlass, palette)
-            // What floats over content hides it; a color that is already solid is left alone.
-            assertEquals(1f, menu.alpha)
-            assertNotEquals(scheme.surface, menu)
-            assertEquals(scheme.surfaceContainerLow, sheet)
-        }
 
-        // The page, sheets, code blocks and outlines are solid. Only the panes are see-through.
-        val solids =
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.Cyberpunk, palette)
+            assertTrue(showsBackdrop)
+            assertTrue(isDark)
+            assertTrue(lightStatusIcons)
+        }
+        assertEquals(AppThemeId.CYBERPUNK, AppThemeId.fromStorageKey("cyberpunk"))
+        assertEquals(AppThemeId.CYBERPUNK, AppThemeId.fromStorageKey("night_glass"))
+
+        val scheme = CyberpunkTheme.colorScheme
+        val surfaces =
             listOf(
                 scheme.background,
                 scheme.surface,
-                scheme.surfaceContainerLow,
                 scheme.surfaceContainerLowest,
-                scheme.outline,
-                scheme.outlineVariant,
-            )
-        for (solid in solids) assertEquals(1f, solid.alpha)
-        val panes =
-            listOf(
+                scheme.surfaceContainerLow,
                 scheme.surfaceContainer,
                 scheme.surfaceContainerHigh,
                 scheme.surfaceContainerHighest,
             )
-        for (pane in panes) assertTrue(pane.alpha < 0.25f)
-
-        // Text is read on a pane, on a pane inside a pane, or on the bare page, over any point of
-        // the backdrop. Walk the backdrop of a tall phone and check them all.
-        val glow = (chrome.backdrop as Backdrop.Glow).texture
-        val stack = scheme.surfaceContainerHighest.compositeOver(scheme.surfaceContainer)
-        val faces = listOf(Color.Transparent, stack) + panes
-        val statuses = with(NightGlassTheme.colors) { listOf(info, success, warning, danger) }
-        val points = (0..20).flatMap { column -> (0..50).map { row -> column / 20f to row / 20f } }
-        for ((x, y) in points) {
-            val sky = glow.colorAt(scheme.background, x, y)
-            for (face in faces.map { it.compositeOver(sky) }) {
-                assertTrue(contrast(scheme.onSurface, face) >= 7f)
-                assertTrue(contrast(scheme.onSurfaceVariant, face) >= 4.5f)
-                assertTrue(contrast(scheme.primary, face) >= 4.5f)
-                assertTrue(statuses.all { contrast(it, face) >= 3f })
-            }
-            // The title bar is a wash of violet over the top of the backdrop.
-            val bar = GlassGlowViolet.copy(alpha = 0.2f).compositeOver(sky)
-            assertTrue(y > 0.3f || contrast(chrome.titleBar.content, bar) >= 7f)
-            assertTrue(y > 0.3f || contrast(chrome.titleBar.mutedContent, bar) >= 4.5f)
+        val statuses = with(CyberpunkTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(contrast(scheme.secondary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
         }
-        // Sheets and the drawer are solid, with panes on them.
-        for (face in faces.map { it.compositeOver(scheme.surfaceContainerLow) }) {
-            assertTrue(contrast(scheme.onSurface, face) >= 7f)
-            assertTrue(contrast(scheme.onSurfaceVariant, face) >= 4.5f)
-        }
-        assertTrue(contrast(scheme.onSurface, scheme.surfaceContainerLowest) >= 7f)
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(contrast(scheme.onSecondary, scheme.secondary) >= 7f)
         assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 7f)
         assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
-        // The gradient of the button a screen expects you to press, end to end.
+        val chrome = CyberpunkTheme.chrome
         assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
-        assertTrue(contrast(chrome.primaryAction.content, GlassActionViolet) >= 4.5f)
-        assertTrue(contrast(chrome.primaryAction.content, GlassActionBlue) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, CyberpunkActionStart) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, CyberpunkActionEnd) >= 4.5f)
+        assertTrue(contrast(chrome.titleBar.content, CyberpunkBarTop) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, CyberpunkBarBottom) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, CyberpunkBarTop) >= 4.5f)
+        assertTrue(contrast(chrome.panelHeader.content, CyberpunkHeaderTop) >= 7f)
+        assertTrue(contrast(chrome.panelHeader.mutedContent, CyberpunkHeaderTop) >= 4.5f)
+        assertTrue(chrome.titleBar.cyber != null)
+        assertTrue(chrome.panelHeader.cyber != null)
+        assertTrue(chrome.backdrop is Backdrop.CyberCircuit)
     }
 
     @Test
@@ -327,20 +309,6 @@ class AppThemeTest {
         assertTrue(chrome.backdrop is Backdrop.Botanical)
     }
 
-    /** The backdrop's color at a point, in screen widths: [background] under each light in turn. */
-    private fun GlowTexture.colorAt(background: Color, x: Float, y: Float): Color =
-        orbs.fold(background) { under, orb ->
-            val distance = hypot(x - orb.x, y - orb.y) / orb.radius
-            orb.color.copy(alpha = orb.alpha * lightLeftAt(distance)).compositeOver(under)
-        }
-
-    private fun lightLeftAt(distance: Float): Float =
-        when {
-            distance >= 1f -> 0f
-            distance >= GLOW_MID_AT -> GLOW_MID_LEFT * (1f - distance) / (1f - GLOW_MID_AT)
-            else -> 1f - (1f - GLOW_MID_LEFT) * distance / GLOW_MID_AT
-        }
-
     private fun contrast(a: Color, b: Color): Float {
         val (light, dark) = listOf(a.luminance(), b.luminance()).sortedDescending()
         return (light + 0.05f) / (dark + 0.05f)
@@ -416,7 +384,7 @@ class AppThemeTest {
                 AppThemeId.HACKING_90S,
                 AppThemeId.COMIC,
                 AppThemeId.STEAMPUNK,
-                AppThemeId.NIGHT_GLASS,
+                AppThemeId.CYBERPUNK,
                 AppThemeId.CHRISTMAS,
                 AppThemeId.GARDEN_TEA,
             )) {

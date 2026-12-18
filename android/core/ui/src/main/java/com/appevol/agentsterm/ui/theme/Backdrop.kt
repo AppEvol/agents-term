@@ -31,7 +31,7 @@ import kotlin.random.Random
  * What a screen is painted on: the theme's background color under whatever its
  * `ChromeStyle.backdrop` says. That is nothing more (`Backdrop.Plain`), faint columns of falling
  * code (`Backdrop.CodeRain`), an aged comic page (`Backdrop.Paper`), a workshop wall
- * (`Backdrop.Gearwork`) or soft lights (`Backdrop.Glow`). Put `screenBackdrop` on a screen's
+ * (`Backdrop.Gearwork`) or cyberpunk circuits (`Backdrop.CyberCircuit`). Put `screenBackdrop` on a screen's
  * `Scaffold` and make the scaffold's own container transparent.
  */
 
@@ -66,7 +66,7 @@ fun Modifier.screenBackdrop(): Modifier {
         is Backdrop.CodeRain -> codeRainBackdrop(background, backdrop.color)
         is Backdrop.Paper -> paperTexture(background, backdrop.texture)
         is Backdrop.Gearwork -> gearworkBackdrop(background, backdrop.texture)
-        is Backdrop.Glow -> glowBackdrop(background, backdrop.texture)
+        is Backdrop.CyberCircuit -> cyberpunkBackdrop(background, backdrop.texture)
         is Backdrop.Snowfall -> snowfallBackdrop(background, backdrop.texture)
         is Backdrop.Botanical -> botanicalBackdrop(background, backdrop.texture)
     }
