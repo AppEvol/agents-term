@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -33,6 +35,7 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -878,14 +881,36 @@ class ChatToolCallsUiTest {
 
         composeRule.onNodeWithTag("tool_detail_input_t_details").assertIsDisplayed()
         composeRule.onNodeWithTag("tool_detail_output_t_details").assertIsDisplayed()
-        // Long unwrapped lines show the horizontal overflow cue.
-        composeRule.onNodeWithTag("tool_detail_overflow_input_t_details").assertIsDisplayed()
-        composeRule.onNodeWithTag("tool_detail_overflow_output_t_details").assertIsDisplayed()
+        // Long unwrapped lines overflow horizontally (triggering horizontal fading edges).
+        val inputScrollRange =
+            composeRule
+                .onNodeWithTag("tool_detail_text_input_t_details")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.HorizontalScrollAxisRange]
+        val outputScrollRange =
+            composeRule
+                .onNodeWithTag("tool_detail_text_output_t_details")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(
+            "Expected unwrapped input to overflow horizontally",
+            inputScrollRange.maxValue() > 0f,
+        )
+        assertTrue(
+            "Expected unwrapped output to overflow horizontally",
+            outputScrollRange.maxValue() > 0f,
+        )
 
         // Toggling Wrap on Output removes horizontal overflow and wraps text in place.
         composeRule.onNodeWithTag("tool_detail_wrap_output_t_details").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tool_detail_overflow_output_t_details").assertDoesNotExist()
+        assertNull(
+            composeRule
+                .onNodeWithTag("tool_detail_text_output_t_details")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.HorizontalScrollAxisRange),
+        )
         composeRule.onNodeWithTag("tool_detail_text_output_t_details").assertIsDisplayed()
 
         // Copying Input updates the clipboard and displays Copied feedback.

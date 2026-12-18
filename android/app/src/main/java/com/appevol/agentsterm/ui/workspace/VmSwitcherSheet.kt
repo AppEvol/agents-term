@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -52,6 +53,7 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 @Immutable
 data class VmSwitcherUiState(
@@ -161,8 +163,11 @@ internal fun VmSwitcherContent(
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         } else {
+            val listState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                state = listState,
+                modifier =
+                    Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalFadingEdges(listState),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(items = savedVms, key = { it.key }) { vm ->

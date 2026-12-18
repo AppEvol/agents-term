@@ -81,6 +81,7 @@ import com.appevol.agentsterm.debug.shareDebugBundleFile
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
+import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -95,6 +96,7 @@ import com.appevol.agentsterm.ui.theme.sectionTitleColor
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import com.appevol.agentsterm.updates.AppUpdateSettingsCard
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonSelfUpdateSectionCallbacks
@@ -241,7 +243,11 @@ fun SettingsScreen(
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxWidth().widthIn(max = 620.dp).testTag("settings_list"),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .widthIn(max = 620.dp)
+                        .verticalFadingEdges(listState)
+                        .testTag("settings_list"),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -969,18 +975,25 @@ fun SettingsScreen(
                                         if (showRecentEvents) recentEventsProvider()
                                         else emptyList()
                                     }
+                                val eventsScrollState = rememberScrollState()
+                                val eventsShape = themedCorner(10.dp)
                                 Column(
                                     modifier =
                                         Modifier.fillMaxWidth()
                                             .heightIn(max = 260.dp)
-                                            .testTag("recent_events_list")
-                                            .verticalScroll(rememberScrollState())
+                                            .clip(eventsShape)
                                             .background(
                                                 color =
                                                     MaterialTheme.colorScheme
                                                         .surfaceContainerLowest,
-                                                shape = themedCorner(10.dp),
+                                                shape = eventsShape,
                                             )
+                                            .testTag("recent_events_list")
+                                            .verticalFadingEdges(
+                                                eventsScrollState,
+                                                CompactFadeLength,
+                                            )
+                                            .verticalScroll(eventsScrollState)
                                             .padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {

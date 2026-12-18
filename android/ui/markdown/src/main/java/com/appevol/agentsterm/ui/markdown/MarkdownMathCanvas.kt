@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlin.math.ceil
 
@@ -83,10 +84,12 @@ internal fun MarkdownMathBlock(
                 contentDescription = block.text
             },
     ) {
+        val scrollState = rememberScrollState()
         Box(
             modifier =
                 Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalFadingEdges(scrollState)
+                    .horizontalScroll(scrollState)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Canvas(modifier = Modifier.size(width = widthDp, height = heightDp)) {

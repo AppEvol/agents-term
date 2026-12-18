@@ -68,6 +68,7 @@ import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import com.appevol.agentsterm.updates.openExternalUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -515,11 +516,13 @@ internal fun HtmlArtifactShareSheetContent(
             currentArtifact.gistId?.let { HtmlArtifactCodec.buildGistViewerUrl(it) }
         }
 
+    val sheetScrollState = rememberScrollState()
     Column(
         modifier =
             Modifier.fillMaxWidth()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .verticalFadingEdges(sheetScrollState)
+                .verticalScroll(sheetScrollState)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .testTag("artifact_share_sheet"),

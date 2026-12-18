@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -84,13 +85,16 @@ import com.appevol.agentsterm.reminders.alarm.ReminderPermissionStatus
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedCompactActionChip
 import com.appevol.agentsterm.ui.theme.ThemedDropdownMenu
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.io.File
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -346,8 +350,11 @@ fun NotesTabScreen(
             } else {
                 val navBottom =
                     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val listState = rememberLazyListState()
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("notes_list"),
+                    state = listState,
+                    modifier =
+                        Modifier.fillMaxSize().verticalFadingEdges(listState).testTag("notes_list"),
                     contentPadding =
                         PaddingValues(start = 14.dp, end = 14.dp, bottom = navBottom + 84.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -663,8 +670,12 @@ private fun NotesFilterRow(
             NotesFilter.NOTES to R.string.notes_filter_notes,
             NotesFilter.DONE to R.string.notes_filter_done,
         )
+    val filterScrollState = rememberScrollState()
     Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+        modifier =
+            modifier
+                .horizontalFadingEdges(filterScrollState, StripFadeLength)
+                .horizontalScroll(filterScrollState),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for ((filter, labelRes) in filters) {
@@ -999,8 +1010,12 @@ private fun NoteInlineExpandedBody(
         }
 
         if (imageMedia.isNotEmpty()) {
+            val mediaScrollState = rememberScrollState()
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .horizontalFadingEdges(mediaScrollState, StripFadeLength)
+                        .horizontalScroll(mediaScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (media in imageMedia) {

@@ -42,6 +42,7 @@ import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 internal fun sharePlainTextViaAndroid(
     context: Context,
@@ -138,11 +139,13 @@ internal fun ChatForwardSheetContent(
             modifier = Modifier.padding(top = 8.dp),
         )
 
+        val bodyScrollState = rememberScrollState()
         Column(
             modifier =
                 Modifier.fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(bodyScrollState)
+                    .verticalScroll(bodyScrollState)
                     .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

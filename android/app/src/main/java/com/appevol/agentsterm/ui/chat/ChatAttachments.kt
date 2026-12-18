@@ -82,6 +82,8 @@ import com.appevol.agentsterm.data.formatAttachmentBytes
 import com.appevol.agentsterm.data.isPreviewableImage
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -210,12 +212,14 @@ internal fun PendingAttachmentsRow(
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier =
             modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .horizontalFadingEdges(scrollState, StripFadeLength)
+                .horizontalScroll(scrollState)
                 .testTag("pending_attachments_row"),
     ) {
         pending.forEach { item ->

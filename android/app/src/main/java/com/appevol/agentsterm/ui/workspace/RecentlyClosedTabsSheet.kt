@@ -60,6 +60,7 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -253,7 +254,10 @@ internal fun RecentlyClosedTabsContent(
                 LaunchedEffect(filterQuery.trim()) { listState.scrollToItem(0) }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalFadingEdges(listState),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(filteredTabs, key = { it.id }) { tab ->

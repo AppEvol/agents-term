@@ -67,6 +67,8 @@ import com.appevol.agentsterm.ui.chat.LocalComposerNotes
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 /**
@@ -496,12 +498,14 @@ internal fun ActiveSkillsRow(
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier =
             modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .horizontalFadingEdges(scrollState, StripFadeLength)
+                .horizontalScroll(scrollState)
                 .testTag("active_skills_row"),
     ) {
         for (skill in active) {

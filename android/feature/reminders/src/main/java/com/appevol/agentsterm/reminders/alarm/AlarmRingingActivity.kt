@@ -59,6 +59,7 @@ import com.appevol.agentsterm.reminders.ReminderMirrorStore
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -295,8 +296,12 @@ private fun AlarmRingingContent(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
+            val contentScrollState = rememberScrollState()
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.weight(1f)
+                        .verticalFadingEdges(contentScrollState)
+                        .verticalScroll(contentScrollState),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {

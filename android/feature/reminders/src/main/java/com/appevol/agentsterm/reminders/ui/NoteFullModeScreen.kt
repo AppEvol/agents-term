@@ -83,13 +83,16 @@ import com.appevol.agentsterm.feature.reminders.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.io.File
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -470,11 +473,13 @@ fun NoteFullModeScreen(
             )
         }
 
+        val bodyScrollState = rememberScrollState()
         Column(
             modifier =
                 Modifier.weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(bodyScrollState)
+                    .verticalScroll(bodyScrollState)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -799,8 +804,12 @@ private fun NoteAttachmentsSection(
         }
 
         if (images.isNotEmpty()) {
+            val imagesScrollState = rememberScrollState()
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .horizontalFadingEdges(imagesScrollState, StripFadeLength)
+                        .horizontalScroll(imagesScrollState),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 for (media in images) {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -60,11 +61,14 @@ import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.feature.reminders.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 /**
  * Shared modal bottom sheet for attaching/detaching notes as tab context.
@@ -205,8 +209,11 @@ fun NotePickerSheetContent(
                 modifier = Modifier.padding(vertical = 20.dp).testTag("note_picker_empty"),
             )
         } else {
+            val listState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                state = listState,
+                modifier =
+                    Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalFadingEdges(listState),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(candidateNotes, key = { it.id }) { note ->
@@ -459,10 +466,12 @@ fun AttachedNoteChipsBar(
         modifier = modifier.fillMaxWidth().testTag("attached_notes_bar"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            val chipsScrollState = rememberScrollState()
             Row(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalFadingEdges(chipsScrollState, StripFadeLength)
+                        .horizontalScroll(chipsScrollState)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -3,7 +3,6 @@ package com.appevol.agentsterm.ui.chat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -45,11 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,7 +58,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -84,6 +78,7 @@ import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.ThemedFloatingPanel
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 
 /** How dark the overlay makes the chat behind it. */
 private const val SCRIM_ALPHA = 0.76f
@@ -182,11 +177,13 @@ internal fun ChatMessageActionOverlayContent(
                         onClick = callbacks.onDismiss,
                     ),
         )
+        val overlayScroll = rememberScrollState()
         Column(
             modifier =
                 Modifier.fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(overlayScroll)
+                    .verticalScroll(overlayScroll)
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 20.dp)
@@ -224,40 +221,6 @@ internal fun messagePreviewSource(text: String): String {
     if (Character.isHighSurrogate(text[cut - 1])) cut--
     return text.substring(0, cut).trimEnd() + "\n\n…"
 }
-
-/**
- * Fades out the top and bottom of a scrolling viewport while there is more content that way, so a
- * clipped message reads as "continues" and not as cut off.
- */
-private fun Modifier.fadingScrollEdges(state: ScrollState, edge: Dp): Modifier = graphicsLayer {
-    compositingStrategy = CompositingStrategy.Offscreen
-}
-    .drawWithContent {
-        drawContent()
-        val edgePx = edge.toPx().coerceAtMost(size.height / 2)
-        if (state.canScrollBackward) {
-            drawRect(
-                brush =
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black),
-                        startY = 0f,
-                        endY = edgePx,
-                    ),
-                blendMode = BlendMode.DstIn,
-            )
-        }
-        if (state.canScrollForward) {
-            drawRect(
-                brush =
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Black, Color.Transparent),
-                        startY = size.height - edgePx,
-                        endY = size.height,
-                    ),
-                blendMode = BlendMode.DstIn,
-            )
-        }
-    }
 
 @Composable
 private fun messagePreviewTimeLabel(message: ChatMessage, isUser: Boolean): String? {
@@ -343,7 +306,7 @@ private fun AssistantMessagePreview(
                 modifier =
                     Modifier.fillMaxWidth()
                         .heightIn(max = PreviewMaxHeight)
-                        .fadingScrollEdges(scroll, PreviewFadeEdge)
+                        .verticalFadingEdges(scroll, PreviewFadeEdge)
                         .verticalScroll(scroll)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
@@ -386,7 +349,7 @@ private fun UserMessagePreview(message: ChatMessage, agentLabel: String) {
         Column(
             modifier =
                 Modifier.heightIn(max = PreviewMaxHeight)
-                    .fadingScrollEdges(scroll, PreviewFadeEdge)
+                    .verticalFadingEdges(scroll, PreviewFadeEdge)
                     .verticalScroll(scroll)
                     .padding(start = 15.dp, end = 15.dp, top = 10.dp, bottom = 7.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -54,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,8 +92,10 @@ import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PtyTheme
+import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
+import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlin.math.abs
 import kotlin.math.round
@@ -694,9 +695,11 @@ private fun PtySelectionBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("pty_selection_bar"),
     ) {
+        val barScrollState = rememberScrollState()
         Row(
             modifier =
-                Modifier.horizontalScroll(rememberScrollState())
+                Modifier.horizontalFadingEdges(barScrollState, StripFadeLength)
+                    .horizontalScroll(barScrollState)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1061,6 +1064,7 @@ private fun PtyControlToolbar(
                 Row(
                     modifier =
                         Modifier.fillMaxWidth()
+                            .horizontalFadingEdges(scrollState, fadeLength = 28.dp)
                             .horizontalScroll(scrollState)
                             .testTag("pty_toolbar"),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1201,7 +1205,6 @@ private fun PtyControlToolbar(
                 if (canScrollBackward) {
                     PtyToolbarOverflowIndicator(
                         isEnd = false,
-                        backgroundColor = toolbarBg,
                         modifier =
                             Modifier.align(Alignment.CenterStart)
                                 .testTag("pty_toolbar_overflow_start"),
@@ -1210,7 +1213,6 @@ private fun PtyControlToolbar(
                 if (canScrollForward) {
                     PtyToolbarOverflowIndicator(
                         isEnd = true,
-                        backgroundColor = toolbarBg,
                         modifier =
                             Modifier.align(Alignment.CenterEnd).testTag("pty_toolbar_overflow_end"),
                     )
@@ -1223,23 +1225,11 @@ private fun PtyControlToolbar(
 @Composable
 private fun PtyToolbarOverflowIndicator(
     isEnd: Boolean,
-    backgroundColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val gradientColors =
-        if (isEnd) {
-            listOf(Color.Transparent, backgroundColor.copy(alpha = 0.88f), backgroundColor)
-        } else {
-            listOf(backgroundColor, backgroundColor.copy(alpha = 0.88f), Color.Transparent)
-        }
     Box(
         contentAlignment = if (isEnd) Alignment.CenterEnd else Alignment.CenterStart,
-        modifier =
-            modifier
-                .width(28.dp)
-                .height(36.dp)
-                .background(Brush.horizontalGradient(colors = gradientColors))
-                .padding(horizontal = 2.dp),
+        modifier = modifier.width(24.dp).height(36.dp).padding(horizontal = 2.dp),
     ) {
         Icon(
             imageVector =

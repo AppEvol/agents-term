@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import com.appevol.agentsterm.ui.theme.DefaultHorizontalFadeLength
+import com.appevol.agentsterm.ui.theme.fadingEdges
 import java.util.LinkedHashMap
 
 /**
@@ -32,15 +34,17 @@ class SharedHorizontalScrollState(initialOffsetPx: Float = 0f) {
     val offsetPx: Float
         get() = _offsetPx.floatValue
 
+    private val _maxOffsetPx = mutableFloatStateOf(0f)
+
     /** Maximum scroll offset in pixels (`(contentWidth - viewportWidth).coerceAtLeast(0)`). */
-    var maxOffsetPx: Float = 0f
-        private set
+    val maxOffsetPx: Float
+        get() = _maxOffsetPx.floatValue
 
     private var lastViewportWidthPx: Int = -1
 
     val scrollableState: ScrollableState = ScrollableState { delta ->
         val current = _offsetPx.floatValue
-        val max = maxOffsetPx
+        val max = _maxOffsetPx.floatValue
         if (max <= 0f) {
             0f
         } else {
@@ -55,7 +59,9 @@ class SharedHorizontalScrollState(initialOffsetPx: Float = 0f) {
     fun updateBounds(contentWidthPx: Int, viewportWidthPx: Int) {
         lastViewportWidthPx = viewportWidthPx
         val nextMax = (contentWidthPx - viewportWidthPx).coerceAtLeast(0).toFloat()
-        maxOffsetPx = nextMax
+        if (_maxOffsetPx.floatValue != nextMax) {
+            _maxOffsetPx.floatValue = nextMax
+        }
         if (_offsetPx.floatValue > nextMax) {
             _offsetPx.floatValue = nextMax
         }
@@ -67,20 +73,26 @@ class SharedHorizontalScrollState(initialOffsetPx: Float = 0f) {
      */
     fun syncChunkBounds(contentWidthPx: Int, viewportWidthPx: Int, reset: Boolean = false) {
         val candidateMax = (contentWidthPx - viewportWidthPx).coerceAtLeast(0).toFloat()
-        if (reset || viewportWidthPx != lastViewportWidthPx) {
-            lastViewportWidthPx = viewportWidthPx
-            maxOffsetPx = candidateMax
-        } else if (candidateMax > maxOffsetPx) {
-            maxOffsetPx = candidateMax
+        val nextMax =
+            if (reset || viewportWidthPx != lastViewportWidthPx) {
+                lastViewportWidthPx = viewportWidthPx
+                candidateMax
+            } else if (candidateMax > _maxOffsetPx.floatValue) {
+                candidateMax
+            } else {
+                _maxOffsetPx.floatValue
+            }
+        if (_maxOffsetPx.floatValue != nextMax) {
+            _maxOffsetPx.floatValue = nextMax
         }
-        if (_offsetPx.floatValue > maxOffsetPx) {
-            _offsetPx.floatValue = maxOffsetPx
+        if (_offsetPx.floatValue > nextMax) {
+            _offsetPx.floatValue = nextMax
         }
     }
 
     /** Programmatically jumps to [targetPx], clamped to `[0f, maxOffsetPx]`. */
     fun scrollToPx(targetPx: Float) {
-        _offsetPx.floatValue = targetPx.coerceIn(0f, maxOffsetPx)
+        _offsetPx.floatValue = targetPx.coerceIn(0f, _maxOffsetPx.floatValue)
     }
 }
 
@@ -125,6 +137,15 @@ internal fun Modifier.sharedHorizontalScrollable(state: SharedHorizontalScrollSt
         state = state.scrollableState,
         orientation = Orientation.Horizontal,
         reverseDirection = false,
+    )
+
+/** Applies horizontal edge fades driven by [state] without disturbing outer sliced card borders. */
+internal fun Modifier.sharedHorizontalFadingEdges(state: SharedHorizontalScrollState): Modifier =
+    fadingEdges(
+        orientation = Orientation.Horizontal,
+        fadeLength = DefaultHorizontalFadeLength,
+        startOverflowPx = { state.offsetPx },
+        endOverflowPx = { (state.maxOffsetPx - state.offsetPx).coerceAtLeast(0f) },
     )
 
 /**

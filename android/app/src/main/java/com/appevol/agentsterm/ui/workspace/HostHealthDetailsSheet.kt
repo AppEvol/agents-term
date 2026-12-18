@@ -56,6 +56,7 @@ import com.appevol.agentsterm.ui.theme.SectionCaptionRole
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -121,11 +122,13 @@ internal fun HostHealthDetailsContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
+        val bodyScrollState = rememberScrollState()
         Column(
             modifier =
                 Modifier.fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
+                    .verticalFadingEdges(bodyScrollState)
+                    .verticalScroll(bodyScrollState)
                     .padding(horizontal = 20.dp)
                     .padding(top = 10.dp, bottom = 16.dp)
                     .testTag("host_health_details_body"),
