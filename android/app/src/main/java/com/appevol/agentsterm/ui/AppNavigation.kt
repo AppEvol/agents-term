@@ -23,19 +23,38 @@ sealed interface AppRoute {
     data class Settings(val returnTo: AppRoute = Workspace) : AppRoute {
         override val screenName: String = "settings"
     }
+
+    data class Appearance(val returnTo: Settings = Settings()) : AppRoute {
+        override val screenName: String = "appearance"
+    }
 }
 
 internal fun AppRoute.openConnect(preferSsh: Boolean = false): AppRoute =
     AppRoute.Connect(preferSsh = preferSsh)
 
 internal fun AppRoute.openSettings(): AppRoute =
-    if (this is AppRoute.Settings) {
-        this
-    } else {
-        AppRoute.Settings(returnTo = this)
+    when (this) {
+        is AppRoute.Appearance -> returnTo
+        is AppRoute.Settings -> this
+        else -> AppRoute.Settings(returnTo = this)
     }
 
-internal fun AppRoute.closeSettings(): AppRoute = if (this is AppRoute.Settings) returnTo else this
+internal fun AppRoute.closeSettings(): AppRoute =
+    when (this) {
+        is AppRoute.Appearance -> returnTo.returnTo
+        is AppRoute.Settings -> returnTo
+        else -> this
+    }
+
+internal fun AppRoute.openAppearance(): AppRoute =
+    when (this) {
+        is AppRoute.Appearance -> this
+        is AppRoute.Settings -> AppRoute.Appearance(returnTo = this)
+        else -> AppRoute.Appearance(returnTo = AppRoute.Settings(returnTo = this))
+    }
+
+internal fun AppRoute.closeAppearance(): AppRoute =
+    if (this is AppRoute.Appearance) returnTo else this
 
 internal fun AppRoute.closeConnect(): AppRoute =
     when (this) {
@@ -44,6 +63,13 @@ internal fun AppRoute.closeConnect(): AppRoute =
         is AppRoute.Settings ->
             if (returnTo is AppRoute.Connect) {
                 copy(returnTo = AppRoute.Workspace)
+            } else {
+                this
+            }
+
+        is AppRoute.Appearance ->
+            if (returnTo.returnTo is AppRoute.Connect) {
+                copy(returnTo = returnTo.copy(returnTo = AppRoute.Workspace))
             } else {
                 this
             }

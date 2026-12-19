@@ -385,6 +385,58 @@ class ProcessDeathRestorationTest {
     }
 
     @Test
+    fun mainActivityProcessDeathRestoresAppearanceRouteWithSettingsReturnTo() {
+        val launchIntent = Intent(context, MainActivity::class.java)
+        val savedState = Bundle()
+        val vm1: MainViewModel
+
+        val c1 = Robolectric.buildActivity(MainActivity::class.java, launchIntent).setup()
+        try {
+            vm1 = ViewModelProvider(c1.get())[MainViewModel::class.java]
+            vm1.openConnectionSettings(preferSsh = true)
+            vm1.openAppSettings()
+            vm1.openAppearanceSettings()
+            assertEquals(
+                AppRoute.Appearance(
+                    returnTo = AppRoute.Settings(returnTo = AppRoute.Connect(preferSsh = true)),
+                ),
+                vm1.route.value,
+            )
+            c1.saveInstanceState(savedState)
+        } finally {
+            c1.pause().stop().destroy()
+        }
+
+        val parcelRestored = parcelRoundTrip(savedState)
+        val c2 =
+            Robolectric.buildActivity(MainActivity::class.java, launchIntent)
+                .create(parcelRestored)
+                .start()
+                .postCreate(parcelRestored)
+                .resume()
+                .visible()
+        try {
+            val vm2 = ViewModelProvider(c2.get())[MainViewModel::class.java]
+            assertNotSame(vm1, vm2)
+            assertEquals(
+                AppRoute.Appearance(
+                    returnTo = AppRoute.Settings(returnTo = AppRoute.Connect(preferSsh = true)),
+                ),
+                vm2.route.value,
+            )
+            vm2.closeAppearanceSettings()
+            assertEquals(
+                AppRoute.Settings(returnTo = AppRoute.Connect(preferSsh = true)),
+                vm2.route.value,
+            )
+            vm2.closeAppSettings()
+            assertEquals(AppRoute.Connect(preferSsh = true), vm2.route.value)
+        } finally {
+            c2.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun mainActivityProcessDeathRestoresNotesTabAndFullModeOfflineFromMirror() {
         seedSavedConnection()
         val note =

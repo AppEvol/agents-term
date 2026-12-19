@@ -321,9 +321,11 @@ class WorkspaceFeaturesE2ETest {
         launchWithPairingUri(activeDaemon)
         waitForTag("overflow_menu_button")
 
-        // Open Settings, verify default Retro Desktop theme, then switch to Midnight.
+        // Open Settings -> Appearance, verify default Retro Desktop theme, then switch to Midnight.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
+        waitForTag("settings_appearance_card")
+        composeRule.onNodeWithTag("settings_appearance_card").performClick()
         waitForTag("theme_option_retro_desktop")
         composeRule.onNodeWithTag("theme_option_retro_desktop").assertIsSelected()
 
@@ -335,6 +337,8 @@ class WorkspaceFeaturesE2ETest {
         waitForTag("overflow_menu_button")
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
+        waitForTag("settings_appearance_card")
+        composeRule.onNodeWithTag("settings_appearance_card").performClick()
         waitForTag("theme_option_midnight")
         composeRule.onNodeWithTag("theme_option_midnight").assertIsSelected()
 

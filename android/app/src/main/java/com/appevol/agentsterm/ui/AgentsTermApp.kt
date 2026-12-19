@@ -12,6 +12,7 @@ import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.ui.settings.AppearanceScreen
 import com.appevol.agentsterm.ui.settings.SettingsDebugActions
 import com.appevol.agentsterm.ui.settings.SettingsDebugState
 import com.appevol.agentsterm.ui.settings.SettingsScreen
@@ -139,8 +140,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     ),
                 appTheme = appTheme,
                 ptyTheme = ptyTheme,
-                onSelectPtyTheme = viewModel::setPtyTheme,
-                onSelectTheme = { viewModel.setAppTheme(it) },
+                onOpenAppearance = { viewModel.openAppearanceSettings() },
                 onBack = { viewModel.closeAppSettings() },
                 onOpenVmConnection = { viewModel.openConnectionSettings() },
                 onUpdateDaemon = { viewModel.openDaemonUpdate() },
@@ -150,6 +150,16 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onSetAutoContinueInterruptedTabs = viewModel::setAutoContinueInterruptedTabs,
                 appUpdateState = appUpdateState,
                 onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
+            )
+        }
+
+        is AppRoute.Appearance -> {
+            AppearanceScreen(
+                appTheme = appTheme,
+                onSelectTheme = viewModel::setAppTheme,
+                ptyTheme = ptyTheme,
+                onSelectPtyTheme = viewModel::setPtyTheme,
+                onBack = { viewModel.closeAppearanceSettings() },
             )
         }
 
@@ -205,7 +215,8 @@ private fun WorkspaceDrawnReporter(
     val isFirstContentReady =
         when (route) {
             is AppRoute.Connect,
-            is AppRoute.Settings -> true
+            is AppRoute.Settings,
+            is AppRoute.Appearance -> true
 
             AppRoute.Workspace -> {
                 val active = state.activeTab

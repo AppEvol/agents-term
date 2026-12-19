@@ -253,6 +253,11 @@
     <string name="action_app_settings">Settings &amp; Debug</string>
     <string name="settings_title">Settings</string>
     <string name="settings_appearance_section_title">Appearance</string>
+    <string name="settings_appearance_pty_override">Terminal: %1$s</string>
+    <string name="appearance_filter_all">All</string>
+    <string name="appearance_filter_dark">Dark</string>
+    <string name="appearance_filter_light">Light</string>
+    <string name="appearance_themes_section_title">App theme</string>
     <string name="theme_retro_desktop_name">Retro Desktop</string>
     <string name="theme_retro_desktop_description">A retro desktop look: blue title bars, beige windows and squared-off buttons.</string>
     <string name="theme_midnight_name">Midnight</string>

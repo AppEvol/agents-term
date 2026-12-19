@@ -149,9 +149,8 @@ fun SettingsScreen(
     debugState: SettingsDebugState = SettingsDebugState(),
     debugActions: SettingsDebugActions = SettingsDebugActions(),
     ptyTheme: PtyTheme = PtyTheme.FOLLOW_APP,
-    onSelectPtyTheme: (PtyTheme) -> Unit = {},
     appTheme: AppThemeId = AppThemeId.Default,
-    onSelectTheme: (AppThemeId) -> Unit = {},
+    onOpenAppearance: () -> Unit = {},
     onUpdateDaemon: () -> Unit = onOpenVmConnection,
     daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
     daemonUpdateActions: DaemonUpdateActions =
@@ -251,8 +250,12 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item(key = "theme_picker", contentType = "theme_picker") {
-                    ThemePickerCard(selected = appTheme, onSelect = onSelectTheme)
+                item(key = "appearance_summary", contentType = "appearance_summary") {
+                    AppearanceSummaryCard(
+                        appTheme = appTheme,
+                        ptyTheme = ptyTheme,
+                        onClick = onOpenAppearance,
+                    )
                 }
 
                 // 1. VM Connection Card
@@ -441,10 +444,6 @@ fun SettingsScreen(
                             }
                         }
                     }
-                }
-
-                item(key = "pty_theme_picker", contentType = "pty_theme_picker") {
-                    PtyThemePickerCard(ptyTheme, onSelectPtyTheme)
                 }
 
                 item(key = "app_update", contentType = "app_update") {

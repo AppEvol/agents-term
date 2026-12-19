@@ -407,7 +407,8 @@ class MainViewModel(
     fun openAppSettings(cachedWorkspaceScreenshotBase64: String? = null) {
         debugController.refreshForSettings(
             screenshotBase64 = cachedWorkspaceScreenshotBase64,
-            alreadyOnSettings = _route.value is AppRoute.Settings,
+            alreadyOnSettings =
+                _route.value is AppRoute.Settings || _route.value is AppRoute.Appearance,
         )
         updateRoute { it.openSettings() }
     }
@@ -415,6 +416,14 @@ class MainViewModel(
     fun closeAppSettings() {
         debugController.clearCachedScreenshot()
         updateRoute { it.closeSettings() }
+    }
+
+    fun openAppearanceSettings() {
+        updateRoute { it.openAppearance() }
+    }
+
+    fun closeAppearanceSettings() {
+        updateRoute { it.closeAppearance() }
     }
 
     fun setPtyTheme(theme: PtyTheme) {
@@ -854,6 +863,7 @@ private const val KEY_ROUTE_RETURN_PREFER_SSH = "nav_route_return_prefer_ssh"
 private const val ROUTE_WORKSPACE = "workspace"
 private const val ROUTE_CONNECT = "connect"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_APPEARANCE = "appearance"
 
 private const val KEY_REPLY_TARGETS = "reply_targets_by_tab"
 private const val KEY_REPLY_MESSAGE_ID = "message_id"
@@ -884,19 +894,40 @@ private fun persistRoute(savedStateHandle: SavedStateHandle?, route: AppRoute) {
         is AppRoute.Settings -> {
             savedStateHandle[KEY_ROUTE_KIND] = ROUTE_SETTINGS
             savedStateHandle.remove<Boolean>(KEY_ROUTE_PREFER_SSH)
-            when (val ret = route.returnTo) {
-                is AppRoute.Connect -> {
-                    savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_CONNECT
-                    savedStateHandle[KEY_ROUTE_RETURN_PREFER_SSH] = ret.preferSsh
-                }
-                else -> {
-                    savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_WORKSPACE
-                    savedStateHandle.remove<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH)
-                }
-            }
+            persistSettingsReturnTo(savedStateHandle, route.returnTo)
+        }
+        is AppRoute.Appearance -> {
+            savedStateHandle[KEY_ROUTE_KIND] = ROUTE_APPEARANCE
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_PREFER_SSH)
+            persistSettingsReturnTo(savedStateHandle, route.returnTo.returnTo)
         }
     }
 }
+
+private fun persistSettingsReturnTo(savedStateHandle: SavedStateHandle, returnTo: AppRoute) {
+    when (returnTo) {
+        is AppRoute.Connect -> {
+            savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_CONNECT
+            savedStateHandle[KEY_ROUTE_RETURN_PREFER_SSH] = returnTo.preferSsh
+        }
+        else -> {
+            savedStateHandle[KEY_ROUTE_RETURN_KIND] = ROUTE_WORKSPACE
+            savedStateHandle.remove<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH)
+        }
+    }
+}
+
+private fun restoreSettingsReturnTo(
+    savedStateHandle: SavedStateHandle,
+    defaultRoute: AppRoute,
+): AppRoute =
+    if (savedStateHandle.get<String>(KEY_ROUTE_RETURN_KIND) == ROUTE_CONNECT) {
+        AppRoute.Connect(
+            preferSsh = savedStateHandle.get<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH) == true,
+        )
+    } else {
+        defaultRoute
+    }
 
 private fun restoreInitialRoute(
     savedStateHandle: SavedStateHandle?,
@@ -910,19 +941,15 @@ private fun restoreInitialRoute(
             AppRoute.Connect(
                 preferSsh = savedStateHandle.get<Boolean>(KEY_ROUTE_PREFER_SSH) == true,
             )
-        ROUTE_SETTINGS -> {
-            val returnKind = savedStateHandle.get<String>(KEY_ROUTE_RETURN_KIND)
-            val returnTo =
-                if (returnKind == ROUTE_CONNECT) {
-                    AppRoute.Connect(
-                        preferSsh =
-                            savedStateHandle.get<Boolean>(KEY_ROUTE_RETURN_PREFER_SSH) == true,
-                    )
-                } else {
-                    defaultRoute
-                }
-            AppRoute.Settings(returnTo = returnTo)
-        }
+        ROUTE_SETTINGS ->
+            AppRoute.Settings(returnTo = restoreSettingsReturnTo(savedStateHandle, defaultRoute))
+        ROUTE_APPEARANCE ->
+            AppRoute.Appearance(
+                returnTo =
+                    AppRoute.Settings(
+                        returnTo = restoreSettingsReturnTo(savedStateHandle, defaultRoute),
+                    ),
+            )
         else -> defaultRoute
     }
 }

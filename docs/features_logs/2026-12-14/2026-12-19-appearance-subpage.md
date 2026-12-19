@@ -1,0 +1,3 @@
+- **Dedicated Appearance subpage and 2-column theme grid** ([PR #523](https://github.com/AppEvol/agents-term/pull/523)):
+  - Replaced the inline theme list and PTY shell theme card in Settings with a single compact Appearance summary card (active swatch, theme name, and description or active terminal-theme override), bringing VM Connection, App Updates, and Debug Sharing back above the fold.
+  - Added a dedicated Appearance screen (`AppRoute.Appearance`) featuring a live-themed top bar, active theme description banner, automatic `All / Dark / Light` filter chips, a scalable 2-column visual theme grid, and the PTY shell theme picker below.

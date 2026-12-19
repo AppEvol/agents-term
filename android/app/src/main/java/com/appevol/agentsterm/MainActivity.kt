@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
             when (route) {
                 is AppRoute.Connect -> "connect"
                 is AppRoute.Settings -> "settings"
+                is AppRoute.Appearance -> "appearance"
                 AppRoute.Workspace -> {
                     val tab = chromeState.activeTab
                     when {
