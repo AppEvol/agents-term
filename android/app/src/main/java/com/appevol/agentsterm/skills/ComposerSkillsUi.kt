@@ -123,17 +123,17 @@ internal fun ComposerPlusButton(
     }
 
     Box(modifier = modifier) {
+        val composer = AppTheme.composer
         Box(
             contentAlignment = Alignment.Center,
             modifier =
                 Modifier.size(40.dp)
-                    .clip(CircleShape)
+                    .clip(composer.actionButtonShape)
                     .clickable(enabled = enabled) { menuOpen = true }
                     .testTag("composer_plus_button"),
         ) {
-            val composer = AppTheme.composer
             Surface(
-                shape = CircleShape,
+                shape = composer.actionButtonShape,
                 color = composer.attachButtonFill.copy(alpha = if (enabled) 0.9f else 0.45f),
                 border = composer.actionButtonBorder,
                 modifier = Modifier.size(32.dp),
@@ -157,11 +157,10 @@ internal fun ComposerPlusButton(
             onDismissRequest = { menuOpen = false },
             offset = DpOffset(0.dp, (-8).dp),
             shape = themedCorner(20.dp),
-            containerColor = AppTheme.surfaces.floatingContainer,
+            containerColor = AppTheme.surfaces.popupContainer,
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
-            border =
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            border = AppTheme.surfaces.popupBorder,
             modifier = Modifier.widthIn(min = 216.dp).testTag("composer_plus_menu"),
         ) {
             if (attachments != null) {

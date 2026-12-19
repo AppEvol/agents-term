@@ -132,7 +132,9 @@ internal fun currentDrawerChrome(): DrawerChrome {
                 settingsIconOverride = null,
             )
         PanelStyle.Material -> {
-            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val backdrop = AppTheme.chrome.backdrop
+            val isCyber = backdrop is Backdrop.CyberCircuit
+            val isBotanical = backdrop is Backdrop.Botanical
             DrawerChrome(
                 finishedCountBadge =
                     StatusBadgeChrome(
@@ -143,14 +145,22 @@ internal fun currentDrawerChrome(): DrawerChrome {
                             else null,
                     ),
                 closedCountBadge =
-                    StatusBadgeChrome(
-                        containerColor = scheme.primaryContainer,
-                        contentColor = scheme.onPrimaryContainer,
-                        border =
-                            if (isCyber) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
-                            else null,
-                    ),
-                settingsIconOverride = null,
+                    if (isBotanical) {
+                        StatusBadgeChrome(
+                            containerColor = GardenTeaSageWash,
+                            contentColor = GardenTeaSage,
+                            border = BorderStroke(1.dp, GardenTeaFrameSage.copy(alpha = 0.55f)),
+                        )
+                    } else {
+                        StatusBadgeChrome(
+                            containerColor = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer,
+                            border =
+                                if (isCyber) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
+                                else null,
+                        )
+                    },
+                settingsIconOverride = if (isCyber) CyberpunkNeonCyan else null,
             )
         }
     }
@@ -250,7 +260,10 @@ fun ThemedCompactActionChip(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
-    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+    val backdrop = AppTheme.chrome.backdrop
+    val isCyber = backdrop is Backdrop.CyberCircuit
+    val isSnowfall = backdrop is Backdrop.Snowfall
+    val isBotanical = backdrop is Backdrop.Botanical
     val shape = themedCorner(8.dp)
     Surface(
         shape = shape,
@@ -258,7 +271,12 @@ fun ThemedCompactActionChip(
             when (panels) {
                 PanelStyle.Retro -> Color.Transparent
                 is PanelStyle.Inked -> panels.inks.danger
-                PanelStyle.Material -> MaterialTheme.colorScheme.surfaceContainerHigh
+                PanelStyle.Material ->
+                    when {
+                        isSnowfall -> ChristmasCrimsonContainer
+                        isBotanical -> GardenTeaRoseBlushChip
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
             },
         border =
             when (panels) {
@@ -266,11 +284,12 @@ fun ThemedCompactActionChip(
                 // Note: uses inks.ink (not inks.outline) so Steampunk uses SteamInk (0xFF2B1A0E).
                 is PanelStyle.Inked -> BorderStroke(1.5.dp, panels.inks.ink)
                 PanelStyle.Material ->
-                    BorderStroke(
-                        1.dp,
-                        if (isCyber) CyberpunkNeonCyan.copy(alpha = 0.78f)
-                        else AppTheme.colors.success.copy(alpha = 0.4f),
-                    )
+                    when {
+                        isCyber -> BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.78f))
+                        isSnowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.55f))
+                        isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
+                        else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
+                    }
             },
         modifier =
             modifier
@@ -297,7 +316,13 @@ fun ThemedCompactActionChip(
                 when (panels) {
                     PanelStyle.Retro -> RetroInk
                     is PanelStyle.Inked -> panels.inks.panel
-                    PanelStyle.Material -> if (isCyber) CyberpunkCyan else AppTheme.colors.success
+                    PanelStyle.Material ->
+                        when {
+                            isCyber -> CyberpunkCyan
+                            isSnowfall -> ChristmasOnCrimsonContainer
+                            isBotanical -> GardenTeaOnRoseBlush
+                            else -> AppTheme.colors.success
+                        }
                 },
             maxLines = 1,
             softWrap = false,
@@ -400,6 +425,9 @@ fun ThemedDrawerTabCard(
             is PanelStyle.Inked -> themedCorner(14.dp)
         }
     val isCyber = chrome.backdrop is Backdrop.CyberCircuit
+    val isSnowfall = chrome.backdrop is Backdrop.Snowfall
+    val isBotanical = chrome.backdrop is Backdrop.Botanical
+    val isPlain = chrome.backdrop is Backdrop.Plain
     val bg =
         when (panels) {
             is PanelStyle.Inked -> Color.Transparent
@@ -412,10 +440,16 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> Color.Transparent
-                    chrome.backdrop is Backdrop.Botanical ->
+                    isBotanical ->
                         when {
                             selected -> scheme.primaryContainer
                             finished -> GardenTeaSageWash.copy(alpha = 0.78f)
+                            else -> scheme.surfaceContainer
+                        }
+                    isSnowfall ->
+                        when {
+                            selected -> ChristmasCrimsonContainer
+                            finished -> semantic.success.copy(alpha = 0.12f)
                             else -> scheme.surfaceContainer
                         }
                     isCyber ->
@@ -426,6 +460,7 @@ fun ThemedDrawerTabCard(
                         }
                     selected -> scheme.primaryContainer.copy(alpha = 0.6f)
                     finished -> semantic.success.copy(alpha = 0.08f)
+                    isPlain -> if (AppTheme.isDark) scheme.surfaceContainerLow else Color.White
                     else -> Color.Transparent
                 }
         }
@@ -441,9 +476,15 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> null
-                    chrome.backdrop is Backdrop.Botanical ->
+                    isBotanical ->
                         when {
                             selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
+                            finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
+                            else -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.65f))
+                        }
+                    isSnowfall ->
+                        when {
+                            selected -> BorderStroke(1.25.dp, ChristmasGold.copy(alpha = 0.72f))
                             finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
                             else -> BorderStroke(1.dp, scheme.outlineVariant)
                         }
@@ -455,6 +496,12 @@ fun ThemedDrawerTabCard(
                         }
                     selected -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
                     finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
+                    isPlain ->
+                        BorderStroke(
+                            1.dp,
+                            if (AppTheme.isDark) scheme.outlineVariant
+                            else scheme.outlineVariant.copy(alpha = 0.7f),
+                        )
                     else -> null
                 }
         }
@@ -485,7 +532,7 @@ fun ThemedDrawerTabCard(
                     semantic = semantic,
                     contentColor = contentColor,
                     mutedColor = mutedColor,
-                    pinnedIconTint = accentColor,
+                    pinnedIconTint = if (isCyber && selected) CyberpunkMagenta else accentColor,
                     unselectedTitleWeight = FontWeight.Medium,
                     summaryFontStyle = null,
                 )

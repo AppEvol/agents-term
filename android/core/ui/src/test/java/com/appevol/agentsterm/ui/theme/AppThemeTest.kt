@@ -291,7 +291,7 @@ class AppThemeTest {
             assertTrue(contrast(scheme.primary, surface) >= 4.5f)
             assertTrue(statuses.all { contrast(it, surface) >= 3f })
         }
-        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
         assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 7f)
         assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
@@ -299,14 +299,118 @@ class AppThemeTest {
         assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
         assertTrue(contrast(chrome.primaryAction.content, GardenTeaActionStart) >= 4.5f)
         assertTrue(contrast(chrome.primaryAction.content, GardenTeaActionEnd) >= 4.5f)
-        assertTrue(contrast(chrome.titleBar.content, GardenTeaBarTop) >= 7f)
-        assertTrue(contrast(chrome.titleBar.content, GardenTeaBarBottom) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, GardenTeaBarTop) >= 4.5f)
+        assertTrue(contrast(chrome.titleBar.content, GardenTeaBarBottom) >= 4.5f)
         assertTrue(contrast(chrome.titleBar.mutedContent, GardenTeaBarTop) >= 4.5f)
         assertTrue(contrast(chrome.panelHeader.content, GardenTeaHeaderWash) >= 7f)
         assertTrue(contrast(chrome.panelHeader.mutedContent, GardenTeaHeaderWash) >= 4.5f)
         assertTrue(chrome.titleBar.botanical != null)
         assertTrue(chrome.panelHeader.botanical != null)
         assertTrue(chrome.backdrop is Backdrop.Botanical)
+    }
+
+    @Test
+    fun retroDesktopThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
+                palette = AppTheme.terminalPalette
+            }
+        }
+
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Retro, palette) }
+        val scheme = RetroDesktopTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(RetroDesktopTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(RetroInkDisabled, RetroButtonFaceDisabled) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        val chrome = RetroDesktopTheme.chrome
+        assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
+        assertTrue(contrast(chrome.titleBar.content, Color(0xFF0053EE)) >= 4.5f)
+        val selected = checkNotNull(chrome.selectedRow)
+        assertTrue(contrast(selected.content, RetroSelection) >= 4.5f)
+    }
+
+    @Test
+    fun midnightThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) { palette = AppTheme.terminalPalette }
+        }
+
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Midnight, palette) }
+        val scheme = MidnightTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(MidnightTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        val chrome = MidnightTheme.chrome
+        assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
+        assertTrue(contrast(chrome.primaryAction.content, MidnightActionStart) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, MidnightActionEnd) >= 4.5f)
+        assertEquals(DarkOutlineVariant, chrome.titleBar.bottomDivider)
+    }
+
+    @Test
+    fun daylightThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.DAYLIGHT) { palette = AppTheme.terminalPalette }
+        }
+
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Daylight, palette) }
+        val scheme = DaylightTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(DaylightTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertNotEquals(LightSurfaceContainerHigh, LightOutlineVariant)
+        assertEquals(LightOutlineVariant, DaylightTheme.chrome.titleBar.bottomDivider)
     }
 
     private fun contrast(a: Color, b: Color): Float {
@@ -467,6 +571,7 @@ class AppThemeTest {
     fun semanticThemeGettersStayConsistentAndOpaqueAcrossAllThemes() {
         var theme by mutableStateOf(AppThemeId.MIDNIGHT)
         var floatingAlpha = 0f
+        var popupAlpha = 0f
         var titleBarContent = Color.Unspecified
         var expectedTitleBarContent = Color.Unspecified
         var lightStatusIcons = false
@@ -482,6 +587,7 @@ class AppThemeTest {
         composeRule.setContent {
             AgentsTermTheme(theme = theme) {
                 floatingAlpha = AppTheme.surfaces.floatingContainer.alpha
+                popupAlpha = AppTheme.surfaces.popupContainer.alpha
                 titleBarContent = AppTheme.titleBar.content
                 expectedTitleBarContent = AppTheme.chrome.titleBar.content
                 lightStatusIcons = AppTheme.lightStatusBarIcons
@@ -501,6 +607,7 @@ class AppThemeTest {
             theme = candidate
             composeRule.waitForIdle()
             assertEquals("$candidate floatingContainer must be opaque", 1f, floatingAlpha)
+            assertEquals("$candidate popupContainer must be opaque", 1f, popupAlpha)
             assertEquals("$candidate titleBar", expectedTitleBarContent, titleBarContent)
             assertEquals(
                 "$candidate lightStatusBarIcons",

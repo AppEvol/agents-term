@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,11 +59,13 @@ internal fun Modifier.inkPanel(
         PanelFrame.BRASS -> brassPanel(shape, fill, pressed, shadow)
         PanelFrame.INK ->
             padding(end = shadow, bottom = shadow)
-                .drawBehind {
+                .drawWithCache {
                     val outline = shape.createOutline(size, layoutDirection, this)
                     val offset = (if (pressed) shadow / 3 else shadow).toPx()
-                    translate(offset, offset) { drawOutline(outline, inks.ink) }
-                    drawOutline(outline, fill)
+                    onDrawBehind {
+                        translate(offset, offset) { drawOutline(outline, inks.ink) }
+                        drawOutline(outline, fill)
+                    }
                 }
                 .border(ComicInkWidth, inks.ink, shape)
     }
@@ -79,6 +80,18 @@ internal fun inkBorder(inks: PanelInks, width: Dp = ComicInkWidth): BorderStroke
     } else {
         BorderStroke(width, inks.outline)
     }
+
+/**
+ * Adds a crisp walnut ink rim over the outer edge of a brass-framed control or panel so the
+ * metallic edge stands out cleanly against parchment. Chain before `.border(inkBorder(inks),
+ * shape)` so the ink rim draws over the brass frame's outer edge, matching `brassPanel`. No-op for
+ * [PanelFrame.INK].
+ */
+internal fun Modifier.brassOuterRim(
+    inks: PanelInks,
+    shape: Shape,
+    rimWidth: Dp = 1.dp,
+): Modifier = if (inks.frame == PanelFrame.BRASS) border(rimWidth, inks.ink, shape) else this
 
 /**
  * Shading in [color] on the edges of a card: halftone dots in the comic theme, toasted parchment in
@@ -161,34 +174,54 @@ internal fun Modifier.halftoneEnds(color: Color): Modifier = drawWithCache {
 private val PopStrokeWidth = 2.5.dp
 private val PopStrokeFrom = 9.dp
 private val PopStrokeTo = 17.dp
-private val PopAngles = listOf(195f, 225f, 255f)
+private val PopStrokeInset = 4.dp
+private val PopDir0 =
+    Offset(cos(Math.toRadians(195.0)).toFloat(), sin(Math.toRadians(195.0)).toFloat())
+private val PopDir1 =
+    Offset(cos(Math.toRadians(225.0)).toFloat(), sin(Math.toRadians(225.0)).toFloat())
+private val PopDir2 =
+    Offset(cos(Math.toRadians(255.0)).toFloat(), sin(Math.toRadians(255.0)).toFloat())
 
 /**
  * Short strokes in [color] bursting out of the top corners, as around something that has just
  * popped onto the page. They are drawn outside the bounds, in the margin around them.
  */
-internal fun Modifier.popStrokes(color: Color): Modifier = drawBehind {
+internal fun Modifier.popStrokes(color: Color): Modifier = drawWithCache {
     val from = PopStrokeFrom.toPx()
     val to = PopStrokeTo.toPx()
-    val inset = 4.dp.toPx()
-    for (mirror in listOf(false, true)) {
-        val origin = Offset(if (mirror) size.width - inset else inset, inset)
-        for (angle in PopAngles) {
-            val radians = Math.toRadians((if (mirror) 540f - angle else angle).toDouble())
-            val direction = Offset(cos(radians).toFloat(), sin(radians).toFloat())
-            drawLine(
-                color,
-                origin + direction * from,
-                origin + direction * to,
-                strokeWidth = PopStrokeWidth.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
+    val inset = PopStrokeInset.toPx()
+    val strokeWidth = PopStrokeWidth.toPx()
+    val leftOrigin = Offset(inset, inset)
+    val rightOrigin = Offset(size.width - inset, inset)
+    val leftStart0 = leftOrigin + PopDir0 * from
+    val leftEnd0 = leftOrigin + PopDir0 * to
+    val leftStart1 = leftOrigin + PopDir1 * from
+    val leftEnd1 = leftOrigin + PopDir1 * to
+    val leftStart2 = leftOrigin + PopDir2 * from
+    val leftEnd2 = leftOrigin + PopDir2 * to
+    val rightDir0 = Offset(-PopDir0.x, PopDir0.y)
+    val rightDir1 = Offset(-PopDir1.x, PopDir1.y)
+    val rightDir2 = Offset(-PopDir2.x, PopDir2.y)
+    val rightStart0 = rightOrigin + rightDir0 * from
+    val rightEnd0 = rightOrigin + rightDir0 * to
+    val rightStart1 = rightOrigin + rightDir1 * from
+    val rightEnd1 = rightOrigin + rightDir1 * to
+    val rightStart2 = rightOrigin + rightDir2 * from
+    val rightEnd2 = rightOrigin + rightDir2 * to
+    onDrawBehind {
+        drawLine(color, leftStart0, leftEnd0, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        drawLine(color, leftStart1, leftEnd1, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        drawLine(color, leftStart2, leftEnd2, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        drawLine(color, rightStart0, rightEnd0, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        drawLine(color, rightStart1, rightEnd1, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        drawLine(color, rightStart2, rightEnd2, strokeWidth = strokeWidth, cap = StrokeCap.Round)
     }
 }
 
 private const val PAPER_SEED = 1938
 private const val STAIN_COUNT = 5
+
+private class PaperStain(val center: Offset, val radius: Float, val brush: Brush)
 
 /**
  * Paints [paper] over the whole drawing area: faint stains, then halftone dots in the sky's color
@@ -212,19 +245,23 @@ internal fun Modifier.paperTexture(background: Color, paper: PaperTexture): Modi
                 )
             }
         val stains =
-            List(STAIN_COUNT) {
-                Offset(random.nextFloat() * w, random.nextFloat() * h) to
-                    (80 + random.nextFloat() * 160).dp.toPx()
+            Array(STAIN_COUNT) {
+                val center = Offset(random.nextFloat() * w, random.nextFloat() * h)
+                val radius = (80 + random.nextFloat() * 160).dp.toPx().coerceAtLeast(1f)
+                PaperStain(
+                    center = center,
+                    radius = radius,
+                    brush =
+                        Brush.radialGradient(
+                            listOf(paper.stain, Color.Transparent),
+                            center,
+                            radius,
+                        ),
+                )
             }
         onDrawBehind {
             drawRect(background)
-            for ((center, radius) in stains) {
-                drawCircle(
-                    Brush.radialGradient(listOf(paper.stain, Color.Transparent), center, radius),
-                    radius,
-                    center,
-                )
-            }
+            for (stain in stains) drawCircle(stain.brush, stain.radius, stain.center)
             drawPath(skyDots, paper.sky)
             drawPath(warmDots, paper.warm)
         }
@@ -277,9 +314,14 @@ private val SkyBarPanelInset = 5.dp
 private val CompactSkyBarPanelInset = 2.dp
 private val CompactSkyBarThreshold = 56.dp
 private val SkyBarPanelCorner = 12.dp
+private val SkyBarMinCloudRoom = 10.dp
+private val SkyBarFullCloudRoom = 18.dp
+private const val SKY_BAR_MIN_CLOUD_SCALE = 0.45f
 
 /** A cloud in a sky bar: where its middle is across the bar, and its size. */
 private class SkyCloud(val x: Float, val unit: Dp, val rise: Dp)
+
+private class PlacedCloud(val center: Offset, val unit: Float)
 
 private val SkyBarClouds =
     listOf(
@@ -291,7 +333,8 @@ private val SkyBarClouds =
 /**
  * Paints a comic sky over a bar: halftone dots that thin out toward the bottom, clouds, and an
  * inked panel across the bottom [SkyBarPanelHeight] of the bar for its contents. The clouds peek
- * over the top of the panel, into the space behind the status bar.
+ * over the top of the panel when status-bar room allows, scaling down gracefully on compact bars
+ * and hiding when there is no room so they are never sliced to slivers off the top edge.
  */
 internal fun Modifier.skyBar(trim: SkyTrim, panelHeight: Dp = SkyBarPanelHeight): Modifier =
     when (trim.frame) {
@@ -302,34 +345,48 @@ internal fun Modifier.skyBar(trim: SkyTrim, panelHeight: Dp = SkyBarPanelHeight)
 private fun Modifier.comicSkyBar(trim: SkyTrim, panelHeight: Dp): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
+    if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
     val dots = halftonePath(this, w, h) { _, y -> 0.85f * (1f - y / (h * 0.8f)) }
     val inset =
         (if (panelHeight < CompactSkyBarThreshold) CompactSkyBarPanelInset else SkyBarPanelInset)
             .toPx()
     val shadow = ComicShadowOffset.toPx()
     val panelTop = (h - panelHeight.toPx()).coerceAtLeast(0f) + inset
-    val panelSize = Size(w - inset * 2 - shadow, h - panelTop - inset - shadow)
+    val topLeft = Offset(inset, panelTop)
+    val shadowTopLeft = topLeft + Offset(shadow, shadow)
+    val panelSize =
+        Size(
+            (w - inset * 2 - shadow).coerceAtLeast(0f),
+            (h - panelTop - inset - shadow).coerceAtLeast(0f),
+        )
     val corner = CornerRadius(SkyBarPanelCorner.toPx())
-    val stroke = ComicInkWidth.toPx()
+    val strokeWidth = ComicInkWidth.toPx()
+    val strokeStyle = Stroke(strokeWidth)
+    val strokeTopLeft = topLeft + Offset(strokeWidth / 2, strokeWidth / 2)
+    val strokeSize =
+        Size(
+            (panelSize.width - strokeWidth).coerceAtLeast(0f),
+            (panelSize.height - strokeWidth).coerceAtLeast(0f),
+        )
+    val clouds =
+        if (panelTop < SkyBarMinCloudRoom.toPx()) {
+            emptyArray()
+        } else {
+            val scale =
+                (panelTop / SkyBarFullCloudRoom.toPx()).coerceIn(SKY_BAR_MIN_CLOUD_SCALE, 1f)
+            Array(SkyBarClouds.size) { index ->
+                val cloud = SkyBarClouds[index]
+                PlacedCloud(
+                    center = Offset(w * cloud.x, panelTop + cloud.rise.toPx() * scale),
+                    unit = cloud.unit.toPx() * scale,
+                )
+            }
+        }
     onDrawBehind {
         drawPath(dots, trim.sky)
-        for (cloud in SkyBarClouds) {
-            drawCloud(
-                Offset(w * cloud.x, panelTop + cloud.rise.toPx()),
-                cloud.unit.toPx(),
-                trim.cloud,
-                trim.ink,
-            )
-        }
-        val topLeft = Offset(inset, panelTop)
-        drawRoundRect(trim.ink, topLeft + Offset(shadow, shadow), panelSize, corner)
+        for (cloud in clouds) drawCloud(cloud.center, cloud.unit, trim.cloud, trim.ink)
+        drawRoundRect(trim.ink, shadowTopLeft, panelSize, corner)
         drawRoundRect(trim.panel, topLeft, panelSize, corner)
-        drawRoundRect(
-            trim.ink,
-            topLeft + Offset(stroke / 2, stroke / 2),
-            Size(panelSize.width - stroke, panelSize.height - stroke),
-            corner,
-            style = Stroke(stroke),
-        )
+        drawRoundRect(trim.ink, strokeTopLeft, strokeSize, corner, style = strokeStyle)
     }
 }

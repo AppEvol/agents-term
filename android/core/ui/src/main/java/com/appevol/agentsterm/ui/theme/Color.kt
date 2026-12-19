@@ -23,7 +23,10 @@ internal val DarkSurfaceContainerHighest = Color(0xFF2A364F)
 internal val DarkOnSurface = Color(0xFFE8EEF8)
 internal val DarkOnSurfaceVariant = Color(0xFF9AA8C2)
 internal val DarkOutline = Color(0xFF364461)
-internal val DarkOutlineVariant = Color(0xFF232D42)
+internal val DarkOutlineVariant = Color(0xFF28344B)
+internal val MidnightActionStart = Color(0xFF2F6FEB)
+internal val MidnightActionEnd = Color(0xFF2563EB)
+internal val MidnightActionBorder = Color(0xFF60A5FA)
 internal val DarkPrimaryContainer = Color(0xFF1A3358)
 internal val DarkOnPrimaryContainer = Color(0xFFD6E6FF)
 internal val DarkSecondaryContainer = Color(0xFF2A1F4A)
@@ -43,12 +46,12 @@ internal val LightSurfaceVariant = Color(0xFFEEF2F8)
 internal val LightSurfaceContainerLowest = Color(0xFFF1F5F9)
 internal val LightSurfaceContainerLow = Color(0xFFF8FAFC)
 internal val LightSurfaceContainer = Color(0xFFEEF2F7)
-internal val LightSurfaceContainerHigh = Color(0xFFE2E8F0)
+internal val LightSurfaceContainerHigh = Color(0xFFE6ECF4)
 internal val LightSurfaceContainerHighest = Color(0xFFD5DFEC)
 internal val LightOnSurface = Color(0xFF0F172A)
 internal val LightOnSurfaceVariant = Color(0xFF475569)
-internal val LightOutline = Color(0xFFCBD5E1)
-internal val LightOutlineVariant = Color(0xFFE2E8F0)
+internal val LightOutline = Color(0xFF94A3B8)
+internal val LightOutlineVariant = Color(0xFFD2DBE6)
 internal val LightError = Color(0xFFDC2626)
 
 // Semantic colors tuned for the light palette, where the dark palette's pastels wash out.
@@ -72,10 +75,10 @@ internal val RetroGroupBorder = Color(0xFFD0D0BF)
 internal val RetroInputBorder = Color(0xFF7F9DB9)
 internal val RetroInk = Color(0xFF000000)
 internal val RetroInkMuted = Color(0xFF4A473A)
-internal val RetroInkDisabled = Color(0xFFACA899)
+internal val RetroInkDisabled = Color(0xFF6E6A5C)
 internal val RetroGroupTitle = Color(0xFF0046D5)
 internal val RetroGreen = Color(0xFF1F7A16)
-internal val RetroOrange = Color(0xFFB85C00)
+internal val RetroOrange = Color(0xFFA85400)
 internal val RetroRed = Color(0xFFC4210F)
 internal val RetroPurple = Color(0xFF6B3FA0)
 internal val RetroIdle = Color(0xFF7A7868)
@@ -135,14 +138,14 @@ internal val RetroCheckFaceColors = listOf(Color(0xFFDCDCD7), Color.White)
 internal val RetroCheckMark = Color(0xFF21A121)
 
 // The Start button.
-internal val RetroStartGreen = Color(0xFF3C923A)
+internal val RetroStartGreen = Color(0xFF32822F)
 internal val RetroStartBands =
     BandedGradient(
-        0.00f to Color(0xFF7CC576),
-        0.08f to Color(0xFF47A341),
-        0.50f to Color(0xFF3C923A),
-        0.90f to Color(0xFF2F7E2E),
-        1.00f to Color(0xFF25681F),
+        0.00f to Color(0xFF66B362),
+        0.08f to Color(0xFF348731),
+        0.50f to Color(0xFF2E7D2C),
+        0.90f to Color(0xFF266D24),
+        1.00f to Color(0xFF1E571B),
     )
 internal val RetroStartBorder = Color(0xFF1E5A1A)
 internal val RetroStartTextShadow = Color(0xFF1B4D16)
@@ -167,16 +170,8 @@ internal val RetroTaskHeaderColors = listOf(Color.White, Color(0xFFC6D3F7))
 internal val RetroTaskHeaderText = Color(0xFF215DC6)
 internal val RetroTaskBody = Color(0xFFD6DFF7)
 
-// The sky, clouds (x, y and radius as fractions of the size) and hills of the retro backdrop.
+// The sky and hills of the retro backdrop.
 internal val RetroSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
-internal val RetroClouds =
-    listOf(
-        Triple(0.63f, 0.21f, 0.13f),
-        Triple(0.71f, 0.25f, 0.17f),
-        Triple(0.80f, 0.22f, 0.12f),
-        Triple(0.31f, 0.31f, 0.09f),
-        Triple(0.37f, 0.33f, 0.11f),
-    )
 internal val RetroFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
 internal val RetroNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
 
@@ -426,7 +421,7 @@ internal val GardenTeaInk = Color(0xFF222A1F)
 internal val GardenTeaInkMuted = Color(0xFF4B5546)
 internal val GardenTeaInkFaint = Color(0xFF6E7768)
 
-internal val GardenTeaSage = Color(0xFF3F5D3D)
+internal val GardenTeaSage = Color(0xFF4E664B)
 internal val GardenTeaOnSage = Color(0xFFFFFDF8)
 internal val GardenTeaRoseBlush = Color(0xFFE9CED0)
 internal val GardenTeaOnRoseBlush = Color(0xFF3A1B20)
@@ -454,10 +449,10 @@ internal val GardenTeaRosehipRed = Color(0xFFA5333A)
 internal val GardenTeaLavenderPlum = Color(0xFF6E4D82)
 
 // Title bar (botanical sage gradient with warm ivory lettering), drawer header, and hero scene.
-internal val GardenTeaBarTop = Color(0xFF465C43)
-internal val GardenTeaBarBottom = Color(0xFF394D36)
-internal val GardenTeaOnBar = Color(0xFFFFFDF7)
-internal val GardenTeaOnBarMuted = Color(0xFFDCE6D6)
+internal val GardenTeaBarTop = Color(0xFF567353)
+internal val GardenTeaBarBottom = Color(0xFF4E664B)
+internal val GardenTeaOnBar = Color(0xFFFFFDF8)
+internal val GardenTeaOnBarMuted = Color(0xFFEDF2E9)
 internal val GardenTeaBarInfo = Color(0xFFB9DDFB)
 internal val GardenTeaBarSuccess = Color(0xFFB9EDB5)
 internal val GardenTeaBarWarning = Color(0xFFF7D47A)

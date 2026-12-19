@@ -2,6 +2,7 @@ package com.appevol.agentsterm.ui.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +63,7 @@ fun DesktopPane(
     // With the keyboard up there is not enough room for the picture and the chat.
     val showPicture = expanded && status.state == DesktopState.RUNNING && !WindowInsets.isImeVisible
     Surface(
-        color = AppTheme.surfaces.inlineBarContainer,
+        color = MaterialTheme.colorScheme.surface,
         modifier = modifier.fillMaxWidth().testTag("desktop_pane"),
     ) {
         Column {
@@ -167,21 +169,35 @@ private fun DesktopPaneStatusText(
     source: DesktopUiSource,
     showsPicture: Boolean,
 ) {
+    val streamState =
+        if (status.state != DesktopState.STARTING && showsPicture) {
+            val collected by source.streamState.collectAsStateWithLifecycle()
+            collected
+        } else {
+            null
+        }
     val label =
         when {
             status.state == DesktopState.STARTING -> R.string.desktop_status_starting
-            !showsPicture -> return
-            else -> {
-                val streamState by source.streamState.collectAsStateWithLifecycle()
-                streamState.label() ?: return
-            }
+            streamState != null -> streamState.label() ?: return
+            else -> return
         }
-    Text(
-        text = stringResource(label),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.testTag("desktop_pane_status"),
-    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (streamState == DesktopStreamState.LIVE) {
+            Box(
+                modifier = Modifier.size(6.dp).background(AppTheme.colors.success, CircleShape),
+            )
+        }
+        Text(
+            text = stringResource(label),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("desktop_pane_status"),
+        )
+    }
 }
 
 internal fun DesktopStreamState.label(): Int? =

@@ -80,6 +80,9 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
          */
         PIXEL_412_CYBERPUNK(widthDp = 412, dpi = 420, theme = AppThemeId.CYBERPUNK),
 
+        /** The Garden Tea theme: serif headings over warm porcelain and botanical sage. */
+        PIXEL_412_GARDEN_TEA(widthDp = 412, dpi = 420, theme = AppThemeId.GARDEN_TEA),
+
         /** Android's "Font size" setting two steps up, on the Pixel. */
         PIXEL_412_LARGE_FONT(widthDp = 412, dpi = 420, fontScale = 1.3f),
 

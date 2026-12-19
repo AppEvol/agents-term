@@ -408,7 +408,7 @@ private fun MarkdownQuote(
     listDepth: Int,
     leafPath: String,
 ) {
-    val barColor = style.outlineColor
+    val barColor = style.accentColor.copy(alpha = 0.5f)
     MarkdownBlocks(
         blocks = quote.blocks,
         style = remember(style) { style.copy(textColor = style.mutedColor) },

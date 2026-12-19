@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -460,83 +459,84 @@ fun TabSidebarBody(
             }
 
             else -> {
-                Box(modifier = Modifier.weight(1f)) {
-                    DrawerBackdropMascot(
-                        modifier =
-                            Modifier.align(Alignment.BottomEnd)
-                                .padding(end = 10.dp)
-                                .height(DrawerRobotHeight),
-                    )
-                    val pinnedTabs = matchingOpenTabs.filter { it.pinned }
-                    val unpinnedTabs = matchingOpenTabs.filterNot { it.pinned }
-                    val listState = rememberLazyListState()
-                    LaunchedEffect(trimmedQuery) { listState.scrollToItem(0) }
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize().verticalFadingEdges(listState),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(pinnedTabs, key = { it.id }) { tab ->
-                            DrawerTabRow(
-                                tab = tab,
-                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                                finished = state.isTabFinished(tab),
-                                onClick = { onSelectTab(tab.id) },
-                                onLongClick =
-                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
-                                onTogglePin = { onTogglePinTab(tab, false) },
-                                onDelete = { onDeleteTab(tab.id) },
+                val pinnedTabs = matchingOpenTabs.filter { it.pinned }
+                val unpinnedTabs = matchingOpenTabs.filterNot { it.pinned }
+                val listState = rememberLazyListState()
+                LaunchedEffect(trimmedQuery) { listState.scrollToItem(0) }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalFadingEdges(listState),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(pinnedTabs, key = { it.id }) { tab ->
+                        DrawerTabRow(
+                            tab = tab,
+                            selected = !isNotesSelected && tab.id == state.activeTab?.id,
+                            finished = state.isTabFinished(tab),
+                            onClick = { onSelectTab(tab.id) },
+                            onLongClick = onOpenTabOptions?.let { handler -> { handler(tab.id) } },
+                            onTogglePin = { onTogglePinTab(tab, false) },
+                            onDelete = { onDeleteTab(tab.id) },
+                        )
+                    }
+                    if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
+                        item(key = "drawer_pinned_divider") {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier =
+                                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("drawer_pinned_divider"),
                             )
                         }
-                        if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
-                            item(key = "drawer_pinned_divider") {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    modifier =
-                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            .testTag("drawer_pinned_divider"),
-                                )
-                            }
-                        }
-                        items(unpinnedTabs, key = { it.id }) { tab ->
-                            DrawerTabRow(
-                                tab = tab,
-                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                                finished = state.isTabFinished(tab),
-                                onClick = { onSelectTab(tab.id) },
-                                onLongClick =
-                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
-                                onTogglePin = { onTogglePinTab(tab, true) },
-                                onDelete = { onDeleteTab(tab.id) },
+                    }
+                    items(unpinnedTabs, key = { it.id }) { tab ->
+                        DrawerTabRow(
+                            tab = tab,
+                            selected = !isNotesSelected && tab.id == state.activeTab?.id,
+                            finished = state.isTabFinished(tab),
+                            onClick = { onSelectTab(tab.id) },
+                            onLongClick = onOpenTabOptions?.let { handler -> { handler(tab.id) } },
+                            onTogglePin = { onTogglePinTab(tab, true) },
+                            onDelete = { onDeleteTab(tab.id) },
+                        )
+                    }
+                    if (matchingClosedTabs.isNotEmpty()) {
+                        item(key = "drawer_search_closed_header") {
+                            DrawerSearchClosedSectionHeader(
+                                closedMatchCount = matchingClosedTabs.size,
+                                showTopDivider = matchingOpenTabs.isNotEmpty(),
+                                canReviveTab = state.canCreateTab,
                             )
                         }
-                        if (matchingClosedTabs.isNotEmpty()) {
-                            item(key = "drawer_search_closed_header") {
-                                DrawerSearchClosedSectionHeader(
-                                    closedMatchCount = matchingClosedTabs.size,
-                                    showTopDivider = matchingOpenTabs.isNotEmpty(),
-                                    canReviveTab = state.canCreateTab,
-                                )
-                            }
-                            items(matchingClosedTabs, key = { "closed_${it.id}" }) { tab ->
-                                val isReviving = revivingClosedTabId == tab.id
-                                val actionEnabled =
-                                    state.canCreateTab && revivingClosedTabId == null
-                                ClosedTabCard(
-                                    tab = tab,
-                                    agentLabel = tab.agentLabel(availableAgents),
-                                    closedAgoLabel =
-                                        stringResource(
-                                            R.string.recently_closed_time_ago,
-                                            formatRelativeClosedTime(tab.closedAt, nowMs),
-                                        ),
-                                    isReviving = isReviving,
-                                    enabled = actionEnabled,
-                                    onRevive = { onReviveClosedTab(tab.id) },
-                                    cardTestTag = "drawer_closed_tab_${tab.id}",
-                                    reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
-                                )
-                            }
+                        items(matchingClosedTabs, key = { "closed_${it.id}" }) { tab ->
+                            val isReviving = revivingClosedTabId == tab.id
+                            val actionEnabled = state.canCreateTab && revivingClosedTabId == null
+                            ClosedTabCard(
+                                tab = tab,
+                                agentLabel = tab.agentLabel(availableAgents),
+                                closedAgoLabel =
+                                    stringResource(
+                                        R.string.recently_closed_time_ago,
+                                        formatRelativeClosedTime(tab.closedAt, nowMs),
+                                    ),
+                                isReviving = isReviving,
+                                enabled = actionEnabled,
+                                onRevive = { onReviveClosedTab(tab.id) },
+                                cardTestTag = "drawer_closed_tab_${tab.id}",
+                                reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
+                            )
+                        }
+                    }
+                    item(key = "drawer_backdrop_mascot") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            DrawerBackdropMascot(
+                                modifier =
+                                    Modifier.padding(top = 4.dp, end = 10.dp)
+                                        .height(DrawerRobotHeight),
+                            )
                         }
                     }
                 }

@@ -491,7 +491,7 @@ data class TerminalThemePalette(
          */
         val Hacking90s =
             TerminalThemePalette(
-                foregroundRgb = 0x3FE06C,
+                foregroundRgb = 0xC9F7D3,
                 backgroundRgb = 0x050B07,
                 cursorRgb = 0xEAFFEF,
                 ansi16Rgb =
@@ -533,7 +533,7 @@ data class TerminalThemePalette(
                         0xFF63AB,
                         0x00D4E6,
                         0xC4D0EE,
-                        0x5A648E,
+                        0x6B77A8,
                         0xFF7A94,
                         0x5CFFB9,
                         0xFFE466,
@@ -554,9 +554,9 @@ data class TerminalThemePalette(
                     intArrayOf(
                         0x284737,
                         0xFF6B73,
-                        0x5CE08B,
+                        0x55CE80,
                         0xF5C85B,
-                        0x7CC8FF,
+                        0x72B8EB,
                         0xD7A6FF,
                         0x67E3D2,
                         0xE4DFCE,
@@ -588,15 +588,150 @@ data class TerminalThemePalette(
                         0x2F5E8A,
                         0x6E4D82,
                         0x2D6D67,
-                        0xD6CCB6,
+                        0x6E7768,
                         0x5A6454,
                         0xC24A52,
                         0x4E8752,
-                        0xB37A22,
+                        0x8A5610,
                         0x4478A8,
                         0x87639C,
                         0x3F8780,
-                        0xFFFDF8,
+                        0x4B5546,
+                    ),
+            )
+
+        /** Warm cream paper with crisp Luna blue and classic XP ANSI hues. */
+        val Retro =
+            TerminalThemePalette(
+                foregroundRgb = 0x141410,
+                backgroundRgb = 0xFFFDF5,
+                cursorRgb = 0x0054E3,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x141410,
+                        0xC4210F,
+                        0x1F7A16,
+                        0xB85C00,
+                        0x0054E3,
+                        0x6B3FA0,
+                        0x00757A,
+                        0x5E5A4C,
+                        0x4A473A,
+                        0xA81A0B,
+                        0x165E10,
+                        0x8F4700,
+                        0x0041B3,
+                        0x542F82,
+                        0x005A5E,
+                        0x2F2D25,
+                    ),
+            )
+
+        /** Obsidian-slate dark terminal matching the Midnight app palette. */
+        val Midnight =
+            TerminalThemePalette(
+                foregroundRgb = 0xE8EEF8,
+                backgroundRgb = 0x0B0F17,
+                cursorRgb = 0x4F8CFF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x2A364F,
+                        0xEF5350,
+                        0x34D399,
+                        0xF5A623,
+                        0x4F8CFF,
+                        0x9E7BFF,
+                        0x22D3EE,
+                        0xC6D2E6,
+                        0x6E80A3,
+                        0xFF8A80,
+                        0x6EE7B7,
+                        0xFBC75C,
+                        0x8AB4F8,
+                        0xC4B5FD,
+                        0x67E8F9,
+                        0xE8EEF8,
+                    ),
+            )
+
+        /** Crisp pure-white terminal matching the Daylight app palette. */
+        val Daylight =
+            TerminalThemePalette(
+                foregroundRgb = 0x0F172A,
+                backgroundRgb = 0xFFFFFF,
+                cursorRgb = 0x1D4ED8,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x0F172A,
+                        0xDC2626,
+                        0x047857,
+                        0xB45309,
+                        0x1D4ED8,
+                        0x6D28D9,
+                        0x0E7490,
+                        0x526073,
+                        0x475569,
+                        0xB91C1C,
+                        0x065F46,
+                        0x92400E,
+                        0x1E40AF,
+                        0x5B21B6,
+                        0x155E75,
+                        0x1E293B,
+                    ),
+            )
+
+        /** Warm comic paper with bold ink-saturated ANSI hues. */
+        val Comic =
+            TerminalThemePalette(
+                foregroundRgb = 0x1C1A17,
+                backgroundRgb = 0xFDF6E6,
+                cursorRgb = 0x1F6B5C,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x1C1A17,
+                        0xB8321F,
+                        0x1E7442,
+                        0x8F5300,
+                        0x1D49AC,
+                        0x5E3E93,
+                        0x1F6B5C,
+                        0x5D5648,
+                        0x4F4A40,
+                        0x9E2616,
+                        0x145B32,
+                        0x764200,
+                        0x163A8D,
+                        0x4B2F78,
+                        0x155246,
+                        0x2B2721,
+                    ),
+            )
+
+        /** Aged parchment terminal with walnut ink, brass, copper, verdigris, and wax-red hues. */
+        val Steampunk =
+            TerminalThemePalette(
+                foregroundRgb = 0x2B1A0E,
+                backgroundRgb = 0xFAEBCB,
+                cursorRgb = 0x165A56,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x2B1A0E,
+                        0xA32E1C,
+                        0x236E3E,
+                        0x854C0B,
+                        0x1C4B9E,
+                        0x5B3D88,
+                        0x165A56,
+                        0x5C4630,
+                        0x4E3826,
+                        0x8C2314,
+                        0x1A5730,
+                        0x6E3D07,
+                        0x153B7D,
+                        0x482F6E,
+                        0x0F4642,
+                        0x332012,
                     ),
             )
     }

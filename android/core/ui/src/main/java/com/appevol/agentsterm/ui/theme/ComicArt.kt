@@ -1,7 +1,7 @@
 package com.appevol.agentsterm.ui.theme
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -93,26 +92,29 @@ internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modi
         modifier =
             modifier
                 .graphicsLayer { rotationZ = BANNER_TILT }
-                .drawBehind {
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
                     val outline = Path()
                     points.forEachIndexed { index, (x, y) ->
-                        if (index == 0) outline.moveTo(x * size.width, y * size.height)
-                        else outline.lineTo(x * size.width, y * size.height)
+                        if (index == 0) outline.moveTo(x * w, y * h)
+                        else outline.lineTo(x * w, y * h)
                     }
                     outline.close()
                     val shadow = ComicShadowOffset.toPx()
-                    translate(shadow, shadow) { drawPath(outline, inks.ink) }
-                    drawPath(outline, fill)
-                    drawPath(
-                        outline,
-                        inks.ink,
-                        style = Stroke(ComicInkWidth.toPx(), join = StrokeJoin.Miter),
-                    )
-                    if (brass) {
-                        // The ribbon is pinned up with a rivet at each end.
-                        val inset = size.width * 0.1f
-                        for (x in listOf(inset, size.width - inset)) {
-                            drawRivet(Offset(x, size.height / 2), 2.dp.toPx())
+                    val stroke = Stroke(ComicInkWidth.toPx(), join = StrokeJoin.Miter)
+                    val rivetRadius = 2.dp.toPx()
+                    val rivetLeft = Offset(w * 0.1f, h / 2)
+                    val rivetRight = Offset(w * 0.9f, h / 2)
+                    onDrawBehind {
+                        translate(shadow, shadow) { drawPath(outline, inks.ink) }
+                        drawPath(outline, fill)
+                        drawPath(outline, inks.ink, style = stroke)
+                        if (brass) {
+                            // The ribbon is pinned up with a rivet at each end.
+                            drawRivet(rivetLeft, rivetRadius)
+                            drawRivet(rivetRight, rivetRadius)
                         }
                     }
                 }
@@ -188,172 +190,258 @@ private const val ROBOT_HEAD_TILT = -7f
 internal fun MascotRobot(inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
     val look = if (brass) SteampunkRobotLook else ComicRobotLook
-    Canvas(modifier.aspectRatio(ROBOT_WIDTH / ROBOT_HEIGHT)) {
-        val unit = size.height / ROBOT_HEIGHT
-        scale(unit, pivot = Offset.Zero) { RobotSheet(this, look, inks, goggles = brass).draw() }
-    }
+    Spacer(
+        modifier.aspectRatio(ROBOT_WIDTH / ROBOT_HEIGHT).drawWithCache {
+            if (size.height <= 0f) return@drawWithCache onDrawBehind {}
+            val unit = size.height / ROBOT_HEIGHT
+            val sheet = buildRobotSheet(look, goggles = brass)
+            onDrawBehind {
+                scale(unit, pivot = Offset.Zero) { sheet.draw(this, inks) }
+            }
+        },
+    )
 }
 
 private val RobotInk = Stroke(ROBOT_INK_WIDTH, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val CapeFoldStroke = Stroke(1.6f, cap = StrokeCap.Round)
+private val ArmInnerStroke = Stroke(6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val ArmOuterStroke =
+    Stroke(6.5f + ROBOT_INK_WIDTH * 2, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val LegInnerStroke = Stroke(7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val LegOuterStroke =
+    Stroke(7f + ROBOT_INK_WIDTH * 2, cap = StrokeCap.Round, join = StrokeJoin.Round)
+private val GoggleStrapStroke = Stroke(4.2f, cap = StrokeCap.Round)
+private val VisorGleamColor = Color.White.copy(alpha = 0.45f)
+private val GoggleGleamColor = Color.White.copy(alpha = 0.6f)
 
-/** Draws a robot with a [look] on its [ROBOT_WIDTH] by [ROBOT_HEIGHT] sheet. */
-private class RobotSheet(
-    scope: DrawScope,
+private val FarHandCenter = Offset(86f, 103f)
+private val NearHandCenter = Offset(23f, 67f)
+private val LeftFootBounds = Rect(43f, 119f, 58f, 128f)
+private val RightFootBounds = Rect(62f, 119f, 77f, 128f)
+private val BodyBounds = Rect(44f, 79f, 76f, 115f)
+private val BodyCorner = CornerRadius(11f)
+private val DialCenter = Offset(57f, 96f)
+private val DialNeedleEnd = Offset(59.5f, 93.5f)
+private val ChestLineStart = Offset(50f, 106f)
+private val ChestLineEnd = Offset(64f, 106f)
+private val NeckKnotBounds = Rect(41f, 74f, 79f, 84f)
+private val NeckKnotCorner = CornerRadius(5f)
+private val AntennaBase = Offset(60f, 24f)
+private val AntennaTip = Offset(65f, 9f)
+private val AntennaBulbCenter = Offset(65.5f, 7f)
+private val LeftEarCenter = Offset(28f, 49f)
+private val RightEarCenter = Offset(92f, 49f)
+private val VisorBounds = Rect(36f, 34f, 84f, 64f)
+private val VisorCorner = CornerRadius(14f)
+private val EyeSize = Size(11f, 15.5f)
+private val LeftEyeTopLeft = Offset(44.5f, 41f)
+private val RightEyeTopLeft = Offset(64.5f, 41f)
+private val LeftEyeGlint = Offset(48f, 45f)
+private val RightEyeGlint = Offset(68f, 45f)
+private val VisorGleamStart = Offset(42.5f, 41f)
+private val VisorGleamEnd = Offset(47f, 37.5f)
+private val LeftGoggleCenter = Offset(49f, 27f)
+private val RightGoggleCenter = Offset(71f, 27f)
+private val LeftGoggleGlint = Offset(47.2f, 25.2f)
+private val RightGoggleGlint = Offset(69.2f, 25.2f)
+private val GoggleBridgeBounds = Rect(56.5f, 24.5f, 63.5f, 29.5f)
+private val GoggleBridgeCorner = CornerRadius(1.5f)
+private val Pop0Start = Offset(13f, 60f)
+private val Pop0End = Offset(4f, 56f)
+private val Pop1Start = Offset(15f, 52f)
+private val Pop1End = Offset(8f, 44f)
+private val Pop2Start = Offset(21f, 48f)
+private val Pop2End = Offset(18f, 38f)
+
+/** Prebuilt paths for [MascotRobot], grouped to keep constructors concise. */
+private class RobotPaths(
+    val cape: Path,
+    val capeFolds: Path,
+    val farArm: Path,
+    val leftLeg: Path,
+    val rightLeg: Path,
+    val nearArm: Path,
+    val bodyShade: Path,
+    val head: Path,
+    val headShade: Path,
+)
+
+/** Prebuilt paths and brushes for [MascotRobot], reused across redraws without allocation. */
+private class CachedRobotSheet(
     private val look: RobotLook,
-    /** The theme's inks: the robot is outlined in the same ink as the panels around it. */
-    private val inks: PanelInks,
-    /** Whether the robot wears brass goggles pushed up on its head. */
     private val goggles: Boolean,
-) : DrawScope by scope {
+    private val paths: RobotPaths,
+    private val goggleStrap: Path?,
+    private val leftEyeBrush: Brush,
+    private val rightEyeBrush: Brush,
+) {
+    fun draw(scope: DrawScope, inks: PanelInks) {
+        with(scope) {
+            drawPath(paths.cape, look.cape)
+            drawPath(paths.cape, inks.ink, style = RobotInk)
+            drawPath(paths.capeFolds, look.capeFold, style = CapeFoldStroke)
 
-    /** Fills [path] with [fill] and outlines it in ink. */
-    private fun inked(path: Path, fill: Color) {
-        drawPath(path, fill)
-        drawPath(path, inks.ink, style = RobotInk)
-    }
+            drawLimb(paths.farArm, ArmOuterStroke, ArmInnerStroke, inks.ink)
+            drawInkedCircle(FarHandCenter, 5.2f, look.shell, inks.ink)
+            drawLimb(paths.leftLeg, LegOuterStroke, LegInnerStroke, inks.ink)
+            drawLimb(paths.rightLeg, LegOuterStroke, LegInnerStroke, inks.ink)
+            drawInkedOval(LeftFootBounds, look.metal, inks.ink)
+            drawInkedOval(RightFootBounds, look.metal, inks.ink)
 
-    private fun inkedOval(bounds: Rect, fill: Color) {
-        drawOval(fill, bounds.topLeft, bounds.size)
-        drawOval(inks.ink, bounds.topLeft, bounds.size, style = RobotInk)
-    }
+            drawBody(inks.ink)
+            drawLimb(paths.nearArm, ArmOuterStroke, ArmInnerStroke, inks.ink)
+            drawInkedCircle(NearHandCenter, 5.5f, look.shell, inks.ink)
+            rotate(ROBOT_HEAD_TILT, RobotNeck) { drawHead(inks.ink) }
 
-    private fun inkedCircle(center: Offset, radius: Float, fill: Color) =
-        inkedOval(Rect(center, radius), fill)
-
-    private fun inkedRoundRect(bounds: Rect, corner: Float, fill: Color) {
-        drawRoundRect(fill, bounds.topLeft, bounds.size, CornerRadius(corner))
-        drawRoundRect(inks.ink, bounds.topLeft, bounds.size, CornerRadius(corner), style = RobotInk)
-    }
-
-    /** A limb: a fat line of [fill] through [points], outlined in ink. */
-    private fun limb(points: List<Offset>, width: Float, fill: Color = look.shell) {
-        val path = Path()
-        points.forEachIndexed { index, point ->
-            if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+            drawLine(inks.pop, Pop0Start, Pop0End, 2.6f, StrokeCap.Round)
+            drawLine(inks.pop, Pop1Start, Pop1End, 2.6f, StrokeCap.Round)
+            drawLine(inks.pop, Pop2Start, Pop2End, 2.6f, StrokeCap.Round)
         }
-        val outer =
-            Stroke(width + ROBOT_INK_WIDTH * 2, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawPath(path, inks.ink, style = outer)
-        drawPath(path, fill, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 
-    fun draw() {
-        drawCape()
-        // The far arm hangs behind the body; the legs are short and end in round feet.
-        limb(listOf(Offset(76f, 89f), Offset(85f, 101f)), width = 6.5f)
-        inkedCircle(Offset(86f, 103f), 5.2f, look.shell)
-        limb(listOf(Offset(53f, 112f), Offset(52f, 121f)), width = 7f)
-        limb(listOf(Offset(67f, 112f), Offset(68f, 121f)), width = 7f)
-        inkedOval(Rect(43f, 119f, 58f, 128f), look.metal)
-        inkedOval(Rect(62f, 119f, 77f, 128f), look.metal)
-        drawBody()
-        // The near arm waves.
-        limb(listOf(Offset(44f, 88f), Offset(31f, 83f), Offset(24f, 70f)), width = 6.5f)
-        inkedCircle(Offset(23f, 67f), 5.5f, look.shell)
-        rotate(ROBOT_HEAD_TILT, RobotNeck) { this@RobotSheet.drawHead() }
-        drawPopStrokes()
+    private fun DrawScope.drawBody(ink: Color) {
+        drawInkedRoundRect(BodyBounds, BodyCorner, look.shell, ink)
+        drawPath(paths.bodyShade, look.shade)
+        drawInkedCircle(DialCenter, 5f, look.trim, ink)
+        drawLine(ink, DialCenter, DialNeedleEnd, 1.4f, StrokeCap.Round)
+        drawLine(ink, ChestLineStart, ChestLineEnd, 1.4f, StrokeCap.Round)
+        drawInkedRoundRect(NeckKnotBounds, NeckKnotCorner, look.cape, ink)
     }
 
-    private fun drawCape() {
-        val cape =
+    private fun DrawScope.drawHead(ink: Color) {
+        drawLine(ink, AntennaBase, AntennaTip, ROBOT_INK_WIDTH, StrokeCap.Round)
+        drawInkedCircle(AntennaBulbCenter, 4.2f, look.trim, ink)
+        drawInkedCircle(LeftEarCenter, 8.5f, look.metal, ink)
+        drawCircle(ink, 3f, LeftEarCenter)
+        drawInkedCircle(RightEarCenter, 8.5f, look.metal, ink)
+        drawCircle(ink, 3f, RightEarCenter)
+
+        drawPath(paths.head, look.shell)
+        drawPath(paths.headShade, look.shade)
+        drawPath(paths.head, ink, style = RobotInk)
+
+        drawInkedRoundRect(VisorBounds, VisorCorner, look.visor, ink)
+        drawOval(leftEyeBrush, LeftEyeTopLeft, EyeSize)
+        drawCircle(Color.White, 1.7f, LeftEyeGlint)
+        drawOval(rightEyeBrush, RightEyeTopLeft, EyeSize)
+        drawCircle(Color.White, 1.7f, RightEyeGlint)
+        drawLine(VisorGleamColor, VisorGleamStart, VisorGleamEnd, 1.6f, StrokeCap.Round)
+
+        if (goggles && goggleStrap != null) {
+            drawPath(goggleStrap, look.capeFold, style = GoggleStrapStroke)
+            drawInkedCircle(LeftGoggleCenter, 8f, look.metal, ink)
+            drawInkedCircle(LeftGoggleCenter, 4.8f, look.visor, ink)
+            drawCircle(GoggleGleamColor, 1.3f, LeftGoggleGlint)
+            drawInkedCircle(RightGoggleCenter, 8f, look.metal, ink)
+            drawInkedCircle(RightGoggleCenter, 4.8f, look.visor, ink)
+            drawCircle(GoggleGleamColor, 1.3f, RightGoggleGlint)
+            drawInkedRoundRect(GoggleBridgeBounds, GoggleBridgeCorner, look.metal, ink)
+        }
+    }
+
+    private fun DrawScope.drawLimb(path: Path, outer: Stroke, inner: Stroke, ink: Color) {
+        drawPath(path, ink, style = outer)
+        drawPath(path, look.shell, style = inner)
+    }
+
+    private fun DrawScope.drawInkedOval(bounds: Rect, fill: Color, ink: Color) {
+        drawOval(fill, bounds.topLeft, bounds.size)
+        drawOval(ink, bounds.topLeft, bounds.size, style = RobotInk)
+    }
+
+    private fun DrawScope.drawInkedCircle(center: Offset, radius: Float, fill: Color, ink: Color) {
+        drawCircle(fill, radius, center)
+        drawCircle(ink, radius, center, style = RobotInk)
+    }
+
+    private fun DrawScope.drawInkedRoundRect(
+        bounds: Rect,
+        corner: CornerRadius,
+        fill: Color,
+        ink: Color,
+    ) {
+        drawRoundRect(fill, bounds.topLeft, bounds.size, corner)
+        drawRoundRect(ink, bounds.topLeft, bounds.size, corner, style = RobotInk)
+    }
+}
+
+private fun buildRobotCapePaths(): Pair<Path, Path> {
+    val cape =
+        Path().apply {
+            moveTo(50f, 77f)
+            cubicTo(70f, 68f, 96f, 60f, 121f, 49f)
+            cubicTo(111f, 61f, 113f, 70f, 122f, 79f)
+            cubicTo(107f, 78f, 100f, 87f, 103f, 100f)
+            cubicTo(90f, 91f, 79f, 96f, 72f, 108f)
+            cubicTo(68f, 97f, 61f, 88f, 50f, 84f)
+            close()
+        }
+    val folds =
+        Path().apply {
+            moveTo(66f, 79f)
+            cubicTo(82f, 76f, 96f, 71f, 108f, 63f)
+            moveTo(72f, 90f)
+            cubicTo(82f, 85f, 91f, 82f, 100f, 81f)
+        }
+    return cape to folds
+}
+
+private fun buildRobotPaths(): RobotPaths {
+    val (cape, capeFolds) = buildRobotCapePaths()
+    val headBounds = Rect(29f, 21f, 91f, 76f)
+    val head = Path().apply { addOval(headBounds) }
+    val lit = Path().apply { addOval(headBounds.translate(Offset(-5f, -5f))) }
+    return RobotPaths(
+        cape = cape,
+        capeFolds = capeFolds,
+        farArm =
             Path().apply {
-                moveTo(50f, 77f)
-                cubicTo(70f, 68f, 96f, 60f, 121f, 49f)
-                cubicTo(111f, 61f, 113f, 70f, 122f, 79f)
-                cubicTo(107f, 78f, 100f, 87f, 103f, 100f)
-                cubicTo(90f, 91f, 79f, 96f, 72f, 108f)
-                cubicTo(68f, 97f, 61f, 88f, 50f, 84f)
-                close()
-            }
-        inked(cape, look.cape)
-        val folds =
+                moveTo(76f, 89f)
+                lineTo(85f, 101f)
+            },
+        leftLeg =
             Path().apply {
-                moveTo(66f, 79f)
-                cubicTo(82f, 76f, 96f, 71f, 108f, 63f)
-                moveTo(72f, 90f)
-                cubicTo(82f, 85f, 91f, 82f, 100f, 81f)
-            }
-        drawPath(folds, look.capeFold, style = Stroke(1.6f, cap = StrokeCap.Round))
-    }
-
-    private fun drawBody() {
-        val body = Rect(44f, 79f, 76f, 115f)
-        inkedRoundRect(body, 11f, look.shell)
-        // Shade down the far side, and a dial on the chest.
-        val shade =
+                moveTo(53f, 112f)
+                lineTo(52f, 121f)
+            },
+        rightLeg =
+            Path().apply {
+                moveTo(67f, 112f)
+                lineTo(68f, 121f)
+            },
+        nearArm =
+            Path().apply {
+                moveTo(44f, 88f)
+                lineTo(31f, 83f)
+                lineTo(24f, 70f)
+            },
+        bodyShade =
             Path().apply {
                 addRoundRect(RoundRect(Rect(67f, 82f, 74.6f, 112f), CornerRadius(7f)))
-            }
-        drawPath(shade, look.shade)
-        inkedCircle(Offset(57f, 96f), 5f, look.trim)
-        drawLine(inks.ink, Offset(57f, 96f), Offset(59.5f, 93.5f), 1.4f, StrokeCap.Round)
-        drawLine(inks.ink, Offset(50f, 106f), Offset(64f, 106f), 1.4f, StrokeCap.Round)
-        // The cape is knotted at the neck.
-        inkedRoundRect(Rect(41f, 74f, 79f, 84f), 5f, look.cape)
-    }
+            },
+        head = head,
+        headShade = Path.combine(PathOperation.Difference, head, lit),
+    )
+}
 
-    private fun drawHead() {
-        // The antenna, with a bulb on its end.
-        drawLine(inks.ink, Offset(60f, 24f), Offset(65f, 9f), ROBOT_INK_WIDTH, StrokeCap.Round)
-        inkedCircle(Offset(65.5f, 7f), 4.2f, look.trim)
-        // The ears are flat metal discs.
-        for (x in listOf(28f, 92f)) {
-            inkedCircle(Offset(x, 49f), 8.5f, look.metal)
-            drawCircle(inks.ink, 3f, Offset(x, 49f))
-        }
-        val bounds = Rect(29f, 21f, 91f, 76f)
-        val head = Path().apply { addOval(bounds) }
-        drawPath(head, look.shell)
-        // A crescent of shade along the lower far side of the dome.
-        val lit = Path().apply { addOval(bounds.translate(Offset(-5f, -5f))) }
-        drawPath(Path.combine(PathOperation.Difference, head, lit), look.shade)
-        drawPath(head, inks.ink, style = RobotInk)
-        // The visor, with two glowing eyes.
-        inkedRoundRect(Rect(36f, 34f, 84f, 64f), 14f, look.visor)
-        for (x in listOf(50f, 70f)) {
-            drawOval(
-                Brush.radialGradient(listOf(Color.White, look.eye), Offset(x - 1.5f, 46f), 7f),
-                Offset(x - 5.5f, 41f),
-                Size(11f, 15.5f),
-            )
-            drawCircle(Color.White, 1.7f, Offset(x - 2f, 45f))
-        }
-        drawLine(
-            Color.White.copy(alpha = 0.45f),
-            Offset(42.5f, 41f),
-            Offset(47f, 37.5f),
-            1.6f,
-            StrokeCap.Round,
-        )
-        if (goggles) drawGoggles()
-    }
-
-    /** Short strokes bursting away from the waving hand. */
-    private fun drawPopStrokes() {
-        val strokes =
-            listOf(
-                Offset(13f, 60f) to Offset(4f, 56f),
-                Offset(15f, 52f) to Offset(8f, 44f),
-                Offset(21f, 48f) to Offset(18f, 38f),
-            )
-        for ((from, to) in strokes) drawLine(inks.pop, from, to, 2.6f, StrokeCap.Round)
-    }
-
-    /** Goggles pushed up onto the dome: two brass rims with dark lenses, on a leather strap. */
-    private fun drawGoggles() {
-        val strap =
+private fun buildRobotSheet(look: RobotLook, goggles: Boolean): CachedRobotSheet {
+    val goggleStrap =
+        if (goggles) {
             Path().apply {
                 moveTo(31f, 38f)
                 cubicTo(44f, 22f, 76f, 22f, 89f, 38f)
             }
-        drawPath(strap, look.capeFold, style = Stroke(4.2f, cap = StrokeCap.Round))
-        for (x in listOf(49f, 71f)) {
-            inkedCircle(Offset(x, 27f), 8f, look.metal)
-            inkedCircle(Offset(x, 27f), 4.8f, look.visor)
-            drawCircle(Color.White.copy(alpha = 0.6f), 1.3f, Offset(x - 1.8f, 25.2f))
+        } else {
+            null
         }
-        inkedRoundRect(Rect(56.5f, 24.5f, 63.5f, 29.5f), 1.5f, look.metal)
-    }
+    return CachedRobotSheet(
+        look = look,
+        goggles = goggles,
+        paths = buildRobotPaths(),
+        goggleStrap = goggleStrap,
+        leftEyeBrush = Brush.radialGradient(listOf(Color.White, look.eye), Offset(48.5f, 46f), 7f),
+        rightEyeBrush = Brush.radialGradient(listOf(Color.White, look.eye), Offset(68.5f, 46f), 7f),
+    )
 }
 
 /** A cloud in the hero's sky: where the middle of its base is, as a fraction, and its size. */
@@ -391,16 +479,23 @@ private fun Modifier.comicSky(): Modifier = drawWithCache {
     }
 }
 
-private fun Modifier.steampunkSky(): Modifier = drawBehind {
+private fun Modifier.steampunkSky(): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
-    drawRect(Brush.verticalGradient(listOf(SteamSkyDeep, SteamSky, SteamParchmentLight)))
+    if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
+    val sky = Brush.verticalGradient(listOf(SteamSkyDeep, SteamSky, SteamParchmentLight))
     // The gears hang off the top right corner, behind the robot.
-    drawGear(Offset(w * 0.93f, h * 0.02f), h * 0.36f, 14, SteamInk, turn = 0.15f)
-    drawGear(Offset(w * 0.72f, h * 0.06f), h * 0.17f, 10, SteamInk, turn = 0.4f)
-    for (cloud in HeroClouds) {
-        drawCloud(Offset(w * cloud.x, h * cloud.y), h * cloud.unit, SteamCloud, SteamInk)
-    }
+    val largeGear = prepareGear(this, Offset(w * 0.93f, h * 0.02f), h * 0.36f, 14, turn = 0.15f)
+    val smallGear = prepareGear(this, Offset(w * 0.72f, h * 0.06f), h * 0.17f, 10, turn = 0.4f)
     // A small airship in the distance, in the gap between the banner, the title and the robot.
-    drawAirship(Offset(w * 0.43f, h * 0.3f), h * 0.34f, SteamInk)
+    val airship = prepareAirship(Offset(w * 0.43f, h * 0.3f), h * 0.34f)
+    onDrawBehind {
+        drawRect(sky)
+        drawCachedGear(largeGear, SteamInk)
+        drawCachedGear(smallGear, SteamInk)
+        for (cloud in HeroClouds) {
+            drawCloud(Offset(w * cloud.x, h * cloud.y), h * cloud.unit, SteamCloud, SteamInk)
+        }
+        drawCachedAirship(airship, SteamInk)
+    }
 }

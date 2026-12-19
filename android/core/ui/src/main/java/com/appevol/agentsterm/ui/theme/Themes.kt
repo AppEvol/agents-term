@@ -470,7 +470,7 @@ private val RoundedShapes =
         extraLarge = RoundedCornerShape(26.dp),
     )
 
-private val RetroMaxCorner = 4.dp
+internal val RetroMaxCorner = 4.dp
 
 // Retro windows are square with barely rounded controls; only the window's top corners are rounder.
 private val RetroShapes =
@@ -507,7 +507,12 @@ private val ComicShapes =
     )
 
 /** Chrome for themes without a distinct title bar: bars are plain surfaces of the color scheme. */
-private fun flatChrome(scheme: ColorScheme, semantic: SemanticColors, isDark: Boolean) =
+private fun flatChrome(
+    scheme: ColorScheme,
+    semantic: SemanticColors,
+    isDark: Boolean,
+    titleBarDivider: Color? = null,
+) =
     ChromeStyle(
         titleBar =
             BarStyle(
@@ -515,6 +520,7 @@ private fun flatChrome(scheme: ColorScheme, semantic: SemanticColors, isDark: Bo
                 content = scheme.onSurface,
                 mutedContent = scheme.onSurfaceVariant,
                 semantic = semantic,
+                bottomDivider = titleBarDivider,
             ),
         panelHeader =
             BarStyle(
@@ -541,15 +547,36 @@ private val RetroBar =
             Shadow(color = RetroTitleTextShadow, offset = Offset(2f, 2f), blurRadius = 1f),
     )
 
+private val MidnightFlatChrome =
+    flatChrome(
+        MidnightColors,
+        MidnightSemantic,
+        isDark = true,
+        titleBarDivider = DarkOutlineVariant,
+    )
+
 internal val MidnightTheme =
     AppThemeSpec(
         id = AppThemeId.MIDNIGHT,
         isDark = true,
         colorScheme = MidnightColors,
         colors = MidnightSemantic,
-        chrome = flatChrome(MidnightColors, MidnightSemantic, isDark = true),
+        chrome =
+            MidnightFlatChrome.copy(
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(MidnightActionStart, MidnightActionEnd),
+                            ),
+                        content = Color.White,
+                        fill = MidnightActionStart,
+                        border = MidnightActionBorder.copy(alpha = 0.35f),
+                    ),
+            ),
         typography = AgentsTermTypography,
         shapes = RoundedShapes,
+        terminalPalette = TerminalThemePalette.Midnight,
     )
 
 internal val DaylightTheme =
@@ -558,9 +585,16 @@ internal val DaylightTheme =
         isDark = false,
         colorScheme = DaylightColors,
         colors = DaylightSemantic,
-        chrome = flatChrome(DaylightColors, DaylightSemantic, isDark = false),
+        chrome =
+            flatChrome(
+                DaylightColors,
+                DaylightSemantic,
+                isDark = false,
+                titleBarDivider = LightOutlineVariant,
+            ),
         typography = AgentsTermTypography,
         shapes = RoundedShapes,
+        terminalPalette = TerminalThemePalette.Daylight,
     )
 
 internal val RetroDesktopTheme =
@@ -593,9 +627,16 @@ internal val RetroDesktopTheme =
         typography = appTypography(display = FontFamily.SansSerif, body = FontFamily.SansSerif),
         shapes = RetroShapes,
         fonts = FontStyle.SYSTEM,
+        terminalPalette = TerminalThemePalette.Retro,
     )
 
-private val Hacking90sFlatChrome = flatChrome(Hacking90sColors, Hacking90sSemantic, isDark = true)
+private val Hacking90sFlatChrome =
+    flatChrome(
+        Hacking90sColors,
+        Hacking90sSemantic,
+        isDark = true,
+        titleBarDivider = Hacking90sOutlineVariant,
+    )
 
 internal val Hacking90sTheme =
     AppThemeSpec(
@@ -711,6 +752,7 @@ internal val ComicTheme =
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
         shapes = ComicShapes,
         fonts = FontStyle.COMIC,
+        terminalPalette = TerminalThemePalette.Comic,
     )
 
 private val SteampunkInks =
@@ -795,6 +837,7 @@ internal val SteampunkTheme =
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
         shapes = ComicShapes,
         fonts = FontStyle.COMIC,
+        terminalPalette = TerminalThemePalette.Steampunk,
     )
 
 private val CyberpunkFlatChrome = flatChrome(CyberpunkColors, CyberpunkSemantic, isDark = true)
@@ -916,6 +959,7 @@ internal val ChristmasTheme =
                             ),
                         content = Color.White,
                         fill = ChristmasRibbonRed,
+                        border = ChristmasGold.copy(alpha = 0.55f),
                     ),
                 backdrop =
                     Backdrop.Snowfall(

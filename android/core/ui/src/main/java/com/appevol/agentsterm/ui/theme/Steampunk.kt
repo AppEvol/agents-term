@@ -3,9 +3,7 @@ package com.appevol.agentsterm.ui.theme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -21,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -73,15 +72,21 @@ internal fun DrawScope.drawRivet(center: Offset, radius: Float) {
 }
 
 /** A rivet in each corner of a [size] area that starts at [topLeft]. */
-private fun DrawScope.drawCornerRivets(topLeft: Offset, size: Size) {
+private fun DrawScope.drawCornerRivets(
+    topLeft: Offset,
+    size: Size,
+    inset: Float = RivetInset.toPx(),
+    radius: Float = RivetRadius.toPx(),
+) {
     if (min(size.width, size.height) < RivetMinPanel.toPx()) return
-    val inset = RivetInset.toPx()
-    val radius = RivetRadius.toPx()
-    for (x in listOf(topLeft.x + inset, topLeft.x + size.width - inset)) {
-        for (y in listOf(topLeft.y + inset, topLeft.y + size.height - inset)) {
-            drawRivet(Offset(x, y), radius)
-        }
-    }
+    val left = topLeft.x + inset
+    val right = topLeft.x + size.width - inset
+    val top = topLeft.y + inset
+    val bottom = topLeft.y + size.height - inset
+    drawRivet(Offset(left, top), radius)
+    drawRivet(Offset(right, top), radius)
+    drawRivet(Offset(left, bottom), radius)
+    drawRivet(Offset(right, bottom), radius)
 }
 
 /**
@@ -96,18 +101,22 @@ internal fun Modifier.brassPanel(
     shadow: Dp,
 ): Modifier =
     padding(end = shadow, bottom = shadow)
-        .drawBehind {
+        .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
             val offset = (if (pressed) shadow / 3 else shadow).toPx()
-            translate(offset / 2, offset) { drawOutline(outline, PanelShadow) }
-            drawOutline(outline, fill)
-            // A see-through panel is only a frame: whatever fills it brings its own face.
-            if (fill.alpha > 0f) drawOutline(outline, panelSheen())
-            if (pressed) drawOutline(outline, PressedShade)
-        }
-        .drawWithContent {
-            drawContent()
-            drawCornerRivets(Offset.Zero, size)
+            val sheen = if (fill.alpha > 0f) panelSheen(bottom = size.height) else null
+            val showRivets = min(size.width, size.height) >= RivetMinPanel.toPx()
+            val rivetInset = RivetInset.toPx()
+            val rivetRadius = RivetRadius.toPx()
+            onDrawWithContent {
+                translate(offset / 2, offset) { drawOutline(outline, PanelShadow) }
+                drawOutline(outline, fill)
+                // A see-through panel is only a frame: whatever fills it brings its own face.
+                if (sheen != null) drawOutline(outline, sheen)
+                if (pressed) drawOutline(outline, PressedShade)
+                drawContent()
+                if (showRivets) drawCornerRivets(Offset.Zero, size, rivetInset, rivetRadius)
+            }
         }
         // The dark line is drawn over the outer edge of the brass.
         .border(1.dp, SteamInk, shape)
@@ -186,14 +195,18 @@ internal fun gearPath(center: Offset, radius: Float, teeth: Int, turn: Float = 0
     val root = radius * (1f - TOOTH_DEPTH)
     val step = (2 * PI / teeth).toFloat()
     // Each tooth rises from the root circle, runs flat along the tip circle and drops back.
-    val corners = listOf(0f to root, 0.14f to radius, 0.42f to radius, 0.56f to root)
     for (tooth in 0 until teeth) {
-        for ((fraction, distance) in corners) {
-            val angle = turn + (tooth + fraction) * step
-            val x = center.x + cos(angle) * distance
-            val y = center.y + sin(angle) * distance
-            if (tooth == 0 && fraction == 0f) path.moveTo(x, y) else path.lineTo(x, y)
-        }
+        val baseAngle = turn + tooth * step
+        val a0 = baseAngle
+        val a1 = baseAngle + 0.14f * step
+        val a2 = baseAngle + 0.42f * step
+        val a3 = baseAngle + 0.56f * step
+        val x0 = center.x + cos(a0) * root
+        val y0 = center.y + sin(a0) * root
+        if (tooth == 0) path.moveTo(x0, y0) else path.lineTo(x0, y0)
+        path.lineTo(center.x + cos(a1) * radius, center.y + sin(a1) * radius)
+        path.lineTo(center.x + cos(a2) * radius, center.y + sin(a2) * radius)
+        path.lineTo(center.x + cos(a3) * root, center.y + sin(a3) * root)
     }
     path.close()
     path.addOval(Rect(center, radius * GEAR_HUB))
@@ -203,6 +216,36 @@ internal fun gearPath(center: Offset, radius: Float, teeth: Int, turn: Float = 0
         path.addOval(Rect(at, radius * GEAR_PORT))
     }
     return path
+}
+
+/** Prebuilt path, gradient brush, and outline stroke for a brass gear. */
+internal class CachedGear(val path: Path, val brass: Brush, val stroke: Stroke)
+
+internal fun prepareGear(
+    density: Density,
+    center: Offset,
+    radius: Float,
+    teeth: Int,
+    turn: Float = 0f,
+    light: Color = SteamBrassLight,
+    dark: Color = SteamBrass,
+): CachedGear {
+    val safeRadius = radius.coerceAtLeast(1f)
+    return CachedGear(
+        path = gearPath(center, safeRadius, teeth, turn),
+        brass =
+            Brush.radialGradient(
+                listOf(light, dark),
+                center - Offset(safeRadius, safeRadius) * 0.35f,
+                safeRadius * 1.6f,
+            ),
+        stroke = Stroke(with(density) { 1.2.dp.toPx() }),
+    )
+}
+
+internal fun DrawScope.drawCachedGear(gear: CachedGear, ink: Color) {
+    drawPath(gear.path, gear.brass)
+    drawPath(gear.path, ink, style = gear.stroke)
 }
 
 /** A brass gear outlined in [ink]. See [gearPath]. */
@@ -215,76 +258,182 @@ internal fun DrawScope.drawGear(
     light: Color = SteamBrassLight,
     dark: Color = SteamBrass,
 ) {
-    val path = gearPath(center, radius, teeth, turn)
-    val brass =
-        Brush.radialGradient(
-            listOf(light, dark),
-            center - Offset(radius, radius) * 0.35f,
-            radius * 1.6f,
-        )
-    drawPath(path, brass)
-    drawPath(path, ink, style = Stroke(1.2.dp.toPx()))
+    drawCachedGear(prepareGear(this, center, radius, teeth, turn, light, dark), ink)
 }
 
 // The airship is drawn on a sheet this many units wide and tall, then scaled to fit.
 private const val AIRSHIP_WIDTH = 100f
 private const val AIRSHIP_HEIGHT = 56f
 private val AirshipEnvelope = Rect(4f, 2f, 86f, 34f)
+private val AirshipRibColor = SteamBrassDeep.copy(alpha = 0.55f)
+
+/** Grouped geometry for the airship envelope and fins. */
+internal class AirshipHull(val fins: Path, val envelope: Rect, val rib0: Rect, val rib1: Rect)
+
+/** Grouped rigging coordinates for the four ropes hanging the gondola. */
+internal class AirshipRopes(
+    val start0: Offset,
+    val end0: Offset,
+    val start1: Offset,
+    val end1: Offset,
+    val start2: Offset,
+    val end2: Offset,
+    val start3: Offset,
+    val end3: Offset,
+)
+
+/** Grouped geometry for the airship gondola, portholes, and rear propeller. */
+internal class AirshipGondola(
+    val bounds: Rect,
+    val corner: CornerRadius,
+    val porthole0: Offset,
+    val porthole1: Offset,
+    val porthole2: Offset,
+    val portholeRadius: Float,
+    val propShaftStart: Offset,
+    val propShaftEnd: Offset,
+    val propBlade: Rect,
+)
+
+/** Grouped stroke definitions for an airship silhouette. */
+internal class AirshipStrokes(
+    val line: Stroke,
+    val rib: Stroke,
+    val ropeWidth: Float,
+    val propWidth: Float,
+)
+
+/** Prebuilt paths, strokes, and brush for an airship silhouette. */
+internal class CachedAirship(
+    val hull: AirshipHull,
+    val canvas: Brush,
+    val strokes: AirshipStrokes,
+    val ropes: AirshipRopes,
+    val gondola: AirshipGondola,
+)
+
+private fun buildAirshipHull(at: (Float, Float) -> Offset, unit: Float): AirshipHull {
+    val fins =
+        Path().apply {
+            val a = at(74f, 18f)
+            val b0 = at(98f, 4f)
+            val c0 = at(92f, 12f)
+            moveTo(a.x, a.y)
+            lineTo(b0.x, b0.y)
+            lineTo(c0.x, c0.y)
+            close()
+            val b1 = at(98f, 32f)
+            val c1 = at(92f, 24f)
+            moveTo(a.x, a.y)
+            lineTo(b1.x, b1.y)
+            lineTo(c1.x, c1.y)
+            close()
+        }
+    val envelope = Rect(at(AirshipEnvelope.left, AirshipEnvelope.top), AirshipEnvelope.size * unit)
+    val rib0W = envelope.width * 0.3f
+    val rib1W = envelope.width * 0.62f
+    return AirshipHull(
+        fins = fins,
+        envelope = envelope,
+        rib0 =
+            Rect(
+                Offset(envelope.center.x - rib0W / 2, envelope.top),
+                Size(rib0W, envelope.height),
+            ),
+        rib1 =
+            Rect(
+                Offset(envelope.center.x - rib1W / 2, envelope.top),
+                Size(rib1W, envelope.height),
+            ),
+    )
+}
+
+private fun buildAirshipRopes(at: (Float, Float) -> Offset): AirshipRopes =
+    AirshipRopes(
+        start0 = at(32f, 33f),
+        end0 = at(32f * 0.6f + 19f, 42f),
+        start1 = at(42f, 33f),
+        end1 = at(42f * 0.6f + 19f, 42f),
+        start2 = at(52f, 33f),
+        end2 = at(52f * 0.6f + 19f, 42f),
+        start3 = at(62f, 33f),
+        end3 = at(62f * 0.6f + 19f, 42f),
+    )
+
+private fun buildAirshipGondola(at: (Float, Float) -> Offset, unit: Float): AirshipGondola =
+    AirshipGondola(
+        bounds = Rect(at(34f, 41f), Size(26f, 10f) * unit),
+        corner = CornerRadius(4f * unit),
+        porthole0 = at(40f, 45.5f),
+        porthole1 = at(47f, 45.5f),
+        porthole2 = at(54f, 45.5f),
+        portholeRadius = 1.6f * unit,
+        propShaftStart = at(60f, 46f),
+        propShaftEnd = at(66f, 46f),
+        propBlade = Rect(at(65f, 40f), Size(2.4f, 12f) * unit),
+    )
+
+internal fun prepareAirship(topLeft: Offset, width: Float): CachedAirship {
+    val unit = width / AIRSHIP_WIDTH
+    val at: (Float, Float) -> Offset = { x, y -> topLeft + Offset(x, y) * unit }
+    val hull = buildAirshipHull(at, unit)
+    val envelope = hull.envelope
+    return CachedAirship(
+        hull = hull,
+        canvas =
+            Brush.verticalGradient(
+                listOf(SteamCloud, SteamParchmentDeep, SteamBrass),
+                startY = envelope.top,
+                endY = envelope.bottom,
+            ),
+        strokes =
+            AirshipStrokes(
+                line = Stroke(1.1f * unit, cap = StrokeCap.Round),
+                rib = Stroke(0.8f * unit),
+                ropeWidth = 0.7f * unit,
+                propWidth = 1.1f * unit,
+            ),
+        ropes = buildAirshipRopes(at),
+        gondola = buildAirshipGondola(at, unit),
+    )
+}
+
+internal fun DrawScope.drawCachedAirship(ship: CachedAirship, ink: Color) {
+    val hull = ship.hull
+    val strokes = ship.strokes
+    val ropes = ship.ropes
+    val gondola = ship.gondola
+    drawPath(hull.fins, SteamCopper)
+    drawPath(hull.fins, ink, style = strokes.line)
+    drawOval(ship.canvas, hull.envelope.topLeft, hull.envelope.size)
+    drawOval(AirshipRibColor, hull.rib0.topLeft, hull.rib0.size, style = strokes.rib)
+    drawOval(AirshipRibColor, hull.rib1.topLeft, hull.rib1.size, style = strokes.rib)
+    drawOval(ink, hull.envelope.topLeft, hull.envelope.size, style = strokes.line)
+    drawLine(ink, ropes.start0, ropes.end0, strokes.ropeWidth)
+    drawLine(ink, ropes.start1, ropes.end1, strokes.ropeWidth)
+    drawLine(ink, ropes.start2, ropes.end2, strokes.ropeWidth)
+    drawLine(ink, ropes.start3, ropes.end3, strokes.ropeWidth)
+    drawRoundRect(SteamCopper, gondola.bounds.topLeft, gondola.bounds.size, gondola.corner)
+    drawRoundRect(
+        ink,
+        gondola.bounds.topLeft,
+        gondola.bounds.size,
+        gondola.corner,
+        style = strokes.line,
+    )
+    drawCircle(SteamBrassLight, gondola.portholeRadius, gondola.porthole0)
+    drawCircle(SteamBrassLight, gondola.portholeRadius, gondola.porthole1)
+    drawCircle(SteamBrassLight, gondola.portholeRadius, gondola.porthole2)
+    drawLine(ink, gondola.propShaftStart, gondola.propShaftEnd, strokes.propWidth)
+    drawOval(SteamBrassDeep, gondola.propBlade.topLeft, gondola.propBlade.size)
+}
 
 /**
  * An airship [width] pixels long with its top left corner at [topLeft], flying to the left: a
  * striped envelope with tail fins, and a gondola slung under it.
  */
 internal fun DrawScope.drawAirship(topLeft: Offset, width: Float, ink: Color) {
-    val unit = width / AIRSHIP_WIDTH
-    fun at(x: Float, y: Float) = topLeft + Offset(x, y) * unit
-    val line = Stroke(1.1f * unit, cap = StrokeCap.Round)
-    // The tail fins go on first, behind the envelope.
-    val fins =
-        Path().apply {
-            for ((tip, back) in listOf(4f to 12f, 32f to 24f)) {
-                val a = at(74f, 18f)
-                val b = at(98f, tip)
-                val c = at(92f, back)
-                moveTo(a.x, a.y)
-                lineTo(b.x, b.y)
-                lineTo(c.x, c.y)
-                close()
-            }
-        }
-    drawPath(fins, SteamCopper)
-    drawPath(fins, ink, style = line)
-    val envelope = Rect(at(AirshipEnvelope.left, AirshipEnvelope.top), AirshipEnvelope.size * unit)
-    val canvas =
-        Brush.verticalGradient(
-            listOf(SteamCloud, SteamParchmentDeep, SteamBrass),
-            startY = envelope.top,
-            endY = envelope.bottom,
-        )
-    drawOval(canvas, envelope.topLeft, envelope.size)
-    // The ribs of the envelope: ovals of the same height, each narrower than the last.
-    for (squeeze in listOf(0.3f, 0.62f)) {
-        val rib = Size(envelope.width * squeeze, envelope.height)
-        drawOval(
-            SteamBrassDeep.copy(alpha = 0.55f),
-            Offset(envelope.center.x - rib.width / 2, envelope.top),
-            rib,
-            style = Stroke(0.8f * unit),
-        )
-    }
-    drawOval(ink, envelope.topLeft, envelope.size, style = line)
-    // The gondola hangs on four ropes.
-    for (x in listOf(32f, 42f, 52f, 62f)) {
-        drawLine(ink, at(x, 33f), at(x * 0.6f + 19f, 42f), 0.7f * unit)
-    }
-    val gondola = Rect(at(34f, 41f), Size(26f, 10f) * unit)
-    val corner = CornerRadius(4f * unit)
-    drawRoundRect(SteamCopper, gondola.topLeft, gondola.size, corner)
-    drawRoundRect(ink, gondola.topLeft, gondola.size, corner, style = line)
-    for (x in listOf(40f, 47f, 54f)) drawCircle(SteamBrassLight, 1.6f * unit, at(x, 45.5f))
-    // The propeller, at the back of the gondola.
-    drawLine(ink, at(60f, 46f), at(66f, 46f), 1.1f * unit)
-    drawOval(SteamBrassDeep, at(65f, 40f), Size(2.4f, 12f) * unit)
+    drawCachedAirship(prepareAirship(topLeft, width), ink)
 }
 
 /** How tall an airship [width] pixels long is. */
@@ -296,34 +445,134 @@ private val SkyPlateInset = 5.dp
 private val CompactSkyPlateInset = 2.dp
 private val CompactSkyPlateThreshold = 56.dp
 private val SkyPlateCorner = 12.dp
+private val SkyMinDecorRoom = 10.dp
+private val SkyFullDecorRoom = 18.dp
+private const val SKY_MIN_DECOR_SCALE = 0.45f
+private val SkyFullAirshipWidth = 46.dp
+private val SkySmallAirshipWidth = 30.dp
+
+private class SkyBarDecor(
+    val gear0: CachedGear,
+    val gear1: CachedGear,
+    val cloud0Center: Offset,
+    val cloud0Unit: Float,
+    val cloud1Center: Offset,
+    val cloud1Unit: Float,
+    val airship: CachedAirship?,
+)
+
+private fun Density.buildSkyBarDecor(w: Float, plateTop: Float): SkyBarDecor? {
+    if (plateTop < SkyMinDecorRoom.toPx()) return null
+    val scale = (plateTop / SkyFullDecorRoom.toPx()).coerceIn(SKY_MIN_DECOR_SCALE, 1f)
+    val fullW = SkyFullAirshipWidth.toPx()
+    val smallW = SkySmallAirshipWidth.toPx()
+    val fullRoom = plateTop - airshipHeight(fullW)
+    val smallRoom = plateTop - airshipHeight(smallW)
+    val airship =
+        when {
+            fullRoom > 2.dp.toPx() -> prepareAirship(Offset(w * 0.3f, fullRoom * 0.6f), fullW)
+            smallRoom > 2.dp.toPx() -> prepareAirship(Offset(w * 0.32f, smallRoom * 0.55f), smallW)
+            else -> null
+        }
+    return SkyBarDecor(
+        gear0 =
+            prepareGear(
+                this,
+                Offset(w * 0.86f, plateTop + 6.dp.toPx() * scale),
+                24.dp.toPx() * scale,
+                12,
+                turn = 0.2f,
+            ),
+        gear1 =
+            prepareGear(
+                this,
+                Offset(w * 0.73f, plateTop + 4.dp.toPx() * scale),
+                13.dp.toPx() * scale,
+                9,
+                turn = 0.5f,
+            ),
+        cloud0Center = Offset(w * 0.14f, plateTop + 10.dp.toPx() * scale),
+        cloud0Unit = 28.dp.toPx() * scale,
+        cloud1Center = Offset(w * 0.5f, plateTop + 5.dp.toPx() * scale),
+        cloud1Unit = 18.dp.toPx() * scale,
+        airship = airship,
+    )
+}
 
 /**
- * Paints a steampunk sky over a bar: clouds, a small airship and a gear behind the status bar, and
- * a brass-framed plate across the bottom [plateHeight] of the bar for its contents.
+ * Paints a steampunk sky over a bar: clouds, a small airship and gears behind the status bar, and a
+ * brass-framed plate across the bottom [plateHeight] of the bar for its contents. The sky decor
+ * scales down on compact bars (choosing a smaller airship when room allows) and hides when there is
+ * no status-bar room so gears and clouds are never sliced off the top edge.
  */
 internal fun Modifier.brassSkyBar(trim: SkyTrim, plateHeight: Dp = SkyPlateHeight): Modifier =
-    drawBehind {
+    drawWithCache {
         val w = size.width
         val h = size.height
+        if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
         val inset =
             (if (plateHeight < CompactSkyPlateThreshold) CompactSkyPlateInset else SkyPlateInset)
                 .toPx()
         val shadow = ComicShadowOffset.toPx()
         val plateTop = (h - plateHeight.toPx()).coerceAtLeast(0f) + inset
-        val plateSize = Size(w - inset * 2 - shadow, h - plateTop - inset - shadow)
-        // The gear turns behind the plate, at the right; only its top shows over it.
-        drawGear(Offset(w * 0.86f, plateTop + 6.dp.toPx()), 24.dp.toPx(), 12, trim.ink, turn = 0.2f)
-        drawGear(Offset(w * 0.73f, plateTop + 4.dp.toPx()), 13.dp.toPx(), 9, trim.ink, turn = 0.5f)
-        drawCloud(Offset(w * 0.14f, plateTop + 10.dp.toPx()), 28.dp.toPx(), trim.cloud, trim.ink)
-        drawCloud(Offset(w * 0.5f, plateTop + 5.dp.toPx()), 18.dp.toPx(), trim.cloud, trim.ink)
-        val airship = 46.dp.toPx()
-        val room = plateTop - airshipHeight(airship)
-        if (room > 2.dp.toPx()) drawAirship(Offset(w * 0.3f, room * 0.6f), airship, trim.ink)
-        drawBrassPanel(Offset(inset, plateTop), plateSize, SkyPlateCorner.toPx(), trim.panel)
+        val topLeft = Offset(inset, plateTop)
+        val plateSize =
+            Size(
+                (w - inset * 2 - shadow).coerceAtLeast(0f),
+                (h - plateTop - inset - shadow).coerceAtLeast(0f),
+            )
+        val shadowTopLeft = topLeft + Offset(shadow / 2, shadow)
+        val corner = SkyPlateCorner.toPx()
+        val cornerRadius = CornerRadius(corner)
+        val sheen = panelSheen(plateTop, plateTop + plateSize.height)
+        val frame = BrassFrameWidth.toPx()
+        val plateBrass =
+            Brush.linearGradient(
+                listOf(SteamBrassLight, SteamBrass, SteamBrassDeep, SteamBrass),
+                start = topLeft,
+                end = topLeft + Offset(plateSize.width, plateSize.height),
+            )
+        val frameTopLeft = topLeft + Offset(frame / 2, frame / 2)
+        val frameSize =
+            Size(
+                (plateSize.width - frame).coerceAtLeast(0f),
+                (plateSize.height - frame).coerceAtLeast(0f),
+            )
+        val frameCorner = CornerRadius((corner - frame / 2).coerceAtLeast(0f))
+        val frameStroke = Stroke(frame)
+        val line = 1.dp.toPx()
+        val lineTopLeft = topLeft + Offset(line / 2, line / 2)
+        val lineSize =
+            Size(
+                (plateSize.width - line).coerceAtLeast(0f),
+                (plateSize.height - line).coerceAtLeast(0f),
+            )
+        val lineStroke = Stroke(line)
+        val showRivets = min(plateSize.width, plateSize.height) >= RivetMinPanel.toPx()
+        val rivetInset = RivetInset.toPx()
+        val rivetRadius = RivetRadius.toPx()
+        val decor = buildSkyBarDecor(w, plateTop)
+        onDrawBehind {
+            if (decor != null) {
+                drawCachedGear(decor.gear0, trim.ink)
+                drawCachedGear(decor.gear1, trim.ink)
+                drawCloud(decor.cloud0Center, decor.cloud0Unit, trim.cloud, trim.ink)
+                drawCloud(decor.cloud1Center, decor.cloud1Unit, trim.cloud, trim.ink)
+                decor.airship?.let { drawCachedAirship(it, trim.ink) }
+            }
+            drawRoundRect(PanelShadow, shadowTopLeft, plateSize, cornerRadius)
+            drawRoundRect(trim.panel, topLeft, plateSize, cornerRadius)
+            drawRoundRect(sheen, topLeft, plateSize, cornerRadius)
+            drawRoundRect(plateBrass, frameTopLeft, frameSize, frameCorner, style = frameStroke)
+            drawRoundRect(SteamInk, lineTopLeft, lineSize, cornerRadius, style = lineStroke)
+            if (showRivets) drawCornerRivets(topLeft, plateSize, rivetInset, rivetRadius)
+        }
     }
 
 private const val WALL_SEED = 1889
 private const val WALL_STAINS = 5
+
+private class WallStain(val center: Offset, val radius: Float, val brush: Brush)
 
 /** A gear on the workshop wall: where its axle is, measured from a bottom corner, and its size. */
 private class WallGear(
@@ -354,9 +603,15 @@ internal fun Modifier.gearworkBackdrop(background: Color, wall: GearworkTexture)
         val h = size.height
         val random = Random(WALL_SEED)
         val stains =
-            List(WALL_STAINS) {
-                Offset(random.nextFloat() * w, random.nextFloat() * h) to
-                    (80 + random.nextFloat() * 160).dp.toPx()
+            Array(WALL_STAINS) {
+                val center = Offset(random.nextFloat() * w, random.nextFloat() * h)
+                val radius = (80 + random.nextFloat() * 160).dp.toPx().coerceAtLeast(1f)
+                WallStain(
+                    center = center,
+                    radius = radius,
+                    brush =
+                        Brush.radialGradient(listOf(wall.stain, Color.Transparent), center, radius),
+                )
             }
         val sky =
             Brush.verticalGradient(
@@ -370,13 +625,7 @@ internal fun Modifier.gearworkBackdrop(background: Color, wall: GearworkTexture)
         }
         onDrawBehind {
             drawRect(background)
-            for ((center, radius) in stains) {
-                drawCircle(
-                    Brush.radialGradient(listOf(wall.stain, Color.Transparent), center, radius),
-                    radius,
-                    center,
-                )
-            }
+            for (stain in stains) drawCircle(stain.brush, stain.radius, stain.center)
             drawRect(sky)
             clipRect { for (gear in gears) drawPath(gear, wall.metal) }
         }
