@@ -22,6 +22,7 @@ import com.appevol.agentsterm.ui.chat.ChatComposer
 import com.appevol.agentsterm.ui.chat.ChatComposerActions
 import com.appevol.agentsterm.ui.chat.ChatComposerState
 import com.appevol.agentsterm.ui.chat.ChatPinnedBanner
+import com.appevol.agentsterm.ui.settings.AppearanceScreen
 import com.appevol.agentsterm.ui.settings.SettingsScreen
 import com.appevol.agentsterm.ui.terminal.PtyTerminalActions
 import com.appevol.agentsterm.ui.terminal.PtyTerminalContent
@@ -263,6 +264,20 @@ class AccessibilityAuditTest {
             }
         }
         composeRule.assertAccessible("SettingsScreen")
+    }
+
+    @Test
+    fun appearanceScreenMeetsAccessibilityRequirements() {
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                AppearanceScreen(
+                    appTheme = AppThemeId.MIDNIGHT,
+                    onSelectTheme = {},
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.assertAccessible("AppearanceScreen")
     }
 
     @Test

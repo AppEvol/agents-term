@@ -53,6 +53,40 @@ class AppNavigationTest {
     }
 
     @Test
+    fun appRoutePreservesReturnPathAcrossAppearance() {
+        val connect = AppRoute.Connect(preferSsh = true)
+        val settings = connect.openSettings() as AppRoute.Settings
+        val appearance = settings.openAppearance()
+        assertEquals(AppRoute.Appearance(returnTo = settings), appearance)
+        assertEquals("appearance", appearance.screenName)
+
+        // Opening Appearance again keeps the same route.
+        assertEquals(appearance, appearance.openAppearance())
+
+        // Opening Appearance directly from Workspace or Connect wraps it in Settings.
+        assertEquals(
+            AppRoute.Appearance(returnTo = AppRoute.Settings(returnTo = connect)),
+            connect.openAppearance(),
+        )
+
+        // Navigating back from Appearance returns to Settings; closing Settings returns to Connect.
+        assertEquals(settings, appearance.closeAppearance())
+        assertEquals(settings, appearance.openSettings())
+        assertEquals(connect, appearance.closeSettings())
+
+        // Completing a connection while on Appearance updates the inner Settings returnTo.
+        val afterConnectSuccess = appearance.closeConnect()
+        assertEquals(
+            AppRoute.Appearance(returnTo = AppRoute.Settings(returnTo = AppRoute.Workspace)),
+            afterConnectSuccess,
+        )
+        assertEquals(
+            AppRoute.Settings(returnTo = AppRoute.Workspace),
+            afterConnectSuccess.closeAppearance(),
+        )
+    }
+
+    @Test
     fun buildAutoBreakglassRollbackConfigMatchesTailscaleSshProfilesOnly() {
         val conn = ConnectionConfig(host = "100.71.219.26", port = 7501)
         val tailscaleProfile =

@@ -237,6 +237,7 @@ class SettingsAndConnectUxTest {
     fun settingsScreenLazilyComposesBelowTheFoldSectionsAndPreservesStateAcrossScroll() {
         val recorder = DebugRecorder(maxEvents = 5)
         recorder.record(category = "ui", event = "evt_lazy", detail = "loaded on scroll")
+        var openedAppearance = 0
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -244,6 +245,7 @@ class SettingsAndConnectUxTest {
                     workspaceState = connectedState,
                     onBack = {},
                     onOpenVmConnection = {},
+                    onOpenAppearance = { openedAppearance++ },
                     debugState =
                         SettingsDebugState(
                             settings = DebugSharingSettings(enabled = true),
@@ -257,17 +259,15 @@ class SettingsAndConnectUxTest {
 
         // Frame 1 composes the visible top section without eagerly composing below-the-fold cards.
         composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
-        composeRule.onNodeWithTag("theme_option_midnight").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_app_update_card").assertDoesNotExist()
-        composeRule.onNodeWithTag("debug_sharing_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_appearance_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_appearance_card").performClick()
+        assertEquals(1, openedAppearance)
+        composeRule.onNodeWithTag("settings_app_update_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_sharing_switch").assertIsDisplayed()
         composeRule.onNodeWithTag("recent_events_toggle").assertDoesNotExist()
 
         // Scrolling down composes lower sections on demand.
-        composeRule.onNodeWithTag("settings_list").performScrollToKey("app_update")
-        composeRule.onNodeWithTag("settings_app_update_card").assertIsDisplayed()
-
         composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
-        composeRule.onNodeWithTag("debug_sharing_switch").assertIsDisplayed()
         composeRule
             .onNodeWithTag("debug_note_input")
             .performScrollTo()
@@ -280,7 +280,7 @@ class SettingsAndConnectUxTest {
 
         // Scrolling back to top disposes unfocused lower items while state held above LazyColumn
         // (both the note input and the expanded events toggle) survives scrolling back down.
-        composeRule.onNodeWithTag("settings_list").performScrollToKey("theme_picker")
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("appearance_summary")
         composeRule.onNodeWithTag("recent_events_toggle").assertDoesNotExist()
         composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
         composeRule.onNodeWithTag("debug_note_input").performScrollTo()

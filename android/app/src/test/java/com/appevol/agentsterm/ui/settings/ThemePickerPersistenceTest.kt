@@ -7,10 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.terminal.TerminalThemePalette
@@ -110,17 +114,65 @@ class ThemePickerPersistenceTest {
         var selected by mutableStateOf(AppThemeId.RETRO_DESKTOP)
         composeRule.setContent {
             AgentsTermTheme(theme = selected) {
-                ThemePickerCard(selected = selected, onSelect = { selected = it })
+                AppearanceScreen(
+                    appTheme = selected,
+                    onSelectTheme = { selected = it },
+                    onBack = {},
+                )
             }
         }
 
         composeRule.onNodeWithTag("theme_option_retro_desktop").assertIsSelected()
         for (theme in AppThemeId.entries.reversed()) {
-            composeRule.onNodeWithTag("theme_option_${theme.storageKey}").performClick()
+            val tag = "theme_option_${theme.storageKey}"
+            composeRule.onNodeWithTag("appearance_list").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).performClick()
             composeRule.waitForIdle()
             assertEquals(theme, selected)
-            composeRule.onNodeWithTag("theme_option_${theme.storageKey}").assertIsSelected()
+            composeRule.onNodeWithTag(tag).assertIsSelected()
         }
+        composeRule
+            .onNodeWithTag("appearance_list")
+            .performScrollToNode(hasTestTag("theme_option_midnight"))
         composeRule.onNodeWithTag("theme_option_midnight").assertIsNotSelected()
+    }
+
+    @Test
+    fun appearanceFiltersByBrightnessAndUpdatesActiveBanner() {
+        var selected by mutableStateOf(AppThemeId.RETRO_DESKTOP)
+        composeRule.setContent {
+            AgentsTermTheme(theme = selected) {
+                AppearanceScreen(
+                    appTheme = selected,
+                    onSelectTheme = { selected = it },
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("theme_filter_dark").performClick()
+        composeRule.onNodeWithTag("theme_option_midnight").assertExists()
+        composeRule.onNodeWithTag("theme_option_daylight").assertDoesNotExist()
+        composeRule.onNodeWithTag("theme_option_system").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("theme_option_midnight").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AppThemeId.MIDNIGHT, selected)
+        composeRule
+            .onNode(
+                hasTestTag("active_theme_summary") and hasAnyDescendant(hasText("Midnight")),
+            )
+            .assertExists()
+
+        composeRule.onNodeWithTag("theme_filter_light").performClick()
+        composeRule.onNodeWithTag("theme_option_daylight").assertExists()
+        composeRule.onNodeWithTag("theme_option_midnight").assertDoesNotExist()
+        composeRule.onNodeWithTag("theme_option_system").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("theme_filter_all").performClick()
+        composeRule
+            .onNodeWithTag("appearance_list")
+            .performScrollToNode(hasTestTag("theme_option_system"))
+        composeRule.onNodeWithTag("theme_option_system").assertExists()
     }
 }
