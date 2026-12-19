@@ -18,15 +18,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -38,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -53,8 +51,9 @@ internal val LocalIsDefaultButton = compositionLocalOf { false }
 private val RetroWindowShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
 
 /**
- * A dialog with a title, a body and its buttons. In the retro look it is a small window: a blue
- * title bar with a red close button, over a beige body.
+ * A dialog with a title, a body and its buttons. Each theme wraps it in its own frame: a blue
+ * window in Retro, inked/brass panels in Comic/Steampunk, HUD chamfered frame in Cyberpunk,
+ * porcelain frame in Garden Tea, and crisp bordered surfaces in the remaining themes.
  */
 @Composable
 fun ThemedAlertDialog(
@@ -66,19 +65,7 @@ fun ThemedAlertDialog(
     dismissButton: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
 ) {
-    when (AppTheme.chrome.panels) {
-        PanelStyle.Material,
-        is PanelStyle.Inked ->
-            AlertDialog(
-                onDismissRequest = onDismissRequest,
-                title = title,
-                text = text,
-                confirmButton = confirmButton,
-                modifier = modifier,
-                dismissButton = dismissButton,
-                containerColor = AlertDialogDefaults.containerColor.solid(),
-                properties = properties,
-            )
+    when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Retro ->
             RetroAlertDialog(
                 onDismissRequest,
@@ -89,6 +76,142 @@ fun ThemedAlertDialog(
                 dismissButton,
                 properties,
             )
+        is PanelStyle.Inked -> {
+            val shape = themedCorner(16.dp)
+            FramedAlertDialog(
+                onDismissRequest = onDismissRequest,
+                title = title,
+                text = text,
+                confirmButton = confirmButton,
+                modifier = modifier,
+                dismissButton = dismissButton,
+                properties = properties,
+                frame =
+                    DialogFrameStyle(
+                        shape = shape,
+                        containerColor = Color.Transparent,
+                        border = null,
+                        frameModifier = Modifier.inkPanel(panels.inks, shape, panels.inks.panel),
+                    ),
+            )
+        }
+        PanelStyle.Material -> {
+            val backdrop = AppTheme.chrome.backdrop
+            val scheme = MaterialTheme.colorScheme
+            val shape =
+                when (backdrop) {
+                    is Backdrop.CodeRain -> themedCorner(6.dp)
+                    is Backdrop.CyberCircuit -> themedCorner(12.dp)
+                    else -> themedCorner(20.dp)
+                }
+            val containerColor =
+                when (backdrop) {
+                    is Backdrop.CyberCircuit -> CyberpunkSurfaceContainer
+                    is Backdrop.Botanical -> GardenTeaPorcelain
+                    is Backdrop.Snowfall -> ChristmasSurfaceContainer
+                    is Backdrop.CodeRain -> Hacking90sSurfaceContainer
+                    Backdrop.Plain,
+                    is Backdrop.Paper,
+                    is Backdrop.Gearwork ->
+                        if (AppTheme.isDark) scheme.surfaceContainer else scheme.surface
+                }
+            val border =
+                when (backdrop) {
+                    is Backdrop.CyberCircuit,
+                    is Backdrop.Botanical -> null
+                    is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.45f))
+                    is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
+                    Backdrop.Plain,
+                    is Backdrop.Paper,
+                    is Backdrop.Gearwork ->
+                        BorderStroke(
+                            1.dp,
+                            if (AppTheme.isDark) scheme.outline else scheme.outlineVariant,
+                        )
+                }
+            val frameModifier =
+                when (backdrop) {
+                    is Backdrop.CyberCircuit ->
+                        Modifier.cyberpunkHudFrame(cut = 12.dp, showTicks = false)
+                    is Backdrop.Botanical -> Modifier.porcelainFrame(20.dp)
+                    else -> Modifier
+                }
+            FramedAlertDialog(
+                onDismissRequest = onDismissRequest,
+                title = title,
+                text = text,
+                confirmButton = confirmButton,
+                modifier = modifier,
+                dismissButton = dismissButton,
+                properties = properties,
+                frame =
+                    DialogFrameStyle(
+                        shape = shape,
+                        containerColor = containerColor,
+                        border = border,
+                        frameModifier = frameModifier,
+                    ),
+            )
+        }
+    }
+}
+
+private data class DialogFrameStyle(
+    val shape: Shape,
+    val containerColor: Color,
+    val border: BorderStroke?,
+    val frameModifier: Modifier = Modifier,
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FramedAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier,
+    dismissButton: @Composable (() -> Unit)?,
+    properties: DialogProperties,
+    frame: DialogFrameStyle,
+) {
+    BasicAlertDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        properties = properties,
+    ) {
+        Surface(
+            shape = frame.shape,
+            color = frame.containerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = frame.border,
+            modifier = Modifier.widthIn(min = 280.dp, max = 560.dp).then(frame.frameModifier),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(24.dp)) {
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Box(modifier = Modifier.padding(bottom = 16.dp)) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = false).padding(bottom = 24.dp)) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    dismissButton?.invoke()
+                    CompositionLocalProvider(LocalIsDefaultButton provides true, confirmButton)
+                }
+            }
+        }
     }
 }
 
@@ -195,39 +318,23 @@ fun ThemedDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    when (val panels = AppTheme.chrome.panels) {
-        is PanelStyle.Inked ->
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = onDismissRequest,
-                modifier = modifier,
-                shape = themedCorner(12.dp),
-                containerColor = panels.inks.panel,
-                border = inkBorder(panels.inks),
-                content = content,
-            )
-        PanelStyle.Material,
-        PanelStyle.Retro -> {
-            val backdrop = AppTheme.chrome.backdrop
-            val isCyber = backdrop is Backdrop.CyberCircuit
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = onDismissRequest,
-                modifier = modifier,
-                shape = if (isCyber) themedCorner(10.dp) else MenuDefaults.shape,
-                containerColor = MenuDefaults.containerColor.solid(),
-                border =
-                    when (backdrop) {
-                        is Backdrop.Botanical ->
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        is Backdrop.CyberCircuit ->
-                            BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.6f))
-                        else -> null
-                    },
-                content = content,
-            )
+    val shape =
+        when {
+            AppTheme.chrome.panels is PanelStyle.Inked -> themedCorner(12.dp)
+            AppTheme.chrome.panels is PanelStyle.Retro -> RoundedCornerShape(RetroMaxCorner)
+            AppTheme.chrome.backdrop is Backdrop.CyberCircuit -> themedCorner(10.dp)
+            AppTheme.chrome.backdrop is Backdrop.CodeRain -> themedCorner(6.dp)
+            else -> themedCorner(12.dp)
         }
-    }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = shape,
+        containerColor = popupSurfaceColor(),
+        border = popupBorderStroke(),
+        content = content,
+    )
 }
 
 /**
@@ -244,21 +351,29 @@ fun ThemedFloatingPanel(
     when (val panels = AppTheme.chrome.panels) {
         is PanelStyle.Inked ->
             Surface(
-                modifier = modifier,
+                modifier = modifier.inkPanel(panels.inks, shape, panels.inks.panel),
                 shape = shape,
-                color = panels.inks.panel,
+                color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = inkBorder(panels.inks),
                 content = content,
             )
-        PanelStyle.Material,
         PanelStyle.Retro ->
             Surface(
                 modifier = modifier,
                 shape = shape,
-                color = MenuDefaults.containerColor.solid(),
+                color = popupSurfaceColor(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = popupBorderStroke(),
+                shadowElevation = 4.dp,
+                content = content,
+            )
+        PanelStyle.Material ->
+            Surface(
+                modifier = modifier,
+                shape = shape,
+                color = popupSurfaceColor(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = popupBorderStroke(),
                 shadowElevation = 8.dp,
                 content = content,
             )

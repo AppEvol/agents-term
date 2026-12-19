@@ -1114,6 +1114,12 @@ internal fun ChatComposer(
                                     !state.isWorking && (hasDraft || hasQueued) && state.isConnected
                                 val showStopIcon =
                                     state.isWorking && !canSendWhileWorking && !hasQueued
+                                val isPrimarySendActive =
+                                    state.isConnected &&
+                                        ((state.isWorking && canSendWhileWorking && !isHolding) ||
+                                            canSendIdle)
+                                val sendBrush =
+                                    if (isPrimarySendActive) composer.sendButtonBrush else null
                                 val buttonBg =
                                     when {
                                         !state.isConnected ->
@@ -1122,6 +1128,7 @@ internal fun ChatComposer(
                                             AppTheme.colors.danger.copy(
                                                 alpha = 0.22f + 0.78f * holdProgress.value,
                                             )
+                                        sendBrush != null -> Color.Transparent
                                         state.isWorking && canSendWhileWorking ->
                                             MaterialTheme.colorScheme.primary
                                         state.isWorking && hasQueued ->
@@ -1164,6 +1171,7 @@ internal fun ChatComposer(
                                         state.isWorking && isHolding ->
                                             if (holdProgress.value > 0.35f) Color.White
                                             else AppTheme.colors.danger
+                                        sendBrush != null -> Color.White
                                         state.isWorking && canSendWhileWorking ->
                                             MaterialTheme.colorScheme.onPrimary
                                         state.isWorking && hasQueued ->
@@ -1289,7 +1297,15 @@ internal fun ChatComposer(
                                         border = buttonBorder,
                                         modifier = Modifier.size(34.dp),
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier =
+                                                if (sendBrush != null) {
+                                                    Modifier.size(34.dp).background(sendBrush)
+                                                } else {
+                                                    Modifier
+                                                },
+                                        ) {
                                             Icon(
                                                 imageVector =
                                                     if (showStopIcon) AppIcons.Stop

@@ -77,7 +77,10 @@ fun Modifier.screenBackdrop(): Modifier {
 private fun Modifier.codeRainBackdrop(background: Color, rain: Color): Modifier {
     val measurer = rememberTextMeasurer()
     // Each stream fades from nothing at its tail to its brightest at the head, lowest glyph.
-    val fade = Brush.verticalGradient(listOf(Color.Transparent, rain.copy(alpha = RAIN_HEAD_ALPHA)))
+    val fade =
+        remember(rain) {
+            Brush.verticalGradient(listOf(Color.Transparent, rain.copy(alpha = RAIN_HEAD_ALPHA)))
+        }
     return background(background).drawWithCache {
         val streams = rainStreams(measurer, this, size.width)
         onDrawBehind {
@@ -197,7 +200,8 @@ internal fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modif
             onDrawBehind {
                 // Seconds since the rain started, read here so a new step only redraws.
                 val time = step.longValue / HERO_STEPS_PER_SECOND + 30f
-                columns.forEachIndexed { index, column ->
+                for (index in columns.indices) {
+                    val column = columns[index]
                     val x = spacing / 2 + index * spacing
                     val cycle = rows + column.trail + column.gap
                     val head = ((time * column.speed + column.phase) % cycle).toInt()

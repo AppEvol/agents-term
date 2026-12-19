@@ -1,6 +1,5 @@
 package com.appevol.agentsterm.skills
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -129,8 +128,8 @@ internal fun SlashSkillSuggestions(
 ) {
     Surface(
         shape = themedCorner(22.dp),
-        color = AppTheme.surfaces.floatingContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = AppTheme.surfaces.popupContainer,
+        border = AppTheme.surfaces.popupBorder,
         modifier = modifier.fillMaxWidth().testTag("slash_skill_suggestions"),
     ) {
         val scrollState = rememberScrollState()

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -24,36 +25,78 @@ import kotlin.math.roundToInt
  */
 @Immutable
 internal class BandedGradient(private vararg val stops: Pair<Float, Color>) {
-    /** Fills the rectangle at [topLeft] of [size], or the whole drawing area by default. */
-    fun draw(scope: DrawScope, topLeft: Offset = Offset.Zero, size: Size = scope.size) {
-        for (i in 0 until stops.lastIndex) {
-            val (fromStop, fromColor) = stops[i]
-            val (toStop, toColor) = stops[i + 1]
-            // Whole pixels, so neighbouring bands meet without a seam.
-            val top = topLeft.y + (size.height * fromStop).roundToInt()
-            val bottom = topLeft.y + (size.height * toStop).roundToInt()
-            if (bottom <= top) continue
-            scope.drawRect(
-                brush =
-                    Brush.verticalGradient(listOf(fromColor, toColor), startY = top, endY = bottom),
-                topLeft = Offset(topLeft.x, top),
-                size = Size(size.width, bottom - top),
-            )
+    /**
+     * Precomputes two-color vertical band brushes for a fixed vertical span `[topY, topY +
+     * height]`.
+     */
+    fun compile(topY: Float, height: Float): CompiledBandedGradient {
+        val bands =
+            buildList(stops.lastIndex.coerceAtLeast(0)) {
+                for (i in 0 until stops.lastIndex) {
+                    val (fromStop, fromColor) = stops[i]
+                    val (toStop, toColor) = stops[i + 1]
+                    // Whole pixels, so neighbouring bands meet without a seam.
+                    val top = topY + (height * fromStop).roundToInt()
+                    val bottom = topY + (height * toStop).roundToInt()
+                    if (bottom <= top) continue
+                    add(
+                        Band(
+                            top = top,
+                            height = bottom - top,
+                            brush =
+                                Brush.verticalGradient(
+                                    listOf(fromColor, toColor),
+                                    startY = top,
+                                    endY = bottom,
+                                ),
+                        ),
+                    )
+                }
+            }
+        return CompiledBandedGradient(bands)
+    }
+
+    internal class Band(val top: Float, val height: Float, val brush: Brush)
+
+    /** Cached two-color vertical bands ready to draw at any horizontal offset and width. */
+    class CompiledBandedGradient internal constructor(private val bands: List<Band>) {
+        fun draw(scope: DrawScope, left: Float = 0f, width: Float = scope.size.width) {
+            if (width <= 0f) return
+            for (i in bands.indices) {
+                val band = bands[i]
+                scope.drawRect(
+                    brush = band.brush,
+                    topLeft = Offset(left, band.top),
+                    size = Size(width, band.height),
+                )
+            }
         }
     }
 }
 
-internal fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind {
-    gradient.draw(this)
+internal fun Modifier.background(gradient: BandedGradient): Modifier = drawWithCache {
+    val compiled = gradient.compile(topY = 0f, height = size.height)
+    onDrawBehind { compiled.draw(this) }
 }
 
 /**
  * Paints a bar's background: its banded gradient if it has one, otherwise its brush, and then its
- * comic sky and panel if it has them.
+ * themed trims and optional bottom divider.
  */
 internal fun Modifier.barBackground(style: BarStyle, barHeight: Dp = 64.dp): Modifier {
     val base = if (style.bands != null) background(style.bands) else background(style.background)
-    val withSky = style.sky?.let { base.skyBar(it, barHeight) } ?: base
+    val withDivider =
+        style.bottomDivider?.let { divider ->
+            base.drawBehind {
+                val stroke = 1.dp.toPx()
+                drawRect(
+                    color = divider,
+                    topLeft = Offset(0f, size.height - stroke),
+                    size = Size(size.width, stroke),
+                )
+            }
+        } ?: base
+    val withSky = style.sky?.let { withDivider.skyBar(it, barHeight) } ?: withDivider
     val withGarland = style.garland?.let { withSky.garlandBar(it) } ?: withSky
     val withBotanical = style.botanical?.let { withGarland.botanicalBar(it) } ?: withGarland
     return style.cyber?.let { withBotanical.cyberpunkBar(it) } ?: withBotanical

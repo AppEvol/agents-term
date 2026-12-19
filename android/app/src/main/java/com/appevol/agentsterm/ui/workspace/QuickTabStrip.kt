@@ -3,6 +3,7 @@ package com.appevol.agentsterm.ui.workspace
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
@@ -334,6 +335,7 @@ private fun QuickTabItem(
                 )
                 .testTag("quick_tab_${tab.id}"),
     ) {
+        val indicatorEdgeColor = strip.indicatorEdgeColor
         Box(
             modifier =
                 Modifier.fillMaxWidth()
@@ -341,7 +343,14 @@ private fun QuickTabItem(
                     .height(3.5.dp)
                     .clip(indicatorShape)
                     .background(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        if (selected) strip.indicatorColor else Color.Transparent,
+                    )
+                    .then(
+                        if (selected && indicatorEdgeColor != null) {
+                            Modifier.border(0.75.dp, indicatorEdgeColor, indicatorShape)
+                        } else {
+                            Modifier
+                        },
                     )
                     .then(
                         if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}")
@@ -448,6 +457,7 @@ private fun QuickNotesTabItem(
                 .clickable(onClick = onSelect)
                 .testTag("quick_tab_notes"),
     ) {
+        val indicatorEdgeColor = strip.indicatorEdgeColor
         Box(
             modifier =
                 Modifier.fillMaxWidth()
@@ -455,7 +465,14 @@ private fun QuickNotesTabItem(
                     .height(3.5.dp)
                     .clip(strip.indicatorShape)
                     .background(
-                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        if (selected) strip.indicatorColor else Color.Transparent,
+                    )
+                    .then(
+                        if (selected && indicatorEdgeColor != null) {
+                            Modifier.border(0.75.dp, indicatorEdgeColor, strip.indicatorShape)
+                        } else {
+                            Modifier
+                        },
                     )
                     .then(
                         if (selected) Modifier.testTag("quick_tab_indicator_notes") else Modifier,

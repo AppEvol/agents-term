@@ -73,6 +73,8 @@ internal data class BarStyle(
      * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
      */
     val cyber: CyberTrim? = null,
+    /** When set, draws a crisp 1dp bottom rule along the bar edge. */
+    val bottomDivider: Color? = null,
 )
 
 /**

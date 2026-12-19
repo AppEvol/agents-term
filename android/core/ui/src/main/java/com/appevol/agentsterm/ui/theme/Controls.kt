@@ -1,7 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,15 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,7 +48,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -58,27 +57,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -96,14 +90,13 @@ import kotlin.math.sin
  * instead of `Button`, `Switch` and friends, and a theme with its own `PanelStyle` restyles them.
  */
 
-private val RetroButtonShape = RoundedCornerShape(3.dp)
-
-/** How faded a disabled Start or caption button is. */
-private const val DISABLED_ALPHA = 0.5f
-private val RetroFieldShape = RoundedCornerShape(1.dp)
-
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
+private const val DEFAULT_ERROR_LABEL = "Invalid input"
+private val CyberErrorFieldContainer = Color(0xFF1D0D1D)
+private val CodeRainErrorFieldContainer = Color(0xFF1C0C0C)
+private val ChristmasErrorFieldContainer = Color(0xFF261114)
+private val ComicButtonShape = RoundedCornerShape(10.dp)
 
 /**
  * A filled button. Set [isDefault] on the one a screen expects you to press, as old desktop dialogs
@@ -134,63 +127,115 @@ fun ThemedButton(
                 contentPadding = contentPadding,
                 content = content,
             )
-        PanelStyle.Material -> {
-            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
-            val effectiveShape =
-                if (isCyber && shape == ButtonDefaults.shape) CutCornerShape(8.dp) else shape
-            val brushed =
-                when (val action = AppTheme.chrome.primaryAction) {
-                    is PrimaryActionStyle.Solid,
-                    is PrimaryActionStyle.Glowing -> null
-                    is PrimaryActionStyle.Brushed -> action.takeIf { enabled && isDefault }
-                }
-            // A button with colors of its own keeps them.
-            if (brushed != null && colors == ButtonDefaults.buttonColors()) {
-                BrushButton(
-                    onClick,
-                    modifier,
-                    brushed,
-                    effectiveShape,
-                    40.dp,
-                    contentPadding,
-                    content,
-                )
-                return
-            }
-            val effectiveColors =
-                if (isCyber && !isDefault && colors == ButtonDefaults.buttonColors()) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = CyberpunkPrimaryContainer,
-                        contentColor = CyberpunkInk,
-                        disabledContainerColor = CyberpunkSurfaceContainer,
-                        disabledContentColor = CyberpunkInkFaint,
-                    )
-                } else {
-                    colors
-                }
-            val border =
-                if (isCyber && colors == ButtonDefaults.buttonColors()) {
-                    BorderStroke(
-                        width = if (enabled) 1.25.dp else 1.dp,
-                        color =
-                            if (enabled) CyberpunkNeonCyan.copy(alpha = 0.85f)
-                            else CyberpunkOutlineVariant,
-                    )
-                } else {
-                    null
-                }
-            Button(
-                onClick,
-                modifier,
-                enabled,
-                effectiveShape,
-                effectiveColors,
-                border = border,
+        PanelStyle.Material ->
+            MaterialThemedButton(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                isDefault = isDefault,
+                shape = shape,
+                colors = colors,
                 contentPadding = contentPadding,
                 content = content,
             )
-        }
     }
+}
+
+@Composable
+private fun MaterialThemedButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    isDefault: Boolean,
+    shape: Shape,
+    colors: ButtonColors,
+    contentPadding: PaddingValues,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val backdrop = AppTheme.chrome.backdrop
+    val isCyber = backdrop is Backdrop.CyberCircuit
+    val isCodeRain = backdrop is Backdrop.CodeRain
+    val isSnowfall = backdrop is Backdrop.Snowfall
+    val effectiveShape =
+        when {
+            isCyber && shape == ButtonDefaults.shape -> CutCornerShape(8.dp)
+            isCodeRain && shape == ButtonDefaults.shape -> themedCorner(6.dp)
+            else -> shape
+        }
+    val brushed =
+        when (val action = AppTheme.chrome.primaryAction) {
+            is PrimaryActionStyle.Solid,
+            is PrimaryActionStyle.Glowing -> null
+            is PrimaryActionStyle.Brushed -> action.takeIf { enabled && isDefault }
+        }
+    // A button with colors of its own keeps them.
+    val usesDefaultColors = colors == ButtonDefaults.buttonColors()
+    if (brushed != null && usesDefaultColors) {
+        BrushButton(onClick, modifier, brushed, effectiveShape, 40.dp, contentPadding, content)
+        return
+    }
+    val effectiveColors =
+        when {
+            !usesDefaultColors -> colors
+            isCyber && !isDefault ->
+                ButtonDefaults.buttonColors(
+                    containerColor = CyberpunkPrimaryContainer,
+                    contentColor = CyberpunkInk,
+                    disabledContainerColor = CyberpunkSurfaceContainer,
+                    disabledContentColor = CyberpunkInkFaint,
+                )
+            isSnowfall && !isDefault ->
+                ButtonDefaults.buttonColors(
+                    containerColor = ChristmasPineContainer,
+                    contentColor = ChristmasOnPineContainer,
+                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContentColor = ChristmasSnowFaint,
+                )
+            isSnowfall ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContentColor = ChristmasSnowFaint,
+                )
+            isCodeRain ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = Hacking90sSurfaceContainerHigh,
+                    disabledContentColor = Hacking90sPhosphorDim,
+                )
+            isCyber ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = CyberpunkSurfaceContainer,
+                    disabledContentColor = CyberpunkInkFaint,
+                )
+            else -> colors
+        }
+    val border =
+        when {
+            !usesDefaultColors -> null
+            isCyber ->
+                BorderStroke(
+                    width = if (enabled) 1.25.dp else 1.dp,
+                    color =
+                        if (enabled) CyberpunkNeonCyan.copy(alpha = 0.85f)
+                        else CyberpunkOutlineVariant,
+                )
+            isSnowfall && !isDefault ->
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (enabled) ChristmasOutline else ChristmasOutlineVariant,
+                )
+            isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
+            else -> null
+        }
+    Button(
+        onClick,
+        modifier,
+        enabled,
+        effectiveShape,
+        effectiveColors,
+        border = border,
+        contentPadding = contentPadding,
+        content = content,
+    )
 }
 
 /**
@@ -259,12 +304,14 @@ fun ThemedOutlinedButton(
                 content = content,
             )
         PanelStyle.Material -> {
-            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val backdrop = AppTheme.chrome.backdrop
+            val isCyber = backdrop is Backdrop.CyberCircuit
+            val isCodeRain = backdrop is Backdrop.CodeRain
             val effectiveShape =
-                if (isCyber && shape == ButtonDefaults.outlinedShape) {
-                    CutCornerShape(8.dp)
-                } else {
-                    shape
+                when {
+                    isCyber && shape == ButtonDefaults.outlinedShape -> CutCornerShape(8.dp)
+                    isCodeRain && shape == ButtonDefaults.outlinedShape -> themedCorner(6.dp)
+                    else -> shape
                 }
             val effectiveBorder =
                 if (isCyber && border == ButtonDefaults.outlinedButtonBorder(enabled)) {
@@ -325,12 +372,22 @@ fun ThemedTextButton(
                 content = content,
             )
         PanelStyle.Material -> {
-            val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+            val backdrop = AppTheme.chrome.backdrop
             val colors =
-                if (isCyber && isDefault) {
-                    ButtonDefaults.textButtonColors(contentColor = CyberpunkMagenta)
-                } else {
-                    ButtonDefaults.textButtonColors()
+                when {
+                    backdrop is Backdrop.CyberCircuit && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = CyberpunkMagenta)
+                    backdrop is Backdrop.Botanical && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = GardenTeaRosewood)
+                    backdrop is Backdrop.CodeRain && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = Hacking90sGreen)
+                    backdrop is Backdrop.CodeRain ->
+                        ButtonDefaults.textButtonColors(contentColor = Hacking90sPhosphorMuted)
+                    backdrop is Backdrop.Snowfall && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = ChristmasGold)
+                    backdrop is Backdrop.Snowfall ->
+                        ButtonDefaults.textButtonColors(contentColor = ChristmasSnowMuted)
+                    else -> ButtonDefaults.textButtonColors()
                 }
             TextButton(onClick, modifier, enabled, colors = colors, content = content)
         }
@@ -351,80 +408,132 @@ fun ThemedFilterChip(
     when (val panels = AppTheme.chrome.panels) {
         is PanelStyle.Inked ->
             ComicFilterChip(selected, onClick, label, modifier, leadingIcon, panels.inks)
-        PanelStyle.Material -> {
-            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
-                FilterChip(
-                    selected = selected,
-                    onClick = onClick,
-                    label = label,
-                    modifier = modifier,
-                    leadingIcon = leadingIcon,
-                    shape = CutCornerShape(6.dp),
-                    colors =
-                        FilterChipDefaults.filterChipColors(
-                            containerColor = CyberpunkSurfaceContainer,
-                            labelColor = CyberpunkInkMuted,
-                            iconColor = CyberpunkCyan,
-                            selectedContainerColor = CyberpunkSecondaryContainer,
-                            selectedLabelColor = CyberpunkInk,
-                            selectedLeadingIconColor = CyberpunkInk,
-                        ),
-                    border =
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = CyberpunkOutlineVariant,
-                            selectedBorderColor = CyberpunkNeonMagenta,
-                            borderWidth = 1.dp,
-                            selectedBorderWidth = 1.25.dp,
-                        ),
-                )
-            } else {
-                FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
-            }
-        }
+        PanelStyle.Material ->
+            MaterialThemedFilterChip(selected, onClick, label, modifier, leadingIcon)
         PanelStyle.Retro -> RetroFilterChip(selected, onClick, label, modifier, leadingIcon)
     }
 }
 
-/** A retro choice chip: a small push button that stays down while selected. */
 @Composable
-private fun RetroFilterChip(
+private fun MaterialThemedFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     label: @Composable () -> Unit,
     modifier: Modifier,
     leadingIcon: @Composable (() -> Unit)?,
 ) {
-    Row(
-        modifier =
-            modifier
-                .padding(vertical = 4.dp)
-                .defaultMinSize(minHeight = 34.dp)
-                .clip(RetroButtonShape)
-                .then(
-                    if (selected) Modifier.background(RetroSelectionSoft)
-                    else Modifier.background(RetroButtonFaceBands),
-                )
-                .border(1.dp, if (selected) RetroSelection else RetroButtonBorder, RetroButtonShape)
-                .selectable(
-                    selected = selected,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Checkbox,
-                    onClick = onClick,
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(LocalContentColor provides if (selected) RetroNavy else RetroInk) {
-            val weight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = weight)) {
-                leadingIcon?.invoke()
-                label()
-            }
-        }
+    val scheme = MaterialTheme.colorScheme
+    when (AppTheme.chrome.backdrop) {
+        is Backdrop.CyberCircuit ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                shape = CutCornerShape(6.dp),
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = CyberpunkSurfaceContainer,
+                        labelColor = CyberpunkInkMuted,
+                        iconColor = CyberpunkCyan,
+                        selectedContainerColor = CyberpunkSecondaryContainer,
+                        selectedLabelColor = CyberpunkInk,
+                        selectedLeadingIconColor = CyberpunkInk,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = CyberpunkOutlineVariant,
+                        selectedBorderColor = CyberpunkNeonMagenta,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
+            )
+        is Backdrop.Snowfall ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = ChristmasSurfaceContainer,
+                        labelColor = ChristmasSnowMuted,
+                        iconColor = ChristmasGold,
+                        selectedContainerColor = ChristmasCrimsonContainer,
+                        selectedLabelColor = ChristmasOnCrimsonContainer,
+                        selectedLeadingIconColor = ChristmasGold,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = ChristmasOutlineVariant,
+                        selectedBorderColor = ChristmasGold.copy(alpha = 0.7f),
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
+            )
+        is Backdrop.Botanical ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = scheme.primaryContainer,
+                        selectedLabelColor = scheme.onPrimaryContainer,
+                        selectedLeadingIconColor = scheme.onPrimaryContainer,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = scheme.outlineVariant,
+                        selectedBorderColor = GardenTeaGilt,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
+            )
+        is Backdrop.CodeRain ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                shape = themedCorner(6.dp),
+            )
+        Backdrop.Plain,
+        is Backdrop.Paper,
+        is Backdrop.Gearwork ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = scheme.primaryContainer,
+                        selectedLabelColor = scheme.onPrimaryContainer,
+                        selectedLeadingIconColor = scheme.onPrimaryContainer,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = scheme.outlineVariant,
+                        selectedBorderColor = scheme.primary.copy(alpha = 0.6f),
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.dp,
+                    ),
+            )
     }
 }
 
@@ -509,66 +618,57 @@ private fun FilledActionButton(
     glow: Color?,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+    val backdrop = AppTheme.chrome.backdrop
+    val isCyber = backdrop is Backdrop.CyberCircuit
+    val isCodeRain = backdrop is Backdrop.CodeRain
+    val isSnowfall = backdrop is Backdrop.Snowfall
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
+    val colors =
+        when {
+            isCodeRain ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = Hacking90sSurfaceContainerHigh,
+                    disabledContentColor = Hacking90sPhosphorDim,
+                )
+            isSnowfall ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContentColor = ChristmasSnowFaint,
+                )
+            isCyber ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = CyberpunkSurfaceContainer,
+                    disabledContentColor = CyberpunkInkFaint,
+                )
+            else ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                )
+        }
+    val border =
+        glow?.let { BorderStroke(1.5.dp, it) }
+            ?: when {
+                isCyber && !enabled -> BorderStroke(1.dp, CyberpunkOutlineVariant)
+                isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
+                isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
+                else -> null
+            }
     Button(
         onClick = onClick,
         modifier = if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
         enabled = enabled,
         shape = shape,
-        colors =
-            ButtonDefaults.buttonColors(
-                containerColor = style.fill,
-                contentColor = style.content,
-            ),
-        border =
-            glow?.let { BorderStroke(1.5.dp, it) }
-                ?: if (isCyber && !enabled) BorderStroke(1.dp, CyberpunkOutlineVariant) else null,
+        colors = colors,
+        border = border,
         content = content,
     )
-}
-
-/** The retro main call to action: the green Start button. */
-@Composable
-private fun RetroStartButton(
-    onClick: () -> Unit,
-    modifier: Modifier,
-    enabled: Boolean,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    // The glossy green of the Start button, as a rounded push button.
-    val shape = RoundedCornerShape(8.dp)
-    val style =
-        MaterialTheme.typography.titleMedium.copy(
-            fontWeight = FontWeight.SemiBold,
-            shadow = Shadow(color = RetroStartTextShadow, offset = Offset(1f, 1f), blurRadius = 2f),
-        )
-    Row(
-        modifier =
-            modifier
-                .shadow(2.dp, shape)
-                .clip(shape)
-                .background(RetroStartBands)
-                .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.18f)) }
-                .border(1.dp, RetroStartBorder, shape)
-                .alpha(if (enabled) 1f else DISABLED_ALPHA)
-                .clickable(
-                    interaction,
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
-            ProvideTextStyle(style) { content() }
-        }
-    }
 }
 
 /** A halo around the bounds: rings that widen and fade, which is cheaper than a blurred layer. */
@@ -584,72 +684,6 @@ private fun DrawScope.drawGlow(color: Color, corner: Dp) {
             style = Stroke(step),
         )
     }
-}
-
-@Composable
-private fun RetroPushButton(
-    onClick: () -> Unit,
-    modifier: Modifier,
-    enabled: Boolean,
-    isDefault: Boolean,
-    minHeight: Dp,
-    contentPadding: PaddingValues,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Row(
-        modifier =
-            modifier
-                .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
-                .clip(RetroButtonShape)
-                .drawBehind {
-                    when {
-                        !enabled -> drawRect(RetroButtonFaceDisabled)
-                        pressed -> RetroButtonPressedBands.draw(this)
-                        else -> RetroButtonFaceBands.draw(this)
-                    }
-                    if (enabled && isDefault && !pressed) drawDefaultRing()
-                }
-                .border(
-                    1.dp,
-                    if (enabled) RetroButtonBorder else RetroButtonBorderDisabled,
-                    RetroButtonShape,
-                )
-                .clickable(
-                    interaction,
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .padding(contentPadding),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(
-            LocalContentColor provides if (enabled) RetroInk else RetroInkDisabled,
-        ) {
-            ProvideTextStyle(
-                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
-            ) {
-                content()
-            }
-        }
-    }
-}
-
-/** The pale blue ring just inside the border of a dialog's default button. */
-private fun DrawScope.drawDefaultRing() {
-    val width = 2.dp.toPx()
-    val inset = 1.dp.toPx() + width / 2
-    drawRoundRect(
-        brush = Brush.verticalGradient(RetroDefaultRingColors),
-        topLeft = Offset(inset, inset),
-        size = Size(size.width - 2 * inset, size.height - 2 * inset),
-        cornerRadius = CornerRadius(2.dp.toPx()),
-        style = Stroke(width),
-    )
 }
 
 /** An on/off setting. The retro look has no switches, so there it is a check box. */
@@ -684,63 +718,6 @@ fun ThemedSwitch(
     }
 }
 
-/** The retro look's on/off setting: a check box with a green tick. */
-@Composable
-private fun RetroCheckBox(
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    modifier: Modifier,
-    enabled: Boolean,
-) {
-    val toggle =
-        if (onCheckedChange != null) {
-            Modifier.toggleable(
-                value = checked,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange,
-            )
-        } else {
-            Modifier
-        }
-    Box(modifier = modifier.then(toggle).size(44.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(20.dp)) {
-            val stroke = 1.dp.toPx()
-            if (enabled) {
-                drawRect(Brush.linearGradient(RetroCheckFaceColors))
-            } else {
-                drawRect(Color.White)
-            }
-            drawRect(
-                color = if (enabled) RetroCheckBorder else RetroCheckBorderDisabled,
-                topLeft = Offset(stroke / 2, stroke / 2),
-                size = Size(size.width - stroke, size.height - stroke),
-                style = Stroke(stroke),
-            )
-            if (checked) {
-                val mark =
-                    Path().apply {
-                        moveTo(size.width * 0.24f, size.height * 0.50f)
-                        lineTo(size.width * 0.43f, size.height * 0.70f)
-                        lineTo(size.width * 0.78f, size.height * 0.28f)
-                    }
-                drawPath(
-                    path = mark,
-                    color = if (enabled) RetroCheckMark else RetroCheckBorderDisabled,
-                    style =
-                        Stroke(
-                            width = 3.dp.toPx(),
-                            cap = StrokeCap.Square,
-                            join = StrokeJoin.Miter,
-                        ),
-                )
-            }
-        }
-    }
-}
-
 /** Shows whether an option is the chosen one. The row around it is expected to take the tap. */
 @Composable
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
@@ -767,31 +744,6 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** The retro look's radio button: a white well with a green dot in it while selected. */
-@Composable
-private fun RetroRadioIndicator(selected: Boolean, modifier: Modifier) {
-    Canvas(modifier.size(20.dp)) {
-        val stroke = 1.dp.toPx()
-        drawCircle(Brush.linearGradient(RetroCheckFaceColors))
-        drawCircle(
-            RetroCheckBorder,
-            radius = (size.minDimension - stroke) / 2,
-            style = Stroke(stroke),
-        )
-        if (selected) {
-            drawCircle(
-                brush =
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF7BE47D), RetroCheckMark),
-                        center = Offset(size.width * 0.42f, size.height * 0.42f),
-                        radius = size.minDimension * 0.3f,
-                    ),
-                radius = size.minDimension * 0.24f,
-            )
-        }
-    }
-}
-
 /**
  * An icon button on a title bar. In the retro look it is a caption button, like minimize and
  * maximize.
@@ -808,45 +760,6 @@ fun TitleBarIconButton(
         is PanelStyle.Inked ->
             IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
         PanelStyle.Retro -> RetroCaptionButton(onClick, modifier, enabled, content)
-    }
-}
-
-/** A caption button on a retro title bar, like minimize and maximize. */
-@Composable
-private fun RetroCaptionButton(
-    onClick: () -> Unit,
-    modifier: Modifier,
-    enabled: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(4.dp)
-    Box(
-        modifier =
-            modifier
-                .size(48.dp)
-                .alpha(if (enabled) 1f else DISABLED_ALPHA)
-                .clickable(
-                    interaction,
-                    indication = null,
-                    enabled = enabled,
-                    role = Role.Button,
-                    onClick = onClick,
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-                Modifier.size(34.dp)
-                    .clip(shape)
-                    .background(Brush.linearGradient(RetroCaptionButtonColors))
-                    .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.25f)) }
-                    .border(1.dp, Color.White.copy(alpha = 0.9f), shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            content()
-        }
     }
 }
 
@@ -875,8 +788,9 @@ val sectionTitleColor: Color
 
 /**
  * A text box. In the retro look it is a white well with a thin steel-blue edge, and its label stays
- * inside the box instead of sitting in a notch on the border.
+ * inside the box while any supporting text sits cleanly outside the border.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemedTextField(
     value: String,
@@ -901,13 +815,6 @@ fun ThemedTextField(
 ) {
     val outlinedColors = outlinedTextFieldColors()
     if (outlinedColors != null) {
-        val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
-        val effectiveShape =
-            if (isCyber && shape == OutlinedTextFieldDefaults.shape) {
-                CutCornerShape(8.dp)
-            } else {
-                shape
-            }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -927,60 +834,65 @@ fun ThemedTextField(
             singleLine = singleLine,
             maxLines = maxLines,
             minLines = minLines,
-            shape = effectiveShape,
+            shape = effectiveFieldShape(shape),
             colors = outlinedColors,
         )
         return
     }
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val edge =
-        when {
-            isError -> MaterialTheme.colorScheme.error
-            !enabled -> RetroButtonBorderDisabled
-            focused -> RetroBlue
-            else -> RetroInputBorder
-        }
-    TextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.border(1.dp, edge, RetroFieldShape),
+    RetroFieldInput(
+        modifier = modifier,
         enabled = enabled,
-        readOnly = readOnly,
-        textStyle = textStyle,
-        label = label,
-        placeholder = placeholder,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        supportingText = supportingText,
         isError = isError,
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        minLines = minLines,
-        interactionSource = interaction,
-        shape = RetroFieldShape,
-        colors =
-            TextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                errorContainerColor = Color.White,
-                disabledContainerColor = RetroButtonFaceDisabled,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-                errorIndicatorColor = Color.Transparent,
-                unfocusedLabelColor = RetroInkMuted,
-                disabledTextColor = RetroInkDisabled,
-            ),
-    )
+        textStyle = textStyle,
+    ) { fieldModifier, resolvedStyle, cursorBrush, interaction, colors, edge ->
+        val fill = if (enabled) Color.White else RetroButtonFaceDisabled
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = fieldModifier,
+            enabled = enabled,
+            readOnly = readOnly,
+            textStyle = resolvedStyle,
+            cursorBrush = cursorBrush,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            minLines = minLines,
+            interactionSource = interaction,
+            decorationBox = { innerTextField ->
+                TextFieldDefaults.DecorationBox(
+                    value = value,
+                    innerTextField = innerTextField,
+                    enabled = enabled,
+                    singleLine = singleLine,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interaction,
+                    isError = isError,
+                    label = label,
+                    placeholder = placeholder,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    supportingText = supportingText,
+                    shape = RetroFieldShape,
+                    colors = colors,
+                    container = {
+                        Box(
+                            Modifier.background(fill, RetroFieldShape)
+                                .border(1.dp, edge, RetroFieldShape),
+                        )
+                    },
+                )
+            },
+        )
+    }
 }
 
 /**
  * Overload of [ThemedTextField] supporting [TextFieldValue] for explicit cursor/selection control.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemedTextField(
     value: TextFieldValue,
@@ -1005,13 +917,6 @@ fun ThemedTextField(
 ) {
     val outlinedColors = outlinedTextFieldColors()
     if (outlinedColors != null) {
-        val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
-        val effectiveShape =
-            if (isCyber && shape == OutlinedTextFieldDefaults.shape) {
-                CutCornerShape(8.dp)
-            } else {
-                shape
-            }
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -1031,13 +936,91 @@ fun ThemedTextField(
             singleLine = singleLine,
             maxLines = maxLines,
             minLines = minLines,
-            shape = effectiveShape,
+            shape = effectiveFieldShape(shape),
             colors = outlinedColors,
         )
         return
     }
+    RetroFieldInput(
+        modifier = modifier,
+        enabled = enabled,
+        isError = isError,
+        textStyle = textStyle,
+    ) { fieldModifier, resolvedStyle, cursorBrush, interaction, colors, edge ->
+        val fill = if (enabled) Color.White else RetroButtonFaceDisabled
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = fieldModifier,
+            enabled = enabled,
+            readOnly = readOnly,
+            textStyle = resolvedStyle,
+            cursorBrush = cursorBrush,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            minLines = minLines,
+            interactionSource = interaction,
+            decorationBox = { innerTextField ->
+                TextFieldDefaults.DecorationBox(
+                    value = value.text,
+                    innerTextField = innerTextField,
+                    enabled = enabled,
+                    singleLine = singleLine,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interaction,
+                    isError = isError,
+                    label = label,
+                    placeholder = placeholder,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    supportingText = supportingText,
+                    shape = RetroFieldShape,
+                    colors = colors,
+                    container = {
+                        Box(
+                            Modifier.background(fill, RetroFieldShape)
+                                .border(1.dp, edge, RetroFieldShape),
+                        )
+                    },
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun effectiveFieldShape(shape: Shape): Shape {
+    if (shape != OutlinedTextFieldDefaults.shape) return shape
+    return when (AppTheme.chrome.backdrop) {
+        is Backdrop.CyberCircuit -> CutCornerShape(8.dp)
+        is Backdrop.CodeRain -> themedCorner(6.dp)
+        else -> shape
+    }
+}
+
+@Composable
+private fun RetroFieldInput(
+    modifier: Modifier,
+    enabled: Boolean,
+    isError: Boolean,
+    textStyle: TextStyle,
+    content:
+        @Composable
+        (
+            Modifier,
+            TextStyle,
+            SolidColor,
+            MutableInteractionSource,
+            TextFieldColors,
+            Color,
+        ) -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val colors = retroTextFieldColors()
     val edge =
         when {
             isError -> MaterialTheme.colorScheme.error
@@ -1045,44 +1028,24 @@ fun ThemedTextField(
             focused -> RetroBlue
             else -> RetroInputBorder
         }
-    TextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.border(1.dp, edge, RetroFieldShape),
-        enabled = enabled,
-        readOnly = readOnly,
-        textStyle = textStyle,
-        label = label,
-        placeholder = placeholder,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        supportingText = supportingText,
-        isError = isError,
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        minLines = minLines,
-        interactionSource = interaction,
-        shape = RetroFieldShape,
-        colors =
-            TextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                errorContainerColor = Color.White,
-                disabledContainerColor = RetroButtonFaceDisabled,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-                errorIndicatorColor = Color.Transparent,
-                unfocusedLabelColor = RetroInkMuted,
-                disabledTextColor = RetroInkDisabled,
-            ),
+    val textColor = if (enabled) RetroInk else RetroInkDisabled
+    val cursor = SolidColor(if (isError) MaterialTheme.colorScheme.error else RetroBlue)
+    val fieldModifier =
+        modifier
+            .semantics { if (isError) error(DEFAULT_ERROR_LABEL) }
+            .defaultMinSize(
+                minWidth = TextFieldDefaults.MinWidth,
+                minHeight = TextFieldDefaults.MinHeight,
+            )
+    content(
+        fieldModifier,
+        textStyle.merge(TextStyle(color = textColor)),
+        cursor,
+        interaction,
+        colors,
+        edge,
     )
 }
-
-private val ComicButtonShape = RoundedCornerShape(10.dp)
 
 /**
  * A hand-drawn button: lettering in ink on a flat [fill], in the theme's panel frame. See
@@ -1106,14 +1069,15 @@ private fun ComicButton(
     val pressed by interaction.collectIsPressedAsState()
     // Halftone dots and pop strokes belong to the printed page, not to a brass plate.
     val printed = inks.frame == PanelFrame.INK
+    val actualFill = if (enabled) fill else inks.panelDeep
+    val textColor = if (enabled) inks.ink else inks.inkMuted
     Row(
         modifier =
             modifier
-                .alpha(if (enabled) 1f else DISABLED_ALPHA)
-                .then(if (pop && printed) Modifier.popStrokes(inks.pop) else Modifier)
-                .inkPanel(inks, ComicButtonShape, fill, pressed = pressed)
+                .then(if (enabled && pop && printed) Modifier.popStrokes(inks.pop) else Modifier)
+                .inkPanel(inks, ComicButtonShape, actualFill, pressed = pressed && enabled)
                 .then(
-                    if (halftone != null && printed) {
+                    if (enabled && halftone != null && printed) {
                         Modifier.clip(ComicButtonShape).halftoneEnds(halftone)
                     } else {
                         Modifier
@@ -1131,7 +1095,7 @@ private fun ComicButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides inks.ink) {
+        CompositionLocalProvider(LocalContentColor provides textColor) {
             ProvideTextStyle(textStyle) { content() }
         }
     }
@@ -1187,150 +1151,87 @@ private fun ComicFilterChip(
 private fun outlinedTextFieldColors(): TextFieldColors? =
     when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material ->
-            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
-                OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = CyberpunkSurfaceContainer,
-                    unfocusedContainerColor = CyberpunkSurfaceContainer,
-                    errorContainerColor = CyberpunkCrimson.copy(alpha = 0.08f),
-                    focusedBorderColor = CyberpunkNeonCyan,
-                    unfocusedBorderColor = CyberpunkOutlineVariant,
-                    errorBorderColor = CyberpunkCrimson,
-                    focusedLabelColor = CyberpunkCyan,
-                    unfocusedLabelColor = CyberpunkInkMuted,
-                    errorLabelColor = CyberpunkCrimson,
-                    errorSupportingTextColor = CyberpunkCrimson,
-                )
-            } else {
-                OutlinedTextFieldDefaults.colors()
+            when (AppTheme.chrome.backdrop) {
+                is Backdrop.CyberCircuit ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = CyberpunkSurfaceContainer,
+                        unfocusedContainerColor = CyberpunkSurfaceContainer,
+                        errorContainerColor = CyberErrorFieldContainer,
+                        disabledContainerColor = CyberpunkSurfaceLow,
+                        focusedBorderColor = CyberpunkNeonCyan,
+                        unfocusedBorderColor = CyberpunkOutlineVariant,
+                        errorBorderColor = CyberpunkCrimson,
+                        focusedLabelColor = CyberpunkCyan,
+                        unfocusedLabelColor = CyberpunkInkMuted,
+                        errorLabelColor = CyberpunkCrimson,
+                        errorSupportingTextColor = CyberpunkCrimson,
+                    )
+                is Backdrop.Botanical ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = GardenTeaPorcelainLowest,
+                        unfocusedContainerColor = GardenTeaPorcelainLowest,
+                        errorContainerColor = GardenTeaPorcelainLowest,
+                        disabledContainerColor = GardenTeaPorcelainLow,
+                        focusedBorderColor = GardenTeaSage,
+                        unfocusedBorderColor = GardenTeaGilt,
+                        errorBorderColor = GardenTeaRosehipRed,
+                        focusedLabelColor = GardenTeaSage,
+                        unfocusedLabelColor = GardenTeaInkMuted,
+                        errorLabelColor = GardenTeaRosehipRed,
+                        errorSupportingTextColor = GardenTeaRosehipRed,
+                    )
+                is Backdrop.CodeRain ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Hacking90sSurfaceContainer,
+                        unfocusedContainerColor = Hacking90sSurfaceContainer,
+                        errorContainerColor = CodeRainErrorFieldContainer,
+                        disabledContainerColor = Hacking90sSurfaceContainerLow,
+                        focusedBorderColor = Hacking90sOutline,
+                        unfocusedBorderColor = Hacking90sOutlineVariant,
+                        errorBorderColor = Hacking90sRed,
+                        focusedLabelColor = Hacking90sGreen,
+                        unfocusedLabelColor = Hacking90sPhosphorMuted,
+                        errorLabelColor = Hacking90sRed,
+                        errorSupportingTextColor = Hacking90sRed,
+                    )
+                is Backdrop.Snowfall ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = ChristmasSurfaceContainer,
+                        unfocusedContainerColor = ChristmasSurfaceContainer,
+                        errorContainerColor = ChristmasErrorFieldContainer,
+                        disabledContainerColor = ChristmasSurfaceLow,
+                        focusedBorderColor = ChristmasGold,
+                        unfocusedBorderColor = ChristmasOutline,
+                        errorBorderColor = ChristmasBerryRed,
+                        focusedLabelColor = ChristmasGold,
+                        unfocusedLabelColor = ChristmasSnowMuted,
+                        errorLabelColor = ChristmasBerryRed,
+                        errorSupportingTextColor = ChristmasBerryRed,
+                    )
+                Backdrop.Plain,
+                is Backdrop.Paper,
+                is Backdrop.Gearwork -> OutlinedTextFieldDefaults.colors()
             }
         is PanelStyle.Inked -> comicTextFieldColors(panels.inks)
         PanelStyle.Retro -> null
     }
 
-/** Text boxes on comic paper: a pale panel in an ink outline that turns teal while typing. */
+/** Text boxes on comic/steampunk paper: a pale panel in an ink/brass outline. */
 @Composable
 private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
     OutlinedTextFieldDefaults.colors(
         focusedContainerColor = inks.panel,
         unfocusedContainerColor = inks.panel,
         errorContainerColor = inks.panel,
+        disabledContainerColor = inks.panelDeep,
         focusedBorderColor = inks.accent,
         unfocusedBorderColor = inks.outline,
+        errorBorderColor = inks.danger,
         focusedLabelColor = inks.accent,
         unfocusedLabelColor = inks.inkMuted,
+        errorLabelColor = inks.danger,
+        errorSupportingTextColor = inks.danger,
     )
-
-private val RetroTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
-
-/** Draws a retro tab behind the content. The selected tab is paler and wears an orange cap. */
-private fun Modifier.retroTab(selected: Boolean): Modifier =
-    this.clip(RetroTabShape)
-        .then(
-            if (selected) Modifier.background(RetroTabPage)
-            else Modifier.background(RetroTabFaceBands),
-        )
-        .border(1.dp, if (selected) RetroTabPageBorder else RetroTabBorder, RetroTabShape)
-        .drawWithContent {
-            drawContent()
-            if (selected) {
-                drawRect(RetroTabCap, size = Size(size.width, 3.dp.toPx()))
-                drawRect(RetroTabCapEdge, size = Size(size.width, 1.dp.toPx()))
-            }
-        }
-
-/** The line a row of retro tabs stands on. */
-private fun Modifier.retroTabBaseline(): Modifier = drawBehind {
-    val stroke = 1.dp.toPx()
-    drawRect(
-        RetroTabPageBorder,
-        topLeft = Offset(0f, size.height - stroke),
-        size = Size(size.width, stroke),
-    )
-}
-
-private val RetroMarqueeShape = RoundedCornerShape(3.dp)
-
-/**
- * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase]
- * returns a value from 0 to 1 for one crossing and is read inside draw to avoid recomposition.
- */
-@Composable
-private fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
-    Canvas(
-        modifier
-            .size(width = 46.dp, height = 11.dp)
-            .clip(RetroMarqueeShape)
-            .background(Color.White)
-            .border(1.dp, RetroProgressBorder, RetroMarqueeShape),
-    ) {
-        val inset = 2.dp.toPx()
-        val block = 5.dp.toPx()
-        val gap = 1.5.dp.toPx()
-        val train = 3 * block + 2 * gap
-        // Offset so phase 0 (used when system animations are disabled) centers the blocks inside
-        // the track instead of hiding them off the left edge.
-        val shiftedPhase = (phase() + 0.45f) % 1f
-        val start = -train + (size.width + train) * shiftedPhase
-        for (i in 0..2) {
-            val left = start + i * (block + gap)
-            val from = left.coerceAtLeast(inset)
-            val to = (left + block).coerceAtMost(size.width - inset)
-            if (to > from)
-                RetroProgressBands.draw(
-                    this,
-                    Offset(from, inset),
-                    Size(to - from, size.height - 2 * inset),
-                )
-        }
-    }
-}
-
-/**
- * A backdrop in the spirit of an old desktop wallpaper: a deep blue sky with a few clouds over a
- * rolling green hill. Drawn rather than bundled, so it scales to any size.
- */
-@Composable
-internal fun RetroHillBackdrop(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        drawRect(Brush.verticalGradient(RetroSkyColors))
-        for ((cx, cy, r) in RetroClouds) {
-            drawCircle(
-                brush =
-                    Brush.radialGradient(
-                        colors =
-                            listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0f)),
-                        center = Offset(w * cx, h * cy),
-                        radius = h * r,
-                    ),
-                radius = h * r,
-                center = Offset(w * cx, h * cy),
-            )
-        }
-        val farHill =
-            Path().apply {
-                moveTo(0f, h * 0.78f)
-                cubicTo(w * 0.25f, h * 0.60f, w * 0.55f, h * 0.66f, w, h * 0.86f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-        drawPath(farHill, Brush.verticalGradient(RetroFarHillColors, startY = h * 0.6f, endY = h))
-        val nearHill =
-            Path().apply {
-                moveTo(0f, h * 0.96f)
-                cubicTo(w * 0.35f, h * 0.86f, w * 0.65f, h * 0.62f, w, h * 0.58f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-        drawPath(
-            nearHill,
-            Brush.verticalGradient(RetroNearHillColors, startY = h * 0.58f, endY = h),
-        )
-    }
-}
 
 /**
  * Theme-appropriate busy indicator driven by [phase] in `0f..1f`. [phase] is read only during draw
@@ -1365,7 +1266,7 @@ private fun PulseDotsIndicator(
     ) {
         for (i in 0..2) {
             val dotOffset = i * 0.2f
-            Box(
+            Spacer(
                 modifier =
                     Modifier.size(dotSize)
                         .graphicsLayer {
@@ -1392,7 +1293,7 @@ fun ThemedSegmentedBar(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    when (AppTheme.chrome.panels) {
+    when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Retro ->
             Surface(
                 shape = RectangleShape,
@@ -1406,8 +1307,22 @@ fun ThemedSegmentedBar(
                     content = content,
                 )
             }
-        PanelStyle.Material,
-        is PanelStyle.Inked ->
+        is PanelStyle.Inked -> {
+            val shape = themedCorner(16.dp)
+            Surface(
+                shape = shape,
+                color = panels.inks.panel,
+                border = inkBorder(panels.inks),
+                modifier = modifier.fillMaxWidth().brassOuterRim(panels.inks, shape),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(PaddingValues(4.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = content,
+                )
+            }
+        }
+        PanelStyle.Material ->
             Surface(
                 shape = themedCorner(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1440,6 +1355,7 @@ fun ThemedSegmentedTab(
     val contentColor =
         when {
             panels is PanelStyle.Retro -> MaterialTheme.colorScheme.onSurface
+            panels is PanelStyle.Inked -> if (selected) panels.inks.ink else panels.inks.inkMuted
             cyberAction != null -> cyberAction.content
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1455,15 +1371,17 @@ fun ThemedSegmentedTab(
         color =
             when {
                 panels is PanelStyle.Retro -> Color.Transparent
+                panels is PanelStyle.Inked ->
+                    if (selected) panels.inks.accentPale else Color.Transparent
                 cyberAction != null -> Color.Transparent
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
             },
         border =
-            if (cyberAction != null) {
-                BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
-            } else {
-                null
+            when {
+                panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
+                cyberAction != null -> BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
+                else -> null
             },
         modifier =
             modifier
@@ -1497,6 +1415,9 @@ fun ThemedSegmentedTab(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight =
+                    if (panels is PanelStyle.Inked && selected) FontWeight.Bold
+                    else FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
