@@ -71,7 +71,7 @@ class ThemePickerPersistenceTest {
         }
 
         composeRule.onNodeWithText("Follow app theme").assertIsSelected()
-        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Dark, palette) }
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Midnight, palette) }
         composeRule.onNodeWithText("Light").performClick()
         composeRule.runOnIdle {
             assertEquals(TerminalThemePalette.Light, palette)
@@ -82,10 +82,10 @@ class ThemePickerPersistenceTest {
         composeRule.runOnIdle { assertEquals(TerminalThemePalette.Dark, palette) }
         composeRule.onNodeWithText("Follow app theme").performClick()
         composeRule.runOnIdle {
-            assertEquals(TerminalThemePalette.Light, palette)
+            assertEquals(TerminalThemePalette.Daylight, palette)
             appTheme = AppThemeId.MIDNIGHT
         }
-        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Dark, palette) }
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Midnight, palette) }
     }
 
     @Test

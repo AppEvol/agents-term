@@ -8,7 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -23,11 +23,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -46,8 +48,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -63,11 +65,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +92,7 @@ import kotlin.math.sin
 
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
+private const val DEFAULT_ERROR_LABEL = "Invalid input"
 private val CyberErrorFieldContainer = Color(0xFF1D0D1D)
 private val CodeRainErrorFieldContainer = Color(0xFF1C0C0C)
 private val ChristmasErrorFieldContainer = Color(0xFF261114)
@@ -784,6 +790,7 @@ val sectionTitleColor: Color
  * A text box. In the retro look it is a white well with a thin steel-blue edge, and its label stays
  * inside the box while any supporting text sits cleanly outside the border.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemedTextField(
     value: String,
@@ -832,21 +839,21 @@ fun ThemedTextField(
         )
         return
     }
-    RetroSupportingTextFrame(modifier, supportingText, isError, enabled) {
-        fieldModifier,
-        interaction ->
-        TextField(
+    RetroFieldInput(
+        modifier = modifier,
+        enabled = enabled,
+        isError = isError,
+        textStyle = textStyle,
+    ) { fieldModifier, resolvedStyle, cursorBrush, interaction, colors, edge ->
+        val fill = if (enabled) Color.White else RetroButtonFaceDisabled
+        BasicTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = fieldModifier,
             enabled = enabled,
             readOnly = readOnly,
-            textStyle = textStyle,
-            label = label,
-            placeholder = placeholder,
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon,
-            isError = isError,
+            textStyle = resolvedStyle,
+            cursorBrush = cursorBrush,
             visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
@@ -854,8 +861,30 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             interactionSource = interaction,
-            shape = RetroFieldShape,
-            colors = retroTextFieldColors(),
+            decorationBox = { innerTextField ->
+                TextFieldDefaults.DecorationBox(
+                    value = value,
+                    innerTextField = innerTextField,
+                    enabled = enabled,
+                    singleLine = singleLine,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interaction,
+                    isError = isError,
+                    label = label,
+                    placeholder = placeholder,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    supportingText = supportingText,
+                    shape = RetroFieldShape,
+                    colors = colors,
+                    container = {
+                        Box(
+                            Modifier.background(fill, RetroFieldShape)
+                                .border(1.dp, edge, RetroFieldShape),
+                        )
+                    },
+                )
+            },
         )
     }
 }
@@ -863,6 +892,7 @@ fun ThemedTextField(
 /**
  * Overload of [ThemedTextField] supporting [TextFieldValue] for explicit cursor/selection control.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemedTextField(
     value: TextFieldValue,
@@ -911,21 +941,21 @@ fun ThemedTextField(
         )
         return
     }
-    RetroSupportingTextFrame(modifier, supportingText, isError, enabled) {
-        fieldModifier,
-        interaction ->
-        TextField(
+    RetroFieldInput(
+        modifier = modifier,
+        enabled = enabled,
+        isError = isError,
+        textStyle = textStyle,
+    ) { fieldModifier, resolvedStyle, cursorBrush, interaction, colors, edge ->
+        val fill = if (enabled) Color.White else RetroButtonFaceDisabled
+        BasicTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = fieldModifier,
             enabled = enabled,
             readOnly = readOnly,
-            textStyle = textStyle,
-            label = label,
-            placeholder = placeholder,
-            leadingIcon = leadingIcon,
-            trailingIcon = trailingIcon,
-            isError = isError,
+            textStyle = resolvedStyle,
+            cursorBrush = cursorBrush,
             visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
@@ -933,8 +963,30 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             interactionSource = interaction,
-            shape = RetroFieldShape,
-            colors = retroTextFieldColors(),
+            decorationBox = { innerTextField ->
+                TextFieldDefaults.DecorationBox(
+                    value = value.text,
+                    innerTextField = innerTextField,
+                    enabled = enabled,
+                    singleLine = singleLine,
+                    visualTransformation = visualTransformation,
+                    interactionSource = interaction,
+                    isError = isError,
+                    label = label,
+                    placeholder = placeholder,
+                    leadingIcon = leadingIcon,
+                    trailingIcon = trailingIcon,
+                    supportingText = supportingText,
+                    shape = RetroFieldShape,
+                    colors = colors,
+                    container = {
+                        Box(
+                            Modifier.background(fill, RetroFieldShape)
+                                .border(1.dp, edge, RetroFieldShape),
+                        )
+                    },
+                )
+            },
         )
     }
 }
@@ -950,15 +1002,25 @@ private fun effectiveFieldShape(shape: Shape): Shape {
 }
 
 @Composable
-private fun RetroSupportingTextFrame(
+private fun RetroFieldInput(
     modifier: Modifier,
-    supportingText: @Composable (() -> Unit)?,
-    isError: Boolean,
     enabled: Boolean,
-    content: @Composable (Modifier, MutableInteractionSource) -> Unit,
+    isError: Boolean,
+    textStyle: TextStyle,
+    content:
+        @Composable
+        (
+            Modifier,
+            TextStyle,
+            SolidColor,
+            MutableInteractionSource,
+            TextFieldColors,
+            Color,
+        ) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val colors = retroTextFieldColors()
     val edge =
         when {
             isError -> MaterialTheme.colorScheme.error
@@ -966,19 +1028,23 @@ private fun RetroSupportingTextFrame(
             focused -> RetroBlue
             else -> RetroInputBorder
         }
-    if (supportingText == null) {
-        content(modifier.border(1.dp, edge, RetroFieldShape), interaction)
-        return
-    }
-    Column(modifier = modifier) {
-        content(Modifier.fillMaxWidth().border(1.dp, edge, RetroFieldShape), interaction)
-        val textColor = if (isError) MaterialTheme.colorScheme.error else RetroInkMuted
-        Row(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
-            CompositionLocalProvider(LocalContentColor provides textColor) {
-                ProvideTextStyle(MaterialTheme.typography.bodySmall) { supportingText() }
-            }
-        }
-    }
+    val textColor = if (enabled) RetroInk else RetroInkDisabled
+    val cursor = SolidColor(if (isError) MaterialTheme.colorScheme.error else RetroBlue)
+    val fieldModifier =
+        modifier
+            .semantics { if (isError) error(DEFAULT_ERROR_LABEL) }
+            .defaultMinSize(
+                minWidth = TextFieldDefaults.MinWidth,
+                minHeight = TextFieldDefaults.MinHeight,
+            )
+    content(
+        fieldModifier,
+        textStyle.merge(TextStyle(color = textColor)),
+        cursor,
+        interaction,
+        colors,
+        edge,
+    )
 }
 
 /**
