@@ -53,11 +53,13 @@ import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.HttpStatusException
 import com.appevol.agentsterm.sync.isAuthError
 import com.appevol.agentsterm.sync.isUnknownEndpointError
+import com.appevol.agentsterm.ui.FakeSocketHandle
 import com.appevol.agentsterm.ui.settings.SettingsScreen
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,6 +69,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import okhttp3.WebSocket
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -652,6 +655,77 @@ class DaemonSelfUpdateTest {
         composeRule.onNodeWithTag("daemon_update_status_banner").assertDoesNotExist()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun staleDaemonUpdateStatusFromPreviousVmDoesNotOverwriteCurrentVm() = runTest {
+        val fakeApi = FakeUpdateApiClient()
+        val vmAGate = CompletableDeferred<DaemonUpdateStatus>()
+        val statusA =
+            DaemonUpdateStatus(
+                state = DaemonUpdatePhase.Downloading,
+                targetVersion = "v0.3.100-aaaaaaa",
+            )
+        val statusB =
+            DaemonUpdateStatus(
+                state = DaemonUpdatePhase.PendingRestart,
+                targetVersion = "v0.3.200-bbbbbbb",
+            )
+        val configA = ConnectionConfig(host = "vm-a.ts.net", port = 7501, token = "tok-a")
+        val configB = ConnectionConfig(host = "vm-b.ts.net", port = 7501, token = "tok-b")
+        fakeApi.onGetDaemonUpdateStatus = { cfg ->
+            if (cfg.host == configA.host) vmAGate.await() else statusB
+        }
+
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        settings.saveConnection(configA)
+        val repo =
+            AgentsTermRepository(
+                api = fakeApi,
+                settings = settings,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        val controllerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val controller =
+                DaemonUpdateController(
+                    api = fakeApi,
+                    repo = repo,
+                    sshClient = null,
+                    scope = controllerScope,
+                )
+            assertNull(controller.uiState.value.localError)
+
+            assertTrue(repo.testAndConnect(configA).isSuccess)
+            val socketA = fakeApi.openedSockets.last()
+            socketA.deliverOpen()
+            socketA.deliverEvent(
+                WsServerEvent.Snapshot(
+                    server = ServerInfo(version = "0.3.0", buildHash = "a".repeat(40)),
+                ),
+            )
+            advanceUntilIdle()
+
+            // Switch to VM B before VM A's status request finishes.
+            assertTrue(repo.testAndConnect(configB).isSuccess)
+            val socketB = fakeApi.openedSockets.last()
+            socketB.deliverOpen()
+            socketB.deliverEvent(
+                WsServerEvent.Snapshot(
+                    server = ServerInfo(version = "0.3.0", buildHash = "b".repeat(40)),
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(statusB, repo.chromeState.value.daemonUpdateStatus)
+
+            // Late response from VM A must be ignored.
+            vmAGate.complete(statusA)
+            advanceUntilIdle()
+            assertEquals(statusB, repo.chromeState.value.daemonUpdateStatus)
+        } finally {
+            controllerScope.cancel()
+        }
+    }
+
     private fun sampleMismatchServer(lastError: String? = null): ServerInfo =
         ServerInfo(
             version = "0.3.0",
@@ -703,6 +777,30 @@ class DaemonSelfUpdateTest {
             cancelCalls++
             return DaemonUpdateStatus(state = DaemonUpdatePhase.Idle)
         }
+
+        var onGetDaemonUpdateStatus: (suspend (ConnectionConfig) -> DaemonUpdateStatus)? = null
+        val openedSockets = mutableListOf<FakeSocketHandle>()
+
+        override suspend fun getInfo(config: ConnectionConfig): ServerInfo =
+            ServerInfo(
+                version = "0.3.0",
+                buildHash = if (config.host == "vm-a.ts.net") "a".repeat(40) else "b".repeat(40),
+            )
+
+        override fun openWebSocket(
+            config: ConnectionConfig,
+            onOpen: () -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
+            onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+        ): WebSocket {
+            val handle = FakeSocketHandle(config, onOpen, onEvent, onClosed)
+            openedSockets += handle
+            return handle.socket
+        }
+
+        override suspend fun getDaemonUpdateStatus(config: ConnectionConfig): DaemonUpdateStatus =
+            onGetDaemonUpdateStatus?.invoke(config)
+                ?: DaemonUpdateStatus(state = DaemonUpdatePhase.Idle)
 
         override suspend fun rollbackDaemon(
             config: ConnectionConfig,

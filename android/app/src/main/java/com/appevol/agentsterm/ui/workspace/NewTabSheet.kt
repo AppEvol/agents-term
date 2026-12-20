@@ -694,9 +694,7 @@ internal fun NewTabSheetContent(
                     val effectiveTotal =
                         listing?.let { maxOf(it.totalCount, it.directories.size) } ?: 0
                     val canToggleDirFilter =
-                        !isTruncated &&
-                            dirFilterQuery.isEmpty() &&
-                            (effectiveTotal > DIR_META_THRESHOLD || showDirFilter)
+                        !isTruncated && (effectiveTotal > DIR_META_THRESHOLD || showDirFilter)
                     val reserveParentSlot =
                         isLoadingDirectories &&
                             normalizeFsPath(cwdField.text).let { it.isNotEmpty() && it != "/" }
@@ -720,7 +718,14 @@ internal fun NewTabSheetContent(
                         )
                         if (canToggleDirFilter) {
                             IconButton(
-                                onClick = { showDirFilter = !showDirFilter },
+                                onClick = {
+                                    if (showDirFilter) {
+                                        showDirFilter = false
+                                        dirFilterQuery = ""
+                                    } else {
+                                        showDirFilter = true
+                                    }
+                                },
                                 modifier = Modifier.testTag("new_tab_dir_filter_toggle"),
                             ) {
                                 Icon(

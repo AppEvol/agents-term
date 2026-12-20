@@ -425,6 +425,8 @@ internal fun WorkspaceModalHost(
                         viewModel.appUpdateController.dismissBadgeForCurrentUpdate()
                     },
                 )
+            } else {
+                LaunchedEffect(modal) { onDismiss() }
             }
         }
 
@@ -527,6 +529,8 @@ internal fun WorkspaceModalHost(
                     },
                     onDismiss = onDismiss,
                 )
+            } else {
+                LaunchedEffect(modal) { onDismiss() }
             }
         }
 
@@ -548,7 +552,14 @@ internal fun WorkspaceModalHost(
                 actions =
                     VmSwitcherActions(
                         onSelectVm = { vm ->
-                            viewModel.vmSwitcherController.switchTo(vm, onSwitched = onDismiss)
+                            viewModel.vmSwitcherController.switchTo(
+                                vm,
+                                onSwitched = {
+                                    if (activeModalState.value == modal) {
+                                        onDismiss()
+                                    }
+                                },
+                            )
                         },
                         onEditVm = { vm ->
                             onDismiss()

@@ -87,6 +87,8 @@ import com.appevol.agentsterm.ui.settings.findActivityOrNull
 import com.appevol.agentsterm.updates.AppUpdateUiState
 import com.appevol.agentsterm.updates.DaemonUpdateActions
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1067,7 +1069,7 @@ private fun handleChatSendMessage(
 }
 
 @Composable
-private fun WorkspaceNotesHost(
+internal fun WorkspaceNotesHost(
     viewModel: MainViewModel,
     state: WorkspaceChromeState,
     notes: List<ReminderNote>,
@@ -1103,7 +1105,12 @@ private fun WorkspaceNotesHost(
                 is NoteFullModeTarget.Existing ->
                     notes.firstOrNull { it.id == fullModeTarget.noteId }
             }
-        var activeNoteId by remember { mutableStateOf(existingNote?.id) }
+        var activeNoteId by
+            remember(fullModeTarget) {
+                mutableStateOf(
+                    existingNote?.id ?: (fullModeTarget as? NoteFullModeTarget.Existing)?.noteId,
+                )
+            }
         if (existingNote != null && activeNoteId != existingNote.id) {
             activeNoteId = existingNote.id
         } else if (
@@ -1149,6 +1156,8 @@ private fun WorkspaceNotesHost(
                             if (fullModeTarget is NoteFullModeTarget.New) {
                                 viewModel.notesNav.openNoteInFullMode(saved.id)
                             }
+                        } else {
+                            errorMessage = "Failed to save note"
                         }
                     },
                     onDelete = {
@@ -1199,11 +1208,28 @@ private fun WorkspaceNotesHost(
                     },
                     onAttachPhoto = { uri ->
                         scope.launch {
-                            val payload = readImageUriPayload(context, uri)
-                            if (payload == null) {
-                                errorMessage = "Could not read selected image"
-                                return@launch
-                            }
+                            val maxImageBytes =
+                                state.serverInfo
+                                    ?.reminders
+                                    ?.maxImageBytes
+                                    ?.takeIf { it > 0L }
+                                    ?.coerceAtMost(Int.MAX_VALUE.toLong())
+                                    ?.toInt() ?: DEFAULT_MAX_NOTE_IMAGE_BYTES
+                            val payload =
+                                when (val read = readImageUriPayload(context, uri, maxImageBytes)) {
+                                    is NoteImageReadResult.Ok -> read
+                                    NoteImageReadResult.TooLarge -> {
+                                        errorMessage =
+                                            "Selected image exceeds the " +
+                                                formatNoteImageLimit(maxImageBytes) +
+                                                " limit"
+                                        return@launch
+                                    }
+                                    NoteImageReadResult.Failed -> {
+                                        errorMessage = "Could not read selected image"
+                                        return@launch
+                                    }
+                                }
                             val targetId =
                                 activeNoteId
                                     ?: existingNote?.id
@@ -1224,8 +1250,8 @@ private fun WorkspaceNotesHost(
                             val attached =
                                 viewModel.reminders.attachPhotoLocal(
                                     noteId = targetId,
-                                    bytes = payload.first,
-                                    mimeType = payload.second,
+                                    bytes = payload.bytes,
+                                    mimeType = payload.mimeType,
                                 )
                             if (attached == null) {
                                 errorMessage = "Failed to attach image"
@@ -1355,14 +1381,56 @@ private fun WorkspaceNotesHost(
     }
 }
 
-private suspend fun readImageUriPayload(context: Context, uri: Uri): Pair<ByteArray, String>? =
+internal const val DEFAULT_MAX_NOTE_IMAGE_BYTES = 8 * 1024 * 1024
+private const val IMAGE_READ_CHUNK_BYTES = 8 * 1024
+private const val BYTES_PER_MIB = 1024 * 1024
+
+internal sealed interface NoteImageReadResult {
+    data class Ok(val bytes: ByteArray, val mimeType: String) : NoteImageReadResult
+
+    data object TooLarge : NoteImageReadResult
+
+    data object Failed : NoteImageReadResult
+}
+
+internal fun readStreamBounded(input: InputStream, maxBytes: Int): ByteArray? {
+    require(maxBytes >= 0) { "maxBytes must be non-negative" }
+    val out = ByteArrayOutputStream(minOf(maxBytes, IMAGE_READ_CHUNK_BYTES))
+    val buffer = ByteArray(IMAGE_READ_CHUNK_BYTES)
+    var total = 0
+    while (true) {
+        val remaining = maxBytes - total
+        val toRead = if (remaining > 0) minOf(buffer.size, remaining) else 1
+        val read = input.read(buffer, 0, toRead)
+        if (read == -1) return out.toByteArray()
+        if (remaining <= 0) return null
+        out.write(buffer, 0, read)
+        total += read
+    }
+}
+
+private fun formatNoteImageLimit(maxBytes: Int): String =
+    if (maxBytes >= BYTES_PER_MIB && maxBytes % BYTES_PER_MIB == 0) {
+        "${maxBytes / BYTES_PER_MIB} MB"
+    } else {
+        "$maxBytes bytes"
+    }
+
+private suspend fun readImageUriPayload(
+    context: Context,
+    uri: Uri,
+    maxBytes: Int = DEFAULT_MAX_NOTE_IMAGE_BYTES,
+): NoteImageReadResult =
     withContext(Dispatchers.IO) {
         runCatching {
-            val resolver = context.contentResolver
-            val mime = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
-            val bytes =
-                resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-            bytes to mime
-        }
-            .getOrNull()
+                val resolver = context.contentResolver
+                val mime = resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+                val stream =
+                    resolver.openInputStream(uri) ?: return@runCatching NoteImageReadResult.Failed
+                val bytes =
+                    stream.use { readStreamBounded(it, maxBytes) }
+                        ?: return@runCatching NoteImageReadResult.TooLarge
+                NoteImageReadResult.Ok(bytes = bytes, mimeType = mime)
+            }
+            .getOrDefault(NoteImageReadResult.Failed)
     }

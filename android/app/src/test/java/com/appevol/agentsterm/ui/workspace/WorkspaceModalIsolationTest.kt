@@ -24,6 +24,7 @@ import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.HostProcessInfo
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.ui.MainViewModel
@@ -293,5 +294,67 @@ class WorkspaceModalIsolationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("host_health_details_refresh_spinner").assertDoesNotExist()
         assertEquals(2, detailsCalls)
+    }
+
+    @Test
+    fun appUpdateAndTabNotesPickerModalsSelfDismissWhenBackingDataIsMissing() {
+        val config = ConnectionConfig(host = "vm.ts.net", port = 7501, token = "tok-1")
+        val container =
+            TestAppContainer(
+                dispatcher = Dispatchers.Unconfined,
+                artifactCacheDir = tempFolder.root,
+                initialConfig = config,
+            )
+        val store = ViewModelStore()
+        openStores += store
+        val viewModel =
+            ViewModelProvider(store, MainViewModel.Factory(container))[MainViewModel::class.java]
+        val shellTab =
+            TabRecord(
+                id = "shell_1",
+                title = "Shell",
+                agent = AgentKind.Shell,
+                cwd = "/home/ned",
+            )
+        val chromeState =
+            WorkspaceChromeState(
+                config = config,
+                connectionState = ConnectionState.CONNECTED,
+                tabs = listOf(shellTab),
+                serverInfo = ServerInfo(version = "1.0.0", hostname = "vm.ts.net"),
+            )
+        val activeModalState = mutableStateOf<WorkspaceModal?>(null)
+
+        composeRule.setContent {
+            val snackbarHostState = remember { SnackbarHostState() }
+            val dismissModal = remember { { activeModalState.value = null } }
+            AgentsTermTheme {
+                WorkspaceModalHost(
+                    activeModalState = activeModalState,
+                    state = chromeState,
+                    viewModel = viewModel,
+                    debugSettings = DebugSharingSettings(),
+                    appUpdateState = AppUpdateUiState(latestRelease = null),
+                    snackbarHostState = snackbarHostState,
+                    onDismiss = dismissModal,
+                )
+            }
+        }
+
+        composeRule.runOnIdle { activeModalState.value = WorkspaceModal.AppUpdate }
+        composeRule.waitForIdle()
+        assertNull(activeModalState.value)
+
+        composeRule.runOnIdle {
+            activeModalState.value = WorkspaceModal.TabNotesPicker("missing_tab")
+        }
+        composeRule.waitForIdle()
+        assertNull(activeModalState.value)
+
+        composeRule.runOnIdle {
+            activeModalState.value = WorkspaceModal.TabNotesPicker(shellTab.id)
+        }
+        composeRule.waitForIdle()
+        assertNull(activeModalState.value)
     }
 }

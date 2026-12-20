@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -119,7 +121,7 @@ class TabDrawerSearchUiTest {
                 .isEmpty(),
         )
         composeRule.onNodeWithTag("drawer_tab_search_toggle").performClick()
-        composeRule.onNodeWithTag("drawer_tab_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_tab_search_input").assertIsDisplayed().assertIsFocused()
     }
 
     @Test
@@ -310,5 +312,35 @@ class TabDrawerSearchUiTest {
         assertTrue(
             composeRule.onAllNodesWithTag("drawer_tab_open_shell").fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test
+    fun closedTabCardShowsCatalogModelDisplayName() {
+        val closedClaudeTab =
+            TabRecord(
+                id = "closed_claude",
+                title = "Old Opus task",
+                agent = AgentKind.Claude,
+                cwd = "/home/ned/payments",
+                model = "claude-opus-4-6",
+                closedAt = 1_700_000_000_000L - 60_000L,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                ClosedTabCard(
+                    tab = closedClaudeTab,
+                    agentLabel = "Claude Code",
+                    closedAgoLabel = "1m ago",
+                    isReviving = false,
+                    enabled = true,
+                    onRevive = {},
+                    availableAgents = serverInfo.agents,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Opus 4.6").assertIsDisplayed()
+        composeRule.onNodeWithText("claude-opus-4-6").assertDoesNotExist()
     }
 }

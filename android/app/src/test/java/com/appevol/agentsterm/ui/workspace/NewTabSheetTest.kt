@@ -1100,4 +1100,45 @@ class NewTabSheetTest {
         assertFalse(sheetOpen)
         composeRule.onNodeWithTag("new_tab_sheet").assertDoesNotExist()
     }
+
+    @Test
+    fun dirFilterToggleRemainsVisibleWithQueryAndClearsWhenClosed() {
+        val dirs =
+            listOf("alpha", "beta", "gamma", "delta", "epsilon").map { name ->
+                FsDirectoryEntry(name, "/home/ned/$name")
+            }
+        val listing =
+            FsListResponse(
+                exists = true,
+                path = "/home/ned",
+                parent = "/home",
+                directories = dirs,
+                totalCount = dirs.size,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/home/ned",
+                    canCreateTab = true,
+                    initialFsListing = listing,
+                    onLoadDirectories = { Result.success(listing) },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_dir_filter_toggle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").performTextReplacement("alp")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_dir_filter_toggle").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_dir_filter_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_dir_chip_beta").assertIsDisplayed()
+    }
 }

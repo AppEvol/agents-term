@@ -73,6 +73,7 @@ class DaemonUpdateController(
 
     private var reconnectWatchdogJob: Job? = null
     private var sshRollbackJob: Job? = null
+    private var syncStatusJob: Job? = null
     private var lastSyncedServerIdentity: String? = null
 
     init {
@@ -95,6 +96,8 @@ class DaemonUpdateController(
     ) {
         if (connectionState != ConnectionState.CONNECTED || serverInfo == null || !config.isValid) {
             if (connectionState != ConnectionState.CONNECTED) {
+                syncStatusJob?.cancel()
+                syncStatusJob = null
                 lastSyncedServerIdentity = null
             }
             return
@@ -102,10 +105,18 @@ class DaemonUpdateController(
         val key =
             "${config.host}:${config.port}|${serverInfo.buildHash}|${serverInfo.protocolVersion}"
         if (key == lastSyncedServerIdentity) return
+        syncStatusJob?.cancel()
         lastSyncedServerIdentity = key
-        scope.launch {
+        syncStatusJob = scope.launch {
             runCatching { api.getDaemonUpdateStatus(config) }
-                .onSuccess { repo.updateDaemonUpdateStatus(it) }
+                .onSuccess { status ->
+                    if (lastSyncedServerIdentity == key) {
+                        repo.updateDaemonUpdateStatus(status)
+                    }
+                }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                }
         }
     }
 

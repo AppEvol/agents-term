@@ -52,7 +52,6 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
-import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.matchesSearchQuery
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -274,6 +273,7 @@ internal fun RecentlyClosedTabsContent(
                             isReviving = isReviving,
                             enabled = actionEnabled,
                             onRevive = { onRevive(tab.id) },
+                            availableAgents = availableAgents,
                         )
                     }
                 }
@@ -292,6 +292,7 @@ internal fun ClosedTabCard(
     onRevive: () -> Unit,
     cardTestTag: String = "closed_tab_${tab.id}",
     reviveButtonTestTag: String = "revive_tab_${tab.id}",
+    availableAgents: List<AvailableAgentInfo> = emptyList(),
 ) {
     Surface(
         shape = themedCorner(14.dp),
@@ -327,10 +328,13 @@ internal fun ClosedTabCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val tabModel = tab.model
-                if (!tab.agent.isShell && !tabModel.isNullOrBlank()) {
+                val modelLabel =
+                    remember(tab, availableAgents) {
+                        formatDrawerTabModelLabel(tab, availableAgents)
+                    }
+                if (modelLabel != null) {
                     Text(
-                        text = tabModel,
+                        text = modelLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFontFamily,
                         color = MaterialTheme.colorScheme.primary,
