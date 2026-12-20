@@ -38,6 +38,7 @@ data class WorkspaceState(
     val config: ConnectionConfig = ConnectionConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val isWorkspaceSynced: Boolean = connectionState == ConnectionState.CONNECTED,
+    val connectionEpoch: Int = 0,
     val connectionError: String? = null,
     val serverInfo: ServerInfo? = null,
     val tabs: List<TabRecord> = emptyList(),
@@ -169,6 +170,7 @@ data class WorkspaceState(
                 config = config,
                 connectionState = connectionState,
                 isWorkspaceSynced = isWorkspaceSynced,
+                connectionEpoch = connectionEpoch,
                 connectionError = connectionError,
                 serverInfo = serverInfo,
                 tabs = tabs,
@@ -195,6 +197,12 @@ data class WorkspaceChromeState(
     val config: ConnectionConfig = ConnectionConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val isWorkspaceSynced: Boolean = connectionState == ConnectionState.CONNECTED,
+    /**
+     * Monotonic counter incremented on every daemon `Snapshot` (connect/reconnect). Unlike
+     * observing `connectionState` transitions in Compose, this cannot be missed by `StateFlow`
+     * conflation when the app reconnects while backgrounded or within a single frame.
+     */
+    val connectionEpoch: Int = 0,
     val connectionError: String? = null,
     val serverInfo: ServerInfo? = null,
     val tabs: List<TabRecord> = emptyList(),

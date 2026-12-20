@@ -62,6 +62,7 @@ import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -226,6 +227,8 @@ internal fun HtmlArtifactViewerDialog(
     val context = LocalContext.current
     val openUrlError = stringResource(R.string.app_update_open_url_error)
     val defaultLoadError = stringResource(R.string.artifact_load_error)
+    val reconnectNonce = LocalMediaReconnectNonce.current ?: 0
+    var lastHandledReconnect by remember(artifact.id) { mutableIntStateOf(reconnectNonce) }
     var loadAttempt by remember(artifact.id) { mutableIntStateOf(0) }
     var reloadGeneration by remember(artifact.id) { mutableIntStateOf(0) }
     var contentState by
@@ -242,6 +245,16 @@ internal fun HtmlArtifactViewerDialog(
                 onSuccess = { ArtifactContentLoadState.Loaded(it) },
                 onFailure = { ArtifactContentLoadState.Error(it.message ?: defaultLoadError) },
             )
+    }
+    LaunchedEffect(reconnectNonce) {
+        if (reconnectNonce == lastHandledReconnect) return@LaunchedEffect
+        lastHandledReconnect = reconnectNonce
+        if (
+            contentState is ArtifactContentLoadState.Error ||
+                contentState is ArtifactContentLoadState.Loading
+        ) {
+            loadAttempt += 1
+        }
     }
 
     Dialog(

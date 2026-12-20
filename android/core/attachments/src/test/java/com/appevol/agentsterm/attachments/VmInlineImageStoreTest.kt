@@ -11,8 +11,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -185,5 +187,158 @@ class VmInlineImageStoreTest {
         assertTrue(waiterResult is VmInlineImageOutcome.Loaded)
         assertEquals(32, (waiterResult as VmInlineImageOutcome.Loaded).bitmap.width)
         assertEquals(2, fetches.get())
+    }
+
+    @Test
+    fun revalidatePreviewReusesBitmapOn304UpdatesOnNewEtagPreservesOnErrorAndEvictsOn404() =
+        runBlocking {
+            val pngV1 = solidPng(48, 32, Color.RED)
+            val pngV2 = solidPng(64, 40, Color.BLUE)
+            var currentEtag = "\"v1\""
+            var currentBytes = pngV1
+            var mode = "ok"
+            val seenIfNoneMatch = mutableListOf<String?>()
+
+            // Exercise both disk-backed and memory-only (`cacheDir = null`) stores.
+            for (cacheDir in listOf(tempFolder.newFolder("reval_disk"), null)) {
+                currentEtag = "\"v1\""
+                currentBytes = pngV1
+                mode = "ok"
+                seenIfNoneMatch.clear()
+
+                val store =
+                    VmInlineImageStore(cacheDir = cacheDir) { _, _, ifNoneMatch ->
+                        seenIfNoneMatch += ifNoneMatch
+                        when (mode) {
+                            "error" -> VmInlineImageFetchResult.Error("offline")
+                            "not_found" -> VmInlineImageFetchResult.NotFound
+                            else ->
+                                if (ifNoneMatch == currentEtag) {
+                                    VmInlineImageFetchResult.NotModified(currentEtag)
+                                } else {
+                                    VmInlineImageFetchResult.Ok(
+                                        currentBytes,
+                                        "image/png",
+                                        currentEtag,
+                                    )
+                                }
+                        }
+                    }
+
+                val first =
+                    store.loadPreview("tab_1", "/tmp/live.png") as VmInlineImageOutcome.Loaded
+                assertEquals(48, first.bitmap.width)
+                assertEquals(listOf<String?>(null), seenIfNoneMatch)
+                assertFalse(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 0))
+                assertTrue(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 1))
+
+                // Revalidate with unchanged ETag -> 304 reuses exact in-memory Bitmap reference.
+                val unchanged =
+                    store.loadPreview(
+                        "tab_1",
+                        "/tmp/live.png",
+                        revalidate = true,
+                        reconnectEpoch = 1,
+                    ) as VmInlineImageOutcome.Loaded
+                assertSame(first.bitmap, unchanged.bitmap)
+                assertEquals(listOf(null, "\"v1\""), seenIfNoneMatch)
+                assertFalse(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 1))
+                assertTrue(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 2))
+
+                // Transient error during background revalidation keeps existing Bitmap intact
+                // without advancing the validated epoch.
+                mode = "error"
+                val preserved =
+                    store.loadPreview(
+                        "tab_1",
+                        "/tmp/live.png",
+                        revalidate = true,
+                        reconnectEpoch = 2,
+                    ) as VmInlineImageOutcome.Loaded
+                assertSame(first.bitmap, preserved.bitmap)
+                assertTrue(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 2))
+
+                // VM overwrites file with new ETag -> revalidation updates previewCache in place.
+                mode = "ok"
+                currentEtag = "\"v2\""
+                currentBytes = pngV2
+                val refreshed =
+                    store.loadPreview(
+                        "tab_1",
+                        "/tmp/live.png",
+                        revalidate = true,
+                        reconnectEpoch = 2,
+                    ) as VmInlineImageOutcome.Loaded
+                assertEquals(64, refreshed.bitmap.width)
+                assertFalse(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 2))
+                val cachedAfter =
+                    store.cachedPreview("tab_1", "/tmp/live.png") as VmInlineImageOutcome.Loaded
+                assertSame(refreshed.bitmap, cachedAfter.bitmap)
+
+                // VM deletes file -> revalidation evicts stale bitmap and records 404 epoch.
+                mode = "not_found"
+                assertEquals(
+                    VmInlineImageOutcome.NotFound,
+                    store.loadPreview(
+                        "tab_1",
+                        "/tmp/live.png",
+                        revalidate = true,
+                        reconnectEpoch = 3,
+                    ),
+                )
+                assertEquals(
+                    VmInlineImageOutcome.NotFound,
+                    store.cachedPreview("tab_1", "/tmp/live.png"),
+                )
+                assertFalse(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 3))
+                assertTrue(store.needsPreviewRevalidation("tab_1", "/tmp/live.png", 4))
+            }
+        }
+
+    @Test
+    fun diskCacheUpdatedAheadOfPreviewStillUpgradesMemoryBitmapOn304() = runBlocking {
+        val pngV1 = solidPng(48, 32, Color.RED)
+        val pngV2 = solidPng(84, 44, Color.BLUE)
+        var currentEtag = "\"v1\""
+        var currentBytes = pngV1
+
+        val store =
+            VmInlineImageStore(cacheDir = tempFolder.newFolder("disk_ahead")) { _, _, ifNoneMatch ->
+                if (ifNoneMatch == currentEtag) {
+                    VmInlineImageFetchResult.NotModified(currentEtag)
+                } else {
+                    VmInlineImageFetchResult.Ok(currentBytes, "image/png", currentEtag)
+                }
+            }
+
+        val initial = store.loadPreview("tab_1", "/tmp/chart.png") as VmInlineImageOutcome.Loaded
+        assertEquals(48, initial.bitmap.width)
+
+        // Simulate disk cache advancing to v2 ahead of previewCache (for example when a full-image
+        // load succeeds or a revalidation caller is cancelled after writing disk but before
+        // updating previewCache).
+        currentEtag = "\"v2\""
+        currentBytes = pngV2
+        val full = store.loadFull("tab_1", "/tmp/chart.png") as VmInlineImageOutcome.Loaded
+        assertEquals(84, full.bitmap.width)
+        assertEquals(
+            48,
+            (store.cachedPreview("tab_1", "/tmp/chart.png") as VmInlineImageOutcome.Loaded)
+                .bitmap
+                .width,
+        )
+
+        // Next preview revalidation sends If-None-Match: "v2" and gets 304 Not Modified, yet MUST
+        // decode the newer v2 disk bytes instead of reusing the stale v1 preview bitmap.
+        val upgraded =
+            store.loadPreview("tab_1", "/tmp/chart.png", revalidate = true, reconnectEpoch = 1)
+                as VmInlineImageOutcome.Loaded
+        assertEquals(84, upgraded.bitmap.width)
+        assertEquals(
+            84,
+            (store.cachedPreview("tab_1", "/tmp/chart.png") as VmInlineImageOutcome.Loaded)
+                .bitmap
+                .width,
+        )
     }
 }

@@ -139,20 +139,28 @@ internal class ToolCallDetailsCache(
         }
     }
 
+    /**
+     * Retains loaded details for tabs still present in a fresh `Snapshot`, while cancelling and
+     * dropping failed or in-flight requests from the previous connection so expanded (or later
+     * scrolled-into-view) tool rows re-fetch cleanly on the live connection.
+     */
     fun retainTabs(activeTabIds: Set<String>) {
         synchronized(lock) {
             var changed = false
             val jobIter = inFlightJobs.entries.iterator()
             while (jobIter.hasNext()) {
-                val (key, job) = jobIter.next()
-                if (key.tabId !in activeTabIds) {
-                    jobIter.remove()
-                    job.cancel()
-                }
+                val (_, job) = jobIter.next()
+                jobIter.remove()
+                job.cancel()
             }
             val entryIter = entries.entries.iterator()
             while (entryIter.hasNext()) {
-                if (entryIter.next().key.tabId !in activeTabIds) {
+                val (key, value) = entryIter.next()
+                val shouldDrop =
+                    key.tabId !in activeTabIds ||
+                        value is ToolCallDetailState.Error ||
+                        value is ToolCallDetailState.Loading
+                if (shouldDrop) {
                     entryIter.remove()
                     changed = true
                 }

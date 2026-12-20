@@ -3,6 +3,9 @@ package com.appevol.agentsterm.ui.chat
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -11,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.appevol.agentsterm.attachments.VmInlineImageFetchResult
+import com.appevol.agentsterm.attachments.VmInlineImageOutcome
 import com.appevol.agentsterm.attachments.VmInlineImageStore
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
@@ -20,6 +24,9 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -176,5 +183,123 @@ class ChatInlineImagesUiTest {
             compose.onAllNodesWithTag("markdown_inline_image").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("markdown_inline_image").assertIsDisplayed()
+    }
+
+    @Test
+    fun erroredInlineImageAutoRecoversAndLoadedImageRevalidatesEtagOnReconnect() {
+        val failRecover = AtomicBoolean(true)
+        val liveV1 = solidPng(48, 32, Color.rgb(100, 140, 180))
+        val liveV2 = solidPng(80, 40, Color.rgb(180, 90, 110))
+        val recoverPng = solidPng(64, 48, Color.rgb(70, 160, 90))
+        val liveEtag = AtomicReference("\"live-v1\"")
+        val liveBytes = AtomicReference(liveV1)
+
+        val store =
+            VmInlineImageStore(cacheDir = null) { _, path, ifNoneMatch ->
+                when (path) {
+                    "/tmp/recover.png" ->
+                        if (failRecover.get()) {
+                            VmInlineImageFetchResult.Error("offline")
+                        } else {
+                            VmInlineImageFetchResult.Ok(recoverPng, "image/png", "\"rec-v1\"")
+                        }
+                    "/tmp/live.png" -> {
+                        val tag = liveEtag.get()
+                        if (ifNoneMatch == tag) {
+                            VmInlineImageFetchResult.NotModified(tag)
+                        } else {
+                            VmInlineImageFetchResult.Ok(liveBytes.get(), "image/png", tag)
+                        }
+                    }
+                    else -> VmInlineImageFetchResult.NotFound
+                }
+            }
+
+        val msg =
+            ChatMessage(
+                id = "m_reconn",
+                tabId = "tab_inline",
+                role = MessageRole.ASSISTANT,
+                text = "![Live](/tmp/live.png)\n\n![Recover](/tmp/recover.png)",
+                status = MessageStatus.COMPLETE,
+            )
+
+        var connected by mutableStateOf(true)
+        var renderedMessages by mutableStateOf(listOf(msg))
+        compose.setContent {
+            AgentsTermTheme {
+                CompositionLocalProvider(LocalVmInlineImages provides store) {
+                    ChatWorkspace(
+                        tab = sampleTab(),
+                        messages = renderedMessages,
+                        isConnected = connected,
+                        isLoading = false,
+                        actions = ChatWorkspaceActions(),
+                    )
+                }
+            }
+        }
+
+        // Initially /tmp/live.png loads v1 (48px wide) while /tmp/recover.png shows error chip.
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithTag("markdown_inline_image").fetchSemanticsNodes().size == 1 &&
+                compose
+                    .onAllNodesWithTag("markdown_inline_image_error")
+                    .fetchSemanticsNodes()
+                    .size == 1
+        }
+        assertEquals(
+            48,
+            (store.cachedPreview("tab_inline", "/tmp/live.png") as VmInlineImageOutcome.Loaded)
+                .bitmap
+                .width,
+        )
+
+        // Simulate disconnect -> VM updates /tmp/live.png to v2 and network recovers -> reconnect.
+        connected = false
+        compose.waitForIdle()
+        failRecover.set(false)
+        liveEtag.set("\"live-v2\"")
+        liveBytes.set(liveV2)
+        connected = true
+
+        // Both images render with zero manual tap, and /tmp/live.png refreshed to v2 (80px wide).
+        compose.waitUntil(timeoutMillis = 5_000) {
+            val liveW =
+                (store.cachedPreview("tab_inline", "/tmp/live.png") as? VmInlineImageOutcome.Loaded)
+                    ?.bitmap
+                    ?.width
+            compose.onAllNodesWithTag("markdown_inline_image").fetchSemanticsNodes().size == 2 &&
+                compose
+                    .onAllNodesWithTag("markdown_inline_image_error")
+                    .fetchSemanticsNodes()
+                    .isEmpty() &&
+                liveW == 80
+        }
+        val refreshed = store.cachedPreview("tab_inline", "/tmp/live.png")
+        assertTrue(refreshed is VmInlineImageOutcome.Loaded)
+        assertEquals(80, (refreshed as VmInlineImageOutcome.Loaded).bitmap.width)
+
+        // Simulate scrolling the image card offscreen across a second disconnect/reconnect, then
+        // bringing it back onscreen: the remounted card must still revalidate to v3 (96px wide).
+        val liveV3 = solidPng(96, 48, Color.YELLOW)
+        renderedMessages = emptyList()
+        compose.waitForIdle()
+        connected = false
+        compose.waitForIdle()
+        liveEtag.set("\"live-v3\"")
+        liveBytes.set(liveV3)
+        connected = true
+        compose.waitForIdle()
+        renderedMessages = listOf(msg)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            val liveW =
+                (store.cachedPreview("tab_inline", "/tmp/live.png") as? VmInlineImageOutcome.Loaded)
+                    ?.bitmap
+                    ?.width
+            compose.onAllNodesWithTag("markdown_inline_image").fetchSemanticsNodes().size == 2 &&
+                liveW == 96
+        }
     }
 }

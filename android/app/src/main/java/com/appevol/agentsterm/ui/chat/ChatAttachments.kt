@@ -42,10 +42,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -62,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +83,7 @@ import com.appevol.agentsterm.data.fileExtensionBadge
 import com.appevol.agentsterm.data.formatAttachmentBytes
 import com.appevol.agentsterm.data.isPreviewableImage
 import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.StripFadeLength
 import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
@@ -442,12 +445,12 @@ private fun RemoveAttachmentBadge(
 }
 
 @Composable
-private fun ThumbnailImage(bitmap: Bitmap) {
+private fun ThumbnailImage(bitmap: Bitmap, modifier: Modifier = Modifier) {
     Image(
         bitmap = remember(bitmap) { bitmap.asImageBitmap() },
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
     )
 }
 
@@ -513,10 +516,16 @@ private fun MessageAttachmentThumbnail(
     onOpen: () -> Unit,
 ) {
     val images = LocalAttachmentImages.current
-    val thumbnail by
-        produceState(images?.cachedThumbnail(attachment.id), images, tabId, attachment.id) {
-            if (value == null && images != null) value = images.thumbnail(tabId, attachment.id)
+    val reconnectNonce = LocalMediaReconnectNonce.current ?: 0
+    var thumbnail by
+        remember(images, tabId, attachment.id) {
+            mutableStateOf(images?.cachedThumbnail(attachment.id))
         }
+    LaunchedEffect(images, tabId, attachment.id, reconnectNonce) {
+        if (thumbnail == null && images != null) {
+            thumbnail = images.thumbnail(tabId, attachment.id)
+        }
+    }
     Surface(
         shape = themedCorner(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -530,13 +539,18 @@ private fun MessageAttachmentThumbnail(
         Box(contentAlignment = Alignment.Center) {
             val loaded = thumbnail
             if (loaded != null) {
-                ThumbnailImage(loaded)
+                ThumbnailImage(
+                    bitmap = loaded,
+                    modifier = Modifier.testTag("message_attachment_image_${attachment.id}"),
+                )
             } else {
                 Icon(
                     imageVector = AppIcons.Image,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
+                    modifier =
+                        Modifier.size(28.dp)
+                            .testTag("message_attachment_placeholder_${attachment.id}"),
                 )
             }
         }
@@ -672,11 +686,16 @@ private fun AttachmentViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val images = LocalAttachmentImages.current
-    val image by
-        produceState<ViewerImage>(ViewerImage.Loading, images, tabId, attachment.id) {
-            val bitmap = images?.fullImage(tabId, attachment.id)
-            value = if (bitmap != null) ViewerImage.Loaded(bitmap) else ViewerImage.Unavailable
-        }
+    val reconnectNonce = LocalMediaReconnectNonce.current ?: 0
+    var retryTick by remember(images, tabId, attachment.id) { mutableIntStateOf(0) }
+    var image by
+        remember(images, tabId, attachment.id) { mutableStateOf<ViewerImage>(ViewerImage.Loading) }
+    LaunchedEffect(images, tabId, attachment.id, retryTick, reconnectNonce) {
+        if (image is ViewerImage.Loaded) return@LaunchedEffect
+        image = ViewerImage.Loading
+        val bitmap = images?.fullImage(tabId, attachment.id)
+        image = if (bitmap != null) ViewerImage.Loaded(bitmap) else ViewerImage.Unavailable
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -689,12 +708,28 @@ private fun AttachmentViewerDialog(
                 ViewerImage.Loading -> CircularProgressIndicator(color = Color.White)
 
                 ViewerImage.Unavailable ->
-                    Icon(
-                        imageVector = AppIcons.BrokenImage,
-                        contentDescription = stringResource(R.string.attachment_image_unavailable),
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp),
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier =
+                            Modifier.clip(CircleShape)
+                                .clickable(role = Role.Button) { retryTick++ }
+                                .padding(horizontal = 24.dp, vertical = 16.dp)
+                                .testTag("attachment_viewer_retry"),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.BrokenImage,
+                            contentDescription =
+                                stringResource(R.string.attachment_image_unavailable),
+                            tint = Color.White,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.inline_image_tap_retry),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                        )
+                    }
 
                 is ViewerImage.Loaded -> ZoomableImage(current.bitmap)
             }

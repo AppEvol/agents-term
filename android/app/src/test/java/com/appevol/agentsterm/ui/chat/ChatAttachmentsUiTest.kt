@@ -37,6 +37,8 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -487,5 +489,80 @@ class ChatAttachmentsUiTest {
         // Queued tray shows file and mixed attachment counts.
         composeRule.onNodeWithText("Parse data (1 file)").assertIsDisplayed()
         composeRule.onNodeWithText("2 attachments").assertIsDisplayed()
+    }
+
+    @Test
+    fun failedThumbnailAndViewerRecoverAutomaticallyOnReconnectAndViewerRetryTap() {
+        val png =
+            ByteArrayOutputStream()
+                .also {
+                    Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+                        .apply { eraseColor(Color.CYAN) }
+                        .compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                .toByteArray()
+        val failDownloads = AtomicBoolean(true)
+        val images =
+            AttachmentImageStore(
+                cacheDir = null,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { _, _ ->
+                    if (failDownloads.get()) {
+                        Result.failure(IOException("offline"))
+                    } else {
+                        Result.success(png)
+                    }
+                },
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "m_att_reconn",
+                    tabId = "tab_1",
+                    role = MessageRole.USER,
+                    text = "Offline thumbnail test",
+                    attachments = listOf(MessageAttachment(id = "att_retry")),
+                ),
+            )
+        var connected by mutableStateOf(false)
+        composeRule.setContent {
+            AgentsTermTheme {
+                CompositionLocalProvider(LocalAttachmentImages provides images) {
+                    ChatWorkspace(
+                        tab = idleTab,
+                        messages = messages,
+                        isLoading = false,
+                        isConnected = connected,
+                        attachments = composerAttachments(),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // While disconnected and download fails, thumbnail shows placeholder icon.
+        composeRule
+            .onNodeWithTag("message_attachment_placeholder_att_retry", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Opening full-screen viewer while offline shows tappable retry surface.
+        composeRule.onNodeWithTag("message_attachment_att_retry").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("attachment_viewer_retry").assertIsDisplayed()
+
+        // Reconnect while viewer is open -> both viewer and underlying thumbnail auto-recover!
+        failDownloads.set(false)
+        connected = true
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag("attachment_viewer_image")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithTag("attachment_viewer_close").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("message_attachment_image_att_retry", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }
