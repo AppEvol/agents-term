@@ -78,19 +78,44 @@ val buildGhosttyVtHostNative =
         outputs.file(layout.buildDirectory.file("ghostty-vt/host/libghostty_vt_jni.so"))
     }
 
+val ghosttyVtAndroidAbis =
+    providers
+        .gradleProperty("agentsterm.ghosttyVtAbis")
+        .map { raw ->
+            val normalized =
+                raw.split(",").map(String::trim).filter(String::isNotEmpty).joinToString(",")
+            require(normalized.isNotEmpty()) {
+                "agentsterm.ghosttyVtAbis must specify at least one Android ABI"
+            }
+            normalized
+        }
+        .orElse("arm64-v8a,x86_64,armeabi-v7a")
+
 val buildGhosttyVtAndroidNative =
     tasks.register<Exec>("buildGhosttyVtAndroidNative") {
         description = "Cross-builds libghostty-vt 1.1.0 and the Android JNI libraries."
         workingDir = rootProject.projectDir
+        val jniLibsDir = layout.buildDirectory.dir("ghostty-vt/jniLibs")
+        val requestedAbis = ghosttyVtAndroidAbis.get()
         environment("GHOSTTY_VT_OUT_DIR", layout.buildDirectory.dir("ghostty-vt").get().asFile.path)
+        environment("GHOSTTY_VT_ANDROID_ABIS", requestedAbis)
         commandLine(
             "bash",
             rootProject.file("scripts/build-libghostty-vt.sh").absolutePath,
             "--android-only",
         )
+        doFirst {
+            val allowed = requestedAbis.split(",").toSet()
+            jniLibsDir.get().asFile.listFiles()?.forEach { child ->
+                if (child.isDirectory && child.name !in allowed) {
+                    child.deleteRecursively()
+                }
+            }
+        }
+        inputs.property("ghosttyVtAndroidAbis", requestedAbis)
         inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
         inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
-        outputs.dir(layout.buildDirectory.dir("ghostty-vt/jniLibs"))
+        outputs.dir(jniLibsDir)
     }
 
 tasks.withType<Test>().configureEach { dependsOn(buildGhosttyVtHostNative) }

@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import subprocess
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
+from infra.process import stream_command
 from infra.runners.android_perfetto import AndroidPerfettoRecorder, resolve_app_trace_dir
 from infra.runners.android_retries import run_suite_locked
 from infra.runners.emulator_diagnostics import (
@@ -50,14 +51,37 @@ def prepare_emulator() -> None:
         subprocess.run(list(cmd), check=False)
 
 
+def build_e2e_assemble_command(extra_gradle_args: Sequence[str] = ()) -> List[str]:
+    """Build the Gradle command that assembles `:app:debug` and its `androidTest` APK."""
+    return [
+        "gradle",
+        "--console=plain",
+        "--stacktrace",
+        ":app:assembleDebug",
+        ":app:assembleDebugAndroidTest",
+        *extra_gradle_args,
+    ]
+
+
 def run_android_e2e(
     extra_gradle_args: Sequence[str] = (),
     *,
+    build_only: bool = False,
     record_perfetto: bool = True,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
 ) -> int:
     """Prepare the emulator, record an Android Perfetto trace, and run the locked android-e2e suite."""
+    if build_only:
+        log_path = repo_root / "android/app/build/ci-android-e2e/gradle-assemble.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        code, _ = stream_command(
+            build_e2e_assemble_command(extra_gradle_args),
+            log_path=log_path,
+            cwd=repo_root,
+        )
+        return code
+
     diagnostics_dir = diagnostics_dir_for(repo_root, E2E_DIAGNOSTICS_SUITE)
     clean_diagnostics_dir(diagnostics_dir)
     gradle_args = [*DEFAULT_INSTRUMENTATION_ARGS, *extra_gradle_args]
@@ -100,6 +124,11 @@ def run_android_e2e(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--build-only",
+        action="store_true",
+        help="Assemble :app:debug and :app:debugAndroidTest APKs without touching the emulator.",
+    )
+    parser.add_argument(
         "--no-perfetto",
         action="store_true",
         help="Disable Android Perfetto trace recording during the E2E run.",
@@ -114,6 +143,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return run_android_e2e(
             extra,
+            build_only=args.build_only,
             record_perfetto=not args.no_perfetto,
             trace_dir=args.trace_dir,
         )

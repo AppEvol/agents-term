@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2250,6 +2251,26 @@ def _parse_workflow_matrix_shards(workflow_path: Path, job_id: str) -> List[Dict
     return shards
 
 
+def _extract_workflow_job_block(workflow_path: Path, job_id: str) -> str:
+    """Return the raw YAML text of top-level job ``job_id`` under ``jobs:``."""
+    lines = workflow_path.read_text(encoding="utf-8").splitlines()
+    job_header = f"  {job_id}:"
+    in_job = False
+    collected: List[str] = []
+    for line in lines:
+        if not in_job:
+            if line == job_header:
+                in_job = True
+                collected.append(line)
+            continue
+        if line and not line.startswith(" "):
+            break
+        if line.startswith("  ") and not line.startswith("    ") and line.rstrip().endswith(":"):
+            break
+        collected.append(line)
+    return "\n".join(collected)
+
+
 class BenchmarkWorkflowShardingTests(unittest.TestCase):
     WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "_android-benchmarks.yml"
     MACRO_SRC_DIR = REPO_ROOT / "android" / "benchmarks" / "macro" / "src" / "main" / "java"
@@ -2266,21 +2287,54 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         }
         self.assertTrue(expected_tests, "Expected at least one macrobenchmark @Test method")
 
-        shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark")
-        self.assertGreaterEqual(len(shards), 2, "Expected macrobenchmarks to be sharded in _android-benchmarks.yml")
+        build_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "macrobenchmark-build")
+        self.assertTrue(build_block, "Expected macrobenchmark-build job in _android-benchmarks.yml")
+        self.assertIn(":app:assembleBenchmark", build_block)
+        self.assertIn(":macrobenchmark:assembleBenchmark", build_block)
+        self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", build_block)
+
+        profile_block = _extract_workflow_job_block(
+            self.WORKFLOW_PATH,
+            "android-macrobenchmark-baseline-profile",
+        )
+        self.assertTrue(profile_block, "Expected android-macrobenchmark-baseline-profile job")
+        self.assertIn("upload-baseline-profile: 'true'", profile_block)
+        self.assertIn("shard-id: baseline-profile", profile_block)
+        self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", profile_block)
+        profile_filter_match = re.search(
+            r"-Pandroid\.testInstrumentationRunnerArguments\.class=([^\s'\"]+)",
+            profile_block,
+        )
+        self.assertIsNotNone(profile_filter_match, "baseline-profile job must specify class filter")
+        assert profile_filter_match is not None
+
+        shards: List[Dict[str, str]] = [
+            {
+                "id": "baseline-profile",
+                "class_filter": profile_filter_match.group(1),
+                "prebuilt": "false",
+            }
+        ]
+        matrix_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "android-macrobenchmark")
+        self.assertIn("needs: [macrobenchmark-build]", matrix_block)
+        self.assertIn("skip-android-setup: 'true'", matrix_block)
+        self.assertIn("--app-apk macrobenchmark-apks/app-benchmark.apk", matrix_block)
+        self.assertIn("--test-apk macrobenchmark-apks/macrobenchmark-benchmark.apk", matrix_block)
+        for shard in _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark"):
+            shard["prebuilt"] = "true"
+            shards.append(shard)
+
+        report_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "macrobenchmark-report")
+        self.assertIn(
+            "needs: [android-macrobenchmark-baseline-profile, android-macrobenchmark]",
+            report_block,
+        )
+
+        self.assertGreaterEqual(len(shards), 3, "Expected macrobenchmarks to run across 3 shards")
 
         shard_ids = [s.get("id", "") for s in shards]
         self.assertEqual(len(shard_ids), len(set(shard_ids)), f"Duplicate macrobenchmark shard IDs: {shard_ids}")
         self.assertTrue(all(shard_ids), f"Empty macrobenchmark shard ID in {shards}")
-
-        profile_shards = [s for s in shards if s.get("skip_profile_gen") == "false"]
-        upload_profile_shards = [s for s in shards if s.get("upload_baseline_profile") == "true"]
-        self.assertEqual(len(profile_shards), 1, "Exactly one shard must run Phase 1 BaselineProfileGenerator")
-        self.assertEqual(
-            [s["id"] for s in profile_shards],
-            [s["id"] for s in upload_profile_shards],
-            "The Phase 1 profile-generating shard must upload the baseline-profile artifact",
-        )
 
         covered_list: List[Tuple[str, str]] = []
         covered_by_shard: Dict[str, Set[Tuple[str, str]]] = {}
@@ -2325,13 +2379,12 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertEqual(extra, set(), f"Unexpected macrobenchmark target(s) in shards: {sorted(extra)}")
 
         # Every *WithBaselineProfile macrobenchmark requires the Phase 1 generated profile.
-        profile_shard_id = profile_shards[0]["id"]
         for cls, method in expected_tests:
             if "BaselineProfile" in method:
                 self.assertIn(
                     (cls, method),
-                    covered_by_shard[profile_shard_id],
-                    f"{cls}#{method} must run in the baseline-profile shard ({profile_shard_id})",
+                    covered_by_shard["baseline-profile"],
+                    f"{cls}#{method} must run in the baseline-profile shard",
                 )
 
     def test_microbenchmark_shards_cover_all_classes_without_omissions_or_duplicates(self) -> None:
@@ -2400,3 +2453,245 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+
+
+class MacrobenchmarkPrebuiltApkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-macro-prebuilt-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.app_apk = self.tmp / "app-benchmark.apk"
+        self.test_apk = self.tmp / "macrobenchmark-benchmark.apk"
+        self.app_apk.write_bytes(b"app")
+        self.test_apk.write_bytes(b"test")
+
+    def test_parse_am_instrument_output_handles_statuses_multiline_stacks_and_durations(self) -> None:
+        ticks = iter([10.0, 14.5, 20.0, 23.25, 24.0, 30.0])
+        output = "\n".join(
+            [
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=fastPass",
+                "INSTRUMENTATION_STATUS_CODE: 1",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=fastPass",
+                "INSTRUMENTATION_STATUS_CODE: 0",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=boomFail",
+                "INSTRUMENTATION_STATUS_CODE: 1",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=boomFail",
+                "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: boom",
+                "  at com.example.Bench.boomFail(Bench.kt:42)",
+                "INSTRUMENTATION_STATUS_CODE: -2",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=boomFail",
+                "INSTRUMENTATION_STATUS_CODE: 0",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=ignoredCase",
+                "INSTRUMENTATION_STATUS_CODE: -3",
+                "INSTRUMENTATION_RESULT: shortMsg=done",
+                "INSTRUMENTATION_CODE: -1",
+            ]
+        )
+        parsed = android_macrobenchmark.parse_am_instrument_output(output, clock_fn=lambda: next(ticks))
+        self.assertEqual(parsed.final_code, -1)
+        self.assertEqual(parsed.in_flight, ())
+        self.assertEqual(parsed.cases[("com.example.Bench", "fastPass")].status, "passed")
+        self.assertAlmostEqual(parsed.durations_seconds[("com.example.Bench", "fastPass")], 4.5)
+        self.assertEqual(parsed.cases[("com.example.Bench", "boomFail")].status, "failed")
+        self.assertIn("at com.example.Bench.boomFail", parsed.cases[("com.example.Bench", "boomFail")].detail)
+        self.assertAlmostEqual(parsed.durations_seconds[("com.example.Bench", "boomFail")], 3.25)
+        self.assertEqual(parsed.cases[("com.example.Bench", "ignoredCase")].status, "skipped")
+
+    def test_parse_am_instrument_detects_in_flight_crash_and_missing_code(self) -> None:
+        output = "\n".join(
+            [
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=crashedMidRun",
+                "INSTRUMENTATION_STATUS_CODE: 1",
+                "INSTRUMENTATION_RESULT: shortMsg=Process crashed.",
+                "INSTRUMENTATION_CODE: 0",
+            ]
+        )
+        parsed = android_macrobenchmark.parse_am_instrument_output(output, clock_fn=lambda: 1.0)
+        self.assertEqual(parsed.final_code, 0)
+        self.assertEqual(parsed.in_flight, (("com.example.Bench", "crashedMidRun"),))
+        self.assertIn("shortMsg=Process crashed.", parsed.result_summary)
+        self.assertIsNotNone(android_macrobenchmark._validate_instrument_result(0, parsed))
+
+    def test_build_am_instrument_command_and_filter_extraction(self) -> None:
+        cls_filter, not_cls = android_macrobenchmark.extract_runner_filter_args(
+            class_filter=None,
+            extra_gradle_args=("-Pandroid.testInstrumentationRunnerArguments.class=A#m1,B#m2",),
+        )
+        self.assertEqual(cls_filter, "A#m1,B#m2")
+        self.assertIsNone(not_cls)
+
+        default_cls, default_not_cls = android_macrobenchmark.extract_runner_filter_args()
+        self.assertIsNone(default_cls)
+        self.assertEqual(default_not_cls, android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS)
+
+        cmd = android_macrobenchmark.build_am_instrument_command(
+            suppress_errors="EMULATOR,LOW-BATTERY",
+            class_filter="A#m1,B#m2",
+        )
+        self.assertEqual(cmd[:6], ["adb", "shell", "am", "instrument", "-w", "-r"])
+        self.assertIn("EMULATOR,LOW-BATTERY", cmd)
+        self.assertIn("'A#m1,B#m2'", cmd)
+        self.assertEqual(cmd[-1], android_macrobenchmark.MACROBENCHMARK_TEST_RUNNER)
+
+    def test_write_junit_xml_round_trips_through_read_benchmark_cases(self) -> None:
+        output = "\n".join(
+            [
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=ok",
+                "INSTRUMENTATION_STATUS_CODE: 1",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=ok",
+                "INSTRUMENTATION_STATUS_CODE: 0",
+                "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                "INSTRUMENTATION_STATUS: test=err",
+                "INSTRUMENTATION_STATUS: stack=Perfetto tracing failed to start",
+                "INSTRUMENTATION_STATUS_CODE: -1",
+                "INSTRUMENTATION_CODE: -1",
+            ]
+        )
+        parsed = android_macrobenchmark.parse_am_instrument_output(output, clock_fn=lambda: 5.0)
+        junit_dir = self.tmp / "junit"
+        android_macrobenchmark.write_junit_xml(parsed, junit_dir / "TEST-macrobenchmark.xml")
+        loaded = android_benchmark_retries.read_benchmark_cases(junit_dir)
+        self.assertEqual(loaded[("com.example.Bench", "ok")].status, "passed")
+        self.assertEqual(loaded[("com.example.Bench", "err")].status, "broken")
+        self.assertIn("Perfetto tracing failed to start", loaded[("com.example.Bench", "err")].detail)
+
+    def test_run_prebuilt_mode_validates_args_and_runs_without_gradle(self) -> None:
+        self.assertEqual(android_macrobenchmark.run_android_macrobenchmark(app_apk=self.app_apk), 2)
+        self.assertEqual(
+            android_macrobenchmark.run_android_macrobenchmark(
+                app_apk=self.app_apk,
+                test_apk=self.test_apk,
+                generate_baseline_profile=True,
+            ),
+            2,
+        )
+        self.assertEqual(
+            android_macrobenchmark.run_android_macrobenchmark(
+                app_apk=self.tmp / "missing.apk",
+                test_apk=self.test_apk,
+                generate_baseline_profile=False,
+            ),
+            1,
+        )
+
+        ok_parsed = android_macrobenchmark.parse_am_instrument_output(
+            "\n".join(
+                [
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=tabSwitchingAndScroll",
+                    "INSTRUMENTATION_STATUS_CODE: 1",
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=tabSwitchingAndScroll",
+                    "INSTRUMENTATION_STATUS_CODE: 0",
+                    "INSTRUMENTATION_CODE: -1",
+                ]
+            ),
+            clock_fn=lambda: 2.0,
+        )
+
+        def fake_pull(
+            _dirs: object, dest: Path, **_kwargs: object
+        ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+            dest.mkdir(parents=True, exist_ok=True)
+            json_file = dest / "Bench-benchmarkData.json"
+            json_file.write_text('{"benchmarks": []}', encoding="utf-8")
+            return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_file,), failed=())
+
+        with mock.patch.object(android_macrobenchmark, "acquire_file_lock") as lock_mock, mock.patch.object(
+            android_macrobenchmark, "wait_for_device"
+        ), mock.patch.object(android_macrobenchmark, "prepare_device"), mock.patch.object(
+            android_macrobenchmark, "clean_device_benchmark_outputs"
+        ), mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None), mock.patch.object(
+            android_macrobenchmark, "install_macrobenchmark_apks"
+        ) as install_mock, mock.patch.object(
+            android_macrobenchmark, "_stream_instrument_command", return_value=(0, "ok", ok_parsed)
+        ) as instr_mock, mock.patch.object(
+            android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull
+        ), mock.patch.object(android_macrobenchmark, "stream_command") as gradle_mock:
+            lock_mock.return_value.__enter__.return_value = None
+            code = android_macrobenchmark.run_android_macrobenchmark(
+                app_apk=self.app_apk,
+                test_apk=self.test_apk,
+                generate_baseline_profile=False,
+                class_filter="com.example.Bench#tabSwitchingAndScroll",
+                repo_root=self.tmp,
+            )
+
+        self.assertEqual(code, 0)
+        install_mock.assert_called_once_with(app_apk=self.app_apk, test_apk=self.test_apk)
+        instr_mock.assert_called_once()
+        gradle_mock.assert_not_called()
+        allure_files = list((self.tmp / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
+        self.assertEqual(len(allure_files), 1)
+
+    def test_run_prebuilt_mode_retries_transient_perfetto_failure_and_recovers(self) -> None:
+        fail_parsed = android_macrobenchmark.parse_am_instrument_output(
+            "\n".join(
+                [
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=heavyChatScroll",
+                    "INSTRUMENTATION_STATUS_CODE: 1",
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=heavyChatScroll",
+                    "INSTRUMENTATION_STATUS: stack=Perfetto tracing failed to start",
+                    "INSTRUMENTATION_STATUS_CODE: -1",
+                    "INSTRUMENTATION_CODE: -1",
+                ]
+            ),
+            clock_fn=lambda: 1.0,
+        )
+        pass_parsed = android_macrobenchmark.parse_am_instrument_output(
+            "\n".join(
+                [
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=heavyChatScroll",
+                    "INSTRUMENTATION_STATUS_CODE: 1",
+                    "INSTRUMENTATION_STATUS: class=com.example.Bench",
+                    "INSTRUMENTATION_STATUS: test=heavyChatScroll",
+                    "INSTRUMENTATION_STATUS_CODE: 0",
+                    "INSTRUMENTATION_CODE: -1",
+                ]
+            ),
+            clock_fn=lambda: 1.0,
+        )
+        responses = iter([(0, "", fail_parsed), (0, "", pass_parsed), (0, "", pass_parsed)])
+
+        def fake_pull(
+            _dirs: object, dest: Path, **_kwargs: object
+        ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+            dest.mkdir(parents=True, exist_ok=True)
+            json_file = dest / "Bench-benchmarkData.json"
+            json_file.write_text('{"benchmarks": []}', encoding="utf-8")
+            return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_file,), failed=())
+
+        with mock.patch.object(android_macrobenchmark, "acquire_file_lock") as lock_mock, mock.patch.object(
+            android_macrobenchmark, "wait_for_device"
+        ), mock.patch.object(android_macrobenchmark, "prepare_device"), mock.patch.object(
+            android_macrobenchmark, "clean_device_benchmark_outputs"
+        ), mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None), mock.patch.object(
+            android_macrobenchmark, "install_macrobenchmark_apks"
+        ), mock.patch.object(android_macrobenchmark, "reset_perfetto_on_device") as reset_mock, mock.patch.object(
+            android_macrobenchmark, "_stream_instrument_command", side_effect=lambda *_a, **_k: next(responses)
+        ) as instr_mock, mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull):
+            lock_mock.return_value.__enter__.return_value = None
+            code = android_macrobenchmark.run_android_macrobenchmark(
+                app_apk=self.app_apk,
+                test_apk=self.test_apk,
+                generate_baseline_profile=False,
+                class_filter="com.example.Bench#heavyChatScroll",
+                repo_root=self.tmp,
+                sleep_fn=lambda _s: None,
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(instr_mock.call_count, 3)
+        self.assertEqual(reset_mock.call_count, 2)
+        self.assertIn("'com.example.Bench#heavyChatScroll'", instr_mock.call_args_list[1].args[0])
