@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import base64
+import gzip
+import json
 import time
 import unittest
+import urllib.request
 from typing import Optional
 
 import vm_harness
@@ -57,6 +60,68 @@ class SecurityAndUpdatesDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             self.assertEqual(snap_deflate["server"]["runtime"], "rust")
         finally:
             ws_deflate.close()
+
+        # HTTP gzip request decompression + response compression, and PTY WS bounded-window deflate.
+        compressible_title = "Gzip & Deflate Check " + ("transport-" * 70)
+        gz_payload = gzip.compress(
+            json.dumps(
+                {
+                    "agent": "shell",
+                    "shellMode": "pty",
+                    "cwd": "/home/vmuser",
+                    "title": compressible_title,
+                }
+            ).encode("utf-8")
+        )
+        gz_req = urllib.request.Request(
+            f"{self.base_url}/api/tabs",
+            data=gz_payload,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "Content-Encoding": "gzip",
+            },
+        )
+        with urllib.request.urlopen(gz_req, timeout=30) as resp:
+            self.assertEqual(resp.status, 200)
+            gz_created = json.loads(resp.read())
+        pty_tab_id = gz_created["tab"]["id"]
+        try:
+            self.assertEqual(gz_created["tab"]["title"], compressible_title)
+            list_req = urllib.request.Request(
+                f"{self.base_url}/api/tabs",
+                method="GET",
+                headers={
+                    "Authorization": f"Bearer {self.token}",
+                    "Accept-Encoding": "gzip",
+                },
+            )
+            with urllib.request.urlopen(list_req, timeout=30) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")
+                vary = resp.headers.get("Vary", "")
+                self.assertIn("accept-encoding", vary.lower())
+                listed = json.loads(gzip.decompress(resp.read()).decode("utf-8"))
+            self.assertTrue(any(t["id"] == pty_tab_id for t in listed["tabs"]))
+
+            pty_ws = vm_harness.MinimalWsClient(
+                "127.0.0.1",
+                self.daemon_port,
+                f"/api/tabs/{pty_tab_id}/pty?cols=80&rows=24",
+                token=self.token,
+                permessage_deflate=True,
+            )
+            try:
+                self.assertIsNotNone(pty_ws.negotiated_extensions)
+                assert pty_ws.negotiated_extensions is not None
+                self.assertIn("permessage-deflate", pty_ws.negotiated_extensions)
+                self.assertIn("server_max_window_bits=12", pty_ws.negotiated_extensions)
+                self.assertNotIn("client_max_window_bits", pty_ws.negotiated_extensions)
+            finally:
+                pty_ws.close()
+        finally:
+            self.api("DELETE", f"/api/tabs/{pty_tab_id}")
 
         # Unknown endpoint -> 404.
         st, body = self.api("GET", "/api/does-not-exist")

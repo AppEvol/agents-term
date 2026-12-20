@@ -83,7 +83,7 @@ interface AppContainer {
             api = api,
             stream =
                 DesktopStreamSession(
-                    socketClient = OkHttpDesktopSocketClient.fromBaseClient(api.httpClient),
+                    socketClient = OkHttpDesktopSocketClient.fromBaseClient(api.wsClient),
                     ioDispatcher = ioDispatcher,
                     presentDispatcher = mainDispatcher,
                 ),
@@ -171,7 +171,7 @@ class DefaultAppContainer(
     }
 
     override val ptySocketClient: PtySocketClient by lazy {
-        OkHttpPtySocketClient.fromBaseClient(api.httpClient)
+        OkHttpPtySocketClient.fromBaseClient(api.wsClient)
     }
 
     override val appReleaseFetcher: AppReleaseFetcher by lazy {

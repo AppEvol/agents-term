@@ -15,6 +15,7 @@ import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.desktop.OkHttpDesktopSocketClient
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.updates.GitHubAppReleaseFetcher
 import com.squareup.moshi.JsonEncodingException
@@ -35,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -42,9 +44,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
+import okio.GzipSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -72,13 +77,29 @@ class AgentsTermApiClientTest {
     @Test
     fun derivedHttpClientsShareDispatcherAndConnectionPool() {
         val api = AgentsTermApiClient()
-        val ptyClient = OkHttpPtySocketClient.fromBaseClient(api.httpClient)
+        val ptyClient = OkHttpPtySocketClient.fromBaseClient(api.wsClient)
+        val desktopWrapper = OkHttpDesktopSocketClient.fromBaseClient(api.wsClient)
+        val desktopClientField =
+            OkHttpDesktopSocketClient::class.java.getDeclaredField("client").apply {
+                isAccessible = true
+            }
+        val desktopClient = desktopClientField.get(desktopWrapper) as OkHttpClient
         val releaseClient = GitHubAppReleaseFetcher.defaultClient(api.httpClient)
 
-        assertSame(api.httpClient.dispatcher, ptyClient.client.dispatcher)
-        assertSame(api.httpClient.connectionPool, ptyClient.client.connectionPool)
+        assertEquals(0, api.httpClient.pingIntervalMillis)
+        assertEquals(25_000, api.wsClient.pingIntervalMillis)
+        assertSame(api.httpClient.dispatcher, api.wsClient.dispatcher)
+        assertNotSame(api.httpClient.connectionPool, api.wsClient.connectionPool)
+
+        assertSame(api.wsClient.dispatcher, ptyClient.client.dispatcher)
+        assertSame(api.wsClient.connectionPool, ptyClient.client.connectionPool)
         assertEquals(0, ptyClient.client.readTimeoutMillis)
-        assertEquals(20_000, ptyClient.client.pingIntervalMillis)
+        assertEquals(25_000, ptyClient.client.pingIntervalMillis)
+
+        assertSame(api.wsClient.dispatcher, desktopClient.dispatcher)
+        assertSame(api.wsClient.connectionPool, desktopClient.connectionPool)
+        assertEquals(0, desktopClient.readTimeoutMillis)
+        assertEquals(25_000, desktopClient.pingIntervalMillis)
 
         assertSame(api.httpClient.dispatcher, releaseClient.dispatcher)
         assertSame(api.httpClient.connectionPool, releaseClient.connectionPool)
@@ -723,8 +744,10 @@ class AgentsTermApiClientTest {
             assertEquals("POST", recordedReq.method)
             assertEquals("/api/debug/dumps", recordedReq.path)
             assertEquals("application/json; charset=utf-8", recordedReq.getHeader("Content-Type"))
-            val decodedBody =
-                decodeAgentsTermJson<DebugDumpUploadRequest>(recordedReq.body.readUtf8())
+            assertEquals("gzip", recordedReq.getHeader("Content-Encoding"))
+            val decodedJson =
+                GzipSource(recordedReq.body).buffer().use { source -> source.readUtf8() }
+            val decodedBody = decodeAgentsTermJson<DebugDumpUploadRequest>(decodedJson)
             assertEquals(dumpRequest, decodedBody)
             assertEquals(2, jsonDispatcher.dispatchCount)
             assertTrue(jsonDispatcher.executedThreadNames.all { it.startsWith("test-api-json") })

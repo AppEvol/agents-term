@@ -44,6 +44,8 @@ import com.appevol.agentsterm.di.AppContainer
 import com.appevol.agentsterm.reminders.ReminderController
 import com.appevol.agentsterm.skills.SkillController
 import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.sync.NetworkConnectivityEvent
+import com.appevol.agentsterm.sync.NetworkConnectivityMonitor
 import com.appevol.agentsterm.sync.TabHistoryController
 import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
@@ -317,6 +319,10 @@ class MainViewModel(
                 .map { it.config.host to it.serverInfo?.hostname }
                 .distinctUntilChanged()
                 .collect { vmSwitcherController.refresh() }
+        }
+        observeNetworkConnectivity(viewModelScope, container.networkMonitor) { online, changed ->
+            ptySessions.onNetworkChanged(isOnline = online, networkChanged = changed)
+            desktop.stream.onNetworkChanged(isOnline = online, networkChanged = changed)
         }
         if (container.autoStartSideEffects) {
             appUpdateController.checkIfDue()
@@ -1379,5 +1385,27 @@ class HostHealthDetailsController(
 
     companion object {
         internal const val OPEN_FRESHNESS_WINDOW_MS = 1_500L
+    }
+}
+
+private fun observeNetworkConnectivity(
+    scope: CoroutineScope,
+    monitor: NetworkConnectivityMonitor,
+    onNetworkChanged: (isOnline: Boolean, networkChanged: Boolean) -> Unit,
+) {
+    if (!monitor.isOnline) {
+        onNetworkChanged(false, false)
+    }
+    scope.launch {
+        monitor.events.collect { event ->
+            val (isOnline, networkChanged) =
+                when (event) {
+                    NetworkConnectivityEvent.Lost -> false to false
+                    NetworkConnectivityEvent.Available -> true to false
+                    NetworkConnectivityEvent.Changed,
+                    NetworkConnectivityEvent.VpnChanged -> true to true
+                }
+            onNetworkChanged(isOnline, networkChanged)
+        }
     }
 }
