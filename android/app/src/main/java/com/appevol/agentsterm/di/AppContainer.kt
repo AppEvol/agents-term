@@ -8,6 +8,7 @@ import com.appevol.agentsterm.attachments.AttachmentImageStore
 import com.appevol.agentsterm.attachments.VmInlineImageFetchResult
 import com.appevol.agentsterm.attachments.VmInlineImageStore
 import com.appevol.agentsterm.attachments.attachmentControllerFor
+import com.appevol.agentsterm.connect.AndroidNetworkConnectivityMonitor
 import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.HtmlArtifact
@@ -28,6 +29,8 @@ import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.sync.NetworkConnectivityMonitor
+import com.appevol.agentsterm.sync.NoOpNetworkConnectivityMonitor
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
@@ -52,6 +55,9 @@ interface AppContainer {
     val debugRecorder: DebugRecorder
     val jankStatsTracker: JankStatsTracker
     val api: AgentsTermApiClient
+    val networkMonitor: NetworkConnectivityMonitor
+        get() = NoOpNetworkConnectivityMonitor
+
     val sshClient: SshBootstrapClient
     val ptySocketClient: PtySocketClient
     val appReleaseFetcher: AppReleaseFetcher
@@ -153,6 +159,13 @@ class DefaultAppContainer(
         )
     }
 
+    override val networkMonitor: NetworkConnectivityMonitor by lazy {
+        AndroidNetworkConnectivityMonitor(
+            context = application,
+            dispatcher = defaultDispatcher,
+        )
+    }
+
     override val sshClient: SshBootstrapClient by lazy {
         SshBootstrapClient(settings, debugRecorder)
     }
@@ -193,6 +206,7 @@ class DefaultAppContainer(
             onOperationalError = onOperationalError,
             clockMs = clockMs,
             ioDispatcher = ioDispatcher,
+            networkMonitor = networkMonitor,
         )
 
     override fun createPtySessionManager(): PtySessionManager =

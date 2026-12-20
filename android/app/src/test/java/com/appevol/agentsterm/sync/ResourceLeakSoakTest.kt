@@ -593,4 +593,75 @@ class ResourceLeakSoakTest {
             observerScope.cancel()
         }
     }
+
+    @Test
+    fun reconnectWatchdogAndTabSwitchSoakLeaksZeroWatchdogTimers() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = SoakApiClient()
+        val recorder = com.appevol.agentsterm.debug.DebugRecorder()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                debugRecorder = recorder,
+                ioDispatcher = dispatcher,
+                syncWatchdogTimeoutMs = 8_000L,
+                reconnectRandomUnit = { 0.5 },
+            )
+        try {
+            repo.connect(testConfig)
+            runCurrent()
+            for (cycle in 1..60) {
+                val tabA =
+                    TabRecord(
+                        id = "tab_wd_a_$cycle",
+                        title = "A$cycle",
+                        agent = AgentKind.Claude,
+                        cwd = "/tmp",
+                    )
+                val tabB =
+                    TabRecord(
+                        id = "tab_wd_b_$cycle",
+                        title = "B$cycle",
+                        agent = AgentKind.Claude,
+                        cwd = "/tmp",
+                    )
+                val ws = api.sockets.last()
+                ws.emitOpen()
+                ws.emitEvent(
+                    WsServerEvent.Snapshot(
+                        tabs = listOf(tabA, tabB),
+                        streamEpoch = "ep_$cycle",
+                    ),
+                )
+                runCurrent()
+                repo.selectTab(tabA.id)
+                advanceTimeBy(1_000L)
+                repo.selectTab(tabB.id)
+                advanceTimeBy(1_000L)
+                ws.emitDropped()
+                advanceTimeBy(300L)
+                runCurrent()
+            }
+
+            // Disconnect and advance well past the max 30s watchdog cap: zero stale watchdog
+            // timers may fire or open sockets after disconnect.
+            val socketsAtDisconnect = api.sockets.size
+            repo.disconnect()
+            advanceTimeBy(120_000L)
+            runCurrent()
+
+            assertEquals(socketsAtDisconnect, api.sockets.size)
+            assertTrue(
+                "Expected zero leaked watchdog timeouts after disconnect/tab-switch soak",
+                recorder.snapshot().none { it.event == "tab_sync_watchdog_timeout" },
+            )
+            assertTrue(
+                "leaked open WebSocket(s): ${api.sockets.count { !it.isEnded }}",
+                api.sockets.all { it.isEnded },
+            )
+        } finally {
+            repo.close()
+        }
+    }
 }

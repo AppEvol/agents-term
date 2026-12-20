@@ -366,17 +366,18 @@ class AgentsTermRepositoryReconnectTest {
                 api = api,
                 settings = settings,
                 ioDispatcher = dispatcher,
+                reconnectRandomUnit = { 0.5 },
             )
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
         assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
-        // Active socket drops -> schedules 1.5s reconnect
+        // Active socket drops -> schedules 300ms fast reconnect
         api.sockets[0].emitClosed("Software caused connection abort")
         assertEquals(ConnectionState.ERROR, repo.snapshotState().connectionState)
 
-        advanceTimeBy(1_499L)
+        advanceTimeBy(299L)
         runCurrent()
         assertEquals(1, api.sockets.size)
 
@@ -384,9 +385,9 @@ class AgentsTermRepositoryReconnectTest {
         runCurrent()
         assertEquals(2, api.sockets.size)
 
-        // Second attempt fails -> schedules 3.0s backoff
+        // Second attempt fails -> schedules 600ms backoff
         api.sockets[1].emitClosed("timeout")
-        advanceTimeBy(2_999L)
+        advanceTimeBy(599L)
         runCurrent()
         assertEquals(2, api.sockets.size)
 
@@ -885,8 +886,8 @@ class AgentsTermRepositoryReconnectTest {
         api.sockets[0].emitClosed("connection lost")
         assertEquals(ConnectionState.ERROR, repo.snapshotState().connectionState)
 
-        // Move to background before the 1.5s retry timer fires
-        advanceTimeBy(500L)
+        // Move to background before the fast 300ms (±25% jitter) retry timer fires
+        advanceTimeBy(100L)
         repo.onBackground()
 
         advanceTimeBy(30_000L)

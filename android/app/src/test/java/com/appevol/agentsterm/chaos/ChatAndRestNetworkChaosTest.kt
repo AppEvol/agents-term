@@ -29,6 +29,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -91,6 +92,7 @@ class ChatAndRestNetworkChaosTest {
     fun tearDown() {
         api.httpClient.dispatcher.executorService.shutdown()
         api.httpClient.connectionPool.evictAll()
+        api.wsClient.connectionPool.evictAll()
         proxy.close()
         server.shutdown()
     }
@@ -479,6 +481,224 @@ class ChatAndRestNetworkChaosTest {
             )
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun slowLinkLargeTabSyncAt2KbPerSecCompletesWithZeroFalseWatchdogTeardowns() {
+        val tab = TabRecord(id = "tab_slow", title = "Slow", agent = AgentKind.Claude, cwd = "/tmp")
+        val largeMessages =
+            (1..6).map { i ->
+                ChatMessage(
+                    id = "msg_slow_$i",
+                    tabId = "tab_slow",
+                    role = MessageRole.ASSISTANT,
+                    text = "Chunk $i " + "X".repeat(650),
+                    status = MessageStatus.COMPLETE,
+                )
+            }
+        daemon.seedTab(tab, largeMessages)
+
+        val recorder = DebugRecorder()
+        val slowApi =
+            AgentsTermApiClient(
+                debugRecorder = recorder,
+                connectTimeoutMs = 2_000L,
+                readTimeoutMs = 10_000L,
+                writeTimeoutMs = 2_000L,
+                pingIntervalMs = 30_000L,
+            )
+        val repo =
+            AgentsTermRepository(
+                api = slowApi,
+                settings = InMemorySettings(config),
+                debugRecorder = recorder,
+                reconnectBaseDelayMs = 40L,
+                reconnectMaxDelayMs = 200L,
+                deltaFlushIntervalMs = 5L,
+                ioDispatcher = Dispatchers.IO,
+                syncWatchdogTimeoutMs = 700L,
+            )
+        try {
+            proxy.setProfile(
+                ChaosProfile(serverToClient = DirectionFault(bytesPerSec = 2_048L)),
+            )
+            val startMs = System.currentTimeMillis()
+            repo.connect(config)
+            waitUntil(timeoutMs = 12_000L, what = "2 KB/s large tab_sync to complete") {
+                repo.chromeState.value.connectionState == ConnectionState.CONNECTED &&
+                    repo.activeMessages.value.size == largeMessages.size
+            }
+            val elapsedMs = System.currentTimeMillis() - startMs
+            assertTrue(
+                "Expected slow transfer > 700ms watchdog window, got ${elapsedMs}ms",
+                elapsedMs > 900L,
+            )
+            assertEquals(
+                "Expected zero false watchdog teardowns",
+                0,
+                recorder.snapshot().count { it.event == "tab_sync_watchdog_timeout" },
+            )
+            assertEquals(
+                "Expected single WS connection without retry loops",
+                1L,
+                proxy.stats().accepted,
+            )
+        } finally {
+            repo.close()
+            slowApi.httpClient.dispatcher.executorService.shutdown()
+            slowApi.httpClient.connectionPool.evictAll()
+            slowApi.wsClient.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun foregroundResumeOnSilentlyBlackholedWsRecoversViaSyncWatchdog() {
+        val tab = TabRecord(id = "tab_wd", title = "Watchdog", agent = AgentKind.Claude, cwd = "/t")
+        val msg1 =
+            ChatMessage(
+                id = "msg_1",
+                tabId = "tab_wd",
+                role = MessageRole.USER,
+                text = "Before background",
+                status = MessageStatus.COMPLETE,
+            )
+        daemon.seedTab(tab, listOf(msg1))
+
+        val recorder = DebugRecorder()
+        val longPingApi =
+            AgentsTermApiClient(
+                debugRecorder = recorder,
+                connectTimeoutMs = 1_000L,
+                readTimeoutMs = 2_000L,
+                writeTimeoutMs = 400L,
+                pingIntervalMs = 30_000L,
+            )
+        val repo =
+            AgentsTermRepository(
+                api = longPingApi,
+                settings = InMemorySettings(config),
+                debugRecorder = recorder,
+                reconnectBaseDelayMs = 40L,
+                reconnectMaxDelayMs = 200L,
+                deltaFlushIntervalMs = 5L,
+                ioDispatcher = Dispatchers.IO,
+                syncWatchdogTimeoutMs = 350L,
+            )
+        try {
+            repo.connect(config)
+            waitUntil(what = "initial WS connect and sync") {
+                repo.chromeState.value.connectionState == ConnectionState.CONNECTED &&
+                    repo.activeMessages.value.map { it.id } == listOf("msg_1")
+            }
+
+            // Simulate backgrounding + silent half-open blackhole + new daemon message.
+            repo.onBackground()
+            proxy.setBlackhole(true)
+            daemon.pushMessage(
+                "tab_wd",
+                ChatMessage(
+                    id = "msg_2",
+                    tabId = "tab_wd",
+                    role = MessageRole.ASSISTANT,
+                    text = "Arrived during blackhole",
+                    status = MessageStatus.COMPLETE,
+                ),
+                broadcastLive = false,
+            )
+
+            // Resume foreground -> tab_subscribe hits blackhole -> watchdog fires in ~350ms
+            // instead of waiting 30s for pingInterval.
+            val acceptedBefore = proxy.stats().accepted
+            val resumeStartMs = System.currentTimeMillis()
+            repo.ensureConnectedOnForeground()
+            waitUntil(timeoutMs = 3_000L, what = "watchdog timeout to trigger reconnect") {
+                recorder.snapshot().any { it.event == "tab_sync_watchdog_timeout" } &&
+                    proxy.stats().accepted > acceptedBefore
+            }
+            val detectMs = System.currentTimeMillis() - resumeStartMs
+            assertTrue(
+                "Expected fast watchdog recovery < 2500ms, got ${detectMs}ms",
+                detectMs < 2_500L,
+            )
+
+            proxy.clearFaults()
+            waitUntil(what = "recover and sync msg_2") {
+                repo.chromeState.value.connectionState == ConnectionState.CONNECTED &&
+                    repo.activeMessages.value.map { it.id } == listOf("msg_1", "msg_2")
+            }
+        } finally {
+            repo.close()
+            longPingApi.httpClient.dispatcher.executorService.shutdown()
+            longPingApi.httpClient.connectionPool.evictAll()
+            longPingApi.wsClient.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun idleRestSocketTransmitsZeroBytesWhileWsStaysLive() = runBlocking {
+        val restProxy = TcpChaosProxy(server.hostName, server.port)
+        val wsProxy = TcpChaosProxy(server.hostName, server.port)
+        val splitApi =
+            AgentsTermApiClient(
+                debugRecorder = DebugRecorder(),
+                connectTimeoutMs = 1_000L,
+                readTimeoutMs = 2_000L,
+                writeTimeoutMs = 400L,
+                pingIntervalMs = 200L,
+            )
+        val restConfig =
+            ConnectionConfig(host = restProxy.host, port = restProxy.port, token = "tok_chaos")
+        val wsConfig =
+            ConnectionConfig(host = wsProxy.host, port = wsProxy.port, token = "tok_chaos")
+        val wsOpened = java.util.concurrent.CountDownLatch(1)
+        val wsClosed = java.util.concurrent.CountDownLatch(1)
+        val ws =
+            splitApi.openWebSocket(
+                config = wsConfig,
+                onOpen = { wsOpened.countDown() },
+                onEvent = {},
+                onClosed = { _, _ -> wsClosed.countDown() },
+            )
+        try {
+            daemon.seedTab(
+                TabRecord(id = "tab_idle", title = "Idle", agent = AgentKind.Claude, cwd = "/tmp"),
+            )
+            assertTrue(
+                "WS failed to open",
+                wsOpened.await(3, java.util.concurrent.TimeUnit.SECONDS),
+            )
+            splitApi.getTabMessages(restConfig, "tab_idle")
+            val restBefore = restProxy.stats()
+            val wsBefore = wsProxy.stats()
+
+            // Hold idle across multiple 200ms WS ping intervals.
+            Thread.sleep(1_100L)
+
+            val restAfter = restProxy.stats()
+            val wsAfter = wsProxy.stats()
+            assertEquals(
+                "Idle REST socket must transmit zero client->server bytes",
+                restBefore.bytesClientToServer,
+                restAfter.bytesClientToServer,
+            )
+            assertEquals(
+                "Idle REST socket must receive zero server->client bytes",
+                restBefore.bytesServerToClient,
+                restAfter.bytesServerToClient,
+            )
+            assertTrue(
+                "WS socket should remain alive with ping traffic",
+                wsAfter.bytesClientToServer > wsBefore.bytesClientToServer,
+            )
+            assertFalse(wsClosed.count == 0L)
+        } finally {
+            ws.close(1000, "done")
+            splitApi.httpClient.dispatcher.executorService.shutdown()
+            splitApi.httpClient.connectionPool.evictAll()
+            splitApi.wsClient.connectionPool.evictAll()
+            restProxy.close()
+            wsProxy.close()
         }
     }
 }
