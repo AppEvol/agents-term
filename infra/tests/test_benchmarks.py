@@ -3110,3 +3110,29 @@ class MicrobenchmarkPrebuiltApkTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         diag_mock.assert_called_once()
         self.assertEqual(diag_mock.call_args.kwargs["label"], "missing-json")
+
+    def test_install_microbenchmark_apk_aot_compiles_package(self) -> None:
+        with mock.patch.object(android_microbenchmark, "install_prebuilt_apks") as install_mock, mock.patch.object(
+            android_microbenchmark.subprocess, "run"
+        ) as run_mock:
+            android_microbenchmark.install_microbenchmark_apk(test_apk=self.test_apk)
+
+        install_mock.assert_called_once_with(
+            packages_to_uninstall=(android_microbenchmark.MICROBENCHMARK_TEST_PACKAGE,),
+            apk_paths=(self.test_apk,),
+        )
+        run_mock.assert_called_once_with(
+            [
+                "adb",
+                "shell",
+                "cmd",
+                "package",
+                "compile",
+                "-m",
+                "speed",
+                "-f",
+                android_microbenchmark.MICROBENCHMARK_TEST_PACKAGE,
+            ],
+            check=True,
+            timeout=120,
+        )

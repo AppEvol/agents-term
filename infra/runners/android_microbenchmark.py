@@ -139,10 +139,17 @@ def build_am_instrument_command(
 
 
 def install_microbenchmark_apk(*, test_apk: Path) -> None:
-    """Clean-install the prebuilt ``:microbenchmark:releaseAndroidTest`` APK."""
+    """Clean-install and AOT-compile the prebuilt ``:microbenchmark:releaseAndroidTest`` APK."""
     install_prebuilt_apks(
         packages_to_uninstall=(MICROBENCHMARK_TEST_PACKAGE,),
         apk_paths=(test_apk,),
+    )
+    # Match the androidx.benchmark Gradle plugin's AOT compilation step so Jetpack Microbenchmark
+    # does not fail with `ERRORS (not suppressed): NOT-AOT-COMPILED`.
+    subprocess.run(
+        ["adb", "shell", "cmd", "package", "compile", "-m", "speed", "-f", MICROBENCHMARK_TEST_PACKAGE],
+        check=True,
+        timeout=120,
     )
 
 

@@ -215,20 +215,32 @@ jobs:
           :app:compileBenchmarkJavaWithJavac :macrobenchmark:assembleBenchmark
           -Pagentsterm.ghosttyVtAbis=x86_64
 
+      - name: Stage prebuilt benchmarkProfile and macrobenchmark test APKs
+        run: |
+          set -euo pipefail
+          mkdir -p baseline-profile-apks
+          cp android/app/build/outputs/apk/benchmarkProfile/app-benchmarkProfile.apk baseline-profile-apks/app-benchmarkProfile.apk
+          profile_test_apks=(android/benchmarks/macro/build/outputs/apk/benchmarkProfile/*.apk)
+          if [ "${#profile_test_apks[@]}" -ne 1 ] || [ ! -f "${profile_test_apks[0]}" ]; then
+            echo "ERROR: Expected exactly 1 benchmarkProfile test APK, found: ${profile_test_apks[*]}" >&2
+            exit 1
+          fi
+          cp "${profile_test_apks[0]}" baseline-profile-apks/macrobenchmark-benchmarkProfile.apk
+          bench_test_apks=(android/benchmarks/macro/build/outputs/apk/benchmark/*.apk)
+          if [ "${#bench_test_apks[@]}" -ne 1 ] || [ ! -f "${bench_test_apks[0]}" ]; then
+            echo "ERROR: Expected exactly 1 benchmark test APK, found: ${bench_test_apks[*]}" >&2
+            exit 1
+          fi
+          cp "${bench_test_apks[0]}" baseline-profile-apks/macrobenchmark-benchmark.apk
+
       - name: Phase 1 — Generate unobfuscated Baseline & Startup Profiles on emulator
         uses: ./.github/actions/run-android-emulator
         with:
-          script: |
-            set -euo pipefail
-            test_apks=(android/benchmarks/macro/build/outputs/apk/benchmarkProfile/*.apk)
-            if [ "${#test_apks[@]}" -ne 1 ] || [ ! -f "${test_apks[0]}" ]; then
-              echo "ERROR: Expected exactly 1 benchmarkProfile test APK, found: ${test_apks[*]}" >&2
-              exit 1
-            fi
-            python3 -W error::ResourceWarning -m infra android-macrobenchmark \
-              --profile-gen-only \
-              --app-apk android/app/build/outputs/apk/benchmarkProfile/app-benchmarkProfile.apk \
-              --test-apk "${test_apks[0]}"
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark
+            --profile-gen-only
+            --app-apk baseline-profile-apks/app-benchmarkProfile.apk
+            --test-apk baseline-profile-apks/macrobenchmark-benchmarkProfile.apk
 
       - name: Phase 2 build — R8-minify benchmark APK with generated Baseline Profile (emulator stopped)
         run: >-
@@ -243,19 +255,13 @@ jobs:
           APP_TRACE_DIR: ${{ github.workspace }}/app-traces/macrobenchmark-baseline-profile
         with:
           skip-sysimg-cache: 'true'
-          script: |
-            set -euo pipefail
-            test_apks=(android/benchmarks/macro/build/outputs/apk/benchmark/*.apk)
-            if [ "${#test_apks[@]}" -ne 1 ] || [ ! -f "${test_apks[0]}" ]; then
-              echo "ERROR: Expected exactly 1 benchmark test APK, found: ${test_apks[*]}" >&2
-              exit 1
-            fi
-            python3 -W error::ResourceWarning -m infra android-macrobenchmark \
-              --skip-profile-gen \
-              --keep-allure \
-              --app-apk android/app/build/outputs/apk/benchmark/app-benchmark.apk \
-              --test-apk "${test_apks[0]}" \
-              --class-filter 'com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile'
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark
+            --skip-profile-gen
+            --keep-allure
+            --app-apk android/app/build/outputs/apk/benchmark/app-benchmark.apk
+            --test-apk baseline-profile-apks/macrobenchmark-benchmark.apk
+            --class-filter 'com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile'
 
       - name: Upload CI-generated Baseline Profile
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
