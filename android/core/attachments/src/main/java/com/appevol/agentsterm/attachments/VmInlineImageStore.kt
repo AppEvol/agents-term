@@ -52,12 +52,28 @@ class VmInlineImageStore(
     private val fetch:
         suspend (tabId: String, path: String, ifNoneMatch: String?) -> VmInlineImageFetchResult,
 ) {
-    private val previewCache = LruCache<String, Bitmap>(PREVIEW_CACHE_ENTRIES)
-    private val notFoundCache = ConcurrentHashMap<String, Long>()
+    private data class CachedPreview(
+        val bitmap: Bitmap,
+        val etag: String?,
+        val validatedEpoch: Int = 0,
+    )
+
+    private data class NotFoundEntry(val atMs: Long, val validatedEpoch: Int = 0)
+
+    private val previewCache = LruCache<String, CachedPreview>(PREVIEW_CACHE_ENTRIES)
+    private val notFoundCache = ConcurrentHashMap<String, NotFoundEntry>()
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<BytesOutcome>>()
 
     private sealed interface BytesOutcome {
-        class Ready(val bytes: ByteArray, val mimeType: String) : BytesOutcome
+        class Ready(
+            val bytes: ByteArray,
+            val mimeType: String,
+            val etag: String? = null,
+            val fromCache: Boolean = false,
+            val validated: Boolean = true,
+        ) : BytesOutcome
+
+        data class PreviewUnchanged(val etag: String? = null) : BytesOutcome
 
         data object NotFound : BytesOutcome
 
@@ -70,54 +86,181 @@ class VmInlineImageStore(
     fun cachedPreview(tabId: String, path: String): VmInlineImageOutcome? {
         val key = cacheKey(tabId, path)
         previewCache.get(key)?.let {
-            return VmInlineImageOutcome.Loaded(it)
+            return VmInlineImageOutcome.Loaded(it.bitmap)
         }
-        val notFoundAt = notFoundCache[key]
-        if (notFoundAt != null) {
-            if (clockMs() - notFoundAt <= notFoundTtlMs) {
+        val entry = notFoundCache[key]
+        if (entry != null) {
+            if (clockMs() - entry.atMs <= notFoundTtlMs) {
                 return VmInlineImageOutcome.NotFound
             }
-            notFoundCache.remove(key, notFoundAt)
+            notFoundCache.remove(key, entry)
         }
         return null
     }
 
-    suspend fun loadPreview(tabId: String, path: String): VmInlineImageOutcome {
+    /**
+     * Returns whether a cached preview or 404 entry for ([tabId], [path]) has not yet been
+     * validated for [reconnectEpoch] (for example when the image card was scrolled offscreen or
+     * repositioned across a reconnect).
+     */
+    fun needsPreviewRevalidation(tabId: String, path: String, reconnectEpoch: Int): Boolean {
+        if (reconnectEpoch <= 0) return false
         val key = cacheKey(tabId, path)
         previewCache.get(key)?.let {
-            return VmInlineImageOutcome.Loaded(it)
+            return it.validatedEpoch < reconnectEpoch
         }
-        return when (val fetched = fetchBytesDeduped(tabId, path)) {
-            is BytesOutcome.Ready -> {
-                val decoded =
-                    withContext(ioDispatcher) {
-                        ImageAttachmentPreparer.decodeUprightSampled(
-                            fetched.bytes,
-                            PREVIEW_MAX_EDGE_PX,
-                        )
-                    }
-                if (decoded != null) {
-                    notFoundCache.remove(key)
-                    previewCache.put(key, decoded)
-                    VmInlineImageOutcome.Loaded(decoded)
+        notFoundCache[key]?.let {
+            return it.validatedEpoch < reconnectEpoch
+        }
+        return false
+    }
+
+    suspend fun loadPreview(
+        tabId: String,
+        path: String,
+        revalidate: Boolean = false,
+        reconnectEpoch: Int = 0,
+    ): VmInlineImageOutcome {
+        val key = cacheKey(tabId, path)
+        val existing = previewCache.get(key)
+        val staleForEpoch =
+            reconnectEpoch > 0 &&
+                (existing?.validatedEpoch ?: notFoundCache[key]?.validatedEpoch ?: 0) <
+                    reconnectEpoch
+        val effectiveRevalidate = revalidate || staleForEpoch
+        if (!effectiveRevalidate && existing != null) {
+            return VmInlineImageOutcome.Loaded(existing.bitmap)
+        }
+        if (effectiveRevalidate) {
+            notFoundCache.remove(key)
+        }
+        val fetched = fetchPreviewBytes(tabId, path, key, hasExistingBitmap = existing != null)
+        return resolvePreviewOutcome(
+            key = key,
+            fetched = fetched,
+            existing = existing,
+            effectiveRevalidate = effectiveRevalidate,
+            reconnectEpoch = reconnectEpoch,
+        )
+    }
+
+    private suspend fun fetchPreviewBytes(
+        tabId: String,
+        path: String,
+        key: String,
+        hasExistingBitmap: Boolean,
+    ): BytesOutcome =
+        when (val initial = fetchBytesDeduped(tabId, path)) {
+            is BytesOutcome.PreviewUnchanged ->
+                if (hasExistingBitmap) {
+                    initial
                 } else {
-                    markNotFound(key)
-                    VmInlineImageOutcome.NotFound
+                    fetchUnconditional(tabId, path, key)
+                }
+
+            else -> initial
+        }
+
+    private suspend fun resolvePreviewOutcome(
+        key: String,
+        fetched: BytesOutcome,
+        existing: CachedPreview?,
+        effectiveRevalidate: Boolean,
+        reconnectEpoch: Int,
+    ): VmInlineImageOutcome =
+        when (fetched) {
+            is BytesOutcome.Ready -> {
+                val epochToRecord = if (fetched.validated) reconnectEpoch else 0
+                if (canReuseExistingBitmap(existing, fetched)) {
+                    reusePreviewBitmap(key, existing!!, fetched.etag, epochToRecord)
+                } else {
+                    decodeAndStorePreview(key, fetched.bytes, fetched.etag, epochToRecord)
                 }
             }
 
+            is BytesOutcome.PreviewUnchanged ->
+                if (existing != null) {
+                    reusePreviewBitmap(key, existing, fetched.etag ?: existing.etag, reconnectEpoch)
+                } else {
+                    VmInlineImageOutcome.NotFound
+                }
+
             BytesOutcome.NotFound -> {
-                markNotFound(key)
+                markNotFound(key, reconnectEpoch)
                 VmInlineImageOutcome.NotFound
             }
 
-            is BytesOutcome.Error -> VmInlineImageOutcome.Error(fetched.message)
+            is BytesOutcome.Error ->
+                if (effectiveRevalidate && existing != null) {
+                    VmInlineImageOutcome.Loaded(existing.bitmap)
+                } else {
+                    VmInlineImageOutcome.Error(fetched.message)
+                }
+        }
+
+    private fun canReuseExistingBitmap(
+        existing: CachedPreview?,
+        fetched: BytesOutcome.Ready,
+    ): Boolean {
+        if (!fetched.fromCache || existing == null) return false
+        if (!fetched.validated) return true
+        return existing.etag != null && existing.etag == fetched.etag
+    }
+
+    private fun reusePreviewBitmap(
+        key: String,
+        existing: CachedPreview,
+        etag: String?,
+        reconnectEpoch: Int,
+    ): VmInlineImageOutcome {
+        notFoundCache.remove(key)
+        val mergedEtag = cleanEtag(etag) ?: existing.etag
+        val mergedEpoch = maxOf(existing.validatedEpoch, reconnectEpoch)
+        if (mergedEtag != existing.etag || mergedEpoch != existing.validatedEpoch) {
+            previewCache.put(
+                key,
+                existing.copy(etag = mergedEtag, validatedEpoch = mergedEpoch),
+            )
+        }
+        return VmInlineImageOutcome.Loaded(existing.bitmap)
+    }
+
+    private suspend fun decodeAndStorePreview(
+        key: String,
+        bytes: ByteArray,
+        etag: String?,
+        reconnectEpoch: Int,
+    ): VmInlineImageOutcome {
+        val decoded =
+            withContext(ioDispatcher) {
+                ImageAttachmentPreparer.decodeUprightSampled(bytes, PREVIEW_MAX_EDGE_PX)
+            }
+        return if (decoded != null) {
+            notFoundCache.remove(key)
+            val prevEpoch = previewCache.get(key)?.validatedEpoch ?: 0
+            previewCache.put(
+                key,
+                CachedPreview(
+                    bitmap = decoded,
+                    etag = cleanEtag(etag),
+                    validatedEpoch = maxOf(prevEpoch, reconnectEpoch),
+                ),
+            )
+            VmInlineImageOutcome.Loaded(decoded)
+        } else {
+            markNotFound(key, reconnectEpoch)
+            VmInlineImageOutcome.NotFound
         }
     }
 
     suspend fun loadFull(tabId: String, path: String): VmInlineImageOutcome {
         val key = cacheKey(tabId, path)
-        return when (val fetched = fetchBytesDeduped(tabId, path)) {
+        val fetched =
+            when (val initial = fetchBytesDeduped(tabId, path)) {
+                is BytesOutcome.PreviewUnchanged -> fetchUnconditional(tabId, path, key)
+                else -> initial
+            }
+        return when (fetched) {
             is BytesOutcome.Ready -> {
                 val decoded =
                     withContext(ioDispatcher) {
@@ -135,6 +278,7 @@ class VmInlineImageStore(
                 }
             }
 
+            is BytesOutcome.PreviewUnchanged,
             BytesOutcome.NotFound -> {
                 markNotFound(key)
                 VmInlineImageOutcome.NotFound
@@ -145,12 +289,20 @@ class VmInlineImageStore(
     }
 
     /** Returns raw image bytes + MIME type for sharing from the full-screen viewer. */
-    suspend fun bytesForShare(tabId: String, path: String): CachedInlineImageBytes? =
-        when (val fetched = fetchBytesDeduped(tabId, path)) {
+    suspend fun bytesForShare(tabId: String, path: String): CachedInlineImageBytes? {
+        val key = cacheKey(tabId, path)
+        val fetched =
+            when (val initial = fetchBytesDeduped(tabId, path)) {
+                is BytesOutcome.PreviewUnchanged -> fetchUnconditional(tabId, path, key)
+                else -> initial
+            }
+        return when (fetched) {
             is BytesOutcome.Ready -> CachedInlineImageBytes(fetched.bytes, fetched.mimeType)
+            is BytesOutcome.PreviewUnchanged,
             BytesOutcome.NotFound,
             is BytesOutcome.Error -> null
         }
+    }
 
     suspend fun pruneDiskCache() {
         val dir = cacheDir ?: return
@@ -158,10 +310,14 @@ class VmInlineImageStore(
         withContext(ioDispatcher) { pruneDiskCacheFolder(folder, protectedStem = null) }
     }
 
-    private fun markNotFound(key: String) {
+    private fun markNotFound(key: String, reconnectEpoch: Int = 0) {
         previewCache.remove(key)
-        notFoundCache[key] = clockMs()
+        val prevEpoch = notFoundCache[key]?.validatedEpoch ?: 0
+        notFoundCache[key] =
+            NotFoundEntry(atMs = clockMs(), validatedEpoch = maxOf(prevEpoch, reconnectEpoch))
     }
+
+    private fun cleanEtag(etag: String?): String? = etag?.trim()?.takeIf { it.isNotEmpty() }
 
     private suspend fun fetchBytesDeduped(tabId: String, path: String): BytesOutcome {
         val key = cacheKey(tabId, path)
@@ -204,6 +360,30 @@ class VmInlineImageStore(
         }
     }
 
+    private suspend fun fetchUnconditional(
+        tabId: String,
+        path: String,
+        key: String,
+    ): BytesOutcome {
+        val stem = diskStem(key)
+        return when (val retry = fetch(tabId, path, null)) {
+            is VmInlineImageFetchResult.Ok -> {
+                val etag = cleanEtag(retry.etag)
+                writeDiskEntry(stem, retry.bytes, etag, retry.mimeType)
+                BytesOutcome.Ready(retry.bytes, retry.mimeType, etag = etag)
+            }
+
+            VmInlineImageFetchResult.NotFound -> {
+                deleteDiskEntry(stem)
+                BytesOutcome.NotFound
+            }
+
+            is VmInlineImageFetchResult.NotModified -> BytesOutcome.NotFound
+
+            is VmInlineImageFetchResult.Error -> BytesOutcome.Error(retry.message)
+        }
+    }
+
     private suspend fun fetchBytesInternal(
         tabId: String,
         path: String,
@@ -211,34 +391,30 @@ class VmInlineImageStore(
     ): BytesOutcome {
         val stem = diskStem(key)
         val disk = readDiskEntry(stem)
-        val response = fetch(tabId, path, disk?.etag)
+        val requestEtag = cleanEtag(disk?.etag) ?: previewCache.get(key)?.etag
+        val response = fetch(tabId, path, requestEtag)
         return when (response) {
             is VmInlineImageFetchResult.Ok -> {
-                writeDiskEntry(stem, response.bytes, response.etag, response.mimeType)
-                BytesOutcome.Ready(response.bytes, response.mimeType)
+                val etag = cleanEtag(response.etag)
+                writeDiskEntry(stem, response.bytes, etag, response.mimeType)
+                BytesOutcome.Ready(response.bytes, response.mimeType, etag = etag)
             }
 
             is VmInlineImageFetchResult.NotModified -> {
+                val effectiveEtag = cleanEtag(response.etag) ?: requestEtag
                 if (disk != null) {
                     touchDiskEntry(stem)
-                    BytesOutcome.Ready(disk.bytes, disk.mimeType)
+                    BytesOutcome.Ready(
+                        disk.bytes,
+                        disk.mimeType,
+                        etag = effectiveEtag,
+                        fromCache = true,
+                    )
+                } else if (previewCache.get(key) != null) {
+                    BytesOutcome.PreviewUnchanged(etag = effectiveEtag)
                 } else {
                     // Server returned 304 without a readable local copy; fetch unconditionally.
-                    when (val retry = fetch(tabId, path, null)) {
-                        is VmInlineImageFetchResult.Ok -> {
-                            writeDiskEntry(stem, retry.bytes, retry.etag, retry.mimeType)
-                            BytesOutcome.Ready(retry.bytes, retry.mimeType)
-                        }
-
-                        VmInlineImageFetchResult.NotFound -> {
-                            deleteDiskEntry(stem)
-                            BytesOutcome.NotFound
-                        }
-
-                        is VmInlineImageFetchResult.NotModified -> BytesOutcome.NotFound
-
-                        is VmInlineImageFetchResult.Error -> BytesOutcome.Error(retry.message)
-                    }
+                    fetchUnconditional(tabId, path, key)
                 }
             }
 
@@ -248,9 +424,16 @@ class VmInlineImageStore(
             }
 
             is VmInlineImageFetchResult.Error -> {
-                // Offline fallback: serve the last cached copy if available.
+                // Offline fallback: serve the last cached copy if available without marking the
+                // current reconnect epoch as server-validated.
                 if (disk != null) {
-                    BytesOutcome.Ready(disk.bytes, disk.mimeType)
+                    BytesOutcome.Ready(
+                        disk.bytes,
+                        disk.mimeType,
+                        etag = cleanEtag(disk.etag),
+                        fromCache = true,
+                        validated = false,
+                    )
                 } else {
                     BytesOutcome.Error(response.message)
                 }

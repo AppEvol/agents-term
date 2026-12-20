@@ -99,6 +99,8 @@ import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
 import com.appevol.agentsterm.ui.markdown.MarkdownSearchHighlight
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
+import com.appevol.agentsterm.ui.reconnect.rememberMediaReconnectNonce
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.flow.StateFlow
@@ -483,6 +485,8 @@ internal fun ChatWorkspaceContent(
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
     searchControl: ChatSearchControl = ChatSearchControl(),
 ) {
+    val effectiveReconnectNonce =
+        LocalMediaReconnectNonce.current ?: rememberMediaReconnectNonce(isConnected = isConnected)
     val listState =
         rememberSaveable(tab.id, saver = tabScopedLazyListStateSaver(tab.id)) {
             LazyListState()
@@ -860,6 +864,7 @@ internal fun ChatWorkspaceContent(
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalMarkdownInlineImageLoader provides inlineImageLoader,
+                LocalMediaReconnectNonce provides effectiveReconnectNonce,
                 LocalChatIconPainters provides chatIconPainters,
                 LocalMessageTimeFormatter provides messageTimeFormatter,
                 LocalToolCallDetailsFlow provides toolCallDetailsFlow,
@@ -1205,11 +1210,13 @@ internal fun ChatWorkspaceContent(
     }
 
     openInlineImage?.let { target ->
-        VmInlineImageViewerDialog(
-            tabId = tab.id,
-            target = target,
-            onDismiss = { openInlineImage = null },
-        )
+        CompositionLocalProvider(LocalMediaReconnectNonce provides effectiveReconnectNonce) {
+            VmInlineImageViewerDialog(
+                tabId = tab.id,
+                target = target,
+                onDismiss = { openInlineImage = null },
+            )
+        }
     }
 }
 

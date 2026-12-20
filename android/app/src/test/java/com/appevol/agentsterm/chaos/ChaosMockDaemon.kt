@@ -6,8 +6,10 @@ import com.appevol.agentsterm.data.EditMessageRequest
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SendMessageRequest
@@ -17,10 +19,13 @@ import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
+import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.derivePinnedMessages
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -39,20 +44,37 @@ import okio.Buffer
  * attachment/artifact byte transfers.
  */
 class ChaosMockDaemon(
-    val streamEpoch: String = "epoch_chaos_1",
+    initialStreamEpoch: String = "epoch_chaos_1",
 ) : Dispatcher() {
+    data class SeededInlineImage(
+        val bytes: ByteArray,
+        val mimeType: String = "image/png",
+        val etag: String,
+    )
+
     private val lock = Any()
+    @Volatile
+    var streamEpoch: String = initialStreamEpoch
+        private set
+
     private val tabs = linkedMapOf<String, TabRecord>()
     private val messagesByTab = linkedMapOf<String, MutableList<ChatMessage>>()
     private val seqByTab = linkedMapOf<String, Long>()
+    private val truncatedAtSeqByTab = linkedMapOf<String, Long>()
     private val msgSeqByTab = linkedMapOf<String, MutableMap<String, Long>>()
     private val attachmentsByKey = linkedMapOf<Pair<String, String>, ByteArray>()
+    private val attachmentMetaByKey = linkedMapOf<Pair<String, String>, MessageAttachment>()
     private val artifactsByKey = linkedMapOf<Pair<String, String>, String>()
+    private val artifactMetaByTab = linkedMapOf<String, MutableList<HtmlArtifact>>()
+    private val inlineImagesByKey = linkedMapOf<Pair<String, String>, SeededInlineImage>()
+    private val toolDetailsByKey = linkedMapOf<Triple<String, String, String>, ToolCallItem>()
 
     private val mutationResults = linkedMapOf<String, Any>()
     private val activeSockets = CopyOnWriteArrayList<WebSocket>()
     private val nextMsgId = AtomicLong(0L)
     private val nextAttId = AtomicLong(0L)
+
+    val failAttachmentDownloads = java.util.concurrent.atomic.AtomicBoolean(false)
 
     val wsOpenCount = AtomicInteger(0)
     val wsConnectTimestampsMs = CopyOnWriteArrayList<Long>()
@@ -61,6 +83,9 @@ class ChaosMockDaemon(
     val editHttpAttempts = AtomicInteger(0)
     val interruptHttpAttempts = AtomicInteger(0)
     val uploadHttpAttempts = AtomicInteger(0)
+    val inlineImageRequests = AtomicInteger(0)
+    val inlineImageNotModifiedCount = AtomicInteger(0)
+    val toolDetailRequests = AtomicInteger(0)
 
     fun seedTab(tab: TabRecord, initialMessages: List<ChatMessage> = emptyList()) {
         synchronized(lock) {
@@ -78,8 +103,145 @@ class ChaosMockDaemon(
         }
     }
 
-    fun seedArtifact(tabId: String, artifact: HtmlArtifact, htmlContent: String) {
-        synchronized(lock) { artifactsByKey[tabId to artifact.id] = htmlContent }
+    fun seedArtifact(
+        tabId: String,
+        artifact: HtmlArtifact,
+        htmlContent: String,
+        broadcastLive: Boolean = false,
+    ) {
+        val event: WsServerEvent
+        synchronized(lock) {
+            artifactsByKey[tabId to artifact.id] = htmlContent
+            val list = artifactMetaByTab.getOrPut(tabId) { mutableListOf() }
+            val existingIdx = list.indexOfFirst { it.id == artifact.id }
+            val isUpdate = existingIdx >= 0
+            if (isUpdate) list[existingIdx] = artifact else list.add(artifact)
+            val msgId = artifact.messageId
+            if (msgId != null) {
+                val msgs = messagesByTab[tabId]
+                val mIdx = msgs?.indexOfLast { it.id == msgId } ?: -1
+                if (msgs != null && mIdx >= 0) {
+                    val cur = msgs[mIdx]
+                    val nextArts = cur.artifacts.filterNot { it.id == artifact.id } + artifact
+                    msgs[mIdx] = cur.copy(artifacts = nextArts)
+                    val seq = (seqByTab[tabId] ?: 0L) + 1L
+                    seqByTab[tabId] = seq
+                    msgSeqByTab.getOrPut(tabId) { linkedMapOf() }[msgId] = seq
+                    tabs[tabId]?.let { tabs[tabId] = it.copy(seq = seq) }
+                }
+            }
+            event =
+                if (isUpdate) {
+                    WsServerEvent.ArtifactUpdated(tabId = tabId, artifact = artifact)
+                } else {
+                    WsServerEvent.ArtifactCreated(tabId = tabId, artifact = artifact)
+                }
+        }
+        if (broadcastLive) broadcast(event)
+    }
+
+    fun seedInlineImage(
+        tabId: String,
+        path: String,
+        bytes: ByteArray,
+        etag: String,
+        mimeType: String = "image/png",
+    ) {
+        synchronized(lock) {
+            inlineImagesByKey[tabId to path] =
+                SeededInlineImage(bytes = bytes.copyOf(), mimeType = mimeType, etag = etag)
+        }
+    }
+
+    fun seedAttachment(tabId: String, attachment: MessageAttachment, bytes: ByteArray) {
+        synchronized(lock) {
+            attachmentsByKey[tabId to attachment.id] = bytes.copyOf()
+            attachmentMetaByKey[tabId to attachment.id] = attachment
+        }
+    }
+
+    fun seedToolDetail(tabId: String, messageId: String, toolCall: ToolCallItem) {
+        synchronized(lock) { toolDetailsByKey[Triple(tabId, messageId, toolCall.id)] = toolCall }
+    }
+
+    fun pushToolUpdate(
+        tabId: String,
+        messageId: String,
+        toolCall: ToolCallItem,
+        broadcastLive: Boolean = true,
+    ): Long {
+        val event: WsServerEvent.ToolUpdate
+        val seq: Long
+        synchronized(lock) {
+            seq = (seqByTab[tabId] ?: 0L) + 1L
+            seqByTab[tabId] = seq
+            val list = messagesByTab.getOrPut(tabId) { mutableListOf() }
+            val idx = list.indexOfLast { it.id == messageId }
+            if (idx >= 0) {
+                val cur = list[idx]
+                val nextTools =
+                    if (cur.toolCalls.any { it.id == toolCall.id }) {
+                        cur.toolCalls.map { if (it.id == toolCall.id) toolCall else it }
+                    } else {
+                        cur.toolCalls + toolCall
+                    }
+                list[idx] = cur.copy(toolCalls = nextTools)
+            }
+            msgSeqByTab.getOrPut(tabId) { linkedMapOf() }[messageId] = seq
+            tabs[tabId]?.let { tabs[tabId] = it.copy(seq = seq) }
+            event =
+                WsServerEvent.ToolUpdate(
+                    tabId = tabId,
+                    messageId = messageId,
+                    toolCall = toolCall,
+                    seq = seq,
+                )
+        }
+        if (broadcastLive) broadcast(event)
+        return seq
+    }
+
+    fun truncateFrom(tabId: String, fromMessageId: String, broadcastLive: Boolean = true): Long {
+        val event: WsServerEvent.MessagesTruncated
+        val seq: Long
+        synchronized(lock) {
+            val list = messagesByTab.getOrPut(tabId) { mutableListOf() }
+            val idx = list.indexOfFirst { it.id == fromMessageId }
+            if (idx >= 0) {
+                while (list.size > idx) {
+                    val removed = list.removeAt(list.lastIndex)
+                    msgSeqByTab[tabId]?.remove(removed.id)
+                }
+            }
+            seq = (seqByTab[tabId] ?: 0L) + 1L
+            seqByTab[tabId] = seq
+            truncatedAtSeqByTab[tabId] = seq
+            tabs[tabId]?.let { tabs[tabId] = it.copy(seq = seq) }
+            event =
+                WsServerEvent.MessagesTruncated(
+                    tabId = tabId,
+                    fromMessageId = fromMessageId,
+                    seq = seq,
+                )
+        }
+        if (broadcastLive) broadcast(event)
+        return seq
+    }
+
+    fun restartWithNewEpoch(newEpoch: String) {
+        val socketsToClose: List<WebSocket>
+        synchronized(lock) {
+            streamEpoch = newEpoch
+            socketsToClose = activeSockets.toList()
+            activeSockets.clear()
+        }
+        for (ws in socketsToClose) {
+            ws.close(1001, "Daemon restarting")
+        }
+    }
+
+    fun updateTabRecord(tabId: String, transform: (TabRecord) -> TabRecord) {
+        synchronized(lock) { tabs[tabId]?.let { tabs[tabId] = transform(it) } }
     }
 
     fun storedAttachmentBytes(tabId: String, attachmentId: String): ByteArray? =
@@ -188,6 +350,12 @@ class ChaosMockDaemon(
         val method = request.method
         return when (rest) {
             listOf("messages") -> dispatchMessagesRoute(tabId, method, afterSeq, request)
+            listOf("image") if method == "GET" ->
+                handleGetInlineImage(
+                    tabId = tabId,
+                    path = request.requestUrl?.queryParameter("path").orEmpty(),
+                    ifNoneMatch = request.getHeader("If-None-Match"),
+                )
             listOf("interrupt") if method == "POST" ->
                 handleInterruptTab(tabId, request.body.readUtf8())
             listOf("attachments") if method == "POST" -> handleUploadAttachment(tabId, request)
@@ -204,7 +372,13 @@ class ChaosMockDaemon(
         request: RecordedRequest,
     ): MockResponse =
         when (method) {
-            "GET" -> handleGetMessages(tabId, afterSeq)
+            "GET" ->
+                handleGetMessages(
+                    tabId = tabId,
+                    afterSeq = afterSeq,
+                    before = request.requestUrl?.queryParameter("before"),
+                    limit = request.requestUrl?.queryParameter("limit")?.toIntOrNull(),
+                )
             "POST" -> handleSendMessage(tabId, request.body.readUtf8())
             else -> MockResponse().setResponseCode(405)
         }
@@ -218,6 +392,8 @@ class ChaosMockDaemon(
         when {
             rest.size == 3 && rest[0] == "messages" && rest[2] == "edit" && method == "POST" ->
                 handleEditMessage(tabId, rest[1], request.body.readUtf8())
+            rest.size == 4 && rest[0] == "messages" && rest[2] == "tools" && method == "GET" ->
+                handleGetToolDetail(tabId, rest[1], rest[3])
             rest.size == 2 && rest[0] == "attachments" && method == "GET" ->
                 handleDownloadAttachment(tabId, rest[1])
             rest.size == 3 && rest[0] == "artifacts" && rest[2] == "content" && method == "GET" ->
@@ -287,72 +463,181 @@ class ChaosMockDaemon(
         synchronized(lock) {
             val tab = tabs[sub.tabId] ?: return null
             val allMsgs = messagesByTab[sub.tabId].orEmpty()
-            val msgSeqs = msgSeqByTab[sub.tabId].orEmpty()
+            val arts = artifactMetaByTab[sub.tabId]?.toList().orEmpty()
+            val pinned: List<PinnedMessageSummary> = derivePinnedMessages(allMsgs)
             val curSeq = seqByTab[sub.tabId] ?: 0L
-            val canIncremental = sub.streamEpoch == streamEpoch && sub.afterSeq != null
+            val truncatedAt = truncatedAtSeqByTab[sub.tabId] ?: 0L
+            val afterSeq = sub.afterSeq
+            val canIncremental =
+                sub.streamEpoch == streamEpoch && afterSeq != null && afterSeq >= truncatedAt
             if (!canIncremental) {
-                return WsServerEvent.TabSync(
-                    mode = TabSyncMode.RESET,
-                    tabId = sub.tabId,
-                    syncId = sub.syncId,
+                buildResetTabSync(sub, tab, allMsgs, arts, pinned, curSeq)
+            } else {
+                buildIncrementalTabSync(
+                    sub = sub,
                     tab = tab,
-                    messages = allMsgs.toList(),
-                    totalCount = allMsgs.size,
-                    seq = curSeq,
-                    streamEpoch = streamEpoch,
+                    allMsgs = allMsgs,
+                    msgSeqs = msgSeqByTab[sub.tabId].orEmpty(),
+                    arts = arts,
+                    pinned = pinned,
+                    curSeq = curSeq,
+                    afterSeq = afterSeq,
                 )
             }
-            val afterSeq = sub.afterSeq!!
-            val delta = allMsgs.filter { (msgSeqs[it.id] ?: 0L) > afterSeq }
-            val mode =
-                if (delta.isEmpty() && afterSeq == curSeq) TabSyncMode.UP_TO_DATE
-                else TabSyncMode.DELTA
-            val firstIdx =
-                delta.firstOrNull()?.let { first -> allMsgs.indexOfFirst { it.id == first.id } }
-                    ?: -1
-            val prevId =
-                when {
-                    delta.isEmpty() -> allMsgs.lastOrNull()?.id
-                    firstIdx > 0 -> allMsgs[firstIdx - 1].id
-                    else -> null
-                }
-            WsServerEvent.TabSync(
-                mode = mode,
-                tabId = sub.tabId,
-                syncId = sub.syncId,
-                tab = tab,
-                messages = delta,
-                totalCount = allMsgs.size,
-                seq = curSeq,
-                streamEpoch = streamEpoch,
-                prevMessageId = prevId,
-            )
         }
 
-    private fun handleGetMessages(tabId: String, afterSeq: Long?): MockResponse {
+    private fun buildResetTabSync(
+        sub: WsClientMessage.TabSubscribe,
+        tab: TabRecord,
+        allMsgs: List<ChatMessage>,
+        arts: List<HtmlArtifact>,
+        pinned: List<PinnedMessageSummary>,
+        curSeq: Long,
+    ): WsServerEvent.TabSync {
+        val pageLimit = sub.limit?.coerceAtLeast(1) ?: allMsgs.size.coerceAtLeast(1)
+        val start = (allMsgs.size - pageLimit).coerceAtLeast(0)
+        return WsServerEvent.TabSync(
+            mode = TabSyncMode.RESET,
+            tabId = sub.tabId,
+            syncId = sub.syncId,
+            tab = tab,
+            messages = allMsgs.subList(start, allMsgs.size).toList(),
+            artifacts = arts,
+            pinnedMessages = pinned,
+            hasMore = start > 0,
+            totalCount = allMsgs.size,
+            seq = curSeq,
+            streamEpoch = streamEpoch,
+        )
+    }
+
+    private fun buildIncrementalTabSync(
+        sub: WsClientMessage.TabSubscribe,
+        tab: TabRecord,
+        allMsgs: List<ChatMessage>,
+        msgSeqs: Map<String, Long>,
+        arts: List<HtmlArtifact>,
+        pinned: List<PinnedMessageSummary>,
+        curSeq: Long,
+        afterSeq: Long,
+    ): WsServerEvent.TabSync {
+        val delta = allMsgs.filter { (msgSeqs[it.id] ?: 0L) > afterSeq }
+        val mode =
+            if (delta.isEmpty() && afterSeq == curSeq) TabSyncMode.UP_TO_DATE else TabSyncMode.DELTA
+        val firstIdx =
+            delta.firstOrNull()?.let { first -> allMsgs.indexOfFirst { it.id == first.id } } ?: -1
+        val prevId =
+            when {
+                delta.isEmpty() -> allMsgs.lastOrNull()?.id
+                firstIdx > 0 -> allMsgs[firstIdx - 1].id
+                else -> null
+            }
+        return WsServerEvent.TabSync(
+            mode = mode,
+            tabId = sub.tabId,
+            syncId = sub.syncId,
+            tab = tab,
+            messages = delta,
+            artifacts = if (mode == TabSyncMode.UP_TO_DATE) emptyList() else arts,
+            pinnedMessages = if (mode == TabSyncMode.UP_TO_DATE) emptyList() else pinned,
+            hasMore = firstIdx > 0,
+            totalCount = allMsgs.size,
+            seq = curSeq,
+            streamEpoch = streamEpoch,
+            prevMessageId = prevId,
+        )
+    }
+
+    private fun handleGetMessages(
+        tabId: String,
+        afterSeq: Long?,
+        before: String?,
+        limit: Int?,
+    ): MockResponse {
         val resp =
             synchronized(lock) {
                 val tab = tabs[tabId] ?: return MockResponse().setResponseCode(404)
                 val allMsgs = messagesByTab[tabId].orEmpty()
                 val msgSeqs = msgSeqByTab[tabId].orEmpty()
                 val curSeq = seqByTab[tabId] ?: 0L
-                val incremental = afterSeq != null
-                val msgs =
-                    if (afterSeq != null) {
-                        allMsgs.filter { (msgSeqs[it.id] ?: 0L) > afterSeq }
-                    } else {
-                        allMsgs.toList()
-                    }
-                TabMessagesResponse(
-                    tab = tab,
-                    messages = msgs,
-                    totalCount = allMsgs.size,
-                    incremental = incremental,
-                    seq = curSeq,
-                    streamEpoch = streamEpoch,
-                )
+                val arts = artifactMetaByTab[tabId]?.toList().orEmpty()
+                val pinned = derivePinnedMessages(allMsgs)
+                if (before != null) {
+                    val pos =
+                        allMsgs
+                            .indexOfFirst { it.id == before }
+                            .let { if (it < 0) allMsgs.size else it }
+                    val size = (limit ?: 20).coerceAtLeast(1)
+                    val start = (pos - size).coerceAtLeast(0)
+                    TabMessagesResponse(
+                        tab = tab,
+                        messages = allMsgs.subList(start, pos).toList(),
+                        artifacts = arts,
+                        pinnedMessages = pinned,
+                        hasMore = start > 0,
+                        totalCount = allMsgs.size,
+                        incremental = false,
+                        seq = curSeq,
+                        streamEpoch = streamEpoch,
+                    )
+                } else {
+                    val incremental = afterSeq != null
+                    val msgs =
+                        if (afterSeq != null) {
+                            allMsgs.filter { (msgSeqs[it.id] ?: 0L) > afterSeq }
+                        } else {
+                            allMsgs.toList()
+                        }
+                    TabMessagesResponse(
+                        tab = tab,
+                        messages = msgs,
+                        artifacts = arts,
+                        pinnedMessages = pinned,
+                        totalCount = allMsgs.size,
+                        incremental = incremental,
+                        seq = curSeq,
+                        streamEpoch = streamEpoch,
+                    )
+                }
             }
         return jsonOk(encodeAgentsTermJson(resp))
+    }
+
+    private fun handleGetInlineImage(
+        tabId: String,
+        path: String,
+        ifNoneMatch: String?,
+    ): MockResponse {
+        inlineImageRequests.incrementAndGet()
+        val entry =
+            synchronized(lock) { inlineImagesByKey[tabId to path] }
+                ?: return MockResponse().setResponseCode(404)
+        if (ifNoneMatch != null && ifNoneMatch.trim() == entry.etag) {
+            inlineImageNotModifiedCount.incrementAndGet()
+            return MockResponse().setResponseCode(304).addHeader("ETag", entry.etag)
+        }
+        return MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", entry.mimeType)
+            .addHeader("ETag", entry.etag)
+            .setBody(Buffer().write(entry.bytes))
+    }
+
+    private fun handleGetToolDetail(
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): MockResponse {
+        toolDetailRequests.incrementAndGet()
+        val detail =
+            synchronized(lock) {
+                toolDetailsByKey[Triple(tabId, messageId, toolCallId)]
+                    ?: messagesByTab[tabId]
+                        ?.lastOrNull { it.id == messageId }
+                        ?.toolCalls
+                        ?.lastOrNull { it.id == toolCallId }
+            } ?: return MockResponse().setResponseCode(404)
+        return jsonOk(encodeAgentsTermJson(ToolCallResponse(toolCall = detail)))
     }
 
     private fun handleSendMessage(tabId: String, rawBody: String): MockResponse {
@@ -372,6 +657,28 @@ class ChaosMockDaemon(
                             agent = AgentKind.Claude,
                             cwd = "/tmp",
                         )
+                val attachments =
+                    req.attachments.orEmpty().map { id ->
+                        attachmentMetaByKey[tabId to id]
+                            ?: MessageAttachment(
+                                id = id,
+                                name = "$id.bin",
+                                mimeType = "application/octet-stream",
+                                bytes = attachmentsByKey[tabId to id]?.size?.toLong() ?: 0L,
+                            )
+                    }
+                val replyRef =
+                    req.replyToMessageId?.let { targetId ->
+                        messagesByTab[tabId]
+                            ?.lastOrNull { it.id == targetId }
+                            ?.let { target ->
+                                MessageReplyRef(
+                                    messageId = target.id,
+                                    role = target.role,
+                                    preview = target.text.take(80),
+                                )
+                            }
+                    }
                 val userMsg =
                     ChatMessage(
                         id = "msg_u_${nextMsgId.incrementAndGet()}",
@@ -379,6 +686,9 @@ class ChaosMockDaemon(
                         role = MessageRole.USER,
                         text = req.text.orEmpty(),
                         status = MessageStatus.COMPLETE,
+                        attachments = attachments,
+                        replyTo = replyRef,
+                        clientMutationId = req.clientMutationId,
                     )
                 val seq = (seqByTab[tabId] ?: 0L) + 1L
                 seqByTab[tabId] = seq
@@ -466,21 +776,26 @@ class ChaosMockDaemon(
         val attId = "att_${nextAttId.incrementAndGet()}"
         val mime = request.getHeader("Content-Type") ?: "application/octet-stream"
         val fileName = request.requestUrl?.queryParameter("filename") ?: "$attId.bin"
-        synchronized(lock) { attachmentsByKey[tabId to attId] = bytes }
-        val resp =
-            UploadAttachmentResponse(
-                attachment =
-                    MessageAttachment(
-                        id = attId,
-                        name = fileName,
-                        mimeType = mime,
-                        bytes = bytes.size.toLong(),
-                    ),
+        val meta =
+            MessageAttachment(
+                id = attId,
+                name = fileName,
+                mimeType = mime,
+                bytes = bytes.size.toLong(),
             )
+        synchronized(lock) {
+            attachmentsByKey[tabId to attId] = bytes
+            attachmentMetaByKey[tabId to attId] = meta
+        }
+        val resp = UploadAttachmentResponse(attachment = meta)
         return jsonOk(encodeAgentsTermJson(resp))
     }
 
     private fun handleDownloadAttachment(tabId: String, attId: String): MockResponse {
+        if (failAttachmentDownloads.get()) {
+            return MockResponse()
+                .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        }
         val bytes =
             synchronized(lock) { attachmentsByKey[tabId to attId] }
                 ?: return MockResponse().setResponseCode(404)

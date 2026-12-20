@@ -5,7 +5,11 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.TabMessagesResponse
@@ -20,12 +24,16 @@ import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.applySequencedMessages
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.derivePinnedMessages
 import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.prependOlderMessages
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.MESSAGES_PAGE_SIZE
+import com.appevol.agentsterm.ui.chat.ChatFeedInput
+import com.appevol.agentsterm.ui.chat.ChatFeedStore
+import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -160,8 +168,10 @@ class TabHistorySyncPbtTest {
         val messagesByTab = LinkedHashMap<String, MutableList<ChatMessage>>()
         val artifactsByTab = LinkedHashMap<String, MutableList<HtmlArtifact>>()
         val tabSeqById = LinkedHashMap<String, Long>()
+        val truncatedAtSeqByTab = LinkedHashMap<String, Long>()
         val msgUpdatedSeqByTab = LinkedHashMap<String, MutableMap<String, Long>>()
         var streamEpoch: String = "pbt_epoch_1"
+        var nextEpochNum = 2
         var failNextMessageGets = 0
         var holdGets = false
         val heldGets = ArrayList<HeldGet>()
@@ -169,6 +179,7 @@ class TabHistorySyncPbtTest {
         var nextTabSeq = 1
         var nextToolSeq = 1
         var nextArtifactSeq = 1
+        var nextAttachmentSeq = 1
         var nextTimestamp = 1_000L
 
         val currentSocket: FakeSocket?
@@ -234,6 +245,7 @@ class TabHistorySyncPbtTest {
             openTabIds.remove(tabId)
             messagesByTab.remove(tabId)
             tabSeqById.remove(tabId)
+            truncatedAtSeqByTab.remove(tabId)
             msgUpdatedSeqByTab.remove(tabId)
             artifactsByTab.remove(tabId)
             for (sock in sockets) {
@@ -280,11 +292,22 @@ class TabHistorySyncPbtTest {
             val tabId = req.tabId
             val all = messagesByTab[tabId].orEmpty().toList()
             val arts = artifactsByTab[tabId].orEmpty().toList()
+            val pinned = derivePinnedMessages(all)
             val tab = tabRecord(tabId)
             val tabSeq = tab.seq
+            val truncatedAt = truncatedAtSeqByTab[tabId] ?: 0L
             val updatedSeqs = msgUpdatedSeqByTab[tabId].orEmpty()
             val pageSize = (req.limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
-            val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+            val effectiveAfter =
+                if (
+                    req.streamEpoch == streamEpoch &&
+                        req.afterSeq != null &&
+                        req.afterSeq!! >= truncatedAt
+                ) {
+                    req.afterSeq
+                } else {
+                    null
+                }
             if (effectiveAfter == tabSeq) {
                 return WsServerEvent.TabSync(
                     tabId = tabId,
@@ -293,6 +316,7 @@ class TabHistorySyncPbtTest {
                     tab = tab,
                     messages = emptyList(),
                     artifacts = emptyList(),
+                    pinnedMessages = emptyList(),
                     hasMore = false,
                     totalCount = all.size,
                     seq = tabSeq,
@@ -310,6 +334,7 @@ class TabHistorySyncPbtTest {
                         tab = tab,
                         messages = emptyList(),
                         artifacts = emptyList(),
+                        pinnedMessages = emptyList(),
                         hasMore = false,
                         totalCount = all.size,
                         seq = tabSeq,
@@ -325,6 +350,7 @@ class TabHistorySyncPbtTest {
                         tab = tab,
                         messages = all.subList(firstPos, all.size),
                         artifacts = arts,
+                        pinnedMessages = pinned,
                         hasMore = firstPos > 0,
                         totalCount = all.size,
                         seq = tabSeq,
@@ -341,6 +367,7 @@ class TabHistorySyncPbtTest {
                 tab = tab,
                 messages = all.subList(start, all.size),
                 artifacts = arts,
+                pinnedMessages = pinned,
                 hasMore = start > 0,
                 totalCount = all.size,
                 seq = tabSeq,
@@ -417,18 +444,21 @@ class TabHistorySyncPbtTest {
         ): TabMessagesResponse {
             val all = messagesByTab[tabId].orEmpty().toList()
             val arts = artifactsByTab[tabId].orEmpty().toList()
+            val pinned = derivePinnedMessages(all)
             val tab = tabRecord(tabId)
             val tabSeq = tab.seq
+            val truncatedAt = truncatedAtSeqByTab[tabId] ?: 0L
             val updatedSeqs = msgUpdatedSeqByTab[tabId].orEmpty()
             val pageSize = (limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
             return when {
-                afterSeq != null -> {
+                afterSeq != null && afterSeq >= truncatedAt -> {
                     when {
                         afterSeq == tabSeq ->
                             TabMessagesResponse(
                                 tab = tab,
                                 messages = emptyList(),
                                 artifacts = arts,
+                                pinnedMessages = pinned,
                                 hasMore = false,
                                 totalCount = all.size,
                                 incremental = true,
@@ -446,6 +476,7 @@ class TabHistorySyncPbtTest {
                                         tab = tab,
                                         messages = emptyList(),
                                         artifacts = arts,
+                                        pinnedMessages = pinned,
                                         hasMore = false,
                                         totalCount = all.size,
                                         incremental = true,
@@ -458,6 +489,7 @@ class TabHistorySyncPbtTest {
                                         tab = tab,
                                         messages = all.subList(firstPos, all.size),
                                         artifacts = arts,
+                                        pinnedMessages = pinned,
                                         hasMore = firstPos > 0,
                                         totalCount = all.size,
                                         incremental = true,
@@ -472,6 +504,7 @@ class TabHistorySyncPbtTest {
                                         tab = tab,
                                         messages = all.subList(start, all.size),
                                         artifacts = arts,
+                                        pinnedMessages = pinned,
                                         hasMore = start > 0,
                                         totalCount = all.size,
                                         incremental = false,
@@ -487,6 +520,7 @@ class TabHistorySyncPbtTest {
                                 tab = tab,
                                 messages = all.subList(start, all.size),
                                 artifacts = arts,
+                                pinnedMessages = pinned,
                                 hasMore = start > 0,
                                 totalCount = all.size,
                                 incremental = false,
@@ -504,6 +538,7 @@ class TabHistorySyncPbtTest {
                         tab = tab,
                         messages = if (pos > 0) all.subList(start, pos) else emptyList(),
                         artifacts = arts,
+                        pinnedMessages = pinned,
                         hasMore = start > 0,
                         totalCount = all.size,
                         incremental = false,
@@ -518,6 +553,7 @@ class TabHistorySyncPbtTest {
                         tab = tab,
                         messages = all.subList(start, all.size),
                         artifacts = arts,
+                        pinnedMessages = pinned,
                         hasMore = start > 0,
                         totalCount = all.size,
                         incremental = false,
@@ -543,6 +579,10 @@ class TabHistorySyncPbtTest {
             val streaming: Boolean,
             val withTool: Boolean,
             val withArtifact: Boolean,
+            val withAttachments: Boolean = false,
+            val withReplyTo: Boolean = false,
+            val withInlineImage: Boolean = false,
+            val withSegments: Boolean = false,
             val emitWs: Boolean,
         ) : SyncAction
 
@@ -562,6 +602,19 @@ class TabHistorySyncPbtTest {
         data class FinalizeTail(val tabIdx: Int, val suffix: String, val emitWs: Boolean) :
             SyncAction
 
+        data class TogglePin(
+            val tabIdx: Int,
+            val msgIdx: Int,
+            val pinned: Boolean,
+            val emitWs: Boolean,
+        ) : SyncAction
+
+        data class TruncateTail(
+            val tabIdx: Int,
+            val fromEndOffset: Int,
+            val emitWs: Boolean,
+        ) : SyncAction
+
         data class LoadOlder(val tabIdx: Int) : SyncAction
 
         data class RetryHistory(val tabIdx: Int) : SyncAction
@@ -572,7 +625,7 @@ class TabHistorySyncPbtTest {
 
         data class ReleaseHeldGet(val oldest: Boolean) : SyncAction
 
-        data class Reconnect(val switchHost: Boolean) : SyncAction
+        data class Reconnect(val switchHost: Boolean, val bumpEpoch: Boolean = false) : SyncAction
 
         data object BackgroundForeground : SyncAction
 
@@ -644,6 +697,14 @@ class TabHistorySyncPbtTest {
                 clockMs = { virtualNowMs },
                 ioDispatcher = dispatcher,
             )
+        val feedStore =
+            ChatFeedStore(
+                scope = this,
+                ownerDispatcher = dispatcher,
+                parseDispatcher = dispatcher,
+                clockMs = { virtualNowMs },
+            )
+        feedStore.observeWorkspace(chromeState = repo.chromeState, tabStoreFor = repo::tabStore)
 
         // Start with one initial tab so every scenario immediately exercises live sync.
         val t0 = api.createServerTab(initialMessages = 3)
@@ -673,20 +734,25 @@ class TabHistorySyncPbtTest {
                 bumpClock = { deltaMs -> virtualNowMs += deltaMs },
             )
 
-        for ((step, action) in actions.withIndex()) {
-            executeSyncAction(ctx, action)
-            runCurrent()
-            assertStepInvariants(
-                stepLabel = "step #$step ($action)",
-                api = api,
-                repo = repo,
-            )
-        }
+        try {
+            for ((step, action) in actions.withIndex()) {
+                executeSyncAction(ctx, action)
+                runCurrent()
+                assertStepInvariants(
+                    stepLabel = "step #$step ($action)",
+                    api = api,
+                    repo = repo,
+                )
+            }
 
-        quiesceAndVerify(api, repo, virtualNowMs) { deltaMs ->
-            advanceTimeBy(deltaMs)
-            virtualNowMs += deltaMs
-            runCurrent()
+            quiesceAndVerify(api, repo, feedStore, this, dispatcher, virtualNowMs) { deltaMs ->
+                advanceTimeBy(deltaMs)
+                virtualNowMs += deltaMs
+                runCurrent()
+            }
+        } finally {
+            feedStore.close()
+            repo.close()
         }
     }
 
@@ -709,6 +775,8 @@ class TabHistorySyncPbtTest {
             is SyncAction.EmitDelta -> applyEmitDelta(ctx.api, action)
             is SyncAction.UpdateToolStatus -> applyUpdateToolStatus(ctx.api, action)
             is SyncAction.FinalizeTail -> applyFinalizeTail(ctx.api, action)
+            is SyncAction.TogglePin -> applyTogglePin(ctx.api, action)
+            is SyncAction.TruncateTail -> applyTruncateTail(ctx.api, action)
             is SyncAction.LoadOlder ->
                 pickOpenTab(ctx.api, action.tabIdx)?.let(ctx.repo::loadOlderMessages)
             is SyncAction.RetryHistory ->
@@ -722,7 +790,7 @@ class TabHistorySyncPbtTest {
                 if (!action.hold) ctx.api.releaseAllHeld()
             }
             is SyncAction.ReleaseHeldGet -> ctx.api.releaseHeld(action.oldest)
-            is SyncAction.Reconnect -> executeReconnect(ctx, action.switchHost)
+            is SyncAction.Reconnect -> executeReconnect(ctx, action.switchHost, action.bumpEpoch)
             SyncAction.BackgroundForeground -> {
                 ctx.repo.onBackground()
                 ctx.bumpClock(2_500L)
@@ -751,9 +819,16 @@ class TabHistorySyncPbtTest {
         ctx.repo.deleteTab(tabId)
     }
 
-    private fun executeReconnect(ctx: SyncRunContext, switchHost: Boolean) {
+    private fun executeReconnect(
+        ctx: SyncRunContext,
+        switchHost: Boolean,
+        bumpEpoch: Boolean,
+    ) {
         ctx.api.holdGets = false
         ctx.api.releaseAllHeld()
+        if (bumpEpoch) {
+            ctx.api.streamEpoch = "pbt_epoch_${ctx.api.nextEpochNum++}"
+        }
         ctx.api.currentSocket?.emitClosed("simulated_drop")
         if (switchHost) {
             ctx.config = ctx.config.copy(port = if (ctx.config.port == 7501) 7502 else 7501)
@@ -776,6 +851,9 @@ class TabHistorySyncPbtTest {
     private fun quiesceAndVerify(
         api: OracleApiClient,
         repo: AgentsTermRepository,
+        feedStore: ChatFeedStore,
+        scope: kotlinx.coroutines.CoroutineScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         virtualNowMs: Long,
         advance: (Long) -> Unit,
     ) {
@@ -789,7 +867,7 @@ class TabHistorySyncPbtTest {
             repo.retryTabHistory(activeId)
             advance(0L)
         }
-        assertQuiescenceInvariants(api, repo, virtualNowMs, advance)
+        assertQuiescenceInvariants(api, repo, feedStore, scope, dispatcher, virtualNowMs, advance)
     }
 
     private fun applyAppendMessage(api: OracleApiClient, action: SyncAction.AppendMessage) {
@@ -797,43 +875,25 @@ class TabHistorySyncPbtTest {
         val list = api.messagesByTab[tabId] ?: return
         val ts = api.nextTimestamp++
         val id = "m${api.nextMsgSeq++}"
-        val tools =
-            if (action.withTool) {
-                listOf(
-                    ToolCallItem(
-                        id = "tc_${api.nextToolSeq++}",
-                        name = "Bash",
-                        inputSummary = "echo $id",
-                        status =
-                            if (action.streaming) ToolCallStatus.RUNNING else ToolCallStatus.DONE,
-                    ),
-                )
-            } else {
-                emptyList()
-            }
-        val artifacts =
-            if (action.withArtifact) {
-                val art =
-                    HtmlArtifact(
-                        id = "art_${api.nextArtifactSeq++}",
-                        tabId = tabId,
-                        messageId = id,
-                        title = "Art $id",
-                        createdAt = ts,
-                    )
-                api.artifactsByTab.getOrPut(tabId) { ArrayList() }.add(art)
-                listOf(art)
-            } else {
-                emptyList()
-            }
+        val isAssistant =
+            action.streaming || action.withTool || action.withArtifact || action.withInlineImage
+        val tools = buildSampleTools(api, id, action)
+        val artifacts = buildSampleArtifacts(api, tabId, id, ts, action)
+        val attachments = buildSampleAttachments(api, isAssistant, action)
+        val replyTo = buildSampleReplyTo(list, action)
+        val bodyText = buildSampleBodyText(id, isAssistant, action)
+        val segments = buildSampleSegments(isAssistant, bodyText, tools, action)
         val msg =
             ChatMessage(
                 id = id,
                 tabId = tabId,
-                role = if (action.streaming) MessageRole.ASSISTANT else MessageRole.USER,
-                text = "body_$id",
+                role = if (isAssistant) MessageRole.ASSISTANT else MessageRole.USER,
+                text = bodyText,
                 toolCalls = tools,
+                segments = segments,
+                attachments = attachments,
                 artifacts = artifacts,
+                replyTo = replyTo,
                 status = if (action.streaming) MessageStatus.STREAMING else MessageStatus.COMPLETE,
                 createdAt = ts,
                 updatedAt = ts,
@@ -845,6 +905,156 @@ class TabHistorySyncPbtTest {
                 tabId,
                 WsServerEvent.MessageCreated(tabId = tabId, seq = seq, message = msg),
             )
+        }
+    }
+
+    private fun buildSampleTools(
+        api: OracleApiClient,
+        msgId: String,
+        action: SyncAction.AppendMessage,
+    ): List<ToolCallItem> {
+        if (!action.withTool) return emptyList()
+        return listOf(
+            ToolCallItem(
+                id = "tc_${api.nextToolSeq++}",
+                name = "Bash",
+                inputSummary = "echo $msgId",
+                status = if (action.streaming) ToolCallStatus.RUNNING else ToolCallStatus.DONE,
+            ),
+        )
+    }
+
+    private fun buildSampleArtifacts(
+        api: OracleApiClient,
+        tabId: String,
+        msgId: String,
+        ts: Long,
+        action: SyncAction.AppendMessage,
+    ): List<HtmlArtifact> {
+        if (!action.withArtifact) return emptyList()
+        val art =
+            HtmlArtifact(
+                id = "art_${api.nextArtifactSeq++}",
+                tabId = tabId,
+                messageId = msgId,
+                title = "Art $msgId",
+                sha256 = "sha_$msgId",
+                createdAt = ts,
+            )
+        api.artifactsByTab.getOrPut(tabId) { ArrayList() }.add(art)
+        return listOf(art)
+    }
+
+    private fun buildSampleAttachments(
+        api: OracleApiClient,
+        isAssistant: Boolean,
+        action: SyncAction.AppendMessage,
+    ): List<MessageAttachment> {
+        if (isAssistant || !action.withAttachments) return emptyList()
+        val imgId = "att_${api.nextAttachmentSeq++}"
+        val fileId = "att_${api.nextAttachmentSeq++}"
+        return listOf(
+            MessageAttachment(
+                id = imgId,
+                name = "$imgId.png",
+                mimeType = "image/png",
+                bytes = 1_024L,
+            ),
+            MessageAttachment(
+                id = fileId,
+                name = "$fileId.pdf",
+                mimeType = "application/pdf",
+                bytes = 4_096L,
+            ),
+        )
+    }
+
+    private fun buildSampleReplyTo(
+        list: List<ChatMessage>,
+        action: SyncAction.AppendMessage,
+    ): MessageReplyRef? {
+        if (!action.withReplyTo || list.isEmpty()) return null
+        val target = list[Math.floorMod(action.tabIdx, list.size)]
+        return MessageReplyRef(
+            messageId = target.id,
+            role = target.role,
+            preview = target.text.take(40),
+        )
+    }
+
+    private fun buildSampleBodyText(
+        msgId: String,
+        isAssistant: Boolean,
+        action: SyncAction.AppendMessage,
+    ): String =
+        if (isAssistant && action.withInlineImage) {
+            "body_$msgId\n\n![img $msgId](/tmp/pbt_$msgId.png)"
+        } else {
+            "body_$msgId"
+        }
+
+    private fun buildSampleSegments(
+        isAssistant: Boolean,
+        bodyText: String,
+        tools: List<ToolCallItem>,
+        action: SyncAction.AppendMessage,
+    ): List<MessageSegment> {
+        if (!isAssistant || !action.withSegments || tools.isEmpty()) return emptyList()
+        return listOf(
+            MessageSegment(type = MessageSegmentType.TEXT, text = bodyText),
+            MessageSegment(type = MessageSegmentType.TOOL, toolCallId = tools.first().id),
+        )
+    }
+
+    private fun applyTogglePin(api: OracleApiClient, action: SyncAction.TogglePin) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        if (list.isEmpty()) return
+        val pos = Math.floorMod(action.msgIdx, list.size)
+        val cur = list[pos]
+        if (cur.pinned == action.pinned) return
+        val updated =
+            cur.copy(
+                pinned = action.pinned,
+                pinnedAt = if (action.pinned) api.nextTimestamp++ else null,
+            )
+        list[pos] = updated
+        val seq = api.bumpSeq(tabId, updated.id)
+        if (action.emitWs) {
+            api.emitLiveTailIfSubscribed(
+                tabId,
+                WsServerEvent.MessageUpdated(tabId = tabId, seq = seq, message = updated),
+            )
+        }
+    }
+
+    private fun applyTruncateTail(api: OracleApiClient, action: SyncAction.TruncateTail) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        if (list.size <= 1) return
+        val cutFrom = (list.size - action.fromEndOffset.coerceIn(1, list.size - 1)).coerceAtLeast(1)
+        val fromId = list[cutFrom].id
+        val removedIds = HashSet<String>()
+        while (list.size > cutFrom) {
+            val removed = list.removeAt(list.lastIndex)
+            removedIds.add(removed.id)
+            api.msgUpdatedSeqByTab[tabId]?.remove(removed.id)
+        }
+        api.artifactsByTab[tabId]?.removeAll { it.messageId in removedIds }
+        val seq = api.bumpSeq(tabId, null)
+        api.truncatedAtSeqByTab[tabId] = seq
+        if (action.emitWs) {
+            api.emitLiveTailIfSubscribed(
+                tabId,
+                WsServerEvent.MessagesTruncated(
+                    tabId = tabId,
+                    seq = seq,
+                    fromMessageId = fromId,
+                    pinnedMessages = derivePinnedMessages(list),
+                    remainingCount = list.size,
+                ),
+            )
+            api.emitWorkspaceEvent(WsServerEvent.TabUpdated(tab = api.tabRecord(tabId)))
         }
     }
 
@@ -1025,6 +1235,9 @@ class TabHistorySyncPbtTest {
     private fun assertQuiescenceInvariants(
         api: OracleApiClient,
         repo: AgentsTermRepository,
+        feedStore: ChatFeedStore,
+        scope: kotlinx.coroutines.CoroutineScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         virtualNowMs: Long,
         advance: (Long) -> Unit,
     ) {
@@ -1097,8 +1310,54 @@ class TabHistorySyncPbtTest {
             assertEquals("Text mismatch for ${s.id}", s.text, l.text)
             assertEquals("Status mismatch for ${s.id}", s.status, l.status)
             assertEquals("ToolCalls mismatch for ${s.id}", s.toolCalls, l.toolCalls)
+            assertEquals("Segments mismatch for ${s.id}", s.segments, l.segments)
+            assertEquals("Attachments mismatch for ${s.id}", s.attachments, l.attachments)
             assertEquals("Artifacts mismatch for ${s.id}", s.artifacts, l.artifacts)
+            assertEquals("ReplyTo mismatch for ${s.id}", s.replyTo, l.replyTo)
+            assertEquals("Pinned mismatch for ${s.id}", s.pinned, l.pinned)
+            assertEquals("PinnedAt mismatch for ${s.id}", s.pinnedAt, l.pinnedAt)
         }
+        assertEquals(
+            "Pinned summaries mismatch for $tabId",
+            derivePinnedMessages(fullServer),
+            repo.tabStore(tabId)?.pinnedMessages?.value.orEmpty(),
+        )
+
+        // Verify the live ChatFeedStore (accumulated across all deltas, truncations, and
+        // reconnects) matches a fresh cold ChatTabFeedPipeline build from the server oracle.
+        advance(100L)
+        feedStore.syncNow()
+        advance(100L)
+        val liveFeed = feedStore.activeFeed.value
+        val activeRecord = requireNotNull(repo.chromeState.value.activeTab)
+        val coldPipeline =
+            ChatTabFeedPipeline(
+                tabId = tabId,
+                scope = scope,
+                parseDispatcher = dispatcher,
+                syncThresholdChars = Int.MAX_VALUE,
+            )
+        val coldSnapshot =
+            coldPipeline.update(
+                ChatFeedInput.fromTab(
+                    tab = activeRecord,
+                    messages = fullServer,
+                    tabArtifacts = api.artifactsByTab[tabId].orEmpty().toList(),
+                    useLiveStatusDetailFlow = true,
+                ),
+            )
+        coldPipeline.close()
+        assertEquals("ChatFeedStore tabId mismatch", tabId, liveFeed.tabId)
+        assertEquals(
+            "ChatFeedStore message IDs diverged from cold build",
+            coldSnapshot.messages.map { it.id },
+            liveFeed.snapshot.messages.map { it.id },
+        )
+        assertEquals(
+            "ChatFeedStore item keys diverged from cold build",
+            coldSnapshot.items.map { it.key },
+            liveFeed.snapshot.items.map { it.key },
+        )
 
         // If all messages are finalized, reconnecting with an unchanged snapshot must issue 0 GETs.
         if (fullServer.none { it.status == MessageStatus.STREAMING }) {
@@ -1417,6 +1676,10 @@ class TabHistorySyncPbtTest {
                                 streaming = rng.nextBoolean(),
                                 withTool = rng.chance(1, 3),
                                 withArtifact = rng.chance(1, 4),
+                                withAttachments = rng.chance(1, 3),
+                                withReplyTo = rng.chance(1, 3),
+                                withInlineImage = rng.chance(1, 4),
+                                withSegments = rng.chance(1, 2),
                                 emitWs = rng.chance(3, 4),
                             )
                         },
@@ -1449,12 +1712,35 @@ class TabHistorySyncPbtTest {
                                 emitWs = rng.chance(3, 4),
                             )
                         },
+                    2 to
+                        {
+                            SyncAction.TogglePin(
+                                tabIdx = rng.nextInt(6),
+                                msgIdx = rng.nextInt(25),
+                                pinned = rng.nextBoolean(),
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
+                    1 to
+                        {
+                            SyncAction.TruncateTail(
+                                tabIdx = rng.nextInt(6),
+                                fromEndOffset = rng.nextInt(1, 4),
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
                     2 to { SyncAction.LoadOlder(rng.nextInt(6)) },
                     1 to { SyncAction.RetryHistory(rng.nextInt(6)) },
                     2 to { SyncAction.FailNextGets(rng.nextInt(1, 3)) },
                     2 to { SyncAction.ToggleHoldGets(rng.nextBoolean()) },
                     2 to { SyncAction.ReleaseHeldGet(rng.nextBoolean()) },
-                    2 to { SyncAction.Reconnect(switchHost = rng.chance(1, 4)) },
+                    2 to
+                        {
+                            SyncAction.Reconnect(
+                                switchHost = rng.chance(1, 4),
+                                bumpEpoch = rng.chance(1, 3),
+                            )
+                        },
                     2 to { SyncAction.BackgroundForeground },
                     2 to { SyncAction.AdvanceTime(rng.pick(listOf(30L, 80L, 1_100L))) },
                 ),

@@ -28,11 +28,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -65,6 +65,7 @@ import com.appevol.agentsterm.attachments.VmInlineImageStore
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownInlineImageLoader
 import com.appevol.agentsterm.ui.markdown.MarkdownInlineImageResult
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -105,8 +106,28 @@ private class TabVmInlineImageLoader(
     override fun cachedPreview(path: String): MarkdownInlineImageResult? =
         store.cachedPreview(tabId, path)?.toMarkdownResult()
 
+    override fun needsPreviewRevalidation(path: String, reconnectNonce: Int): Boolean =
+        store.needsPreviewRevalidation(tabId, path, reconnectNonce)
+
     override suspend fun loadPreview(path: String): MarkdownInlineImageResult =
         store.loadPreview(tabId, path).toMarkdownResult()
+
+    override suspend fun loadPreview(
+        path: String,
+        reconnectNonce: Int,
+    ): MarkdownInlineImageResult =
+        store.loadPreview(tabId, path, reconnectEpoch = reconnectNonce).toMarkdownResult()
+
+    override suspend fun revalidatePreview(path: String): MarkdownInlineImageResult =
+        store.loadPreview(tabId, path, revalidate = true).toMarkdownResult()
+
+    override suspend fun revalidatePreview(
+        path: String,
+        reconnectNonce: Int,
+    ): MarkdownInlineImageResult =
+        store
+            .loadPreview(tabId, path, revalidate = true, reconnectEpoch = reconnectNonce)
+            .toMarkdownResult()
 
     override suspend fun loadFull(path: String): MarkdownInlineImageResult =
         store.loadFull(tabId, path).toMarkdownResult()
@@ -145,33 +166,32 @@ internal fun VmInlineImageViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val store = LocalVmInlineImages.current
+    val reconnectNonce = LocalMediaReconnectNonce.current ?: 0
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var retryTick by remember(tabId, target.path) { mutableIntStateOf(0) }
+    var retryTick by remember(store, tabId, target.path) { mutableIntStateOf(0) }
     var isSharing by remember(tabId, target.path) { mutableStateOf(false) }
-
-    val state by
-        produceState<InlineViewerState>(
-            InlineViewerState.Loading,
-            store,
-            tabId,
-            target.path,
-            retryTick,
-        ) {
-            value = InlineViewerState.Loading
-            if (store == null) {
-                value = InlineViewerState.Unavailable
-                return@produceState
-            }
-            value =
-                when (val outcome = store.loadFull(tabId, target.path)) {
-                    is VmInlineImageOutcome.Loaded ->
-                        InlineViewerState.Loaded(outcome.bitmap.asImageBitmap())
-                    VmInlineImageOutcome.NotFound -> InlineViewerState.Unavailable
-                    is VmInlineImageOutcome.Error -> InlineViewerState.Error(outcome.message)
-                }
+    var state by
+        remember(store, tabId, target.path) {
+            mutableStateOf<InlineViewerState>(InlineViewerState.Loading)
         }
+
+    LaunchedEffect(store, tabId, target.path, retryTick, reconnectNonce) {
+        if (state is InlineViewerState.Loaded) return@LaunchedEffect
+        state = InlineViewerState.Loading
+        if (store == null) {
+            state = InlineViewerState.Unavailable
+            return@LaunchedEffect
+        }
+        state =
+            when (val outcome = store.loadFull(tabId, target.path)) {
+                is VmInlineImageOutcome.Loaded ->
+                    InlineViewerState.Loaded(outcome.bitmap.asImageBitmap())
+                VmInlineImageOutcome.NotFound -> InlineViewerState.Unavailable
+                is VmInlineImageOutcome.Error -> InlineViewerState.Error(outcome.message)
+            }
+    }
 
     val title =
         remember(target) {

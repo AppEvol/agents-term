@@ -2,6 +2,7 @@ package com.appevol.agentsterm.ui
 
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -12,6 +13,7 @@ import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
 import com.appevol.agentsterm.ui.settings.AppearanceScreen
 import com.appevol.agentsterm.ui.settings.SettingsDebugActions
 import com.appevol.agentsterm.ui.settings.SettingsDebugState
@@ -95,109 +97,116 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         activeHistoryFlow = viewModel.historyController.activeTabHistoryState,
     )
 
-    when (val currentRoute = route) {
-        is AppRoute.Settings -> {
-            val debugUploadState by
-                viewModel.debugController.debugUploadState.collectAsStateWithLifecycle()
-            val debugEventCount by
-                viewModel.debugController.debugEventCount.collectAsStateWithLifecycle()
-            val debugEventRevision by
-                viewModel.debugController.debugEventRevision.collectAsStateWithLifecycle()
-            val hasLastCrash by viewModel.debugController.hasLastCrash.collectAsStateWithLifecycle()
-            val cachedSettingsScreenshot by
-                viewModel.debugController.cachedSettingsScreenshot.collectAsStateWithLifecycle()
-            val interruptedTabsUiState by
-                viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
-            SettingsScreen(
-                workspaceState = state,
-                sshProfile = sshProfile,
-                debugState =
-                    SettingsDebugState(
-                        settings = debugSettings,
-                        uploadState = debugUploadState,
-                        eventCount = debugEventCount,
-                        eventRevision = debugEventRevision,
-                        hasLastCrash = hasLastCrash,
-                        cachedWorkspaceScreenshotBase64 = cachedSettingsScreenshot,
-                        recentEventsProvider = { viewModel.debugController.recentDebugEvents() },
-                    ),
-                debugActions =
-                    SettingsDebugActions(
-                        onUpdateSettings = { viewModel.debugController.updateDebugSettings(it) },
-                        onUploadDumpToVm = { note, shot ->
-                            viewModel.debugController.uploadDebugDumpToVm(
-                                note = note,
-                                screenshotBase64 = shot,
-                            )
-                        },
-                        onExportOfflineZip = { note, shot ->
-                            viewModel.debugController.createOfflineDebugZip(
-                                note = note,
-                                screenshotBase64 = shot,
-                            )
-                        },
-                        onClearBuffer = { viewModel.debugController.clearDebugLogs() },
-                    ),
-                appTheme = appTheme,
-                ptyTheme = ptyTheme,
-                onOpenAppearance = { viewModel.openAppearanceSettings() },
-                onBack = { viewModel.closeAppSettings() },
-                onOpenVmConnection = { viewModel.openConnectionSettings() },
-                onUpdateDaemon = { viewModel.openDaemonUpdate() },
-                daemonUpdateUiState = daemonUpdateUiState,
-                daemonUpdateActions = daemonUpdateActions,
-                autoContinueInterruptedTabs = interruptedTabsUiState.isAutoContinueEnabled,
-                onSetAutoContinueInterruptedTabs = viewModel::setAutoContinueInterruptedTabs,
-                appUpdateState = appUpdateState,
-                onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
-            )
-        }
+    CompositionLocalProvider(LocalMediaReconnectNonce provides state.connectionEpoch) {
+        when (val currentRoute = route) {
+            is AppRoute.Settings -> {
+                val debugUploadState by
+                    viewModel.debugController.debugUploadState.collectAsStateWithLifecycle()
+                val debugEventCount by
+                    viewModel.debugController.debugEventCount.collectAsStateWithLifecycle()
+                val debugEventRevision by
+                    viewModel.debugController.debugEventRevision.collectAsStateWithLifecycle()
+                val hasLastCrash by
+                    viewModel.debugController.hasLastCrash.collectAsStateWithLifecycle()
+                val cachedSettingsScreenshot by
+                    viewModel.debugController.cachedSettingsScreenshot.collectAsStateWithLifecycle()
+                val interruptedTabsUiState by
+                    viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    workspaceState = state,
+                    sshProfile = sshProfile,
+                    debugState =
+                        SettingsDebugState(
+                            settings = debugSettings,
+                            uploadState = debugUploadState,
+                            eventCount = debugEventCount,
+                            eventRevision = debugEventRevision,
+                            hasLastCrash = hasLastCrash,
+                            cachedWorkspaceScreenshotBase64 = cachedSettingsScreenshot,
+                            recentEventsProvider = {
+                                viewModel.debugController.recentDebugEvents()
+                            },
+                        ),
+                    debugActions =
+                        SettingsDebugActions(
+                            onUpdateSettings = {
+                                viewModel.debugController.updateDebugSettings(it)
+                            },
+                            onUploadDumpToVm = { note, shot ->
+                                viewModel.debugController.uploadDebugDumpToVm(
+                                    note = note,
+                                    screenshotBase64 = shot,
+                                )
+                            },
+                            onExportOfflineZip = { note, shot ->
+                                viewModel.debugController.createOfflineDebugZip(
+                                    note = note,
+                                    screenshotBase64 = shot,
+                                )
+                            },
+                            onClearBuffer = { viewModel.debugController.clearDebugLogs() },
+                        ),
+                    appTheme = appTheme,
+                    ptyTheme = ptyTheme,
+                    onOpenAppearance = { viewModel.openAppearanceSettings() },
+                    onBack = { viewModel.closeAppSettings() },
+                    onOpenVmConnection = { viewModel.openConnectionSettings() },
+                    onUpdateDaemon = { viewModel.openDaemonUpdate() },
+                    daemonUpdateUiState = daemonUpdateUiState,
+                    daemonUpdateActions = daemonUpdateActions,
+                    autoContinueInterruptedTabs = interruptedTabsUiState.isAutoContinueEnabled,
+                    onSetAutoContinueInterruptedTabs = viewModel::setAutoContinueInterruptedTabs,
+                    appUpdateState = appUpdateState,
+                    onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
+                )
+            }
 
-        is AppRoute.Appearance -> {
-            AppearanceScreen(
-                appTheme = appTheme,
-                onSelectTheme = viewModel::setAppTheme,
-                ptyTheme = ptyTheme,
-                onSelectPtyTheme = viewModel::setPtyTheme,
-                onBack = { viewModel.closeAppearanceSettings() },
-            )
-        }
+            is AppRoute.Appearance -> {
+                AppearanceScreen(
+                    appTheme = appTheme,
+                    onSelectTheme = viewModel::setAppTheme,
+                    ptyTheme = ptyTheme,
+                    onSelectPtyTheme = viewModel::setPtyTheme,
+                    onBack = { viewModel.closeAppearanceSettings() },
+                )
+            }
 
-        is AppRoute.Connect -> {
-            ConnectScreen(
-                state =
-                    ConnectScreenState(
-                        initialConfig = state.config,
-                        sshProfile = sshProfile,
-                        bootstrapState = bootstrapState,
-                        pendingPairing = pendingPairing,
-                        pendingSshAutofill = pendingSshAutofill,
-                        pendingSavedVm = pendingSavedVm,
-                        savedVms = savedVms,
-                        isTesting = isTesting,
-                        errorMessage = state.connectionError,
-                        canCancel = state.config.isValid,
-                        preferSshMode =
-                            currentRoute.preferSsh ||
-                                (state.connectionState == ConnectionState.AUTH_ERROR &&
-                                    sshProfile.username.isNotBlank()),
-                    ),
-                actions = connectActions,
-            )
-        }
+            is AppRoute.Connect -> {
+                ConnectScreen(
+                    state =
+                        ConnectScreenState(
+                            initialConfig = state.config,
+                            sshProfile = sshProfile,
+                            bootstrapState = bootstrapState,
+                            pendingPairing = pendingPairing,
+                            pendingSshAutofill = pendingSshAutofill,
+                            pendingSavedVm = pendingSavedVm,
+                            savedVms = savedVms,
+                            isTesting = isTesting,
+                            errorMessage = state.connectionError,
+                            canCancel = state.config.isValid,
+                            preferSshMode =
+                                currentRoute.preferSsh ||
+                                    (state.connectionState == ConnectionState.AUTH_ERROR &&
+                                        sshProfile.username.isNotBlank()),
+                        ),
+                    actions = connectActions,
+                )
+            }
 
-        AppRoute.Workspace ->
-            WorkspaceScreen(
-                viewModel = viewModel,
-                state = state,
-                debugSettings = debugSettings,
-                ptyPalette = ptyPalette,
-                appUpdateState = appUpdateState,
-                sshProfile = sshProfile,
-                daemonUpdateUiState = daemonUpdateUiState,
-                daemonUpdateActions = daemonUpdateActions,
-                tabDrafts = tabDrafts,
-            )
+            AppRoute.Workspace ->
+                WorkspaceScreen(
+                    viewModel = viewModel,
+                    state = state,
+                    debugSettings = debugSettings,
+                    ptyPalette = ptyPalette,
+                    appUpdateState = appUpdateState,
+                    sshProfile = sshProfile,
+                    daemonUpdateUiState = daemonUpdateUiState,
+                    daemonUpdateActions = daemonUpdateActions,
+                    tabDrafts = tabDrafts,
+                )
+        }
     }
 }
 

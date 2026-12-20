@@ -27,10 +27,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.markdown.ui.R
 import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.reconnect.LocalMediaReconnectNonce
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -71,8 +73,27 @@ interface MarkdownInlineImageLoader {
     /** Fast synchronous memory cache lookup so `LazyColumn` scroll never flickers. */
     fun cachedPreview(path: String): MarkdownInlineImageResult?
 
+    /**
+     * Returns whether a cached preview for [path] has not yet been validated for [reconnectNonce].
+     */
+    fun needsPreviewRevalidation(path: String, reconnectNonce: Int): Boolean = false
+
     /** Loads a display-sized preview bitmap for inline rendering in the chat feed. */
     suspend fun loadPreview(path: String): MarkdownInlineImageResult
+
+    /** Loads a preview bitmap and records it as validated for [reconnectNonce]. */
+    suspend fun loadPreview(path: String, reconnectNonce: Int): MarkdownInlineImageResult =
+        loadPreview(path)
+
+    /**
+     * Revalidates [path] after reconnect or explicit retry, keeping any cached bitmap intact on 304
+     * or transient error.
+     */
+    suspend fun revalidatePreview(path: String): MarkdownInlineImageResult = loadPreview(path)
+
+    /** Revalidates [path] and records it as validated for [reconnectNonce]. */
+    suspend fun revalidatePreview(path: String, reconnectNonce: Int): MarkdownInlineImageResult =
+        revalidatePreview(path)
 
     /** Loads a higher-resolution bitmap for the full-screen zoom viewer. */
     suspend fun loadFull(path: String): MarkdownInlineImageResult
@@ -280,23 +301,42 @@ private fun InlineImageCard(
     isStrip: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var retryTick by remember(spec.path) { mutableIntStateOf(0) }
-    val initial =
-        remember(loader, spec.path, retryTick) {
-            if (retryTick == 0) {
+    val reconnectNonce = LocalMediaReconnectNonce.current ?: 0
+    var retryTick by remember(loader, spec.path) { mutableIntStateOf(0) }
+    var lastHandledReconnect by remember(loader, spec.path) { mutableIntStateOf(reconnectNonce) }
+    var state by
+        remember(loader, spec.path) {
+            mutableStateOf<CardLoadState>(
                 loader.cachedPreview(spec.path)?.let { CardLoadState.Done(it) }
-                    ?: CardLoadState.Loading
+                    ?: CardLoadState.Loading,
+            )
+        }
+    LaunchedEffect(loader, spec.path, retryTick, reconnectNonce) {
+        val isReconnect = reconnectNonce != lastHandledReconnect
+        if (isReconnect) {
+            lastHandledReconnect = reconnectNonce
+        }
+        val current = state
+        val isStaleForReconnect = loader.needsPreviewRevalidation(spec.path, reconnectNonce)
+        val shouldRevalidate = retryTick > 0 || isReconnect || isStaleForReconnect
+        val shouldFetch = shouldRevalidate || current is CardLoadState.Loading
+        if (!shouldFetch) return@LaunchedEffect
+        val alreadyLoaded =
+            current is CardLoadState.Done && current.result is MarkdownInlineImageResult.Loaded
+        if (!alreadyLoaded) {
+            state = CardLoadState.Loading
+        }
+        val result =
+            if (shouldRevalidate) {
+                loader.revalidatePreview(spec.path, reconnectNonce)
             } else {
-                CardLoadState.Loading
+                loader.loadPreview(spec.path, reconnectNonce)
             }
+        if (alreadyLoaded && result is MarkdownInlineImageResult.Error) {
+            return@LaunchedEffect
         }
-    val state by
-        produceState<CardLoadState>(initial, loader, spec.path, retryTick) {
-            if (retryTick > 0 || value is CardLoadState.Loading) {
-                value = CardLoadState.Loading
-                value = CardLoadState.Done(loader.loadPreview(spec.path))
-            }
-        }
+        state = CardLoadState.Done(result)
+    }
     val fileName = remember(spec.path) { inlineImageDisplayName(spec.path) }
 
     when (val current = state) {

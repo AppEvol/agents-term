@@ -1092,6 +1092,7 @@ private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
         config = chrome.config,
         connectionState = chrome.connectionState,
         isWorkspaceSynced = chrome.isWorkspaceSynced,
+        connectionEpoch = chrome.connectionEpoch,
         connectionError = chrome.connectionError,
         serverInfo = chrome.serverInfo,
         tabs = mergedTabs,
@@ -1294,6 +1295,7 @@ private fun applySnapshotEventLocked(
             cur.copy(
                 connectionState = ConnectionState.CONNECTED,
                 isWorkspaceSynced = true,
+                connectionEpoch = cur.connectionEpoch + 1,
                 connectionError = null,
                 serverInfo = nextServer,
                 throughput = event.throughput,
@@ -1567,6 +1569,19 @@ private fun applyMessageUpdatedLocked(store: WorkspaceStore, event: WsServerEven
     applyMessageUpdatedInStoreLocked(store, event.tabId, event.message)
 }
 
+private fun pruneTruncatedArtifacts(
+    artifacts: List<HtmlArtifact>,
+    existingMessages: List<ChatMessage>,
+    cutIdx: Int,
+): List<HtmlArtifact> {
+    if (artifacts.isEmpty() || existingMessages.isEmpty()) return artifacts
+    val removed =
+        if (cutIdx >= 0) existingMessages.subList(cutIdx, existingMessages.size)
+        else existingMessages
+    val removedIds = removed.mapTo(HashSet(removed.size)) { it.id }
+    return artifacts.filterNot { art -> art.messageId != null && art.messageId in removedIds }
+}
+
 private fun applyMessagesTruncatedLocked(
     store: WorkspaceStore,
     event: WsServerEvent.MessagesTruncated,
@@ -1577,23 +1592,21 @@ private fun applyMessagesTruncatedLocked(
     }
     val existing = tabStore.messages.value
     val cutIdx = existing.indexOfFirst { it.id == event.fromMessageId }
-    val nextMessages =
-        when {
-            cutIdx >= 0 -> existing.subList(0, cutIdx).toList()
-            else -> emptyList()
-        }
+    val nextMessages = if (cutIdx >= 0) existing.subList(0, cutIdx).toList() else emptyList()
+    val nextArtifacts = pruneTruncatedArtifacts(tabStore.artifacts.value, existing, cutIdx)
     val msgsChanged = tabStore.setMessages(nextMessages)
+    val artifactsChanged = tabStore.setArtifacts(nextArtifacts)
     val pinnedChanged = tabStore.setPinnedMessages(event.pinnedMessages)
     val pendingChanged = tabStore.setPendingOutgoing(emptyList())
-    val prevHistory = tabStore.history.value
     val nextHistory =
-        prevHistory.copy(
+        tabStore.history.value.copy(
             hasMoreBefore = event.remainingCount > nextMessages.size,
             historyError = null,
         )
     val historyChanged = tabStore.setHistory(nextHistory)
     if (store.isActiveTabLocked(event.tabId)) {
         if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (artifactsChanged) store.mutableActiveArtifacts.value = nextArtifacts
         if (pinnedChanged) store.mutableActivePinnedMessages.value = event.pinnedMessages
         if (pendingChanged) store.mutableActivePendingOutgoing.value = emptyList()
         if (historyChanged) store.mutableActiveHistory.value = nextHistory

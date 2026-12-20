@@ -888,4 +888,62 @@ class TabHistorySyncAndRecoveryTest {
         runCurrent()
         assertNull(cache.details.value[key])
     }
+
+    @Test
+    fun toolCallDetailsCacheRetainTabsClearsErrorsAndInFlightLoadsWhileKeepingLoaded() = runTest {
+        val gate = CompletableDeferred<ToolCallItem>()
+        val api =
+            object : AgentsTermApiClient() {
+                override suspend fun getToolCallDetails(
+                    config: ConnectionConfig,
+                    tabId: String,
+                    messageId: String,
+                    toolCallId: String,
+                ): ToolCallItem =
+                    when (toolCallId) {
+                        "tc_loaded" ->
+                            ToolCallItem(
+                                id = "tc_loaded",
+                                name = "bash",
+                                inputSummary = "ok",
+                                output = "cached ok",
+                                status = ToolCallStatus.DONE,
+                            )
+                        "tc_err" -> error("offline")
+                        else -> gate.await()
+                    }
+            }
+        val cache =
+            ToolCallDetailsCache(
+                scope = this,
+                api = api,
+                configProvider = { testConfig },
+                debugRecorder = null,
+            )
+
+        cache.load("tab_1", "m1", "tc_loaded", expectedStatus = ToolCallStatus.DONE)
+        cache.load("tab_1", "m1", "tc_err", expectedStatus = ToolCallStatus.DONE)
+        cache.load("tab_1", "m1", "tc_stuck", expectedStatus = ToolCallStatus.RUNNING)
+        cache.load("tab_closed", "m2", "tc_loaded", expectedStatus = ToolCallStatus.DONE)
+        runCurrent()
+
+        val loadedKey = ToolCallDetailKey("tab_1", "m1", "tc_loaded")
+        val errKey = ToolCallDetailKey("tab_1", "m1", "tc_err")
+        val stuckKey = ToolCallDetailKey("tab_1", "m1", "tc_stuck")
+        val closedKey = ToolCallDetailKey("tab_closed", "m2", "tc_loaded")
+        assertTrue(cache.details.value[loadedKey] is ToolCallDetailState.Loaded)
+        assertTrue(cache.details.value[errKey] is ToolCallDetailState.Error)
+        assertTrue(cache.details.value[stuckKey] is ToolCallDetailState.Loading)
+        assertTrue(cache.details.value[closedKey] is ToolCallDetailState.Loaded)
+
+        // Fresh Snapshot on reconnect keeps loaded active-tab details and drops errors/in-flight
+        // loads plus closed tabs.
+        cache.retainTabs(setOf("tab_1"))
+        runCurrent()
+
+        assertTrue(cache.details.value[loadedKey] is ToolCallDetailState.Loaded)
+        assertNull(cache.details.value[errKey])
+        assertNull(cache.details.value[stuckKey])
+        assertNull(cache.details.value[closedKey])
+    }
 }
