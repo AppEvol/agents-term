@@ -2,7 +2,7 @@ use serde_json::{json, Map, Value};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs, SelectorOpts};
+use super::args::{CaptureAfterOpts, CommandCtx, ParsedArgs, SelectorOpts, MAX_CLI_DURATION_S};
 use super::capture::run_action;
 use super::client::{AppClient, CliErr};
 use super::format::{collect_tree_nodes, emit, node_matches_selector};
@@ -162,7 +162,7 @@ fn run_tap_or_long_press(
         args.insert("x".into(), json!(x));
         args.insert("y".into(), json!(y));
     }
-    if let Some(duration_ms) = parsed.opt_i64("--duration-ms")? {
+    if let Some(duration_ms) = parsed.opt_non_negative_i64("--duration-ms")? {
         args.insert("durationMs".into(), json!(duration_ms));
     }
 
@@ -183,8 +183,8 @@ pub(super) fn cmd_swipe(
 ) -> Result<i32, CliErr> {
     let parsed = ParsedArgs::parse(spec, sub_args)?;
     let capture = CaptureAfterOpts::from_parsed(&parsed)?;
-    let duration_ms = parsed.opt_i64("--duration-ms")?.unwrap_or(300);
-    let hold_ms = parsed.opt_i64("--hold-ms")?.unwrap_or(0);
+    let duration_ms = parsed.opt_non_negative_i64("--duration-ms")?.unwrap_or(300);
+    let hold_ms = parsed.opt_non_negative_i64("--hold-ms")?.unwrap_or(0);
 
     let mut coords = Vec::with_capacity(parsed.positionals().len());
     for raw in parsed.positionals() {
@@ -207,7 +207,7 @@ pub(super) fn cmd_swipe(
         "durationMs": duration_ms,
         "holdMs": hold_ms,
     });
-    let stroke_s = (duration_ms.max(0) + hold_ms.max(0)) as f64 / 1000.0;
+    let stroke_s = (duration_ms.saturating_add(hold_ms) as f64 / 1000.0).min(MAX_CLI_DURATION_S);
 
     run_action(
         ctx.client,
@@ -323,8 +323,10 @@ pub(super) fn cmd_wait(
     }
 
     let gone = parsed.flag("--gone");
-    let wait_timeout = parsed.opt_positive_f64("--wait-timeout")?.unwrap_or(10.0);
-    let interval = parsed.opt_non_negative_f64("--interval")?.unwrap_or(0.4);
+    let wait_timeout = parsed
+        .opt_duration_s("--wait-timeout", false)?
+        .unwrap_or(10.0);
+    let interval = parsed.opt_duration_s("--interval", true)?.unwrap_or(0.4);
 
     let mut ui_args = Map::new();
     selector.insert_into_args(&mut ui_args);

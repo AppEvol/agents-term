@@ -3,6 +3,7 @@
 use regex::Regex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::process::Command;
@@ -15,6 +16,17 @@ use crate::sys::config::{enriched_path, home_dir, resolve_binary};
 use crate::sys::util::{compile_static_regex, now_ms, MutexExt};
 
 const AGY_CACHE_TTL_MS: i64 = 5 * 60_000;
+const AGY_RETRY_AFTER_FAILURE_MS: i64 = 60_000;
+
+fn agy_retry_after_ms() -> &'static AtomicI64 {
+    static RETRY_AFTER: AtomicI64 = AtomicI64::new(0);
+    &RETRY_AFTER
+}
+
+fn should_skip_discovery(now: i64, existing: Option<&CachedModels>, retry_after_ms: i64) -> bool {
+    now < retry_after_ms
+        || existing.is_some_and(|c| now - c.fetched_at < AGY_CACHE_TTL_MS && !c.models.is_empty())
+}
 
 fn agy_in_flight() -> &'static Mutex<Option<broadcast::Sender<CachedModels>>> {
     static FLIGHT: OnceLock<Mutex<Option<broadcast::Sender<CachedModels>>>> = OnceLock::new();
@@ -121,6 +133,7 @@ impl Drop for InFlightGuard {
 async fn execute_agy_discovery<F, Fut>(
     existing_cached: Option<CachedModels>,
     home: Option<PathBuf>,
+    retry_after: &AtomicI64,
     run_models: F,
 ) -> CachedModels
 where
@@ -128,47 +141,51 @@ where
     Fut: std::future::Future<Output = Option<(String, bool)>>,
 {
     let default_model = read_agy_default_model(home.as_deref());
-    let result_cached = if let Some((combined, err)) = run_models().await {
-        let parsed: Vec<AgentModelOption> = parse_agy_models_output(&combined)
-            .into_iter()
-            .map(|mut m| {
-                m.is_default = default_model.as_deref() == Some(m.id.as_str());
-                m
-            })
-            .collect();
-        if !parsed.is_empty() {
-            CachedModels {
-                fetched_at: now_ms(),
-                default_model,
-                models: parsed,
-            }
-        } else if err {
-            if let Some(prev) = existing_cached.filter(|c| !c.models.is_empty()) {
-                prev
-            } else {
+    match run_models().await {
+        Some((combined, err)) => {
+            let parsed: Vec<AgentModelOption> = parse_agy_models_output(&combined)
+                .into_iter()
+                .map(|mut m| {
+                    m.is_default = default_model.as_deref() == Some(m.id.as_str());
+                    m
+                })
+                .collect();
+            if !parsed.is_empty() {
+                retry_after.store(0, Ordering::Release);
                 CachedModels {
                     fetched_at: now_ms(),
                     default_model,
                     models: parsed,
                 }
-            }
-        } else {
-            CachedModels {
-                fetched_at: now_ms(),
-                default_model,
-                models: parsed,
+            } else if err {
+                retry_after.store(now_ms() + AGY_RETRY_AFTER_FAILURE_MS, Ordering::Release);
+                existing_cached
+                    .filter(|c| !c.models.is_empty())
+                    .unwrap_or(CachedModels {
+                        fetched_at: 0,
+                        default_model,
+                        models: Vec::new(),
+                    })
+            } else {
+                retry_after.store(0, Ordering::Release);
+                CachedModels {
+                    fetched_at: now_ms(),
+                    default_model,
+                    models: Vec::new(),
+                }
             }
         }
-    } else {
-        CachedModels {
-            fetched_at: now_ms(),
-            default_model,
-            models: Vec::new(),
+        None => {
+            retry_after.store(now_ms() + AGY_RETRY_AFTER_FAILURE_MS, Ordering::Release);
+            existing_cached
+                .filter(|c| !c.models.is_empty())
+                .unwrap_or(CachedModels {
+                    fetched_at: 0,
+                    default_model,
+                    models: Vec::new(),
+                })
         }
-    };
-
-    store("agy", result_cached.clone());
-    result_cached
+    }
 }
 
 async fn discover_agy_models_with<F, Fut>(
@@ -181,12 +198,18 @@ where
     Fut: std::future::Future<Output = Option<(String, bool)>> + Send + 'static,
 {
     let existing_cached = cached("agy");
-    if !force {
-        if let Some(ref cached) = existing_cached {
-            if now_ms() - cached.fetched_at < AGY_CACHE_TTL_MS && !cached.models.is_empty() {
-                return cached.clone();
-            }
-        }
+    if !force
+        && should_skip_discovery(
+            now_ms(),
+            existing_cached.as_ref(),
+            agy_retry_after_ms().load(Ordering::Acquire),
+        )
+    {
+        return existing_cached.unwrap_or_else(|| CachedModels {
+            fetched_at: 0,
+            default_model: read_agy_default_model(home),
+            models: Vec::new(),
+        });
     }
 
     loop {
@@ -212,11 +235,14 @@ where
         }
 
         let _in_flight = InFlightGuard;
-        let val =
-            execute_agy_discovery(existing_cached.clone(), home.map(Path::to_path_buf), || {
-                run_models()
-            })
-            .await;
+        let val = execute_agy_discovery(
+            existing_cached.clone(),
+            home.map(Path::to_path_buf),
+            agy_retry_after_ms(),
+            &run_models,
+        )
+        .await;
+        store("agy", val.clone());
         if let Ok(mut guard) = agy_in_flight().lock() {
             if let Some(tx) = guard.take() {
                 let _ = tx.send(val.clone());
@@ -248,10 +274,12 @@ fn kick_agy_discovery() {
 pub(crate) fn cached_models() -> ModelList {
     let now = now_ms();
     let cached = cached("agy");
-    let stale = cached
-        .as_ref()
-        .map(|c| now - c.fetched_at >= AGY_CACHE_TTL_MS)
-        .unwrap_or(true);
+    let in_backoff = now < agy_retry_after_ms().load(Ordering::Acquire);
+    let stale = !in_backoff
+        && cached
+            .as_ref()
+            .map(|c| now - c.fetched_at >= AGY_CACHE_TTL_MS)
+            .unwrap_or(true);
     let in_flight = agy_in_flight().lock().map(|g| g.is_some()).unwrap_or(false);
     if stale && !in_flight {
         kick_agy_discovery();
@@ -387,5 +415,73 @@ mod tests {
             "in-flight slot should be cleared after completion"
         );
         assert!(calls.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[tokio::test]
+    async fn failure_and_missing_binary_preserve_cached_models_with_backoff() {
+        use super::{execute_agy_discovery, should_skip_discovery, AGY_RETRY_AFTER_FAILURE_MS};
+        use crate::harnesses::models::CachedModels;
+        use crate::sys::util::now_ms;
+        use std::sync::atomic::AtomicI64;
+
+        let prev = CachedModels {
+            fetched_at: 1,
+            default_model: Some("model-a".to_string()),
+            models: vec![AgentModelOption {
+                id: "model-a".to_string(),
+                name: "Model A".to_string(),
+                description: None,
+                is_default: true,
+            }],
+        };
+
+        // 1. CLI error preserves stale non-empty models and arms retry backoff.
+        let retry_after = AtomicI64::new(0);
+        let before = now_ms();
+        let after_err = execute_agy_discovery(Some(prev.clone()), None, &retry_after, || async {
+            Some(("error".to_string(), true))
+        })
+        .await;
+        assert_eq!(after_err.models.len(), 1);
+        assert_eq!(after_err.models[0].id, "model-a");
+        assert_eq!(after_err.fetched_at, 1);
+        let backoff = retry_after.load(Ordering::Acquire);
+        assert!(backoff >= before + AGY_RETRY_AFTER_FAILURE_MS);
+        assert!(should_skip_discovery(before, Some(&after_err), backoff));
+        assert!(!should_skip_discovery(backoff, Some(&after_err), backoff));
+
+        // 2. Missing binary (None) also preserves stale non-empty models and arms retry backoff.
+        let retry_after_none = AtomicI64::new(0);
+        let after_none =
+            execute_agy_discovery(Some(prev), None, &retry_after_none, || async { None }).await;
+        assert_eq!(after_none.models.len(), 1);
+        assert_eq!(after_none.models[0].id, "model-a");
+        assert!(retry_after_none.load(Ordering::Acquire) >= before + AGY_RETRY_AFTER_FAILURE_MS);
+
+        // 3. Failure with no prior cache leaves fetched_at = 0 so retry resumes after backoff.
+        let retry_after_empty = AtomicI64::new(0);
+        let after_empty =
+            execute_agy_discovery(None, None, &retry_after_empty, || async { None }).await;
+        assert!(after_empty.models.is_empty());
+        assert_eq!(after_empty.fetched_at, 0);
+        let empty_backoff = retry_after_empty.load(Ordering::Acquire);
+        assert!(should_skip_discovery(
+            before,
+            Some(&after_empty),
+            empty_backoff
+        ));
+        assert!(!should_skip_discovery(
+            empty_backoff,
+            Some(&after_empty),
+            empty_backoff
+        ));
+
+        // 4. Subsequent success clears retry backoff.
+        let after_ok = execute_agy_discovery(Some(after_err), None, &retry_after, || async {
+            Some(("model-b\tModel B".to_string(), false))
+        })
+        .await;
+        assert_eq!(after_ok.models[0].id, "model-b");
+        assert_eq!(retry_after.load(Ordering::Acquire), 0);
     }
 }

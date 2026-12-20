@@ -16,7 +16,7 @@ use std::io;
 
 use args::{wants_subcommand_help, CommandCtx, GlobalOpts};
 use client::{load_connection, read_token_from_reader, CliErr};
-use spec::{find_command, main_help, subcommand_help};
+use spec::{find_command, main_help, subcommand_help_as};
 
 pub(super) const EXIT_USAGE: i32 = 1;
 pub(super) const EXIT_DAEMON: i32 = 2;
@@ -40,7 +40,15 @@ pub(super) const RECORD_CHUNK_BYTES: u64 = 512 * 1024;
 pub(super) const MAX_STDIN_TOKEN_BYTES: usize = 8 * 1024;
 
 pub fn run_app_cli(prog: &str, raw_args: &[String]) -> i32 {
-    match run_app_cli_inner(prog, raw_args) {
+    run_app_cli_with_alias(prog, raw_args, None)
+}
+
+pub fn run_app_cli_with_alias(
+    prog: &str,
+    raw_args: &[String],
+    alias: Option<(&str, &'static str)>,
+) -> i32 {
+    match run_app_cli_inner(prog, raw_args, alias) {
         Ok(code) => code,
         Err(err) => {
             let mut obj = Map::new();
@@ -55,7 +63,11 @@ pub fn run_app_cli(prog: &str, raw_args: &[String]) -> i32 {
     }
 }
 
-fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
+fn run_app_cli_inner(
+    prog: &str,
+    raw_args: &[String],
+    alias: Option<(&str, &'static str)>,
+) -> Result<i32, CliErr> {
     if raw_args.is_empty() {
         print!("{}", main_help(prog));
         return Ok(0);
@@ -77,7 +89,7 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
             print!("{}", main_help(prog));
             return Ok(0);
         }
-        if let Some(help) = subcommand_help(prog, &rest[1]) {
+        if let Some(help) = subcommand_help_as(prog, &rest[1], None) {
             print!("{help}");
             return Ok(0);
         }
@@ -89,9 +101,10 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
 
     let sub = rest[0].as_str();
     let sub_args = &rest[1..];
+    let command_label = alias.filter(|(from, _)| *from == sub).map(|(_, to)| to);
 
     if wants_subcommand_help(sub_args) {
-        if let Some(help) = subcommand_help(prog, sub) {
+        if let Some(help) = subcommand_help_as(prog, sub, command_label) {
             print!("{help}");
             return Ok(0);
         }
@@ -126,6 +139,7 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
         client: &client,
         timeout_s: globals.timeout_s,
         pretty: globals.pretty,
+        command_label,
     };
 
     let spec =
@@ -136,10 +150,10 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
 #[cfg(test)]
 mod tests {
     use super::args::{CaptureAfterOpts, ParsedArgs, SelectorOpts};
-    use super::capture::{fetch_recording, save_screenshot};
-    use super::client::{follow_logs, AppClient};
-    use super::format::format_ui_brief;
-    use super::spec::{FlagKind, COMMANDS, GLOBAL_FLAGS};
+    use super::capture::{fetch_recording, save_screenshot, stop_and_fetch_recording};
+    use super::client::{artifact_http_error, follow_logs, resolve_token_from, AppClient};
+    use super::format::{format_ui_brief, format_ui_diff};
+    use super::spec::{subcommand_help_as, FlagKind, COMMANDS, GLOBAL_FLAGS};
     use super::*;
     use base64::Engine;
     use std::cell::RefCell;
@@ -562,7 +576,7 @@ mod tests {
                 cmd.name
             );
 
-            let help = subcommand_help(prog, cmd.name)
+            let help = subcommand_help_as(prog, cmd.name, None)
                 .unwrap_or_else(|| panic!("missing subcommand_help for {}", cmd.name));
             assert!(
                 help.contains(&format!("Usage: {prog} {}", cmd.name)),
@@ -685,8 +699,11 @@ mod tests {
         assert!(GlobalOpts::extract(&strings(&["--pretty=true", "ping"])).is_err());
         assert!(GlobalOpts::extract(&strings(&["--token-stdin=1", "ping"])).is_err());
         assert!(GlobalOpts::extract(&strings(&["--port", "notaport", "ping"])).is_err());
+        assert!(GlobalOpts::extract(&strings(&["--port", "0", "ping"])).is_err());
         assert!(GlobalOpts::extract(&strings(&["--timeout", "0", "ping"])).is_err());
         assert!(GlobalOpts::extract(&strings(&["--timeout", "-1", "ping"])).is_err());
+        assert!(GlobalOpts::extract(&strings(&["--timeout", "1e20", "ping"])).is_err());
+        assert!(GlobalOpts::extract(&strings(&["--timeout", "NaN", "ping"])).is_err());
     }
 
     #[test]
@@ -738,5 +755,132 @@ mod tests {
             parsed_type.take_optional_positional("type").unwrap(),
             Some("--not-a-flag")
         );
+    }
+
+    #[test]
+    fn artifact_http_error_distinguishes_auth_not_found_and_server_errors() {
+        let unauth = artifact_http_error(401, "tab_1", "art_1");
+        assert_eq!(unauth.exit_code, EXIT_DAEMON);
+        assert_eq!(unauth.code.as_deref(), Some("unauthorized"));
+        assert!(unauth.message.contains("Unauthorized"));
+
+        let missing = artifact_http_error(404, "tab_1", "art_1");
+        assert_eq!(missing.exit_code, EXIT_USAGE);
+        assert_eq!(missing.code.as_deref(), Some("bad_args"));
+        assert!(missing.message.contains("not found"));
+
+        let server = artifact_http_error(500, "tab_1", "art_1");
+        assert_eq!(server.exit_code, EXIT_DAEMON);
+        assert_eq!(server.code.as_deref(), Some("daemon_error"));
+        assert!(server.message.contains("HTTP 500"));
+    }
+
+    #[test]
+    fn resolve_token_skips_empty_env_vars() {
+        assert_eq!(
+            resolve_token_from(
+                None,
+                Some(String::new()),
+                Some("legacy_tok".to_string()),
+                Some("cfg_tok".to_string())
+            ),
+            "legacy_tok"
+        );
+        assert_eq!(
+            resolve_token_from(
+                None,
+                Some(String::new()),
+                Some(String::new()),
+                Some("cfg_tok".to_string())
+            ),
+            "cfg_tok"
+        );
+        assert_eq!(
+            resolve_token_from(
+                Some("flag_tok".to_string()),
+                Some("env_tok".to_string()),
+                None,
+                Some("cfg_tok".to_string())
+            ),
+            "flag_tok"
+        );
+    }
+
+    #[test]
+    fn duration_and_integer_cli_bounds_reject_overflow_zero_and_negatives() {
+        let logs_spec = find_command("logs").unwrap();
+        let bad_logs_interval =
+            ParsedArgs::parse(logs_spec, &strings(&["--follow", "--interval", "0"])).unwrap();
+        assert!(bad_logs_interval
+            .opt_duration_s("--interval", false)
+            .is_err());
+        let huge_logs_interval =
+            ParsedArgs::parse(logs_spec, &strings(&["--follow", "--interval", "1e20"])).unwrap();
+        assert!(huge_logs_interval
+            .opt_duration_s("--interval", false)
+            .is_err());
+        let bad_limit = ParsedArgs::parse(logs_spec, &strings(&["--limit", "0"])).unwrap();
+        assert!(bad_limit.opt_positive_i64("--limit").is_err());
+
+        let logcat_spec = find_command("logcat").unwrap();
+        let bad_lines = ParsedArgs::parse(logcat_spec, &strings(&["--lines", "-5"])).unwrap();
+        assert!(bad_lines.opt_positive_i64("--lines").is_err());
+
+        let swipe_spec = find_command("swipe").unwrap();
+        let bad_swipe = ParsedArgs::parse(
+            swipe_spec,
+            &strings(&["1", "2", "3", "4", "--duration-ms", "-10"]),
+        )
+        .unwrap();
+        assert!(bad_swipe.opt_non_negative_i64("--duration-ms").is_err());
+        let bad_settle = ParsedArgs::parse(
+            swipe_spec,
+            &strings(&["1", "2", "3", "4", "--settle", "1e20"]),
+        )
+        .unwrap();
+        assert!(CaptureAfterOpts::from_parsed(&bad_settle).is_err());
+    }
+
+    #[test]
+    fn format_ui_diff_keeps_screenshot_footer_when_diff_missing() {
+        let resp = json!({
+            "ok": true,
+            "result": {},
+            "screenshot": "/home/user/.agents-term/tmp/shot.png"
+        });
+        let out = format_ui_diff("tap", &resp);
+        assert!(out.contains("(no uiDiff in response)"));
+        assert!(out.contains("# screenshot: /home/user/.agents-term/tmp/shot.png"));
+    }
+
+    #[test]
+    fn record_stop_rejects_missing_or_empty_recording_id() {
+        for payload in [
+            json!({ "result": {} }),
+            json!({ "result": { "recordingId": "" } }),
+        ] {
+            let client = FakeCaptureClient {
+                responses: RefCell::new(vec![Ok(payload)]),
+            };
+            let err = stop_and_fetch_recording(&client, 5.0, None, false).unwrap_err();
+            assert_eq!(err.exit_code, EXIT_APP);
+            assert_eq!(err.code.as_deref(), Some("app_error"));
+            assert!(err.message.contains("recordingId"));
+        }
+    }
+
+    #[test]
+    fn subcommand_help_as_renders_alias_name() {
+        let help = subcommand_help_as(
+            "agentsterm-daemon artifact",
+            "artifact-preview",
+            Some("preview"),
+        )
+        .unwrap();
+        assert!(
+            help.starts_with("Usage: agentsterm-daemon artifact preview "),
+            "unexpected help header: {help}"
+        );
+        assert!(!help.contains("artifact artifact-preview"));
     }
 }

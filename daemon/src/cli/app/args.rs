@@ -4,10 +4,54 @@ use std::collections::{HashMap, HashSet};
 use super::client::{CliErr, Client};
 use super::spec::{find_flag, CommandSpec, FlagKind, FlagSpec, GLOBAL_FLAGS};
 
+/// Upper bound on CLI duration/timeout/interval flags (24h) so values always fit safely in
+/// `std::time::Duration` and millisecond wire fields without panicking or saturating.
+pub(super) const MAX_CLI_DURATION_S: f64 = 86_400.0;
+
+pub(super) fn parse_port(source: &str, raw: &str) -> Result<u16, CliErr> {
+    match raw.parse::<u16>() {
+        Ok(p) if p >= 1 => Ok(p),
+        _ => Err(CliErr::bad_args(format!(
+            "Invalid {source}: {raw} (expected 1..=65535)"
+        ))),
+    }
+}
+
+pub(super) fn parse_duration_s(long: &str, raw: &str, allow_zero: bool) -> Result<f64, CliErr> {
+    let parsed = raw
+        .parse::<f64>()
+        .map_err(|_| CliErr::bad_args(format!("Invalid {long}: {raw}")))?;
+    if !parsed.is_finite() {
+        return Err(CliErr::bad_args(format!("Invalid {long}: {raw}")));
+    }
+    if allow_zero {
+        if parsed < 0.0 {
+            return Err(CliErr::bad_args(format!(
+                "{long} must be non-negative: {raw}"
+            )));
+        }
+    } else if parsed <= 0.0 {
+        return Err(CliErr::bad_args(format!("{long} must be positive: {raw}")));
+    }
+    if parsed > MAX_CLI_DURATION_S {
+        return Err(CliErr::bad_args(format!(
+            "{long} must be at most {MAX_CLI_DURATION_S}s: {raw}"
+        )));
+    }
+    Ok(parsed)
+}
+
 pub(super) struct CommandCtx<'a> {
     pub(super) client: &'a Client,
     pub(super) timeout_s: f64,
     pub(super) pretty: bool,
+    pub(super) command_label: Option<&'static str>,
+}
+
+impl CommandCtx<'_> {
+    pub(super) fn cmd_label(&self, spec: &'static CommandSpec) -> &'static str {
+        self.command_label.unwrap_or(spec.name)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -89,23 +133,12 @@ impl GlobalOpts {
                     match spec.long {
                         "--host" => opts.host = Some(val),
                         "--port" => {
-                            opts.port =
-                                Some(val.parse::<u16>().map_err(|_| {
-                                    CliErr::bad_args(format!("Invalid --port: {val}"))
-                                })?);
+                            opts.port = Some(parse_port("--port", &val)?);
                         }
                         "--token" => opts.token = Some(val),
                         "--config" => opts.config_arg = Some(val),
                         "--timeout" => {
-                            let parsed = val.parse::<f64>().map_err(|_| {
-                                CliErr::bad_args(format!("Invalid --timeout: {val}"))
-                            })?;
-                            if !parsed.is_finite() || parsed <= 0.0 {
-                                return Err(CliErr::bad_args(format!(
-                                    "--timeout must be positive: {val}"
-                                )));
-                            }
-                            opts.timeout_s = parsed;
+                            opts.timeout_s = parse_duration_s("--timeout", &val, false)?;
                         }
                         other => {
                             return Err(CliErr::bad_args(format!(
@@ -306,11 +339,13 @@ impl ParsedArgs {
             .transpose()
     }
 
-    pub(super) fn opt_non_negative_f64(&self, long: &str) -> Result<Option<f64>, CliErr> {
-        self.opt_finite_f64(long)?
+    pub(super) fn opt_non_negative_i64(&self, long: &str) -> Result<Option<i64>, CliErr> {
+        self.opt_i64(long)?
             .map(|v| {
-                if v < 0.0 {
-                    Err(CliErr::bad_args(format!("Invalid {long}")))
+                if v < 0 {
+                    Err(CliErr::bad_args(format!(
+                        "Invalid {long}: {v} (must be >= 0)"
+                    )))
                 } else {
                     Ok(v)
                 }
@@ -318,15 +353,27 @@ impl ParsedArgs {
             .transpose()
     }
 
-    pub(super) fn opt_positive_f64(&self, long: &str) -> Result<Option<f64>, CliErr> {
-        self.opt_finite_f64(long)?
+    pub(super) fn opt_positive_i64(&self, long: &str) -> Result<Option<i64>, CliErr> {
+        self.opt_i64(long)?
             .map(|v| {
-                if v <= 0.0 {
-                    Err(CliErr::bad_args(format!("Invalid {long}")))
+                if v <= 0 {
+                    Err(CliErr::bad_args(format!(
+                        "Invalid {long}: {v} (must be >= 1)"
+                    )))
                 } else {
                     Ok(v)
                 }
             })
+            .transpose()
+    }
+
+    pub(super) fn opt_duration_s(
+        &self,
+        long: &str,
+        allow_zero: bool,
+    ) -> Result<Option<f64>, CliErr> {
+        self.value(long)
+            .map(|v| parse_duration_s(long, v, allow_zero))
             .transpose()
     }
 }
@@ -513,7 +560,7 @@ impl CaptureAfterOpts {
             after_ui,
             brief,
             settle_s: parsed
-                .opt_non_negative_f64("--settle")?
+                .opt_duration_s("--settle", true)?
                 .unwrap_or(Self::DEFAULT_SETTLE_S),
         })
     }

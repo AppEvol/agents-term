@@ -10,6 +10,7 @@ use crate::sys::config::config_path;
 use crate::sys::http_client::http_request;
 use crate::sys::util::percent_encode;
 
+use super::args::{parse_port, MAX_CLI_DURATION_S};
 use super::capture::expand_tilde;
 use super::{
     EXIT_APP, EXIT_DAEMON, EXIT_NOT_READY, EXIT_USAGE, MAX_STDIN_TOKEN_BYTES, NOT_READY_CODES,
@@ -154,14 +155,7 @@ impl Client {
             )
         })?;
         if resp.status != 200 {
-            return Err(CliErr::new(
-                format!(
-                    "Artifact {artifact_id} was not found on tab {tab_id} (HTTP {})",
-                    resp.status
-                ),
-                EXIT_USAGE,
-                Some("bad_args"),
-            ));
+            return Err(artifact_http_error(resp.status, tab_id, artifact_id));
         }
         String::from_utf8(resp.body).map_err(|_| {
             CliErr::new(
@@ -179,15 +173,56 @@ impl AppClient for Client {
     }
 
     fn command(&self, cmd: &str, args: Value, timeout_s: f64) -> Result<Value, CliErr> {
+        let clamped_s = if timeout_s.is_finite() {
+            timeout_s.clamp(0.0, MAX_CLI_DURATION_S)
+        } else {
+            15.0
+        };
         let body = json!({
             "command": cmd,
             "args": args,
-            "timeoutMs": (timeout_s * 1000.0) as u64,
+            "timeoutMs": (clamped_s * 1000.0) as u64,
         });
         // Give HTTP slightly longer than the daemon-side timeout so the daemon's error wins.
-        let http_timeout = Duration::from_secs_f64((timeout_s + 10.0).max(5.0));
+        let http_timeout = Duration::from_secs_f64((clamped_s + 10.0).max(5.0));
         self.request("POST", "/api/app/command", Some(&body), Some(http_timeout))
     }
+}
+
+pub(super) fn artifact_http_error(status: u16, tab_id: &str, artifact_id: &str) -> CliErr {
+    match status {
+        401 => CliErr::new(
+            format!(
+                "Unauthorized fetching artifact {artifact_id} on tab {tab_id} (check the token in {})",
+                config_path().display()
+            ),
+            EXIT_DAEMON,
+            Some("unauthorized"),
+        ),
+        404 => CliErr::new(
+            format!("Artifact {artifact_id} was not found on tab {tab_id} (HTTP 404)"),
+            EXIT_USAGE,
+            Some("bad_args"),
+        ),
+        _ => CliErr::new(
+            format!("Failed to fetch artifact {artifact_id} on tab {tab_id} (HTTP {status})"),
+            EXIT_DAEMON,
+            Some("daemon_error"),
+        ),
+    }
+}
+
+pub(super) fn resolve_token_from(
+    token_arg: Option<String>,
+    agentsterm_token_env: Option<String>,
+    agents_term_token_env: Option<String>,
+    cfg_token: Option<String>,
+) -> String {
+    token_arg
+        .or_else(|| agentsterm_token_env.filter(|s| !s.is_empty()))
+        .or_else(|| agents_term_token_env.filter(|s| !s.is_empty()))
+        .or(cfg_token)
+        .unwrap_or_default()
 }
 
 pub(super) fn read_token_from_reader(reader: &mut impl Read) -> Result<String, CliErr> {
@@ -280,20 +315,18 @@ pub(super) fn load_connection(
         if env_port.is_empty() {
             cfg_port.unwrap_or(7501)
         } else {
-            env_port
-                .parse::<u16>()
-                .map_err(|_| CliErr::bad_args(format!("Invalid AGENTS_TERM_PORT: {env_port}")))?
+            parse_port("AGENTS_TERM_PORT", &env_port)?
         }
     } else {
         cfg_port.unwrap_or(7501)
     };
 
-    let token = match token_arg {
-        Some(t) => t,
-        None => env::var("AGENTSTERM_TOKEN")
-            .or_else(|_| env::var("AGENTS_TERM_TOKEN"))
-            .unwrap_or_else(|_| cfg_token.unwrap_or_default()),
-    };
+    let token = resolve_token_from(
+        token_arg,
+        env::var("AGENTSTERM_TOKEN").ok(),
+        env::var("AGENTS_TERM_TOKEN").ok(),
+        cfg_token,
+    );
 
     Ok(Client {
         host,

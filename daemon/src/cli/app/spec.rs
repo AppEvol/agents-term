@@ -1079,26 +1079,31 @@ OUTPUT & EXIT CODES
     out
 }
 
-pub(super) fn subcommand_help(prog: &str, cmd: &str) -> Option<String> {
+pub(super) fn subcommand_help_as(
+    prog: &str,
+    cmd: &str,
+    display_name: Option<&str>,
+) -> Option<String> {
     let spec = find_command(cmd)?;
+    let shown_name = display_name.unwrap_or(spec.name);
     let mut out = String::new();
 
     if spec.subactions.is_empty() {
         if spec.usage_tail.is_empty() {
-            let _ = writeln!(out, "Usage: {prog} {}", spec.name);
+            let _ = writeln!(out, "Usage: {prog} {shown_name}");
         } else {
-            let _ = writeln!(out, "Usage: {prog} {} {}", spec.name, spec.usage_tail);
+            let _ = writeln!(out, "Usage: {prog} {shown_name} {}", spec.usage_tail);
         }
     } else {
         for (idx, action) in spec.subactions.iter().enumerate() {
             let prefix = if idx == 0 { "Usage: " } else { "       " };
             if action.usage_tail.is_empty() {
-                let _ = writeln!(out, "{prefix}{prog} {} {}", spec.name, action.name);
+                let _ = writeln!(out, "{prefix}{prog} {shown_name} {}", action.name);
             } else {
                 let _ = writeln!(
                     out,
-                    "{prefix}{prog} {} {} {}",
-                    spec.name, action.name, action.usage_tail
+                    "{prefix}{prog} {shown_name} {} {}",
+                    action.name, action.usage_tail
                 );
             }
         }

@@ -121,7 +121,19 @@ fetch() {
         ;;
     esac
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$dest" -- "$url"
+    case "$url" in
+      https://*)
+        if wget --help 2>&1 | grep -q -- '--https-only'; then
+          wget -q --https-only -O "$dest" -- "$url"
+        else
+          printf 'WARNING: wget does not support --https-only; HTTPS-only redirects cannot be enforced.\n' >&2
+          wget -qO "$dest" -- "$url"
+        fi
+        ;;
+      *)
+        wget -qO "$dest" -- "$url"
+        ;;
+    esac
   else
     die 3 "Neither 'curl' nor 'wget' is installed; install one of them to download the daemon binary."
   fi
@@ -193,8 +205,9 @@ ensure_private_dir "$APP_HOME"
 ensure_private_dir "$APP_HOME/tmp"
 ensure_private_dir "$BIN_DIR"
 TMP_DIR="$(mktemp -d "$APP_HOME/tmp/agentsterm-dl.XXXXXX")"
+STAGE_PATH=""
 chmod 700 "$TMP_DIR" || die 3 "Failed to set mode 0700 on temporary directory: $TMP_DIR"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+trap 'rm -rf "$TMP_DIR" ${STAGE_PATH:+"$STAGE_PATH"}' EXIT INT TERM
 
 log "Checking latest AgentsTerm daemon (${ASSET})..."
 fetch "$SHA_URL" "$TMP_DIR/checksum.sha256" || die 3 "Failed to download checksum from $SHA_URL"
@@ -233,8 +246,10 @@ if [ "$NEED_DOWNLOAD" = 1 ]; then
   verify_embedded_build_hash "$TMP_DIR/$ASSET"
   chmod 755 "$TMP_DIR/$ASSET"
   # Move into the same directory first then rename atomically to avoid ETXTBSY on a running binary.
-  mv "$TMP_DIR/$ASSET" "$BIN_DIR/.agentsterm-daemon.tmp.$$"
-  mv -f "$BIN_DIR/.agentsterm-daemon.tmp.$$" "$BIN_PATH"
+  STAGE_PATH="$BIN_DIR/.agentsterm-daemon.tmp.$$"
+  mv "$TMP_DIR/$ASSET" "$STAGE_PATH"
+  mv -f "$STAGE_PATH" "$BIN_PATH"
+  STAGE_PATH=""
   log "Installed verified binary at $BIN_PATH"
 fi
 

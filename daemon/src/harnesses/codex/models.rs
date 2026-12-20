@@ -1,12 +1,10 @@
 //! Model list for the Codex harness, read from Codex's config and model cache.
 
-use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 
@@ -14,11 +12,44 @@ use crate::harnesses::models::{nonblank, read_json_safe};
 use crate::harnesses::{BoxFuture, ModelList};
 use crate::protocol::AgentModelOption;
 use crate::sys::config::{enriched_path, home_dir, resolve_binary, SERVER_VERSION};
-use crate::sys::util::{compile_static_regex, is_number};
+use crate::sys::util::is_number;
 
-fn codex_model_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| compile_static_regex(r#"(?m)^\s*model\s*=\s*"([^"]+)""#))
+fn is_toml_table_header(trimmed: &str) -> bool {
+    let header = trimmed.split('#').next().unwrap_or("").trim();
+    header.starts_with('[') && header.ends_with(']')
+}
+
+/// Parses a root-level `model = "..."` (or `'...'`) from `config.toml`, stopping before the
+/// first TOML table header so profile/provider sections are never mistaken for the default model.
+fn parse_root_config_model(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if is_toml_table_header(trimmed) {
+            break;
+        }
+        let Some((key, rest)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "model" {
+            continue;
+        }
+        let val = rest.trim();
+        let parsed = if let Some(after_q) = val.strip_prefix('"') {
+            after_q.split_once('"').map(|(inner, _)| inner)
+        } else if let Some(after_q) = val.strip_prefix('\'') {
+            after_q.split_once('\'').map(|(inner, _)| inner)
+        } else {
+            None
+        };
+        return parsed
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+    None
 }
 
 /// The `model` set in `~/.codex/config.toml`, which Codex runs when a turn names none.
@@ -26,13 +57,7 @@ fn read_config_model(home: Option<&Path>) -> Option<String> {
     let base: PathBuf = home.map(Path::to_path_buf).unwrap_or_else(home_dir);
     fs::read_to_string(base.join(".codex").join("config.toml"))
         .ok()
-        .and_then(|content| {
-            codex_model_re()
-                .captures(&content)
-                .and_then(|c| c.get(1))
-                .map(|m| m.as_str().trim().to_string())
-                .filter(|s| !s.is_empty())
-        })
+        .and_then(|content| parse_root_config_model(&content))
 }
 
 /// The model list from Codex's local model cache, used when `codex app-server` cannot answer.
@@ -296,5 +321,27 @@ mod tests {
         let (default_model, models) = read_models_from_disk(Some(&home));
         assert_eq!(default_model.as_deref(), Some("gpt-6.2-astra"));
         assert_eq!(models.len(), 1);
+    }
+
+    #[test]
+    fn parse_root_config_model_ignores_subtables() {
+        let profile_only = "[profiles.fast]\nmodel = \"gpt-profile-only\"\n";
+        assert_eq!(parse_root_config_model(profile_only), None);
+
+        let root_and_profile =
+            "# comment\nmodel = \"gpt-root\" # default\n[profiles.fast]\nmodel = \"gpt-fast\"\n";
+        assert_eq!(
+            parse_root_config_model(root_and_profile).as_deref(),
+            Some("gpt-root")
+        );
+
+        let single_quoted = "approval_policy = \"on-request\"\nmodel = 'gpt-literal'\n[[mcp_servers]]\nmodel = \"ignored\"\n";
+        assert_eq!(
+            parse_root_config_model(single_quoted).as_deref(),
+            Some("gpt-literal")
+        );
+
+        let after_array_table = "[[mcp_servers]]\nmodel = \"not-root\"\n";
+        assert_eq!(parse_root_config_model(after_array_table), None);
     }
 }

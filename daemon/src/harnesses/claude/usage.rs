@@ -61,14 +61,20 @@ pub fn parse_claude_usage(data: &Value) -> Vec<AgentUsageItem> {
                         .or_else(|| model_obj.and_then(|m| m.get("id").and_then(Value::as_str)))
                         .or_else(|| scope.and_then(|s| s.get("surface").and_then(Value::as_str)))
                         .unwrap_or("Scoped");
-                    if let Some(mid) = model_obj
+                    let model_id = model_obj
                         .and_then(|m| m.get("id"))
                         .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                    {
+                        .filter(|s| !s.is_empty());
+                    if let Some(mid) = model_id {
                         model_ids.push(mid.to_string());
                     }
-                    seen_kinds.insert(format!("scoped:{}", scope_name.to_lowercase()));
+                    let scope_lower = scope_name.to_lowercase();
+                    let model_id_lower = model_id.map(str::to_lowercase).unwrap_or_default();
+                    if scope_lower.contains("opus") || model_id_lower.contains("opus") {
+                        seen_kinds.insert("seven_day_opus".to_string());
+                    } else if scope_lower.contains("sonnet") || model_id_lower.contains("sonnet") {
+                        seen_kinds.insert("seven_day_sonnet".to_string());
+                    }
                     (
                         format!("claude-weekly-scoped-{idx}"),
                         format!("Weekly · {scope_name}"),
@@ -260,5 +266,34 @@ mod tests {
         assert_eq!(items[2].model_ids, vec!["fable".to_string()]);
         assert_eq!(items[3].label, "Weekly · Opus");
         assert_eq!(items[3].remaining_percent, 55.0);
+    }
+
+    #[test]
+    fn deduplicates_weekly_scoped_opus_and_sonnet_against_top_level_fields() {
+        let sample = json!({
+            "seven_day_opus": { "utilization": 45.0, "resets_at": "2026-11-30T01:59:59+00:00" },
+            "seven_day_sonnet": { "utilization": 12.0, "resets_at": "2026-11-30T01:59:59+00:00" },
+            "limits": [
+                {
+                    "kind": "weekly_scoped",
+                    "percent": 39,
+                    "resets_at": "2026-11-30T01:59:59+00:00",
+                    "scope": { "model": { "id": "claude-opus-4-6", "display_name": "Opus 4.6" } }
+                },
+                {
+                    "kind": "weekly_scoped",
+                    "percent": 18,
+                    "resets_at": "2026-11-30T01:59:59+00:00",
+                    "scope": { "model": { "id": "sonnet", "display_name": "Sonnet" } }
+                }
+            ]
+        });
+
+        let items = parse_claude_usage(&sample);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "Weekly · Opus 4.6");
+        assert_eq!(items[0].used_percent, 39.0);
+        assert_eq!(items[1].label, "Weekly · Sonnet");
+        assert_eq!(items[1].used_percent, 18.0);
     }
 }

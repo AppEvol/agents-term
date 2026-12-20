@@ -409,7 +409,7 @@ pub(super) fn cmd_artifact_preview(
     spec: &'static CommandSpec,
     sub_args: &[String],
 ) -> Result<i32, CliErr> {
-    let parsed = ParsedArgs::parse(spec, sub_args)?;
+    let parsed = ParsedArgs::parse_flags(ctx.cmd_label(spec), spec.flags, sub_args)?;
     let output = parsed.value("--output");
     let file = parsed.value("--file");
     let mut artifact = parsed.value("--artifact").map(str::to_string);
@@ -461,6 +461,36 @@ pub(super) fn cmd_artifact_preview(
     let resp = save_artifact_preview(ctx.client, &html, wait_ms, ctx.timeout_s, output)?;
     emit(&resp, ctx.pretty);
     Ok(0)
+}
+
+pub(super) fn stop_and_fetch_recording(
+    client: &dyn AppClient,
+    timeout_s: f64,
+    output: Option<&str>,
+    no_fetch: bool,
+) -> Result<Value, CliErr> {
+    let mut resp = client.command("record_stop", json!({}), timeout_s)?;
+    if !no_fetch {
+        let id = resp
+            .get("result")
+            .and_then(|r| r.get("recordingId"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CliErr::new(
+                    "App did not return a recordingId",
+                    EXIT_APP,
+                    Some("app_error"),
+                )
+            })?
+            .to_string();
+        let (path, bytes) = fetch_recording(client, timeout_s, &id, output)?;
+        if let Some(r) = resp.get_mut("result").and_then(Value::as_object_mut) {
+            r.insert("path".into(), json!(path.to_string_lossy()));
+            r.insert("bytes".into(), json!(bytes));
+        }
+    }
+    Ok(resp)
 }
 
 pub(super) fn cmd_record(
@@ -522,24 +552,12 @@ pub(super) fn cmd_record(
             Ok(0)
         }
         "stop" => {
-            let output = parsed.value("--output");
-            let no_fetch = parsed.flag("--no-fetch");
-            let mut resp = ctx
-                .client
-                .command("record_stop", json!({}), ctx.timeout_s)?;
-            if !no_fetch {
-                let id = resp
-                    .get("result")
-                    .and_then(|r| r.get("recordingId"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let (path, bytes) = fetch_recording(ctx.client, ctx.timeout_s, &id, output)?;
-                if let Some(r) = resp.get_mut("result").and_then(Value::as_object_mut) {
-                    r.insert("path".into(), json!(path.to_string_lossy()));
-                    r.insert("bytes".into(), json!(bytes));
-                }
-            }
+            let resp = stop_and_fetch_recording(
+                ctx.client,
+                ctx.timeout_s,
+                parsed.value("--output"),
+                parsed.flag("--no-fetch"),
+            )?;
             emit(&resp, ctx.pretty);
             Ok(0)
         }
