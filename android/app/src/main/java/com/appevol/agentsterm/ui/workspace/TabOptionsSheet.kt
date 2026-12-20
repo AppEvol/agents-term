@@ -262,11 +262,12 @@ private fun TabOptionsHeader(
                 modifier = Modifier.size(18.dp),
             )
         } else {
+            val displayStatus = if (tab.status == TabStatus.DONE) TabStatus.IDLE else tab.status
             Box(
                 modifier =
                     Modifier.size(10.dp)
                         .clip(CircleShape)
-                        .background(statusColor(tab.status, AppTheme.colors)),
+                        .background(statusColor(displayStatus, AppTheme.colors)),
             )
         }
         Column(

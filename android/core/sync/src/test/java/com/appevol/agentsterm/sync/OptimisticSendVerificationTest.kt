@@ -145,6 +145,57 @@ class OptimisticSendVerificationTest {
     }
 
     @Test
+    fun followUpSendAndPostCommitTimeoutNeverLeaveTabMarkedFinished() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val harness = OptimisticSendVerificationHarness(this, dispatcher)
+        try {
+            harness.connectInitial()
+
+            // Turn 1 completes cleanly -> tab is marked finished.
+            harness.clientStartSend("m1")
+            val c1 = harness.inFlightCalls.single()
+            harness.serverHandleCall(c1)
+            harness.deliverHttpOk(c1)
+            harness.deliverAllWs()
+            harness.serverCompleteTurn()
+            harness.deliverAllWs()
+            assertTrue(harness.tabId in harness.repo.chromeState.value.finishedTabIds)
+
+            // User sends follow-up m2 on the DONE tab -> immediately clears finished BEFORE HTTP
+            // returns.
+            harness.clientStartSend("m2")
+            assertTrue(harness.repo.chromeState.value.finishedTabIds.isEmpty())
+
+            // Server commits m2 and starts working, then HTTP times out -> FAILED pending item
+            // still
+            // blocks finished even before WS catches up!
+            val c2 = harness.inFlightCalls.single()
+            harness.serverHandleCall(c2)
+            harness.deliverHttpFail(c2)
+            assertTrue(harness.repo.chromeState.value.finishedTabIds.isEmpty())
+
+            // Deliver MessageCreated(USER) BEFORE TabUpdated(WORKING): pending item reconciles, yet
+            // unanswered user message STILL prevents a 1-frame Finished flash!
+            harness.deliverNextWs()
+            assertTrue(harness.repo.chromeState.value.finishedTabIds.isEmpty())
+
+            harness.deliverAllWs()
+            harness.serverCompleteTurn()
+            harness.deliverAllWs()
+            harness.settleAndCheck()
+
+            assertTrue(harness.tabId in harness.repo.chromeState.value.finishedTabIds)
+            TlcTraceValidator.validateTrace(
+                harness.recorder.toTlaModule(),
+                label = "followup-send-timeout-never-marked-finished",
+                specName = "OptimisticSendQueueTrace",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun randomizedHttpWsInterleavingsAcrossSeedsValidatedByTlc() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val combinedRecorder = OptimisticSendTraceRecorder()

@@ -22,6 +22,7 @@ enum class TabActivity {
 data class TabHistoryUiState(
     val isLoading: Boolean = false,
     val isSynced: Boolean = true,
+    val isSyncingLatest: Boolean = false,
     val hasMoreBefore: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val historyError: String? = null,
@@ -36,6 +37,7 @@ data class TabHistoryUiState(
 data class WorkspaceState(
     val config: ConnectionConfig = ConnectionConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val isWorkspaceSynced: Boolean = connectionState == ConnectionState.CONNECTED,
     val connectionError: String? = null,
     val serverInfo: ServerInfo? = null,
     val tabs: List<TabRecord> = emptyList(),
@@ -48,6 +50,8 @@ data class WorkspaceState(
     val pinnedMessagesByTab: Map<String, List<PinnedMessageSummary>> = emptyMap(),
     val loadingTabIds: Set<String> = emptySet(),
     val syncedTabIds: Set<String> = emptySet(),
+    val syncingLatestTabIds: Set<String> = emptySet(),
+    val unconfirmedFinishedTabIds: Set<String> = emptySet(),
     val loadingOlderTabIds: Set<String> = emptySet(),
     val hasMoreBeforeByTab: Map<String, Boolean> = emptyMap(),
     val historyErrorByTab: Map<String, String> = emptyMap(),
@@ -91,6 +95,7 @@ data class WorkspaceState(
         TabHistoryUiState(
             isLoading = tab.id in loadingTabIds,
             isSynced = tab.id in syncedTabIds,
+            isSyncingLatest = tab.id in syncingLatestTabIds,
             hasMoreBefore = hasMoreBeforeByTab[tab.id] == true,
             isLoadingOlder = tab.id in loadingOlderTabIds,
             historyError = historyErrorByTab[tab.id],
@@ -115,7 +120,37 @@ data class WorkspaceState(
             else -> TabActivity.WAITING
         }
 
-    fun isTabFinished(tab: TabRecord): Boolean = !tab.agent.isShell && tab.status == TabStatus.DONE
+    private fun isFinishedUnconfirmed(tab: TabRecord): Boolean {
+        if (tab.id in unconfirmedFinishedTabIds) return true
+        if (pendingOutgoingByTab[tab.id].orEmpty().isNotEmpty()) return true
+        if (tab.id in loadingTabIds || tab.id in syncingLatestTabIds) return true
+        val msgs = messagesByTab[tab.id].orEmpty()
+        if (
+            tab.id == activeTab?.id &&
+                (msgs.any { it.status == MessageStatus.STREAMING } ||
+                    msgs.lastOrNull()?.role == MessageRole.USER)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * A tab is marked finished only when the live daemon connection is synced, the server reports
+     * [TabStatus.DONE] with no queued work, and no local in-flight send, streaming message, or
+     * pending `tab_sync` makes its state unclear.
+     */
+    fun isTabFinished(tab: TabRecord): Boolean =
+        !tab.agent.isShell &&
+            tab.status == TabStatus.DONE &&
+            tab.queuedMessages.isEmpty() &&
+            connectionState == ConnectionState.CONNECTED &&
+            isWorkspaceSynced &&
+            !isFinishedUnconfirmed(tab)
+
+    /** Display-safe status that never renders [TabStatus.DONE] when [isTabFinished] is false. */
+    fun displayStatusOf(tab: TabRecord): TabStatus =
+        if (tab.status == TabStatus.DONE && !isTabFinished(tab)) TabStatus.IDLE else tab.status
 
     val finishedTabIds: Set<String>
         get() = tabs.filter { isTabFinished(it) }.mapTo(LinkedHashSet()) { it.id }
@@ -126,9 +161,14 @@ data class WorkspaceState(
 
     fun toChromeState(): WorkspaceChromeState =
         appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
+            val effectiveUnconfirmed =
+                tabs
+                    .filter { it.status == TabStatus.DONE && isFinishedUnconfirmed(it) }
+                    .mapTo(LinkedHashSet()) { it.id }
             WorkspaceChromeState(
                 config = config,
                 connectionState = connectionState,
+                isWorkspaceSynced = isWorkspaceSynced,
                 connectionError = connectionError,
                 serverInfo = serverInfo,
                 tabs = tabs,
@@ -140,6 +180,7 @@ data class WorkspaceState(
                 desktopStatus = desktopStatus,
                 throughput = throughput,
                 reminders = reminders,
+                unconfirmedFinishedTabIds = effectiveUnconfirmed,
             )
         }
 }
@@ -153,6 +194,7 @@ data class WorkspaceState(
 data class WorkspaceChromeState(
     val config: ConnectionConfig = ConnectionConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val isWorkspaceSynced: Boolean = connectionState == ConnectionState.CONNECTED,
     val connectionError: String? = null,
     val serverInfo: ServerInfo? = null,
     val tabs: List<TabRecord> = emptyList(),
@@ -165,6 +207,11 @@ data class WorkspaceChromeState(
     val desktopStatus: DesktopStatus = DesktopStatus(),
     val throughput: List<ModelThroughput> = emptyList(),
     val reminders: List<ReminderNote> = emptyList(),
+    /**
+     * Tabs whose server status is [TabStatus.DONE] but whose local state is still unclear
+     * (in-flight outgoing prompt, pending `tab_sync`, or locally cached `STREAMING` message).
+     */
+    val unconfirmedFinishedTabIds: Set<String> = emptySet(),
 ) {
     val canCreateTab: Boolean
         get() = tabs.size < MAX_OPEN_TABS
@@ -197,7 +244,22 @@ data class WorkspaceChromeState(
             else -> TabActivity.WAITING
         }
 
-    fun isTabFinished(tab: TabRecord): Boolean = !tab.agent.isShell && tab.status == TabStatus.DONE
+    /**
+     * A tab is marked finished only when the live daemon connection is synced, the server reports
+     * [TabStatus.DONE] with no queued work, and no local in-flight send, streaming message, or
+     * pending `tab_sync` makes its state unclear.
+     */
+    fun isTabFinished(tab: TabRecord): Boolean =
+        !tab.agent.isShell &&
+            tab.status == TabStatus.DONE &&
+            tab.queuedMessages.isEmpty() &&
+            connectionState == ConnectionState.CONNECTED &&
+            isWorkspaceSynced &&
+            tab.id !in unconfirmedFinishedTabIds
+
+    /** Display-safe status that never renders [TabStatus.DONE] when [isTabFinished] is false. */
+    fun displayStatusOf(tab: TabRecord): TabStatus =
+        if (tab.status == TabStatus.DONE && !isTabFinished(tab)) TabStatus.IDLE else tab.status
 
     val finishedTabIds: Set<String>
         get() = tabs.filter { isTabFinished(it) }.mapTo(LinkedHashSet()) { it.id }

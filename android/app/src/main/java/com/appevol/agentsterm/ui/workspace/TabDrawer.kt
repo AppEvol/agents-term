@@ -858,9 +858,11 @@ private fun DrawerTabRow(
                         modifier = Modifier.size(18.dp).testTag("drawer_tab_done_icon_${tab.id}"),
                     )
                 } else {
-                    val statusDescription = statusLabel(tab.status)
+                    val displayStatus =
+                        if (tab.status == TabStatus.DONE) TabStatus.IDLE else tab.status
+                    val statusDescription = statusLabel(displayStatus)
                     TabStatusDot(
-                        status = tab.status,
+                        status = displayStatus,
                         dotSize = 9.dp,
                         colors = row.semantic,
                         modifier =

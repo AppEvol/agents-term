@@ -481,6 +481,7 @@ internal fun ActiveTabSummaryBanner(
     imeVisible: Boolean,
     activeTabFinished: Boolean,
     activeStatusDetailFlow: StateFlow<String?>? = null,
+    activeTabHistoryFlow: StateFlow<com.appevol.agentsterm.data.TabHistoryUiState>? = null,
     onDismiss: () -> Unit,
 ) {
     val activeTaskSummary = remember(activeTab) { activeTab?.let(::resolveTabTaskSummary) }
@@ -507,10 +508,13 @@ internal fun ActiveTabSummaryBanner(
                 } else {
                     activeTab.copy(statusDetail = liveStatusDetail)
                 }
+            val isSyncingLatest =
+                activeTabHistoryFlow?.collectAsStateWithLifecycle()?.value?.isSyncingLatest == true
             TabTaskSummaryCard(
                 tab = displayTab,
                 taskSummary = activeTaskSummary,
                 isTaskFinished = activeTabFinished,
+                isSyncingLatest = isSyncingLatest,
                 onDismiss = onDismiss,
             )
         }
@@ -522,6 +526,7 @@ private fun TabTaskSummaryCard(
     tab: TabRecord,
     taskSummary: String?,
     isTaskFinished: Boolean = false,
+    isSyncingLatest: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     var expanded by remember(tab.id, taskSummary) { mutableStateOf(false) }
@@ -538,9 +543,24 @@ private fun TabTaskSummaryCard(
                 raw
             }
         }
+    val displayStatus =
+        when {
+            isTaskFinished -> TabStatus.DONE
+            tab.status == TabStatus.DONE -> TabStatus.IDLE
+            else -> tab.status
+        }
     val badgeColor =
-        if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
-    val badgeLabel = statusLabel(if (isTaskFinished) TabStatus.DONE else tab.status)
+        when {
+            isTaskFinished -> AppTheme.colors.success
+            isSyncingLatest && tab.status == TabStatus.DONE -> MaterialTheme.colorScheme.primary
+            else -> statusColor(displayStatus, AppTheme.colors)
+        }
+    val badgeLabel =
+        if (!isTaskFinished && isSyncingLatest && tab.status == TabStatus.DONE) {
+            stringResource(R.string.tab_status_syncing)
+        } else {
+            statusLabel(displayStatus)
+        }
 
     Surface(
         color = AppTheme.surfaces.inlineBarContainer,

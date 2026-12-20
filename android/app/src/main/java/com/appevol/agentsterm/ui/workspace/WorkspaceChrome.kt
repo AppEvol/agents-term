@@ -332,6 +332,7 @@ internal fun WorkspaceScaffold(
                         imeVisible = isImeVisible,
                         activeTabFinished = activeTabFinished,
                         activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
+                        activeTabHistoryFlow = tabContent.history,
                         onDismiss = actions.onDismissTaskSummary,
                     )
                     if (

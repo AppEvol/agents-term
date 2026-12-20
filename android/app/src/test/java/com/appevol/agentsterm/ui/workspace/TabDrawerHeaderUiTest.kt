@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.height
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AvailableAgentInfo
+import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -60,7 +61,11 @@ class TabDrawerHeaderUiTest {
                     status = if (it == 1) TabStatus.IDLE else TabStatus.DONE,
                 )
             }
-        val state = WorkspaceChromeState(tabs = tabs)
+        val state =
+            WorkspaceChromeState(
+                connectionState = ConnectionState.CONNECTED,
+                tabs = tabs,
+            )
         var theme by mutableStateOf(AppThemeId.entries.first())
         composeRule.setContent {
             // A larger system font size leaves the row short of room in every theme.
@@ -135,7 +140,13 @@ class TabDrawerHeaderUiTest {
                 status = TabStatus.DONE,
                 pinned = true,
             )
-        var state by mutableStateOf(WorkspaceChromeState(tabs = listOf(unpinnedIdle, pinnedDone)))
+        var state by
+            mutableStateOf(
+                WorkspaceChromeState(
+                    connectionState = ConnectionState.CONNECTED,
+                    tabs = listOf(unpinnedIdle, pinnedDone),
+                ),
+            )
         val toggledPins = mutableListOf<Pair<String, Boolean>>()
         val deletedIds = mutableListOf<String>()
 
@@ -307,6 +318,7 @@ class TabDrawerHeaderUiTest {
             )
         val state =
             WorkspaceChromeState(
+                connectionState = ConnectionState.CONNECTED,
                 serverInfo = serverInfo,
                 tabs = listOf(workingTab, finishedTab),
                 selectedTabId = workingTab.id,

@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentSessionRef
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.MessageSegmentType
@@ -274,13 +275,17 @@ class StreamingStateMicrobenchmark {
                         statusDetail = if (isWorking) "Starting agy…" else null,
                         sessionRef = AgentSessionRef(kind = "agy", value = "sess-micro-$tabIdx"),
                         queuedMessages =
-                            listOf(
-                                QueuedMessage(
-                                    id = "q-$tabIdx-0",
-                                    text = "Follow up after step verification in $tabId",
-                                    createdAt = 1_700_000_000_000L,
-                                ),
-                            ),
+                            if (isFinishedTab) {
+                                emptyList()
+                            } else {
+                                listOf(
+                                    QueuedMessage(
+                                        id = "q-$tabIdx-0",
+                                        text = "Follow up after step verification in $tabId",
+                                        createdAt = 1_700_000_000_000L,
+                                    ),
+                                )
+                            },
                     )
                 tabs.add(tab)
                 val msgs =
@@ -320,6 +325,7 @@ class StreamingStateMicrobenchmark {
                 tabs = tabs,
                 selectedTabId = ACTIVE_TAB_ID,
                 messagesByTab = messagesByTab,
+                connectionState = ConnectionState.CONNECTED,
             )
         }
 

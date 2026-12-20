@@ -73,9 +73,12 @@ VARIABLES
     wsFifo,         \* Seq(WsFrame) with Len(wsFifo) <= MaxInFlight
 
     \* Client connection & active-tab subscription state
-    connected,      \* BOOLEAN
+    connected,      \* BOOLEAN (WebSocket transport open)
+    hasLiveSnapshot,\* BOOLEAN (authoritative Snapshot received for current connection)
     gen,            \* 1..MaxGen
     clientTabs,     \* SUBSET Tabs
+    clientTabStatus,\* [Tabs -> {"idle", "working", "done"}]
+    clientTabSeq,   \* [Tabs -> 0..MaxSeq]
     selectedTab,    \* Tabs \cup {NONE}
     syncedTabs,     \* SUBSET Tabs
     loadingTabs,    \* SUBSET Tabs
@@ -100,7 +103,8 @@ VARIABLES
 vars == <<
     serverTabs, usedTabs, serverMsgs, serverSeq, serverSub,
     wsFifo,
-    connected, gen, clientTabs, selectedTab, syncedTabs, loadingTabs,
+    connected, hasLiveSnapshot, gen, clientTabs, clientTabStatus, clientTabSeq,
+    selectedTab, syncedTabs, loadingTabs,
     appliedSeq, clientMsgs, clientSub, pendingSyncId, nextSyncId,
     bufMsgId, bufText, bufThink, bufSeq,
     obsMsgId, obsText, obsThink
@@ -139,14 +143,44 @@ FirstChangedIndex(s, afterSeq) ==
             s[i].updatedSeq > afterSeq /\ \A j \in 1..(i - 1) : s[j].updatedSeq <= afterSeq
     ELSE 0
 
+ServerTabStatus(t) ==
+    IF t \notin serverTabs \/ Len(serverMsgs[t]) = 0 THEN "idle"
+    ELSE IF LastMsg(serverMsgs[t]).status = "streaming" THEN "working"
+    ELSE "done"
+
+ClientHasStreamingTail(t) ==
+    LET eff == EffectiveClientMsgs(t)
+    IN Len(eff) > 0 /\ LastMsg(eff).status = "streaming"
+
+ClientTabFinishedUnclear(t) ==
+    \/ ~connected
+    \/ ~hasLiveSnapshot
+    \/ (selectedTab = t /\ (
+            t \notin syncedTabs
+         \/ t \in loadingTabs
+         \/ clientSub # t
+         \/ pendingSyncId # 0
+         \/ EffectiveSeq(t) < clientTabSeq[t]
+         \/ ClientHasStreamingTail(t)))
+    \/ (selectedTab # t /\ (
+            t \in loadingTabs
+         \/ (ClientHasStreamingTail(t)
+             /\ (EffectiveSeq(t) = -1 \/ EffectiveSeq(t) >= clientTabSeq[t]))))
+
+ClientMarksFinished(t) ==
+    /\ t \in clientTabs
+    /\ clientTabStatus[t] = "done"
+    /\ ~ClientTabFinishedUnclear(t)
+
 (* Daemon tab_sync response builder: up_to_date | delta | reset *)
-BuildTabSync(t, sid, s, tabSeq, afterSeq) ==
+BuildTabSync(t, sid, s, tabSeq, tabStatus, afterSeq) ==
     IF afterSeq = -1 \/ afterSeq > tabSeq THEN
         [ kind      |-> "tab_sync",
           tab       |-> t,
           syncId    |-> sid,
           mode      |-> "reset",
           snapSeq   |-> tabSeq,
+          tabStatus |-> tabStatus,
           prevMsgId |-> 0,
           snapMsgs  |-> SeqContent(s) ]
     ELSE IF afterSeq = tabSeq THEN
@@ -155,6 +189,7 @@ BuildTabSync(t, sid, s, tabSeq, afterSeq) ==
           syncId    |-> sid,
           mode      |-> "up_to_date",
           snapSeq   |-> tabSeq,
+          tabStatus |-> tabStatus,
           prevMsgId |-> IF Len(s) > 0 THEN LastMsg(s).id ELSE 0,
           snapMsgs  |-> <<>> ]
     ELSE
@@ -165,6 +200,7 @@ BuildTabSync(t, sid, s, tabSeq, afterSeq) ==
                  syncId    |-> sid,
                  mode      |-> "up_to_date",
                  snapSeq   |-> tabSeq,
+                 tabStatus |-> tabStatus,
                  prevMsgId |-> IF Len(s) > 0 THEN LastMsg(s).id ELSE 0,
                  snapMsgs  |-> <<>> ]
            ELSE
@@ -173,6 +209,7 @@ BuildTabSync(t, sid, s, tabSeq, afterSeq) ==
                  syncId    |-> sid,
                  mode      |-> "delta",
                  snapSeq   |-> tabSeq,
+                 tabStatus |-> tabStatus,
                  prevMsgId |-> IF pos > 1 THEN s[pos - 1].id ELSE 0,
                  snapMsgs  |-> SeqContent(SubSeq(s, pos, Len(s))) ]
 
@@ -234,30 +271,33 @@ FreshSyncId ==
 (* Initial state *)
 
 Init ==
-    /\ serverTabs    = {}
-    /\ usedTabs      = {}
-    /\ serverMsgs    = [ t \in Tabs |-> <<>> ]
-    /\ serverSeq     = [ t \in Tabs |-> 0 ]
-    /\ serverSub     = NONE
-    /\ wsFifo        = <<>>
-    /\ connected     = TRUE
-    /\ gen           = 1
-    /\ clientTabs    = {}
-    /\ selectedTab   = NONE
-    /\ syncedTabs    = {}
-    /\ loadingTabs   = {}
-    /\ appliedSeq    = [ t \in Tabs |-> -1 ]
-    /\ clientMsgs    = [ t \in Tabs |-> <<>> ]
-    /\ clientSub     = NONE
-    /\ pendingSyncId = 0
-    /\ nextSyncId    = 0
-    /\ bufMsgId      = [ t \in Tabs |-> 0 ]
-    /\ bufText       = [ t \in Tabs |-> 0 ]
-    /\ bufThink      = [ t \in Tabs |-> 0 ]
-    /\ bufSeq        = [ t \in Tabs |-> 0 ]
-    /\ obsMsgId      = [ t \in Tabs |-> 0 ]
-    /\ obsText       = [ t \in Tabs |-> 0 ]
-    /\ obsThink      = [ t \in Tabs |-> 0 ]
+    /\ serverTabs      = {}
+    /\ usedTabs        = {}
+    /\ serverMsgs      = [ t \in Tabs |-> <<>> ]
+    /\ serverSeq       = [ t \in Tabs |-> 0 ]
+    /\ serverSub       = NONE
+    /\ wsFifo          = <<>>
+    /\ connected       = TRUE
+    /\ hasLiveSnapshot = TRUE
+    /\ gen             = 1
+    /\ clientTabs      = {}
+    /\ clientTabStatus = [ t \in Tabs |-> "idle" ]
+    /\ clientTabSeq    = [ t \in Tabs |-> 0 ]
+    /\ selectedTab     = NONE
+    /\ syncedTabs      = {}
+    /\ loadingTabs     = {}
+    /\ appliedSeq      = [ t \in Tabs |-> -1 ]
+    /\ clientMsgs      = [ t \in Tabs |-> <<>> ]
+    /\ clientSub       = NONE
+    /\ pendingSyncId   = 0
+    /\ nextSyncId      = 0
+    /\ bufMsgId        = [ t \in Tabs |-> 0 ]
+    /\ bufText         = [ t \in Tabs |-> 0 ]
+    /\ bufThink        = [ t \in Tabs |-> 0 ]
+    /\ bufSeq          = [ t \in Tabs |-> 0 ]
+    /\ obsMsgId        = [ t \in Tabs |-> 0 ]
+    /\ obsText         = [ t \in Tabs |-> 0 ]
+    /\ obsThink        = [ t \in Tabs |-> 0 ]
 
 -----------------------------------------------------------------------------
 (* Actions *)
@@ -269,17 +309,21 @@ ServerCreateTab(t) ==
     /\ usedTabs'   = usedTabs \cup {t}
     /\ serverMsgs' = [ serverMsgs EXCEPT ![t] = <<>> ]
     /\ serverSeq'  = [ serverSeq EXCEPT ![t] = 0 ]
-    /\ IF connected THEN
-           /\ clientTabs'  = clientTabs \cup {t}
-           /\ selectedTab' = IF selectedTab = NONE THEN t ELSE selectedTab
-           /\ syncedTabs'  = syncedTabs \cup {t}
-           /\ loadingTabs' = loadingTabs \ {t}
-           /\ appliedSeq'  = [ appliedSeq EXCEPT ![t] = 0 ]
-           /\ clientMsgs'  = [ clientMsgs EXCEPT ![t] = <<>> ]
+    /\ IF connected /\ hasLiveSnapshot THEN
+           /\ clientTabs'      = clientTabs \cup {t}
+           /\ clientTabStatus' = [ clientTabStatus EXCEPT ![t] = "idle" ]
+           /\ clientTabSeq'    = [ clientTabSeq EXCEPT ![t] = 0 ]
+           /\ selectedTab'     = IF selectedTab = NONE THEN t ELSE selectedTab
+           /\ syncedTabs'      = syncedTabs \cup {t}
+           /\ loadingTabs'     = loadingTabs \ {t}
+           /\ appliedSeq'      = [ appliedSeq EXCEPT ![t] = 0 ]
+           /\ clientMsgs'      = [ clientMsgs EXCEPT ![t] = <<>> ]
        ELSE
-           UNCHANGED << clientTabs, selectedTab, syncedTabs, loadingTabs, appliedSeq, clientMsgs >>
-    /\ UNCHANGED << serverSub, wsFifo, connected, gen, clientSub, pendingSyncId, nextSyncId,
-                    bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+           UNCHANGED << clientTabs, clientTabStatus, clientTabSeq, selectedTab,
+                        syncedTabs, loadingTabs, appliedSeq, clientMsgs >>
+    /\ UNCHANGED << serverSub, wsFifo, connected, hasLiveSnapshot, gen, clientSub,
+                    pendingSyncId, nextSyncId, bufMsgId, bufText, bufThink, bufSeq,
+                    obsMsgId, obsText, obsThink >>
 
 (* 2. Daemon starts a streaming message on tab t; emits live frame ONLY if serverSub = t. *)
 ServerCreateMessage(t) ==
@@ -287,7 +331,7 @@ ServerCreateMessage(t) ==
     /\ Len(serverMsgs[t]) < MaxMsgs
     /\ IF Len(serverMsgs[t]) = 0 THEN TRUE ELSE LastMsg(serverMsgs[t]).status = "done"
     /\ serverSeq[t] < MaxSeq
-    /\ (connected /\ serverSub = t) => Len(wsFifo) < MaxInFlight
+    /\ (connected /\ hasLiveSnapshot /\ serverSub = t) => Len(wsFifo) < MaxInFlight
     /\ LET newId  == Len(serverMsgs[t]) + 1
            newSeq == serverSeq[t] + 1
            newMsg == [ id |-> newId, status |-> "streaming", textLen |-> 0, thinkLen |-> 0, updatedSeq |-> newSeq ]
@@ -295,8 +339,9 @@ ServerCreateMessage(t) ==
        IN
        /\ serverMsgs' = [ serverMsgs EXCEPT ![t] = Append(@, newMsg) ]
        /\ serverSeq'  = [ serverSeq EXCEPT ![t] = newSeq ]
-       /\ wsFifo'     = IF connected /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
-    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, gen, clientTabs, selectedTab,
+       /\ wsFifo'     = IF connected /\ hasLiveSnapshot /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
+    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, hasLiveSnapshot, gen,
+                    clientTabs, clientTabStatus, clientTabSeq, selectedTab,
                     syncedTabs, loadingTabs, appliedSeq, clientMsgs, clientSub, pendingSyncId,
                     nextSyncId, bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
 
@@ -305,7 +350,7 @@ ServerStreamDelta(t, kind) ==
     /\ t \in serverTabs
     /\ Len(serverMsgs[t]) > 0
     /\ serverSeq[t] < MaxSeq
-    /\ (connected /\ serverSub = t) => Len(wsFifo) < MaxInFlight
+    /\ (connected /\ hasLiveSnapshot /\ serverSub = t) => Len(wsFifo) < MaxInFlight
     /\ LET idx    == Len(serverMsgs[t])
            m      == serverMsgs[t][idx]
            newSeq == serverSeq[t] + 1
@@ -321,8 +366,9 @@ ServerStreamDelta(t, kind) ==
           IN
           /\ serverMsgs' = [ serverMsgs EXCEPT ![t][idx] = updated ]
           /\ serverSeq'  = [ serverSeq EXCEPT ![t] = newSeq ]
-          /\ wsFifo'     = IF connected /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
-    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, gen, clientTabs, selectedTab,
+          /\ wsFifo'     = IF connected /\ hasLiveSnapshot /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
+    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, hasLiveSnapshot, gen,
+                    clientTabs, clientTabStatus, clientTabSeq, selectedTab,
                     syncedTabs, loadingTabs, appliedSeq, clientMsgs, clientSub, pendingSyncId,
                     nextSyncId, bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
 
@@ -331,7 +377,7 @@ ServerFinishMessage(t) ==
     /\ t \in serverTabs
     /\ Len(serverMsgs[t]) > 0
     /\ serverSeq[t] < MaxSeq
-    /\ (connected /\ serverSub = t) => Len(wsFifo) < MaxInFlight
+    /\ (connected /\ hasLiveSnapshot /\ serverSub = t) => Len(wsFifo) < MaxInFlight
     /\ LET idx    == Len(serverMsgs[t])
            m      == serverMsgs[t][idx]
            newSeq == serverSeq[t] + 1
@@ -342,8 +388,24 @@ ServerFinishMessage(t) ==
           IN
           /\ serverMsgs' = [ serverMsgs EXCEPT ![t][idx] = doneMsg ]
           /\ serverSeq'  = [ serverSeq EXCEPT ![t] = newSeq ]
-          /\ wsFifo'     = IF connected /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
-    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, gen, clientTabs, selectedTab,
+          /\ wsFifo'     = IF connected /\ hasLiveSnapshot /\ serverSub = t THEN Append(wsFifo, frame) ELSE wsFifo
+    /\ UNCHANGED << serverTabs, usedTabs, serverSub, connected, hasLiveSnapshot, gen,
+                    clientTabs, clientTabStatus, clientTabSeq, selectedTab,
+                    syncedTabs, loadingTabs, appliedSeq, clientMsgs, clientSub, pendingSyncId,
+                    nextSyncId, bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+
+(* 4b. Workspace plane delivers an asynchronous tab_updated frame on status transitions (models network delay). *)
+ClientDeliverTabUpdated(t) ==
+    /\ connected /\ hasLiveSnapshot
+    /\ t \in (clientTabs \cap serverTabs)
+    /\ LET srvStatus == ServerTabStatus(t)
+           nextSeq   == IF srvStatus = "done" THEN serverSeq[t] ELSE 0
+       IN
+       /\ (clientTabStatus[t] # srvStatus \/ clientTabSeq[t] # nextSeq)
+       /\ clientTabStatus' = [ clientTabStatus EXCEPT ![t] = srvStatus ]
+       /\ clientTabSeq'    = [ clientTabSeq EXCEPT ![t] = nextSeq ]
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, wsFifo,
+                    connected, hasLiveSnapshot, gen, clientTabs, selectedTab,
                     syncedTabs, loadingTabs, appliedSeq, clientMsgs, clientSub, pendingSyncId,
                     nextSyncId, bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
 
@@ -354,33 +416,36 @@ ServerDeleteTab(t) ==
     /\ serverMsgs' = [ serverMsgs EXCEPT ![t] = <<>> ]
     /\ serverSeq'  = [ serverSeq EXCEPT ![t] = 0 ]
     /\ serverSub'  = IF serverSub = t THEN NONE ELSE serverSub
-    /\ IF connected THEN
+    /\ IF connected /\ hasLiveSnapshot THEN
            LET remTabs == clientTabs \ {t}
                nextSel ==
                    IF selectedTab # t THEN selectedTab
                    ELSE IF remTabs = {} THEN NONE
                    ELSE CHOOSE x \in remTabs : TRUE
            IN
-           /\ clientTabs'    = remTabs
-           /\ selectedTab'   = nextSel
-           /\ syncedTabs'    = syncedTabs \ {t}
-           /\ loadingTabs'   = loadingTabs \ {t}
-           /\ appliedSeq'    = [ appliedSeq EXCEPT ![t] = -1 ]
-           /\ clientMsgs'    = [ clientMsgs EXCEPT ![t] = <<>> ]
-           /\ clientSub'     = IF clientSub = t THEN NONE ELSE clientSub
-           /\ pendingSyncId' = IF clientSub = t THEN 0 ELSE pendingSyncId
-           /\ bufMsgId'      = [ bufMsgId EXCEPT ![t] = 0 ]
-           /\ bufText'       = [ bufText EXCEPT ![t] = 0 ]
-           /\ bufThink'      = [ bufThink EXCEPT ![t] = 0 ]
-           /\ bufSeq'        = [ bufSeq EXCEPT ![t] = 0 ]
-           /\ obsMsgId'      = [ obsMsgId EXCEPT ![t] = 0 ]
-           /\ obsText'       = [ obsText EXCEPT ![t] = 0 ]
-           /\ obsThink'      = [ obsThink EXCEPT ![t] = 0 ]
+           /\ clientTabs'      = remTabs
+           /\ clientTabStatus' = [ clientTabStatus EXCEPT ![t] = "idle" ]
+           /\ clientTabSeq'    = [ clientTabSeq EXCEPT ![t] = 0 ]
+           /\ selectedTab'     = nextSel
+           /\ syncedTabs'      = syncedTabs \ {t}
+           /\ loadingTabs'     = loadingTabs \ {t}
+           /\ appliedSeq'      = [ appliedSeq EXCEPT ![t] = -1 ]
+           /\ clientMsgs'      = [ clientMsgs EXCEPT ![t] = <<>> ]
+           /\ clientSub'       = IF clientSub = t THEN NONE ELSE clientSub
+           /\ pendingSyncId'   = IF clientSub = t THEN 0 ELSE pendingSyncId
+           /\ bufMsgId'        = [ bufMsgId EXCEPT ![t] = 0 ]
+           /\ bufText'         = [ bufText EXCEPT ![t] = 0 ]
+           /\ bufThink'        = [ bufThink EXCEPT ![t] = 0 ]
+           /\ bufSeq'          = [ bufSeq EXCEPT ![t] = 0 ]
+           /\ obsMsgId'        = [ obsMsgId EXCEPT ![t] = 0 ]
+           /\ obsText'         = [ obsText EXCEPT ![t] = 0 ]
+           /\ obsThink'        = [ obsThink EXCEPT ![t] = 0 ]
        ELSE
-           UNCHANGED << clientTabs, selectedTab, syncedTabs, loadingTabs, appliedSeq, clientMsgs,
+           UNCHANGED << clientTabs, clientTabStatus, clientTabSeq, selectedTab,
+                        syncedTabs, loadingTabs, appliedSeq, clientMsgs,
                         clientSub, pendingSyncId, bufMsgId, bufText, bufThink, bufSeq,
                         obsMsgId, obsText, obsThink >>
-    /\ UNCHANGED << usedTabs, wsFifo, connected, gen, nextSyncId >>
+    /\ UNCHANGED << usedTabs, wsFifo, connected, hasLiveSnapshot, gen, nextSyncId >>
 
 (* 6. Client selects tab t (flushes buffered deltas on previous active tab). *)
 ClientSelectTab(t) ==
@@ -400,7 +465,8 @@ ClientSelectTab(t) ==
           ELSE
               UNCHANGED << clientMsgs, appliedSeq, bufMsgId, bufText, bufThink, bufSeq >>
     /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, wsFifo,
-                    connected, gen, clientTabs, syncedTabs, loadingTabs, clientSub,
+                    connected, hasLiveSnapshot, gen, clientTabs, clientTabStatus, clientTabSeq,
+                    syncedTabs, loadingTabs, clientSub,
                     pendingSyncId, nextSyncId, obsMsgId, obsText, obsThink >>
 
 (*
@@ -408,7 +474,7 @@ ClientSelectTab(t) ==
  *    and enqueues `tab_sync` onto `wsFifo` strictly before future live frames.
  *)
 ClientSubscribe ==
-    /\ connected
+    /\ connected /\ hasLiveSnapshot
     /\ selectedTab # NONE
     /\ selectedTab \in clientTabs
     /\ selectedTab \in serverTabs
@@ -425,7 +491,7 @@ ClientSubscribe ==
                ELSE appliedSeq
            afterSeq == IF t \notin syncedTabs THEN -1 ELSE flushedPrevSeq[t]
            sid      == FreshSyncId
-           frame    == BuildTabSync(t, sid, serverMsgs[t], serverSeq[t], afterSeq)
+           frame    == BuildTabSync(t, sid, serverMsgs[t], serverSeq[t], ServerTabStatus(t), afterSeq)
            showLoad == Len(flushedPrevMsgs[t]) = 0 /\ Len(serverMsgs[t]) > 0
            baseLoad == IF prev # NONE /\ prev # t THEN loadingTabs \ {prev} ELSE loadingTabs
        IN
@@ -444,12 +510,13 @@ ClientSubscribe ==
               /\ bufSeq'   = [ bufSeq EXCEPT ![prev] = 0 ]
           ELSE
               UNCHANGED << bufMsgId, bufText, bufThink, bufSeq >>
-    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, connected, gen,
-                    clientTabs, selectedTab, syncedTabs, obsMsgId, obsText, obsThink >>
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, connected, hasLiveSnapshot, gen,
+                    clientTabs, clientTabStatus, clientTabSeq, selectedTab, syncedTabs,
+                    obsMsgId, obsText, obsThink >>
 
 (* 8. Client sends `tab_unsubscribe` (e.g. onBackground): flushes deltas and stops live tail. *)
 ClientUnsubscribe ==
-    /\ connected
+    /\ connected /\ hasLiveSnapshot
     /\ clientSub # NONE
     /\ LET t == clientSub
        IN
@@ -467,12 +534,13 @@ ClientUnsubscribe ==
               /\ bufSeq'     = [ bufSeq EXCEPT ![t] = 0 ]
           ELSE
               UNCHANGED << clientMsgs, appliedSeq, bufMsgId, bufText, bufThink, bufSeq >>
-    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, wsFifo, connected, gen,
-                    clientTabs, selectedTab, syncedTabs, nextSyncId, obsMsgId, obsText, obsThink >>
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, wsFifo, connected,
+                    hasLiveSnapshot, gen, clientTabs, clientTabStatus, clientTabSeq, selectedTab,
+                    syncedTabs, nextSyncId, obsMsgId, obsText, obsThink >>
 
 (* 9. Client consumes Head(wsFifo) in strict TCP/WS FIFO order. *)
 ClientDeliverFifo(flushNow) ==
-    /\ connected
+    /\ connected /\ hasLiveSnapshot
     /\ Len(wsFifo) > 0
     /\ LET f == Head(wsFifo)
            t == f.tab
@@ -480,34 +548,40 @@ ClientDeliverFifo(flushNow) ==
        /\ wsFifo' = Tail(wsFifo)
        /\ IF f.kind = "tab_sync" THEN
               IF t \notin clientTabs \/ clientSub # t \/ (pendingSyncId # 0 /\ f.syncId # pendingSyncId) THEN
-                  UNCHANGED << syncedTabs, loadingTabs, appliedSeq, clientMsgs, pendingSyncId,
-                               bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+                  UNCHANGED << clientTabStatus, clientTabSeq, syncedTabs, loadingTabs, appliedSeq,
+                               clientMsgs, pendingSyncId, bufMsgId, bufText, bufThink, bufSeq,
+                               obsMsgId, obsText, obsThink >>
               ELSE
                   LET nextMsgs == ApplyTabSyncMsgs(clientMsgs[t], f.snapMsgs, f.prevMsgId, f.mode)
                       nextObs  == NextObsForTab(t, nextMsgs, TRUE, TRUE)
                   IN
-                  /\ pendingSyncId' = IF f.syncId = pendingSyncId THEN 0 ELSE pendingSyncId
-                  /\ syncedTabs'    = syncedTabs \cup {t}
-                  /\ loadingTabs'   = loadingTabs \ {t}
-                  /\ clientMsgs'    = [ clientMsgs EXCEPT ![t] = nextMsgs ]
-                  /\ appliedSeq'    = [ appliedSeq EXCEPT ![t] = f.snapSeq ]
-                  /\ bufMsgId'      = [ bufMsgId EXCEPT ![t] = 0 ]
-                  /\ bufText'       = [ bufText EXCEPT ![t] = 0 ]
-                  /\ bufThink'      = [ bufThink EXCEPT ![t] = 0 ]
-                  /\ bufSeq'        = [ bufSeq EXCEPT ![t] = 0 ]
-                  /\ obsMsgId'      = [ obsMsgId EXCEPT ![t] = nextObs.id ]
-                  /\ obsText'       = [ obsText EXCEPT ![t] = nextObs.txt ]
-                  /\ obsThink'      = [ obsThink EXCEPT ![t] = nextObs.thk ]
+                  /\ pendingSyncId'   = IF f.syncId = pendingSyncId THEN 0 ELSE pendingSyncId
+                  /\ syncedTabs'      = syncedTabs \cup {t}
+                  /\ loadingTabs'     = loadingTabs \ {t}
+                  /\ clientMsgs'      = [ clientMsgs EXCEPT ![t] = nextMsgs ]
+                  /\ appliedSeq'      = [ appliedSeq EXCEPT ![t] = f.snapSeq ]
+                  /\ clientTabStatus' = [ clientTabStatus EXCEPT ![t] = f.tabStatus ]
+                  /\ clientTabSeq'    = [ clientTabSeq EXCEPT ![t] =
+                                            IF f.tabStatus = "done" THEN f.snapSeq ELSE 0 ]
+                  /\ bufMsgId'        = [ bufMsgId EXCEPT ![t] = 0 ]
+                  /\ bufText'         = [ bufText EXCEPT ![t] = 0 ]
+                  /\ bufThink'        = [ bufThink EXCEPT ![t] = 0 ]
+                  /\ bufSeq'          = [ bufSeq EXCEPT ![t] = 0 ]
+                  /\ obsMsgId'        = [ obsMsgId EXCEPT ![t] = nextObs.id ]
+                  /\ obsText'         = [ obsText EXCEPT ![t] = nextObs.txt ]
+                  /\ obsThink'        = [ obsThink EXCEPT ![t] = nextObs.thk ]
           ELSE
               \* f.kind = "live"
               IF t \notin clientTabs \/ clientSub # t \/ pendingSyncId # 0
                  \/ EffectiveSeq(t) = -1 \/ f.seq <= EffectiveSeq(t) \/ f.seq # EffectiveSeq(t) + 1 THEN
-                  UNCHANGED << syncedTabs, loadingTabs, appliedSeq, clientMsgs, pendingSyncId,
-                               bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+                  UNCHANGED << clientTabStatus, clientTabSeq, syncedTabs, loadingTabs, appliedSeq,
+                               clientMsgs, pendingSyncId, bufMsgId, bufText, bufThink, bufSeq,
+                               obsMsgId, obsText, obsThink >>
               ELSE IF f.evKind \in {"delta_text", "delta_think"} THEN
                   IF ~HasMsgId(clientMsgs[t], f.msgId) THEN
-                      UNCHANGED << syncedTabs, loadingTabs, appliedSeq, clientMsgs, pendingSyncId,
-                                   bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+                      UNCHANGED << clientTabStatus, clientTabSeq, syncedTabs, loadingTabs, appliedSeq,
+                                   clientMsgs, pendingSyncId, bufMsgId, bufText, bufThink, bufSeq,
+                                   obsMsgId, obsText, obsThink >>
                   ELSE
                       LET newBufTxt == (IF bufMsgId[t] = f.msgId THEN bufText[t] ELSE 0)
                                        + (IF f.evKind = "delta_text" THEN 1 ELSE 0)
@@ -533,7 +607,7 @@ ClientDeliverFifo(flushNow) ==
                       /\ obsMsgId' = [ obsMsgId EXCEPT ![t] = nextObs.id ]
                       /\ obsText'  = [ obsText EXCEPT ![t] = nextObs.txt ]
                       /\ obsThink' = [ obsThink EXCEPT ![t] = nextObs.thk ]
-                      /\ UNCHANGED << syncedTabs, loadingTabs, pendingSyncId >>
+                      /\ UNCHANGED << clientTabStatus, clientTabSeq, syncedTabs, loadingTabs, pendingSyncId >>
               ELSE
                   \* Structural live frame (create / finish): flush buffered deltas first.
                   LET flushed == EffectiveClientMsgs(t)
@@ -549,9 +623,9 @@ ClientDeliverFifo(flushNow) ==
                   /\ obsMsgId'   = [ obsMsgId EXCEPT ![t] = nextObs.id ]
                   /\ obsText'    = [ obsText EXCEPT ![t] = nextObs.txt ]
                   /\ obsThink'   = [ obsThink EXCEPT ![t] = nextObs.thk ]
-                  /\ UNCHANGED << syncedTabs, loadingTabs, pendingSyncId >>
-    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, connected, gen,
-                    clientTabs, selectedTab, clientSub, nextSyncId >>
+                  /\ UNCHANGED << clientTabStatus, clientTabSeq, syncedTabs, loadingTabs, pendingSyncId >>
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, connected,
+                    hasLiveSnapshot, gen, clientTabs, selectedTab, clientSub, nextSyncId >>
 
 (* 10. Client scheduled flush timer fires for active tab (advancing appliedSeq). *)
 ClientFlushPending ==
@@ -568,33 +642,46 @@ ClientFlushPending ==
        /\ bufThink'   = [ bufThink EXCEPT ![t] = 0 ]
        /\ bufSeq'     = [ bufSeq EXCEPT ![t] = 0 ]
     /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, wsFifo,
-                    connected, gen, clientTabs, selectedTab, syncedTabs, loadingTabs,
+                    connected, hasLiveSnapshot, gen, clientTabs, clientTabStatus, clientTabSeq,
+                    selectedTab, syncedTabs, loadingTabs,
                     clientSub, pendingSyncId, nextSyncId, obsMsgId, obsText, obsThink >>
 
 (* 11. WebSocket disconnects: drops FIFO, resets active subscription, keeps cached appliedSeq. *)
 Disconnect ==
     /\ connected
     /\ gen < MaxGen
-    /\ connected'     = FALSE
-    /\ gen'           = gen + 1
-    /\ serverSub'     = NONE
-    /\ wsFifo'        = <<>>
-    /\ clientSub'     = NONE
-    /\ pendingSyncId' = 0
-    /\ loadingTabs'   = {}
-    /\ bufMsgId'      = [ t \in Tabs |-> 0 ]
-    /\ bufText'       = [ t \in Tabs |-> 0 ]
-    /\ bufThink'      = [ t \in Tabs |-> 0 ]
-    /\ bufSeq'        = [ t \in Tabs |-> 0 ]
-    /\ obsMsgId'      = [ t \in Tabs |-> 0 ]
-    /\ obsText'       = [ t \in Tabs |-> 0 ]
-    /\ obsThink'      = [ t \in Tabs |-> 0 ]
-    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, clientTabs, selectedTab,
+    /\ connected'       = FALSE
+    /\ hasLiveSnapshot' = FALSE
+    /\ gen'             = gen + 1
+    /\ serverSub'       = NONE
+    /\ wsFifo'          = <<>>
+    /\ clientSub'       = NONE
+    /\ pendingSyncId'   = 0
+    /\ loadingTabs'     = {}
+    /\ bufMsgId'        = [ t \in Tabs |-> 0 ]
+    /\ bufText'         = [ t \in Tabs |-> 0 ]
+    /\ bufThink'        = [ t \in Tabs |-> 0 ]
+    /\ bufSeq'          = [ t \in Tabs |-> 0 ]
+    /\ obsMsgId'        = [ t \in Tabs |-> 0 ]
+    /\ obsText'         = [ t \in Tabs |-> 0 ]
+    /\ obsThink'        = [ t \in Tabs |-> 0 ]
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, clientTabs,
+                    clientTabStatus, clientTabSeq, selectedTab,
                     syncedTabs, appliedSeq, clientMsgs, nextSyncId >>
 
-(* 12. WebSocket reconnects and delivers workspace snapshot. *)
-ReconnectSnapshot ==
+(* 11b. WebSocket opens before Snapshot arrives (models handleSocketOpened gap). *)
+ReconnectOpen ==
     /\ ~connected
+    /\ connected'       = TRUE
+    /\ hasLiveSnapshot' = FALSE
+    /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, wsFifo, gen,
+                    clientTabs, clientTabStatus, clientTabSeq, selectedTab, syncedTabs,
+                    loadingTabs, appliedSeq, clientMsgs, clientSub, pendingSyncId, nextSyncId,
+                    bufMsgId, bufText, bufThink, bufSeq, obsMsgId, obsText, obsThink >>
+
+(* 12. WebSocket delivers workspace snapshot (after open or directly from disconnected). *)
+ReconnectSnapshot ==
+    /\ (~connected \/ ~hasLiveSnapshot)
     /\ LET nextSel ==
                IF selectedTab \in serverTabs THEN selectedTab
                ELSE IF serverTabs = {} THEN NONE
@@ -604,26 +691,31 @@ ReconnectSnapshot ==
                    (t \in syncedTabs /\ (Len(clientMsgs[t]) > 0 \/ serverSeq[t] = 0))
                    \/ (t \notin syncedTabs /\ serverSeq[t] = 0 /\ Len(clientMsgs[t]) = 0) }
        IN
-       /\ connected'     = TRUE
-       /\ clientTabs'    = serverTabs
-       /\ selectedTab'   = nextSel
-       /\ syncedTabs'    = nextSynced
-       /\ loadingTabs'   = {}
-       /\ clientSub'     = NONE
-       /\ pendingSyncId' = 0
-       /\ clientMsgs'    = [ t \in Tabs |-> IF t \in serverTabs THEN clientMsgs[t] ELSE <<>> ]
-       /\ appliedSeq'    = [ t \in Tabs |->
+       /\ connected'       = TRUE
+       /\ hasLiveSnapshot' = TRUE
+       /\ clientTabs'      = serverTabs
+       /\ clientTabStatus' = [ t \in Tabs |-> IF t \in serverTabs THEN ServerTabStatus(t) ELSE "idle" ]
+       /\ clientTabSeq'    = [ t \in Tabs |->
+                                 IF t \in serverTabs /\ ServerTabStatus(t) = "done"
+                                 THEN serverSeq[t] ELSE 0 ]
+       /\ selectedTab'     = nextSel
+       /\ syncedTabs'      = nextSynced
+       /\ loadingTabs'     = {}
+       /\ clientSub'       = NONE
+       /\ pendingSyncId'   = 0
+       /\ clientMsgs'      = [ t \in Tabs |-> IF t \in serverTabs THEN clientMsgs[t] ELSE <<>> ]
+       /\ appliedSeq'      = [ t \in Tabs |->
                                IF t \notin serverTabs THEN -1
                                ELSE IF t \in syncedTabs /\ Len(clientMsgs[t]) = 0 /\ serverSeq[t] > 0 THEN -1
                                ELSE IF t \notin syncedTabs /\ serverSeq[t] = 0 /\ Len(clientMsgs[t]) = 0 THEN 0
                                ELSE appliedSeq[t] ]
-       /\ bufMsgId'      = [ t \in Tabs |-> 0 ]
-       /\ bufText'       = [ t \in Tabs |-> 0 ]
-       /\ bufThink'      = [ t \in Tabs |-> 0 ]
-       /\ bufSeq'        = [ t \in Tabs |-> 0 ]
-       /\ obsMsgId'      = [ t \in Tabs |-> 0 ]
-       /\ obsText'       = [ t \in Tabs |-> 0 ]
-       /\ obsThink'      = [ t \in Tabs |-> 0 ]
+       /\ bufMsgId'        = [ t \in Tabs |-> 0 ]
+       /\ bufText'         = [ t \in Tabs |-> 0 ]
+       /\ bufThink'        = [ t \in Tabs |-> 0 ]
+       /\ bufSeq'          = [ t \in Tabs |-> 0 ]
+       /\ obsMsgId'        = [ t \in Tabs |-> 0 ]
+       /\ obsText'         = [ t \in Tabs |-> 0 ]
+       /\ obsThink'        = [ t \in Tabs |-> 0 ]
     /\ UNCHANGED << serverTabs, usedTabs, serverMsgs, serverSeq, serverSub, wsFifo, gen, nextSyncId >>
 
 Next ==
@@ -631,6 +723,7 @@ Next ==
     \/ \E t \in Tabs : ServerCreateMessage(t)
     \/ \E t \in Tabs, kind \in {"text", "think"} : ServerStreamDelta(t, kind)
     \/ \E t \in Tabs : ServerFinishMessage(t)
+    \/ \E t \in Tabs : ClientDeliverTabUpdated(t)
     \/ \E t \in Tabs : ServerDeleteTab(t)
     \/ \E t \in Tabs : ClientSelectTab(t)
     \/ ClientSubscribe
@@ -638,6 +731,7 @@ Next ==
     \/ \E flushNow \in BOOLEAN : ClientDeliverFifo(flushNow)
     \/ ClientFlushPending
     \/ Disconnect
+    \/ ReconnectOpen
     \/ ReconnectSnapshot
 
 Spec == Init /\ [][Next]_vars
@@ -646,19 +740,22 @@ Spec == Init /\ [][Next]_vars
 (* Safety Invariants *)
 
 TypeOK ==
-    /\ serverTabs    \subseteq Tabs
-    /\ clientTabs    \subseteq Tabs
-    /\ selectedTab   \in Tabs \cup {NONE}
-    /\ serverSub     \in Tabs \cup {NONE}
-    /\ clientSub     \in Tabs \cup {NONE}
-    /\ syncedTabs    \subseteq Tabs
-    /\ loadingTabs   \subseteq Tabs
-    /\ connected     \in BOOLEAN
-    /\ gen           \in 1..MaxGen
-    /\ Len(wsFifo)   <= MaxInFlight
-    /\ pendingSyncId \in 0..SyncIdRingSize
-    /\ nextSyncId    \in 0..SyncIdRingSize
+    /\ serverTabs      \subseteq Tabs
+    /\ clientTabs      \subseteq Tabs
+    /\ selectedTab     \in Tabs \cup {NONE}
+    /\ serverSub       \in Tabs \cup {NONE}
+    /\ clientSub       \in Tabs \cup {NONE}
+    /\ syncedTabs      \subseteq Tabs
+    /\ loadingTabs     \subseteq Tabs
+    /\ connected       \in BOOLEAN
+    /\ hasLiveSnapshot \in BOOLEAN
+    /\ gen             \in 1..MaxGen
+    /\ Len(wsFifo)     <= MaxInFlight
+    /\ pendingSyncId   \in 0..SyncIdRingSize
+    /\ nextSyncId      \in 0..SyncIdRingSize
     /\ \A t \in Tabs : serverSeq[t] \in 0..MaxSeq
+    /\ \A t \in Tabs : clientTabSeq[t] \in 0..MaxSeq
+    /\ \A t \in Tabs : clientTabStatus[t] \in {"idle", "working", "done"}
     /\ \A t \in Tabs : appliedSeq[t] \in -1..MaxSeq
     /\ \A t \in Tabs : bufSeq[t] \in 0..MaxSeq
 
@@ -709,12 +806,49 @@ EffectiveNeverExceedsServer ==
  * daemon's exact authoritative state (even mid-streaming!).
  *)
 SyncedAndCleanMatchesServer ==
-    (connected /\ wsFifo = <<>> /\ clientSub # NONE /\ pendingSyncId = 0) =>
+    (connected /\ hasLiveSnapshot /\ wsFifo = <<>> /\ clientSub # NONE /\ pendingSyncId = 0) =>
         LET t == clientSub
         IN (t \in (clientTabs \cap serverTabs)) =>
                /\ t \in syncedTabs
                /\ t \notin loadingTabs
                /\ EffectiveSeq(t) = serverSeq[t]
                /\ EffectiveClientMsgs(t) = SeqContent(serverMsgs[t])
+
+(*
+ * Never mark any tab finished when connection/snapshot/sync state is unclear or
+ * contradicts the cached chat tail (e.g. disconnected, pre-Snapshot after socket open,
+ * active tab still waiting on tab_sync or behind tab.seq, or cached tail still streaming).
+ *)
+NeverFinishedWhenSyncUnclear ==
+    \A t \in Tabs :
+        ClientMarksFinished(t) =>
+            /\ connected
+            /\ hasLiveSnapshot
+            /\ t \in clientTabs
+            /\ clientTabStatus[t] = "done"
+            /\ t \notin loadingTabs
+            /\ (selectedTab = t =>
+                    /\ t \in syncedTabs
+                    /\ clientSub = t
+                    /\ pendingSyncId = 0
+                    /\ EffectiveSeq(t) >= clientTabSeq[t]
+                    /\ ~ClientHasStreamingTail(t))
+            /\ ((EffectiveSeq(t) = -1 \/ EffectiveSeq(t) >= clientTabSeq[t]) =>
+                    ~ClientHasStreamingTail(t))
+
+HasUnreadCreateInFifo(t) ==
+    \E i \in 1..Len(wsFifo) :
+        wsFifo[i].kind = "live" /\ wsFifo[i].tab = t /\ wsFifo[i].evKind = "create"
+
+(*
+ * Whenever the client marks the active tab finished (and no brand-new live `create`
+ * frame from a newly started turn is still unread on the wire), the daemon's
+ * authoritative state MUST be finished and not working/streaming.
+ *)
+ActiveNeverFinishedWhileWorking ==
+    \A t \in (clientTabs \cap serverTabs) :
+        (selectedTab = t /\ ClientMarksFinished(t) /\ ~HasUnreadCreateInFifo(t)) =>
+            /\ ServerTabStatus(t) = "done"
+            /\ (Len(serverMsgs[t]) > 0 => LastMsg(serverMsgs[t]).status = "done")
 
 =============================================================================
