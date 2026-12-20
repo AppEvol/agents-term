@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import java.text.BreakIterator
+
 /**
  * Bounded TeX-to-Unicode renderer for a deliberately small math subset.
  *
@@ -15,6 +17,7 @@ internal object TexMathRenderer {
         return RenderedMath(
             text = layout.rows.joinToString("\n") { it.trimEnd() },
             requiredWidth = requiredWidth,
+            inlineSpans = if (mode == MathMode.Inline) layout.spans else null,
         )
     }
 }
@@ -22,6 +25,7 @@ internal object TexMathRenderer {
 internal enum class SequenceEnd {
     Input,
     Group,
+    Bracket,
     Cell,
 }
 
@@ -53,24 +57,40 @@ internal class TexMathParser(
                 return result
             }
             val ch = remaining[0]
-            if (ch == '}') {
-                if (end != SequenceEnd.Group) return null
-                take()
+            val closed = tryConsumeSequenceClose(ch, end)
+            if (closed != null) {
                 depth--
-                return result
+                return if (closed) result else null
             }
             val nextScripts = checkScriptState(ch, scripts, hasBase) ?: return null
             scripts = nextScripts
             val atom = atom() ?: return null
-            if (!ch.isWhitespace() && ch != '^' && ch != '_') {
-                // Flattening a compound base would change the scope of a following script.
-                hasBase = atom.single()?.let(::isSingleGrapheme) == true
-            }
+            hasBase = nextHasBase(ch, atom, hasBase)
             result = result.join(atom) ?: return null
         }
         depth--
         return if (end == SequenceEnd.Input) result else null
     }
+
+    private fun nextHasBase(ch: Char, atom: MathLayout, current: Boolean): Boolean {
+        if (ch.isWhitespace() || ch == '^' || ch == '_') return current
+        // Flattening a compound base would change the scope of a following script.
+        return atom.allowsScript || atom.single()?.let(::isSingleGrapheme) == true
+    }
+
+    private fun tryConsumeSequenceClose(ch: Char, end: SequenceEnd): Boolean? =
+        when {
+            ch == '}' && end == SequenceEnd.Group -> {
+                take()
+                true
+            }
+            ch == '}' -> false
+            ch == ']' && end == SequenceEnd.Bracket -> {
+                take()
+                true
+            }
+            else -> null
+        }
 
     private fun isAtCellBoundary(): Boolean {
         val trimmed = remaining.trimStart()
@@ -130,9 +150,23 @@ internal class TexMathParser(
 
     private fun renderScript(marker: Char): MathLayout? {
         val arg = compactArgument() ?: return null
+        return scriptLayoutFor(arg, marker)
+    }
+
+    private fun scriptLayoutFor(arg: MathLayout, marker: Char): MathLayout? {
         val text = arg.single() ?: return null
-        val rendered = texScript(text, superscript = marker == '^')
-        return MathLayout.text(rendered ?: "$marker{$text}")
+        val rendered = if (arg.spans == null) texScript(text, superscript = marker == '^') else null
+        if (rendered != null) return MathLayout.text(rendered)
+        if (mode == MathMode.Inline) {
+            val style =
+                if (marker == '^') InlineMathStyle.Superscript else InlineMathStyle.Subscript
+            return MathLayout.styled(
+                fallback = "$marker{$text}",
+                style = style,
+                children = arg.effectiveSpans(),
+            )
+        }
+        return MathLayout.text("$marker{$text}")
     }
 
     private fun command(): MathLayout? {
@@ -182,7 +216,15 @@ internal class TexMathParser(
 
             "frac",
             "dfrac",
-            "tfrac" -> renderFraction()
+            "tfrac",
+            "cfrac" -> renderFraction()
+
+            "binom",
+            "dbinom",
+            "tbinom" -> renderBinom()
+
+            "xrightarrow" -> renderExtensibleArrow(isRight = true)
+            "xleftarrow" -> renderExtensibleArrow(isRight = false)
 
             "sqrt" -> renderSqrt()
 
@@ -197,9 +239,9 @@ internal class TexMathParser(
             "dot",
             "ddot" -> renderAccent(name)
 
-            "mathrm",
-            "mathbf",
-            "mathit" -> argument()
+            "mathrm" -> argument()
+            "mathbf" -> renderStyledInline(InlineMathStyle.Bold)
+            "mathit" -> renderStyledInline(InlineMathStyle.Italic)
 
             "text",
             "operatorname" -> renderTextCommand()
@@ -207,29 +249,75 @@ internal class TexMathParser(
             "left",
             "right",
             "bigl",
-            "bigr" -> renderDelimiterCommand()
+            "bigr",
+            "Bigl",
+            "Bigr",
+            "big",
+            "Big" -> renderDelimiterCommand()
 
             "quad",
             "qquad" -> MathLayout.text(" ")
 
-            "sin",
-            "cos",
-            "tan",
-            "log",
-            "ln",
-            "exp",
-            "lim",
-            "max",
-            "min" -> MathLayout.text(name)
+            in MATH_LIMIT_WORD_OPS -> MathLayout.text(name, allowsScript = true)
+
+            in MATH_PLAIN_WORD_OPS -> MathLayout.text(name)
 
             else -> texSymbol(name)?.let(MathLayout::text)
         }
 
+    private fun renderStyledInline(style: InlineMathStyle): MathLayout? {
+        val arg = argument() ?: return null
+        if (mode != MathMode.Inline) return arg
+        val text = arg.single() ?: return arg
+        return MathLayout.styled(fallback = text, style = style, children = arg.effectiveSpans())
+    }
+
+    private fun renderBinom(): MathLayout? {
+        val top = compactArgument() ?: return null
+        val bottom = compactArgument() ?: return null
+        if (top.single() == null || bottom.single() == null) return null
+        return MathLayout.text("(")
+            .join(top)
+            ?.join(MathLayout.text(" choose "))
+            ?.join(bottom)
+            ?.join(MathLayout.text(")"))
+    }
+
+    private fun renderExtensibleArrow(isRight: Boolean): MathLayout? {
+        remaining = remaining.trimStart()
+        val below =
+            if (remaining.startsWith('[')) {
+                take()
+                sequence(SequenceEnd.Bracket) ?: return null
+            } else {
+                null
+            }
+        val above = compactArgument() ?: return null
+        var result = MathLayout.text(if (isRight) "→" else "←")
+        if (below != null) {
+            val belowText = below.single() ?: return null
+            if (belowText.isNotEmpty()) {
+                val sub = scriptLayoutFor(below, marker = '_') ?: return null
+                result = result.join(sub) ?: return null
+            }
+        }
+        val aboveText = above.single() ?: return null
+        if (aboveText.isNotEmpty()) {
+            val sup = scriptLayoutFor(above, marker = '^') ?: return null
+            result = result.join(sup) ?: return null
+        }
+        return result
+    }
+
     private fun renderFraction(): MathLayout? {
-        val numerator = compactArgument()?.single() ?: return null
-        val denominator = compactArgument()?.single() ?: return null
+        val numLayout = compactArgument() ?: return null
+        val denLayout = compactArgument() ?: return null
+        val numerator = numLayout.single() ?: return null
+        val denominator = denLayout.single() ?: return null
         if (mode == MathMode.Inline) {
-            return MathLayout.text("(($numerator)/($denominator))")
+            val left = if (needsFractionParens(numLayout)) wrapParens(numLayout) else numLayout
+            val right = if (needsFractionParens(denLayout)) wrapParens(denLayout) else denLayout
+            return left.join(MathLayout.text("/"))?.join(right)
         }
         val numWidth = mathDisplayWidth(numerator)
         val denWidth = mathDisplayWidth(denominator)
@@ -246,10 +334,21 @@ internal class TexMathParser(
         )
     }
 
+    private fun wrapParens(layout: MathLayout): MathLayout =
+        MathLayout.text("(").join(layout)?.join(MathLayout.text(")")) ?: layout
+
+    private fun needsFractionParens(layout: MathLayout): Boolean {
+        val spans = layout.spans
+        if (spans != null) return !isSimpleFractionSpans(spans)
+        val text = layout.single() ?: return true
+        return !isSimpleFractionAtom(text)
+    }
+
     private fun renderSqrt(): MathLayout? {
         if (remaining.trimStart().startsWith('[')) return null
-        val radicand = compactArgument()?.single() ?: return null
-        return MathLayout.text("√($radicand)")
+        val radicand = compactArgument() ?: return null
+        if (radicand.single() == null) return null
+        return MathLayout.text("√(").join(radicand)?.join(MathLayout.text(")"))
     }
 
     private fun renderAccent(name: String): MathLayout? {
@@ -323,6 +422,83 @@ internal class TexMathParser(
                 i++
             }
             return i
+        }
+
+        private fun isSimpleFractionSpans(spans: List<InlineMathSpan>): Boolean {
+            val flattened = ArrayList<InlineMathSpan>(spans.size)
+            unwrapBoldItalicSpans(spans, flattened)
+            val coalesced = coalesceInlineSpans(flattened)
+            val first = coalesced.firstOrNull() as? InlineMathSpan.Text ?: return false
+            if (!isSimpleFractionAtom(first.text)) return false
+            for (i in 1 until coalesced.size) {
+                val tail = coalesced[i] as? InlineMathSpan.Styled ?: return false
+                if (
+                    tail.style != InlineMathStyle.Superscript &&
+                        tail.style != InlineMathStyle.Subscript
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private fun unwrapBoldItalicSpans(
+            spans: List<InlineMathSpan>,
+            out: MutableList<InlineMathSpan>,
+        ) {
+            for (span in spans) {
+                if (
+                    span is InlineMathSpan.Styled &&
+                        (span.style == InlineMathStyle.Bold || span.style == InlineMathStyle.Italic)
+                ) {
+                    unwrapBoldItalicSpans(span.children, out)
+                } else {
+                    out.add(span)
+                }
+            }
+        }
+
+        private fun isSimpleFractionAtom(text: String): Boolean {
+            if (text.isEmpty()) return false
+            if (isNumberLiteral(text) || isWrappedByBalancedParens(text)) return true
+            if (text.startsWith("√(") && isWrappedByBalancedParens(text.substring(1))) return true
+            val iterator = BreakIterator.getCharacterInstance()
+            iterator.setText(text)
+            val firstEnd = iterator.next()
+            if (firstEnd == BreakIterator.DONE) return false
+            if (!Character.isLetterOrDigit(text.codePointAt(0))) return false
+            for (i in firstEnd until text.length) {
+                if (!isUnicodeScriptGlyph(text[i])) return false
+            }
+            return true
+        }
+
+        private fun isNumberLiteral(text: String): Boolean {
+            var seenDot = false
+            for (i in text.indices) {
+                val ch = text[i]
+                when {
+                    ch in '0'..'9' -> Unit
+                    ch == '.' && !seenDot && i > 0 && i < text.lastIndex -> seenDot = true
+                    else -> return false
+                }
+            }
+            return true
+        }
+
+        private fun isWrappedByBalancedParens(text: String): Boolean {
+            if (text.length < 2 || text.first() != '(' || text.last() != ')') return false
+            var depth = 0
+            for (i in text.indices) {
+                when (text[i]) {
+                    '(' -> depth++
+                    ')' -> {
+                        depth--
+                        if (depth == 0 && i < text.lastIndex) return false
+                    }
+                }
+            }
+            return depth == 0
         }
     }
 }

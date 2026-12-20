@@ -86,7 +86,11 @@ sealed interface MathNode {
 
     data class Space(val kind: MathSpacingKind) : MathNode
 
-    data class Frac(val numerator: MathNode, val denominator: MathNode) : MathNode
+    data class Frac(
+        val numerator: MathNode,
+        val denominator: MathNode,
+        val showRule: Boolean = true,
+    ) : MathNode
 
     data class Sqrt(val radicand: MathNode, val index: MathNode? = null) : MathNode
 
@@ -140,6 +144,13 @@ sealed interface MathNode {
         val kind: MathUnderOverKind,
     ) : MathNode
 
+    /** Extensible arrow (`\xrightarrow[below]{above}` / `\xleftarrow[below]{above}`). */
+    data class ExtensibleArrow(
+        val isRight: Boolean,
+        val above: MathNode,
+        val below: MathNode? = null,
+    ) : MathNode
+
     data class Substack(val rows: List<MathNode>) : MathNode
 }
 
@@ -170,11 +181,18 @@ private fun appendPlainText(node: MathNode, sb: StringBuilder) {
         is MathNode.Aligned -> appendAlignedPlainText(node, sb)
         is MathNode.Boxed -> appendPlainText(node.body, sb)
         is MathNode.UnderOver -> appendUnderOverPlainText(node, sb)
+        is MathNode.ExtensibleArrow -> appendExtensibleArrowPlainText(node, sb)
         is MathNode.Substack -> appendSubstackPlainText(node, sb)
     }
 }
 
 private fun appendFracPlainText(node: MathNode.Frac, sb: StringBuilder) {
+    if (!node.showRule) {
+        appendPlainText(node.numerator, sb)
+        sb.append(" choose ")
+        appendPlainText(node.denominator, sb)
+        return
+    }
     sb.append('(')
     appendPlainText(node.numerator, sb)
     sb.append(")/(")
@@ -254,6 +272,14 @@ private fun appendUnderOverPlainText(node: MathNode.UnderOver, sb: StringBuilder
     sb.append(']')
 }
 
+private fun appendExtensibleArrowPlainText(node: MathNode.ExtensibleArrow, sb: StringBuilder) {
+    sb.append(if (node.isRight) '→' else '←')
+    node.below?.let { appendScriptPart(it, superscript = false, sb) }
+    if (mathNodeToPlainText(node.above).isNotEmpty()) {
+        appendScriptPart(node.above, superscript = true, sb)
+    }
+}
+
 private fun appendSubstackPlainText(node: MathNode.Substack, sb: StringBuilder) {
     node.rows.forEachIndexed { i, row ->
         if (i > 0) sb.append("; ")
@@ -261,7 +287,7 @@ private fun appendSubstackPlainText(node: MathNode.Substack, sb: StringBuilder) 
     }
 }
 
-private fun delimiterOpenChar(kind: MathDelimiterKind): String =
+internal fun delimiterOpenChar(kind: MathDelimiterKind): String =
     when (kind) {
         MathDelimiterKind.None -> ""
         MathDelimiterKind.Paren -> "("
@@ -274,7 +300,7 @@ private fun delimiterOpenChar(kind: MathDelimiterKind): String =
         MathDelimiterKind.Ceil -> "⌈"
     }
 
-private fun delimiterCloseChar(kind: MathDelimiterKind): String =
+internal fun delimiterCloseChar(kind: MathDelimiterKind): String =
     when (kind) {
         MathDelimiterKind.None -> ""
         MathDelimiterKind.Paren -> ")"

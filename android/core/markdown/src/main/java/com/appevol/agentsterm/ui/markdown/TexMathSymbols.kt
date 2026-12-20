@@ -6,6 +6,59 @@ private const val SUPERSCRIPT_GLYPHS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽�
 private const val SUBSCRIPT_PLAIN = "0123456789+-=()aehijklmnoprstuvx"
 private const val SUBSCRIPT_GLYPHS = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"
 
+internal val MATH_LIMIT_WORD_OPS = setOf("lim", "max", "min", "sup", "inf")
+
+internal val MATH_PLAIN_WORD_OPS =
+    setOf(
+        "sin",
+        "cos",
+        "tan",
+        "cot",
+        "sec",
+        "csc",
+        "sinh",
+        "cosh",
+        "tanh",
+        "coth",
+        "log",
+        "ln",
+        "exp",
+        "det",
+        "arg",
+        "dim",
+        "gcd",
+    )
+
+private val BLACKBOARD_BOLD_UPPER =
+    arrayOf(
+        "𝔸",
+        "𝔹",
+        "ℂ",
+        "𝔻",
+        "𝔼",
+        "𝔽",
+        "𝔾",
+        "ℍ",
+        "𝕀",
+        "𝕁",
+        "𝕂",
+        "𝕃",
+        "𝕄",
+        "ℕ",
+        "𝕆",
+        "ℙ",
+        "ℚ",
+        "ℝ",
+        "𝕊",
+        "𝕋",
+        "𝕌",
+        "𝕍",
+        "𝕎",
+        "𝕏",
+        "𝕐",
+        "ℤ",
+    )
+
 private val CALLIGRAPHIC_UPPER =
     arrayOf(
         "𝒜",
@@ -206,16 +259,15 @@ internal fun texSymbol(name: String): String? = TEX_SYMBOLS[name] ?: TEX_DELIMIT
 
 internal fun texDelimiter(name: String): String? = TEX_DELIMITERS[name]
 
-internal fun texBlackboardBold(text: String): String? =
-    when (text) {
-        "R" -> "ℝ"
-        "C" -> "ℂ"
-        "N" -> "ℕ"
-        "Z" -> "ℤ"
-        "Q" -> "ℚ"
-        "P" -> "ℙ"
-        else -> null
+internal fun texBlackboardBold(text: String): String? {
+    if (text.isEmpty()) return ""
+    val sb = StringBuilder(text.length * 2)
+    for (ch in text) {
+        if (ch !in 'A'..'Z') return null
+        sb.append(BLACKBOARD_BOLD_UPPER[ch - 'A'])
     }
+    return sb.toString()
+}
 
 internal fun texAccentChar(name: String): Char? =
     when (name) {
@@ -239,6 +291,9 @@ internal fun texCalligraphic(text: String): String? {
     }
     return sb.toString()
 }
+
+internal fun isUnicodeScriptGlyph(ch: Char): Boolean =
+    ch in SUPERSCRIPT_GLYPHS || ch in SUBSCRIPT_GLYPHS
 
 internal fun texScript(text: String, superscript: Boolean): String? {
     val plain = if (superscript) SUPERSCRIPT_PLAIN else SUBSCRIPT_PLAIN
