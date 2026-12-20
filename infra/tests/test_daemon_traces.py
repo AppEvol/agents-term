@@ -339,6 +339,48 @@ class StageDaemonTracesTest(unittest.TestCase):
         self.assertNotIn("stale-macro.perfetto-trace", page)
         self.assertNotIn("stale-micro.perfetto-trace", page)
 
+    def test_merges_android_e2e_and_real_vm_app_traces(self) -> None:
+        _write(self.artifacts / "app-traces-android-e2e" / "android-e2e" / "android-e2e.pftrace", b"mock-e2e")
+        _write(
+            self.artifacts / "app-traces-android-e2e-real-vm" / "android-e2e-real-vm" / "android-e2e-real-vm.pftrace",
+            b"real-vm-e2e",
+        )
+        previous = {
+            "schema_version": 1,
+            "suites": [
+                {
+                    "suite": "app-android-e2e",
+                    "run_id": "100",
+                    "files": [{"path": "stale-e2e.pftrace.gz", "bytes": 5}],
+                }
+            ],
+        }
+        fetch = self._published({"app-android-e2e/stale-e2e.pftrace.gz": b"stale"}, previous)
+
+        manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
+
+        self.assertEqual([s["suite"] for s in manifest["suites"]], ["app-android-e2e"])
+        suite = manifest["suites"][0]
+        self.assertEqual(suite["run_id"], "200")
+        self.assertEqual(
+            [f["path"] for f in suite["files"]],
+            ["android-e2e-real-vm.pftrace.gz", "android-e2e.pftrace.gz"],
+        )
+        self.assertEqual(
+            gzip.decompress((self.out / "app-android-e2e" / "android-e2e.pftrace.gz").read_bytes()),
+            b"mock-e2e",
+        )
+        self.assertEqual(
+            gzip.decompress((self.out / "app-android-e2e" / "android-e2e-real-vm.pftrace.gz").read_bytes()),
+            b"real-vm-e2e",
+        )
+        self.assertFalse((self.out / "app-android-e2e" / "stale-e2e.pftrace.gz").exists())
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Android App: E2E instrumented tests", page)
+        self.assertIn("android-e2e.pftrace.gz", page)
+        self.assertIn("android-e2e-real-vm.pftrace.gz", page)
+        self.assertNotIn("stale-e2e.pftrace.gz", page)
+
     def test_fetch_url_enforces_scheme_and_max_bytes(self) -> None:
         import http.server
         import threading

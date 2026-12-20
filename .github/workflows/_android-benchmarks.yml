@@ -18,9 +18,52 @@ permissions:
   contents: read
 
 jobs:
+  microbenchmark-build:
+    name: Microbenchmarks Build
+    if: inputs.run_microbenchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+
+      - name: Assemble microbenchmark test APK once
+        run: gradle --console=plain --stacktrace :microbenchmark:assembleReleaseAndroidTest
+
+      - name: Stage prebuilt microbenchmark APK
+        run: |
+          set -euo pipefail
+          mkdir -p microbenchmark-apks
+          test_apks=(android/benchmarks/micro/build/outputs/apk/androidTest/release/*.apk)
+          if [ "${#test_apks[@]}" -ne 1 ] || [ ! -f "${test_apks[0]}" ]; then
+            echo "ERROR: Expected exactly 1 microbenchmark test APK, found: ${test_apks[*]}" >&2
+            exit 1
+          fi
+          cp "${test_apks[0]}" microbenchmark-apks/microbenchmark-release-androidTest.apk
+
+      - name: Upload prebuilt microbenchmark APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microbenchmark-apks
+          path: microbenchmark-apks/
+          retention-days: 1
+          if-no-files-found: error
+
   android-microbenchmark:
     name: Microbenchmarks (${{ matrix.shard.label }})
     if: inputs.run_microbenchmarks
+    needs: [microbenchmark-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -28,8 +71,11 @@ jobs:
       matrix:
         shard:
           - id: streaming-state
-            label: Streaming State & UI Tree
-            class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark,com.appevol.agentsterm.benchmark.UiTreeMicrobenchmark
+            label: Streaming State
+            class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark
+          - id: ui-tree
+            label: UI Tree
+            class_filter: com.appevol.agentsterm.benchmark.UiTreeMicrobenchmark
           - id: pty-terminal
             label: PTY Terminal
             class_filter: com.appevol.agentsterm.benchmark.PtyTerminalMicrobenchmark
@@ -49,9 +95,13 @@ jobs:
           suite-id: microbenchmark-${{ matrix.shard.id }}
           allure-suite: android-microbenchmark
           shard-id: ${{ matrix.shard.id }}
+          skip-android-setup: 'true'
+          download-artifact-name: microbenchmark-apks
+          download-artifact-path: microbenchmark-apks
           script: >-
             python3 -W error::ResourceWarning -m infra android-microbenchmark
-            '-Pandroid.testInstrumentationRunnerArguments.class=${{ matrix.shard.class_filter }}'
+            --test-apk microbenchmark-apks/microbenchmark-release-androidTest.apk
+            --class-filter '${{ matrix.shard.class_filter }}'
           raw-benchmark-artifact-name: microbenchmark-raw-${{ matrix.shard.id }}
           raw-benchmark-path: android/benchmarks/micro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
           upload-app-traces: ${{ inputs.capture_micro_traces && 'true' || 'false' }}
@@ -141,7 +191,7 @@ jobs:
   android-macrobenchmark-baseline-profile:
     name: Macrobenchmarks (Baseline Profile & Startup)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -149,25 +199,105 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Android Macrobenchmarks shard (baseline-profile)
-        uses: ./.github/actions/android-emulator-suite
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
         with:
-          suite-id: macrobenchmark-baseline-profile
-          allure-suite: android-macrobenchmark
-          shard-id: baseline-profile
-          prebuild-script: >-
-            gradle --console=plain --stacktrace
-            :app:assembleBenchmarkProfile :macrobenchmark:assembleBenchmarkProfile
-            -Pagentsterm.ghosttyVtAbis=x86_64
-          script: >-
-            python3 -W error::ResourceWarning -m infra android-macrobenchmark
-            '-Pandroid.testInstrumentationRunnerArguments.class=com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile'
-            -Pagentsterm.ghosttyVtAbis=x86_64
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          upload-baseline-profile: 'true'
-          raw-benchmark-artifact-name: macrobenchmark-raw-baseline-profile
-          raw-benchmark-path: android/benchmarks/macro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
+
+      - name: Prebuild benchmarkProfile APKs and benchmark Kotlin/test APK (x86_64 only)
+        run: >-
+          gradle --console=plain --stacktrace
+          :app:assembleBenchmarkProfile :macrobenchmark:assembleBenchmarkProfile
+          :app:compileBenchmarkJavaWithJavac :macrobenchmark:assembleBenchmark
+          -Pagentsterm.ghosttyVtAbis=x86_64
+
+      - name: Phase 1 — Generate unobfuscated Baseline & Startup Profiles on emulator
+        uses: ./.github/actions/run-android-emulator
+        with:
+          script: |
+            set -euo pipefail
+            test_apks=(android/benchmarks/macro/build/outputs/apk/benchmarkProfile/*.apk)
+            if [ "${#test_apks[@]}" -ne 1 ] || [ ! -f "${test_apks[0]}" ]; then
+              echo "ERROR: Expected exactly 1 benchmarkProfile test APK, found: ${test_apks[*]}" >&2
+              exit 1
+            fi
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark \
+              --profile-gen-only \
+              --app-apk android/app/build/outputs/apk/benchmarkProfile/app-benchmarkProfile.apk \
+              --test-apk "${test_apks[0]}"
+
+      - name: Phase 2 build — R8-minify benchmark APK with generated Baseline Profile (emulator stopped)
+        run: >-
+          gradle --console=plain --stacktrace
+          :app:assembleBenchmark
+          -Pagentsterm.baselineProfileDir=android/app/build/generated/ci-baseline-profile
+          -Pagentsterm.ghosttyVtAbis=x86_64
+
+      - name: Phase 2 — Run WithBaselineProfile macrobenchmarks on emulator
+        uses: ./.github/actions/run-android-emulator
+        env:
+          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/macrobenchmark-baseline-profile
+        with:
+          skip-sysimg-cache: 'true'
+          script: |
+            set -euo pipefail
+            test_apks=(android/benchmarks/macro/build/outputs/apk/benchmark/*.apk)
+            if [ "${#test_apks[@]}" -ne 1 ] || [ ! -f "${test_apks[0]}" ]; then
+              echo "ERROR: Expected exactly 1 benchmark test APK, found: ${test_apks[*]}" >&2
+              exit 1
+            fi
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark \
+              --skip-profile-gen \
+              --keep-allure \
+              --app-apk android/app/build/outputs/apk/benchmark/app-benchmark.apk \
+              --test-apk "${test_apks[0]}" \
+              --class-filter 'com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile'
+
+      - name: Upload CI-generated Baseline Profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baseline-profile
+          path: android/app/build/generated/ci-baseline-profile/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload raw benchmark JSON outputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macrobenchmark-raw-baseline-profile
+          path: android/benchmarks/macro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload Android app Perfetto traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-traces-macrobenchmark-baseline-profile
+          path: app-traces/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allure-results-android-macrobenchmark-baseline-profile
+          path: allure-results/android-macrobenchmark/
+          if-no-files-found: ignore
+
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-diagnostics-android-macrobenchmark-baseline-profile
+          path: emulator-diagnostics/android-macrobenchmark/
+          retention-days: 7
+          if-no-files-found: ignore
 
   android-macrobenchmark:
     name: Macrobenchmarks (${{ matrix.shard.label }})
@@ -181,9 +311,12 @@ jobs:
           - id: tab-switching
             label: Tab Switching & Scroll
             class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
-          - id: scroll-stream-pty-startup
-            label: Scroll, Stream, PTY, New Tab & Startup
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+          - id: heavy-chat-scroll
+            label: Heavy Chat Scroll
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll
+          - id: stream-pty-newtab-startup
+            label: Stream, PTY, New Tab & Startup
+            class_filter: com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
 
     steps:
       - name: Checkout repository

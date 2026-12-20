@@ -295,6 +295,9 @@ def run_android_release_e2e(
     *,
     build_only: bool = False,
     skip_build: bool = False,
+    app_apk_path: Optional[Path] = None,
+    mapping_file_path: Optional[Path] = None,
+    helper_apk_path: Optional[Path] = None,
     record_perfetto: bool = True,
     trace_dir: Optional[Path] = None,
     allure_dir: Optional[Path] = None,
@@ -311,9 +314,9 @@ def run_android_release_e2e(
         print("ERROR: --build-only and --skip-build are mutually exclusive", file=sys.stderr)
         return 2
 
-    app_apk = repo_root / DEFAULT_APP_APK
-    mapping_file = repo_root / DEFAULT_MAPPING_FILE
-    helper_apk = repo_root / DEFAULT_HELPER_APK
+    app_apk = app_apk_path if app_apk_path is not None else (repo_root / DEFAULT_APP_APK)
+    mapping_file = mapping_file_path if mapping_file_path is not None else (repo_root / DEFAULT_MAPPING_FILE)
+    helper_apk = helper_apk_path if helper_apk_path is not None else (repo_root / DEFAULT_HELPER_APK)
     gradle_log = repo_root / "android/app/build/ci-release-e2e/gradle-assemble.log"
 
     if build_only:
@@ -334,6 +337,11 @@ def run_android_release_e2e(
             if not required_path.is_file():
                 print(f"ERROR: Missing {label}: {required_path}", file=sys.stderr)
                 return 1
+        mapping_errors = verify_r8_mapping_invariants(mapping_file)
+        if mapping_errors:
+            for err in mapping_errors:
+                print(f"ERROR: R8 mapping invariant failed: {err}", file=sys.stderr)
+            return 1
         return 0
 
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
@@ -447,6 +455,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Reuse already-built :app:releaseE2e and :release-e2e APKs instead of running Gradle.",
     )
     parser.add_argument(
+        "--app-apk",
+        type=Path,
+        default=None,
+        help="Optional prebuilt :app:releaseE2e APK path (used with --skip-build).",
+    )
+    parser.add_argument(
+        "--mapping-file",
+        type=Path,
+        default=None,
+        help="Optional prebuilt R8 mapping.txt path (used with --skip-build).",
+    )
+    parser.add_argument(
+        "--helper-apk",
+        type=Path,
+        default=None,
+        help="Optional prebuilt :release-e2e helper APK path (used with --skip-build).",
+    )
+    parser.add_argument(
         "--no-perfetto",
         action="store_true",
         help="Disable Android Perfetto trace recording during the Release APK E2E run.",
@@ -483,6 +509,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         extra,
         build_only=args.build_only,
         skip_build=args.skip_build,
+        app_apk_path=args.app_apk,
+        mapping_file_path=args.mapping_file,
+        helper_apk_path=args.helper_apk,
         record_perfetto=not args.no_perfetto,
         trace_dir=args.trace_dir,
         allure_dir=args.allure_dir,

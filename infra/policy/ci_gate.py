@@ -19,15 +19,18 @@ VERIFICATION_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
 
 ANDROID_JOB_GATES: Tuple[Tuple[str, str, str], ...] = (
     ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit", "RUN_ANDROID_BUILD"),
+    ("ANDROID_LINT_AND_HEALTH", "android-lint-and-health", "RUN_ANDROID_BUILD"),
+    ("ANDROID_E2E_BUILD", "android-e2e-build", "RUN_ANDROID_E2E"),
     ("ANDROID_E2E", "android-e2e", "RUN_ANDROID_E2E"),
+    ("ANDROID_E2E_REAL_VM", "android-e2e-real-vm", "RUN_ANDROID_E2E"),
+    ("RELEASE_APK_E2E_BUILD", "release-apk-e2e-build", "RUN_ANDROID_E2E"),
     ("RELEASE_APK_E2E", "release-apk-e2e", "RUN_ANDROID_E2E"),
     ("ANDROID_BENCHMARKS", "android-benchmarks", "RUN_ANDROID_BENCHMARKS"),
 )
 
-DAEMON_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
+DAEMON_CHECKS_RUN_FLAGS: Tuple[str, ...] = (
     "RUN_RUST_DAEMON_FUZZ",
     "RUN_RUST_DAEMON_ANNEAL",
-    "RUN_DAEMON_VM_E2E",
     "RUN_INSTALLER_TESTS",
 )
 
@@ -62,19 +65,29 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
     for env_var, job, run_flag in ANDROID_JOB_GATES:
         check(job, env_var, allow_skipped=env.get(run_flag, "") == "false")
 
-    # Rust daemon build/tests may only be skipped when RUN_RUST_DAEMON_BUILD is explicitly "false".
+    # Rust daemon unit/integration tests may only be skipped when RUN_RUST_DAEMON_BUILD is "false".
     check(
         "rust-daemon-build-and-test",
         "RUST_DAEMON_BUILD",
         allow_skipped=env.get("RUN_RUST_DAEMON_BUILD", "") == "false",
     )
 
-    # The secondary daemon workflow (fuzz, Anneal verification, installer, Linux VM E2E) may only
-    # be skipped when all four run flags are explicitly "false".
-    allow_daemon_suites_skipped = all(env.get(flag, "") == "false" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
-    check("rust-daemon-suites", "RUST_DAEMON_SUITES", allow_skipped=allow_daemon_suites_skipped)
+    # Static musl cross-compilation may only be skipped when the daemon build is skipped or
+    # cached release binaries were verified unchanged (BINARY_CHANGED == "false").
+    allow_musl_skipped = env.get("RUN_RUST_DAEMON_BUILD", "") == "false" or env.get("BINARY_CHANGED", "") == "false"
+    check("rust-daemon-musl-build", "RUST_DAEMON_MUSL_BUILD", allow_skipped=allow_musl_skipped)
 
-    check("allure-report", "ALLURE_REPORT", allow_skipped=False)
+    # Secondary daemon checks (fuzz, Anneal verification, installer) may only be skipped when all
+    # three flags are explicitly "false".
+    allow_daemon_checks_skipped = all(env.get(flag, "") == "false" for flag in DAEMON_CHECKS_RUN_FLAGS)
+    check("rust-daemon-checks", "RUST_DAEMON_CHECKS", allow_skipped=allow_daemon_checks_skipped)
+
+    # Multi-distro Linux VM E2E may only be skipped when RUN_DAEMON_VM_E2E is explicitly "false".
+    check(
+        "rust-daemon-vm-e2e",
+        "RUST_DAEMON_VM_E2E",
+        allow_skipped=env.get("RUN_DAEMON_VM_E2E", "") == "false",
+    )
 
     return failures
 
@@ -82,7 +95,7 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
 def _build_parser() -> argparse.ArgumentParser:
     return argparse.ArgumentParser(
         prog="infra ci-gate",
-        description="Enforce required CI job outcomes for branch protection.",
+        description="Enforce required CI workflow results for branch protection.",
     )
 
 

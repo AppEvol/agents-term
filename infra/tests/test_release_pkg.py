@@ -756,27 +756,7 @@ class BuildAndroidTest(unittest.TestCase):
             **extra,
         }
 
-    def test_build_android_unit_sets_version_and_daemon_url(self) -> None:
-        self.assertEqual(
-            build_android.GRADLE_BUILD_AND_UNIT_TASKS,
-            (
-                "lintAllDebug",
-                ":app:assembleDebug",
-                "buildHealthDebug",
-                "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
-                "-Pagentsterm.composeCompilerReports=true",
-                "--stacktrace",
-            ),
-        )
-        self.assertEqual(
-            build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS,
-            (":microbenchmark:projectHealth", "--stacktrace"),
-        )
-        self.assertEqual(
-            build_android.GRADLE_UNIT_TEST_ARGS,
-            ("-Pagentsterm.composeCompilerReports=true",),
-        )
-        capture_file = self.tmp / "gradle_capture.jsonl"
+    def _prepare_compose_guard(self) -> None:
         (self.work / "config").mkdir(parents=True, exist_ok=True)
         (self.work / "config" / "compose-stability-guard.json").write_text(
             json.dumps(
@@ -791,6 +771,8 @@ class BuildAndroidTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+
+    def _install_capturing_gradle(self, capture_file: Path) -> None:
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -798,7 +780,7 @@ class BuildAndroidTest(unittest.TestCase):
                 #!/usr/bin/env python3
                 import json, os, sys
                 from pathlib import Path
-                if ":app:assembleDebug" in sys.argv:
+                if ":app:assembleDebug" in sys.argv or ":app:compileDebugKotlin" in sys.argv:
                     compose_dir = Path("android/app/build/compose_compiler/debug")
                     compose_dir.mkdir(parents=True, exist_ok=True)
                     (compose_dir / "app-composables.txt").write_text(
@@ -820,32 +802,68 @@ class BuildAndroidTest(unittest.TestCase):
                             "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"
                         ),
                     }}) + "\\n")
+                exit_code = int(os.environ.get("FAKE_GRADLE_EXIT_ON_FIRST", "0"))
+                if exit_code and "lintAllDebug" in sys.argv:
+                    sys.exit(exit_code)
                 """
             ),
         )
 
+    def _assert_stable_dev_env(self, captured: Dict[str, Any]) -> None:
+        self.assertIsNone(captured["APP_VERSION_CODE"])
+        self.assertIsNone(captured["APP_VERSION_NAME"])
+        self.assertIsNone(captured["AGENTSTERM_DAEMON_RELEASE_BASE_URL"])
+        self.assertIsNone(captured["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"])
+
+    def _assert_release_pin_env(self, captured: Dict[str, Any]) -> None:
+        self.assertEqual(captured["APP_VERSION_CODE"], "55")
+        self.assertEqual(captured["APP_VERSION_NAME"], "0.3.55-1234567")
+        self.assertEqual(
+            captured["AGENTSTERM_DAEMON_RELEASE_BASE_URL"],
+            "https://github.com/AppEvol/agents-term/releases/download/v0.3.55-1234567",
+        )
+        self.assertEqual(captured["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"], "v0.3.55-1234567")
+
+    def test_build_android_unit_uses_stable_defaults_and_stamps_final_release_apk(self) -> None:
+        self.assertEqual(
+            build_android.GRADLE_BUILD_AND_UNIT_TASKS,
+            (
+                "lintAllDebug",
+                ":app:assembleDebug",
+                "buildHealthDebug",
+                "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
+                "-Pagentsterm.composeCompilerReports=true",
+                "--stacktrace",
+            ),
+        )
+        self.assertEqual(
+            build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS,
+            (":microbenchmark:projectHealth", "--stacktrace"),
+        )
+        self.assertEqual(
+            build_android.GRADLE_UNIT_TEST_ARGS,
+            ("-Pagentsterm.composeCompilerReports=true",),
+        )
+        capture_file = self.tmp / "gradle_capture.jsonl"
+        self._prepare_compose_guard()
+        self._install_capturing_gradle(capture_file)
+
         cases = [
-            # Non-publishing builds drop per-run APP_VERSION_CODE/APP_VERSION_NAME so Gradle uses
-            # stable defaults (versionCode=1, versionName=<major>.<minor>) and preserves build caches.
+            # Non-publishing builds drop per-run version/daemon overrides so Gradle keeps stable cache defaults.
             (
                 "false",
-                {"APP_VERSION_CODE": "55", "APP_VERSION_NAME": "0.3.55-stale", "GITHUB_SHA_FULL": "1234567890abcdef"},
-                None,
-                None,
-                None,
-                None,
+                {
+                    "APP_VERSION_CODE": "55",
+                    "APP_VERSION_NAME": "0.3.55-stale",
+                    "GITHUB_SHA_FULL": "1234567890abcdef",
+                    "AGENTSTERM_DAEMON_RELEASE_BASE_URL": "https://example.invalid/stale",
+                    "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG": "v0.3.55-stale",
+                },
             ),
-            ("false", {}, None, None, None, None),
-            (
-                "true",
-                {"APP_VERSION_CODE": "55", "GITHUB_SHA_FULL": "1234567890abcdef"},
-                "55",
-                "0.3.55-1234567",
-                "https://github.com/AppEvol/agents-term/releases/download/v0.3.55-1234567",
-                "v0.3.55-1234567",
-            ),
+            ("false", {}),
+            ("true", {"APP_VERSION_CODE": "55", "GITHUB_SHA_FULL": "1234567890abcdef"}),
         ]
-        for pub_rel, version_env, expected_code, expected_name, expected_url, expected_tag in cases:
+        for pub_rel, version_env in cases:
             with self.subTest(pub_rel=pub_rel, version_env=version_env):
                 capture_file.write_text("", encoding="utf-8")
                 env = self._base_env(
@@ -873,29 +891,30 @@ class BuildAndroidTest(unittest.TestCase):
                 invocations = [
                     json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
                 ]
-                self.assertEqual(len(invocations), 3)
-                self.assertEqual(
-                    invocations[0]["args"],
-                    [
-                        "lintAllDebug",
-                        ":app:assembleDebug",
-                        "buildHealthDebug",
-                        "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
-                        "-Pagentsterm.composeCompilerReports=true",
-                        "--stacktrace",
-                    ],
-                )
-                self.assertEqual(
-                    invocations[1]["args"],
-                    [":microbenchmark:projectHealth", "--stacktrace"],
-                )
-                self.assertIn(":app:testDebugUnitTest", invocations[2]["args"])
-                self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
-                for captured in invocations:
-                    self.assertEqual(captured["APP_VERSION_CODE"], expected_code)
-                    self.assertEqual(captured["APP_VERSION_NAME"], expected_name)
-                    self.assertEqual(captured["AGENTSTERM_DAEMON_RELEASE_BASE_URL"], expected_url)
-                    self.assertEqual(captured["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"], expected_tag)
+                if pub_rel == "true":
+                    self.assertEqual(len(invocations), 4)
+                    self.assertEqual(
+                        invocations[0]["args"],
+                        [
+                            *build_android.GRADLE_LINT_AND_HEALTH_TASKS[:-1],
+                            *build_android.GRADLE_COMPOSE_REPORT_TASKS,
+                        ],
+                    )
+                    self.assertEqual(invocations[1]["args"], list(build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS))
+                    self.assertIn(":app:testDebugUnitTest", invocations[2]["args"])
+                    self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
+                    self.assertEqual(invocations[3]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                    for captured in invocations[:3]:
+                        self._assert_stable_dev_env(captured)
+                    self._assert_release_pin_env(invocations[3])
+                else:
+                    self.assertEqual(len(invocations), 3)
+                    self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_BUILD_AND_UNIT_TASKS))
+                    self.assertEqual(invocations[1]["args"], list(build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS))
+                    self.assertIn(":app:testDebugUnitTest", invocations[2]["args"])
+                    self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
+                    for captured in invocations:
+                        self._assert_stable_dev_env(captured)
 
         # Publishing runs still require version code, commit SHA, and repository.
         for missing_key in ("APP_VERSION_CODE", "GITHUB_SHA_FULL", "GITHUB_REPOSITORY"):
@@ -916,6 +935,96 @@ class BuildAndroidTest(unittest.TestCase):
                 )
                 self.assertEqual(rc_missing, 1)
                 self.assertIn(f"{missing_key} is required", err_m)
+
+    def test_build_android_unit_skip_lint_mode(self) -> None:
+        capture_file = self.tmp / "gradle_skip_lint.jsonl"
+        self._prepare_compose_guard()
+        self._install_capturing_gradle(capture_file)
+
+        for pub_rel, extra_env in (
+            (
+                "false",
+                {
+                    "APP_VERSION_CODE": "55",
+                    "APP_VERSION_NAME": "0.3.55-stale",
+                    "AGENTSTERM_DAEMON_RELEASE_BASE_URL": "https://example.invalid/stale",
+                    "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG": "v0.3.55-stale",
+                },
+            ),
+            ("true", {"APP_VERSION_CODE": "55", "GITHUB_SHA_FULL": "1234567890abcdef"}),
+        ):
+            with self.subTest(pub_rel=pub_rel):
+                capture_file.write_text("", encoding="utf-8")
+                env = self._base_env(
+                    APP_MAJOR_MINOR="0.3",
+                    PUBLISH_RELEASE=pub_rel,
+                    GITHUB_REPOSITORY="AppEvol/agents-term",
+                    **extra_env,
+                )
+                rc, _out, err = _run_in_process(
+                    build_android.build_android_unit_main,
+                    ["--skip-lint"],
+                    cwd=self.work,
+                    env=env,
+                )
+                self.assertEqual(rc, 0, msg=err)
+                invocations = [
+                    json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
+                ]
+                for inv in invocations:
+                    self.assertNotIn("lintAllDebug", inv["args"])
+                    self.assertNotIn("buildHealthDebug", inv["args"])
+                    self.assertNotIn(":microbenchmark:projectHealth", inv["args"])
+                if pub_rel == "true":
+                    self.assertEqual(len(invocations), 3)
+                    self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_COMPOSE_REPORT_TASKS))
+                    self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
+                    self.assertEqual(invocations[2]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                    self._assert_stable_dev_env(invocations[0])
+                    self._assert_stable_dev_env(invocations[1])
+                    self._assert_release_pin_env(invocations[2])
+                else:
+                    self.assertEqual(len(invocations), 2)
+                    self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_DEBUG_APK_WITH_REPORTS_TASKS))
+                    self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
+                    self._assert_stable_dev_env(invocations[0])
+                    self._assert_stable_dev_env(invocations[1])
+
+    def test_build_android_lint_main_uses_stable_dev_defaults(self) -> None:
+        capture_file = self.tmp / "gradle_lint_capture.jsonl"
+        self._install_capturing_gradle(capture_file)
+
+        env = self._base_env(
+            APP_VERSION_CODE="99",
+            APP_VERSION_NAME="0.3.99-stale",
+            AGENTSTERM_DAEMON_RELEASE_BASE_URL="https://example.invalid/stale",
+            AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG="v0.3.99-stale",
+        )
+        rc, _out, err = _run_in_process(
+            build_android.build_android_lint_main,
+            [],
+            cwd=self.work,
+            env=env,
+        )
+        self.assertEqual(rc, 0, msg=err)
+        invocations = [json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line]
+        self.assertEqual(len(invocations), 2)
+        self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_LINT_AND_HEALTH_TASKS))
+        self.assertEqual(invocations[1]["args"], list(build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS))
+        for captured in invocations:
+            self._assert_stable_dev_env(captured)
+
+        capture_file.write_text("", encoding="utf-8")
+        rc_fail, _out_f, _err_f = _run_in_process(
+            build_android.build_android_lint_main,
+            [],
+            cwd=self.work,
+            env={**env, "FAKE_GRADLE_EXIT_ON_FIRST": "7"},
+        )
+        self.assertEqual(rc_fail, 7)
+        fail_invocations = [json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line]
+        self.assertEqual(len(fail_invocations), 1)
+        self.assertEqual(fail_invocations[0]["args"], list(build_android.GRADLE_LINT_AND_HEALTH_TASKS))
 
     def test_build_official_release_apk_passes_baseline_profile_and_verifies_apk(self) -> None:
         profile_dir = self.work / "baseline-profile"

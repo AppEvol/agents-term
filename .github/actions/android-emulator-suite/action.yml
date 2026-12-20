@@ -8,6 +8,10 @@ inputs:
   suite-id:
     description: Short suite identifier used in trace paths and artifact names.
     required: true
+  daemon-trace-suite-id:
+    description: Optional suite identifier for daemon Perfetto traces (defaults to suite-id).
+    required: false
+    default: ''
   allure-suite:
     description: Suite identifier used for local Allure results and emulator diagnostics paths.
     required: true
@@ -105,7 +109,7 @@ runs:
       id: docker_vm
       shell: bash
       env:
-        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.suite-id }}
+        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.daemon-trace-suite-id || inputs.suite-id }}
         WITH_DOCKER_VM: ${{ inputs.with-docker-vm }}
         PREBUILD_SCRIPT: ${{ inputs.prebuild-script }}
       run: |
@@ -142,7 +146,7 @@ runs:
       shell: bash
       env:
         SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
-        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.suite-id }}
+        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.daemon-trace-suite-id || inputs.suite-id }}
       run: python3 -W error::ResourceWarning -m infra docker-vm stop
 
     - name: Upload CI-generated Baseline Profile
@@ -176,7 +180,7 @@ runs:
       if: always() && inputs.with-docker-vm == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: daemon-traces-${{ inputs.suite-id }}
+        name: daemon-traces-${{ inputs.daemon-trace-suite-id || inputs.suite-id }}
         path: daemon-traces/
         if-no-files-found: ignore
         retention-days: 7

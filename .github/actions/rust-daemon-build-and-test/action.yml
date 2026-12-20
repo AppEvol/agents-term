@@ -6,8 +6,9 @@ description: >-
 
 inputs:
   binary-changed:
-    description: Set to 'true' to compile and upload static x86_64 and aarch64 musl binaries.
-    required: true
+    description: Set to 'true' to also compile and upload static x86_64 and aarch64 musl binaries in this job.
+    required: false
+    default: 'false'
 
 runs:
   using: composite

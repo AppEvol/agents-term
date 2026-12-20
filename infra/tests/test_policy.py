@@ -25,13 +25,19 @@ ALL_GREEN_GATE_ENV: Dict[str, str] = {
     "STATIC_CHECKS": "success",
     "VERIFICATION_AND_TOOLING": "success",
     "CHANGE_CHECK": "success",
+    "BINARY_CHANGED": "true",
     "RUST_DAEMON_BUILD": "success",
-    "RUST_DAEMON_SUITES": "success",
+    "RUST_DAEMON_MUSL_BUILD": "success",
+    "RUST_DAEMON_CHECKS": "success",
+    "RUST_DAEMON_VM_E2E": "success",
     "ANDROID_BUILD_AND_UNIT": "success",
+    "ANDROID_LINT_AND_HEALTH": "success",
+    "ANDROID_E2E_BUILD": "success",
     "ANDROID_E2E": "success",
+    "ANDROID_E2E_REAL_VM": "success",
+    "RELEASE_APK_E2E_BUILD": "success",
     "RELEASE_APK_E2E": "success",
     "ANDROID_BENCHMARKS": "success",
-    "ALLURE_REPORT": "success",
     "RUN_ANDROID_BUILD": "true",
     "RUN_ANDROID_E2E": "true",
     "RUN_ANDROID_BENCHMARKS": "true",
@@ -74,8 +80,11 @@ class CiGateTest(unittest.TestCase):
 
     def test_daemon_skipped_passes_when_all_daemon_flags_false(self) -> None:
         rc, stderr = self._run_gate(
+            BINARY_CHANGED="false",
             RUST_DAEMON_BUILD="skipped",
-            RUST_DAEMON_SUITES="skipped",
+            RUST_DAEMON_MUSL_BUILD="skipped",
+            RUST_DAEMON_CHECKS="skipped",
+            RUST_DAEMON_VM_E2E="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
             RUN_RUST_DAEMON_ANNEAL="false",
@@ -91,31 +100,68 @@ class CiGateTest(unittest.TestCase):
                 self.assertEqual(rc, 1)
                 self.assertIn("FAIL: rust-daemon-build-and-test = skipped (expected success)", stderr)
 
-    def test_daemon_skipped_rejected_when_any_daemon_workflow_flag_not_false(self) -> None:
+    def test_rust_daemon_musl_build_skip_rules(self) -> None:
+        for overrides in (
+            {"RUN_RUST_DAEMON_BUILD": "false", "BINARY_CHANGED": "true"},
+            {"RUN_RUST_DAEMON_BUILD": "true", "BINARY_CHANGED": "false"},
+            {"RUN_RUST_DAEMON_BUILD": "false", "BINARY_CHANGED": "false"},
+        ):
+            with self.subTest(allowed=overrides):
+                rc, stderr = self._run_gate(RUST_DAEMON_MUSL_BUILD="skipped", **overrides)
+                self.assertEqual(rc, 0, msg=stderr)
+
+        for build_flag in ("true", ""):
+            for binary_changed in ("true", ""):
+                with self.subTest(build_flag=build_flag, binary_changed=binary_changed):
+                    rc, stderr = self._run_gate(
+                        RUST_DAEMON_MUSL_BUILD="skipped",
+                        RUN_RUST_DAEMON_BUILD=build_flag,
+                        BINARY_CHANGED=binary_changed,
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertIn("FAIL: rust-daemon-musl-build = skipped (expected success)", stderr)
+
+    def test_daemon_skipped_rejected_when_any_daemon_checks_flag_not_false(self) -> None:
         all_false = {
             "RUN_RUST_DAEMON_FUZZ": "false",
             "RUN_RUST_DAEMON_ANNEAL": "false",
-            "RUN_DAEMON_VM_E2E": "false",
             "RUN_INSTALLER_TESTS": "false",
         }
-        for flag in ci_gate.DAEMON_WORKFLOW_RUN_FLAGS:
+        for flag in ci_gate.DAEMON_CHECKS_RUN_FLAGS:
             for flag_val in ("true", ""):
                 with self.subTest(flag=flag, flag_val=flag_val):
-                    rc, stderr = self._run_gate(RUST_DAEMON_SUITES="skipped", **{**all_false, flag: flag_val})
+                    rc, stderr = self._run_gate(RUST_DAEMON_CHECKS="skipped", **{**all_false, flag: flag_val})
                     self.assertEqual(rc, 1)
-                    self.assertIn("FAIL: rust-daemon-suites = skipped (expected success)", stderr)
+                    self.assertIn("FAIL: rust-daemon-checks = skipped (expected success)", stderr)
+
+    def test_rust_daemon_vm_e2e_skipped_rejected_when_flag_not_false(self) -> None:
+        rc_ok, stderr_ok = self._run_gate(RUST_DAEMON_VM_E2E="skipped", RUN_DAEMON_VM_E2E="false")
+        self.assertEqual(rc_ok, 0, msg=stderr_ok)
+
+        for flag_val in ("true", ""):
+            with self.subTest(flag_val=flag_val):
+                rc, stderr = self._run_gate(RUST_DAEMON_VM_E2E="skipped", RUN_DAEMON_VM_E2E=flag_val)
+                self.assertEqual(rc, 1)
+                self.assertIn("FAIL: rust-daemon-vm-e2e = skipped (expected success)", stderr)
 
     def test_docs_only_allows_skipped_android_and_daemon_jobs(self) -> None:
         rc, stderr = self._run_gate(
+            BINARY_CHANGED="false",
             RUN_ANDROID_BUILD="false",
             RUN_ANDROID_E2E="false",
             RUN_ANDROID_BENCHMARKS="false",
             ANDROID_BUILD_AND_UNIT="skipped",
+            ANDROID_LINT_AND_HEALTH="skipped",
+            ANDROID_E2E_BUILD="skipped",
             ANDROID_E2E="skipped",
+            ANDROID_E2E_REAL_VM="skipped",
+            RELEASE_APK_E2E_BUILD="skipped",
             RELEASE_APK_E2E="skipped",
             ANDROID_BENCHMARKS="skipped",
             RUST_DAEMON_BUILD="skipped",
-            RUST_DAEMON_SUITES="skipped",
+            RUST_DAEMON_MUSL_BUILD="skipped",
+            RUST_DAEMON_CHECKS="skipped",
+            RUST_DAEMON_VM_E2E="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
             RUN_RUST_DAEMON_ANNEAL="false",
@@ -135,7 +181,11 @@ class CiGateTest(unittest.TestCase):
 
         for var, job in (
             ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit"),
+            ("ANDROID_LINT_AND_HEALTH", "android-lint-and-health"),
+            ("ANDROID_E2E_BUILD", "android-e2e-build"),
             ("ANDROID_E2E", "android-e2e"),
+            ("ANDROID_E2E_REAL_VM", "android-e2e-real-vm"),
+            ("RELEASE_APK_E2E_BUILD", "release-apk-e2e-build"),
             ("RELEASE_APK_E2E", "release-apk-e2e"),
         ):
             with self.subTest(job=job):
@@ -159,7 +209,10 @@ class CiGateTest(unittest.TestCase):
 
         # Skipping build alone must never allow skipping E2E or benchmarks.
         for var, job in (
+            ("ANDROID_E2E_BUILD", "android-e2e-build"),
             ("ANDROID_E2E", "android-e2e"),
+            ("ANDROID_E2E_REAL_VM", "android-e2e-real-vm"),
+            ("RELEASE_APK_E2E_BUILD", "release-apk-e2e-build"),
             ("RELEASE_APK_E2E", "release-apk-e2e"),
             ("ANDROID_BENCHMARKS", "android-benchmarks"),
         ):
@@ -167,6 +220,7 @@ class CiGateTest(unittest.TestCase):
                 rc, stderr = self._run_gate(
                     RUN_ANDROID_BUILD="false",
                     ANDROID_BUILD_AND_UNIT="skipped",
+                    ANDROID_LINT_AND_HEALTH="skipped",
                     **{var: "skipped"},
                 )
                 self.assertEqual(rc, 1)
@@ -184,13 +238,18 @@ class CiGateTest(unittest.TestCase):
         for var, job in (
             ("STATIC_CHECKS", "static-checks"),
             ("CHANGE_CHECK", "change-check"),
-            ("ALLURE_REPORT", "allure-report"),
         ):
             for bad_state in ("failure", "skipped", "cancelled", ""):
                 with self.subTest(job=job, bad_state=bad_state):
                     rc, stderr = self._run_gate(**{var: bad_state})
                     self.assertEqual(rc, 1)
                     self.assertIn(f"FAIL: {job} = {bad_state} (expected success)", stderr)
+
+    def test_allure_report_does_not_gate_ci_gate(self) -> None:
+        for state in ("failure", "skipped", "cancelled", ""):
+            with self.subTest(allure_state=state):
+                rc, stderr = self._run_gate(ALLURE_REPORT=state)
+                self.assertEqual(rc, 0, msg=stderr)
 
     def test_verification_skipped_allowed_only_when_both_flags_false(self) -> None:
         rc, stderr = self._run_gate(
@@ -225,18 +284,25 @@ class CiGateTest(unittest.TestCase):
                 )
 
     def test_failed_daemon_job_blocks_gate_even_when_flags_false(self) -> None:
-        for bad_state in ("failure", "cancelled", ""):
-            with self.subTest(bad_state=bad_state):
-                rc, stderr = self._run_gate(
-                    RUST_DAEMON_SUITES=bad_state,
-                    RUN_RUST_DAEMON_BUILD="false",
-                    RUN_RUST_DAEMON_FUZZ="false",
-                    RUN_RUST_DAEMON_ANNEAL="false",
-                    RUN_DAEMON_VM_E2E="false",
-                    RUN_INSTALLER_TESTS="false",
-                )
-                self.assertEqual(rc, 1)
-                self.assertIn(f"FAIL: rust-daemon-suites = {bad_state} (expected success or skipped)", stderr)
+        for var, job in (
+            ("RUST_DAEMON_BUILD", "rust-daemon-build-and-test"),
+            ("RUST_DAEMON_MUSL_BUILD", "rust-daemon-musl-build"),
+            ("RUST_DAEMON_CHECKS", "rust-daemon-checks"),
+            ("RUST_DAEMON_VM_E2E", "rust-daemon-vm-e2e"),
+        ):
+            for bad_state in ("failure", "cancelled", ""):
+                with self.subTest(job=job, bad_state=bad_state):
+                    rc, stderr = self._run_gate(
+                        BINARY_CHANGED="false",
+                        RUN_RUST_DAEMON_BUILD="false",
+                        RUN_RUST_DAEMON_FUZZ="false",
+                        RUN_RUST_DAEMON_ANNEAL="false",
+                        RUN_DAEMON_VM_E2E="false",
+                        RUN_INSTALLER_TESTS="false",
+                        **{var: bad_state},
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertIn(f"FAIL: {job} = {bad_state} (expected success or skipped)", stderr)
 
 
 class ChangeCheckTest(unittest.TestCase):
@@ -1061,11 +1127,18 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(forced_out["run_python_tooling_tests"], "true")
 
     def test_android_build_action_uploads_multi_module_lint_reports(self) -> None:
-        action_yml = (REPO_ROOT / ".github" / "actions" / "android-build-and-unit" / "action.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("path: android/**/build/reports/lint-results-debug.*", action_yml)
-        self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", action_yml)
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        marker = "\n  android-lint-and-health:\n"
+        self.assertIn(marker, ci_yml)
+        after_marker = ci_yml.split(marker, 1)[1]
+        job_lines = []
+        for line in after_marker.splitlines():
+            if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
+                break
+            job_lines.append(line)
+        lint_job = "\n".join(job_lines)
+        self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
+        self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
 
 
 if __name__ == "__main__":
