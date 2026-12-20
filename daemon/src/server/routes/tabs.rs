@@ -225,6 +225,7 @@ pub(in crate::server) async fn patch_tab(
         if matches!(status, TabStatus::Done | TabStatus::Idle)
             && !st.runner.is_running(&tab_id)
             && !existing.is_shell()
+            && (status != TabStatus::Done || existing.queued_messages.is_empty())
         {
             patch.status = Some(status);
             patch.status_detail = Some(if status == TabStatus::Done {

@@ -36,7 +36,8 @@ MaxMsgs == Cardinality(Mutations)
 
 VARIABLES
     \* Daemon (authoritative) state for a single active tab
-    serverWorking,  \* BOOLEAN (FALSE = idle, TRUE = working)
+    serverWorking,  \* BOOLEAN (FALSE = idle/done, TRUE = working)
+    serverDone,     \* BOOLEAN (TRUE iff daemon explicitly marked tab DONE with empty queue)
     serverMsgs,     \* Seq([ id: 1..MaxMsgs, muts: SUBSET Mutations ])
     serverQueue,    \* Seq(Mutations)
     serverTabRev,   \* Monotonic daemon tab revision (models TabRecord.(seq, updatedAt))
@@ -48,23 +49,25 @@ VARIABLES
     wsFifo,         \* Seq(WsFrame), Len(wsFifo) <= MaxInFlightWs
 
     \* Client (WorkspaceStore + OutgoingPromptController) state
-    clientWorking,  \* BOOLEAN
-    clientMsgs,     \* Seq([ id: 1..MaxMsgs, muts: SUBSET Mutations ])
-    clientQueue,    \* Seq(Mutations)
-    clientTabRev,   \* Highest daemon tab revision applied on client
-    clientPending,  \* [ Mutations -> PendingEntry ]
-    usedMutations,  \* SUBSET Mutations
-    retryCount,     \* [ Mutations -> 0..MaxRetries ]
+    clientWorking,       \* BOOLEAN
+    clientDone,          \* BOOLEAN (mirrors TabRecord.status == DONE on client)
+    clientUnansweredMsg, \* BOOLEAN (TRUE after msg_created(USER) before tab_updated/turn finish)
+    clientMsgs,          \* Seq([ id: 1..MaxMsgs, muts: SUBSET Mutations ])
+    clientQueue,         \* Seq(Mutations)
+    clientTabRev,        \* Highest daemon tab revision applied on client
+    clientPending,       \* [ Mutations -> PendingEntry ]
+    usedMutations,       \* SUBSET Mutations
+    retryCount,          \* [ Mutations -> 0..MaxRetries ]
 
     \* Ghost variable: mutations that reached CONFIRMED_AWAITING_SYNC or were
     \* reconciled into authoritative clientMsgs / clientQueue.
-    everConfirmed   \* SUBSET Mutations
+    everConfirmed        \* SUBSET Mutations
 
 vars == <<
-    serverWorking, serverMsgs, serverQueue, serverTabRev,
+    serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev,
     httpState, wsFifo,
-    clientWorking, clientMsgs, clientQueue, clientTabRev, clientPending,
-    usedMutations, retryCount, everConfirmed
+    clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+    clientTabRev, clientPending, usedMutations, retryCount, everConfirmed
 >>
 
 -----------------------------------------------------------------------------
@@ -102,24 +105,39 @@ ReconcilePending(pending, msgs, q) ==
 
 ReconciledSet(msgs, q) == MsgMutUnion(msgs) \cup SeqToSet(q)
 
+ClientMarksFinished ==
+    /\ clientDone
+    /\ ~clientWorking
+    /\ ~clientUnansweredMsg
+    /\ Len(clientQueue) = 0
+    /\ \A m \in Mutations : clientPending[m].status = "none"
+
+HasUnreadWorkingWs ==
+    \E i \in 1..Len(wsFifo) :
+        (wsFifo[i].kind = "msg_created")
+        \/ (wsFifo[i].kind = "tab_updated" /\ (wsFifo[i].working \/ Len(wsFifo[i].queue) > 0))
+
 -----------------------------------------------------------------------------
 (* Initial state *)
 
 Init ==
-    /\ serverWorking = FALSE
-    /\ serverMsgs    = <<>>
-    /\ serverQueue   = <<>>
-    /\ serverTabRev  = 0
-    /\ httpState     = [ m \in Mutations |-> [ kind |-> "none" ] ]
-    /\ wsFifo        = <<>>
-    /\ clientWorking = FALSE
-    /\ clientMsgs    = <<>>
-    /\ clientQueue   = <<>>
-    /\ clientTabRev  = 0
-    /\ clientPending = [ m \in Mutations |-> EmptyPending ]
-    /\ usedMutations = {}
-    /\ retryCount    = [ m \in Mutations |-> 0 ]
-    /\ everConfirmed = {}
+    /\ serverWorking       = FALSE
+    /\ serverDone          = FALSE
+    /\ serverMsgs          = <<>>
+    /\ serverQueue         = <<>>
+    /\ serverTabRev        = 0
+    /\ httpState           = [ m \in Mutations |-> [ kind |-> "none" ] ]
+    /\ wsFifo              = <<>>
+    /\ clientWorking       = FALSE
+    /\ clientDone          = FALSE
+    /\ clientUnansweredMsg = FALSE
+    /\ clientMsgs          = <<>>
+    /\ clientQueue         = <<>>
+    /\ clientTabRev        = 0
+    /\ clientPending       = [ m \in Mutations |-> EmptyPending ]
+    /\ usedMutations       = {}
+    /\ retryCount          = [ m \in Mutations |-> 0 ]
+    /\ everConfirmed       = {}
 
 -----------------------------------------------------------------------------
 (* Client Actions *)
@@ -136,8 +154,9 @@ ClientStartSend(m) ==
        /\ clientPending' = [ clientPending EXCEPT ![m] =
                                [ status |-> "sending", target |-> target,
                                  op |-> "send", serverMsgId |-> 0 ] ]
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo,
-                    clientWorking, clientMsgs, clientQueue, clientTabRev, retryCount, everConfirmed >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo,
+                    clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, retryCount, everConfirmed >>
 
 (* 2. User triggers interrupt-with-prompt (POST /interrupt) targeting the queue tray. *)
 ClientStartInterruptPrompt(m, processQueue) ==
@@ -152,8 +171,9 @@ ClientStartInterruptPrompt(m, processQueue) ==
        /\ clientPending' = [ clientPending EXCEPT ![m] =
                                [ status |-> "sending", target |-> "queue",
                                  op |-> op, serverMsgId |-> 0 ] ]
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo,
-                    clientWorking, clientMsgs, clientQueue, clientTabRev, retryCount, everConfirmed >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo,
+                    clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, retryCount, everConfirmed >>
 
 (* 3. User manually retries a FAILED pending item reusing the exact same clientMutationId. *)
 ClientRetryFailed(m) ==
@@ -165,16 +185,18 @@ ClientRetryFailed(m) ==
        /\ retryCount'    = [ retryCount EXCEPT ![m] = @ + 1 ]
        /\ httpState'     = [ httpState EXCEPT ![m] = [ kind |-> "req", op |-> prev.op ] ]
        /\ clientPending' = [ clientPending EXCEPT ![m] = [ prev EXCEPT !.status = "sending" ] ]
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo,
-                    clientWorking, clientMsgs, clientQueue, clientTabRev, usedMutations, everConfirmed >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo,
+                    clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, usedMutations, everConfirmed >>
 
 (* 4. User dismisses a FAILED pending item. *)
 ClientDismissFailed(m) ==
     /\ clientPending[m].status = "failed"
     /\ httpState[m].kind = "none"
     /\ clientPending' = [ clientPending EXCEPT ![m] = EmptyPending ]
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, httpState, wsFifo,
-                    clientWorking, clientMsgs, clientQueue, clientTabRev, usedMutations, retryCount, everConfirmed >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, httpState,
+                    wsFifo, clientWorking, clientDone, clientUnansweredMsg, clientMsgs,
+                    clientQueue, clientTabRev, usedMutations, retryCount, everConfirmed >>
 
 (* 5. Client receives HTTP 200 response for mutation m (may arrive before OR after WS!). *)
 ClientReceiveHttpOk(m) ==
@@ -194,24 +216,29 @@ ClientReceiveHttpOk(m) ==
               IN
               /\ clientPending' = [ clientPending EXCEPT ![m] = nextP ]
               /\ everConfirmed' = everConfirmed \cup {m}
-              /\ UNCHANGED << clientWorking, clientMsgs, clientQueue, clientTabRev >>
+              /\ UNCHANGED << clientWorking, clientDone, clientUnansweredMsg,
+                              clientMsgs, clientQueue, clientTabRev >>
           ELSE
               \* resp_queued or resp_cleared: applyTabReplaced(resp.tab) guarded by tab revision
               \* (so a delayed HTTP response never resurrects already-drained queued messages!).
               LET isStale     == resp.tabRev < clientTabRev
                   nextQueue   == IF isStale THEN clientQueue ELSE resp.queue
                   nextWorking == IF isStale THEN clientWorking ELSE resp.working
+                  nextDone    == IF isStale THEN clientDone ELSE resp.done
                   nextRev     == IF isStale THEN clientTabRev ELSE resp.tabRev
                   reconciled  == ReconcilePending(clientPending, clientMsgs, nextQueue)
                   cleared     == [ reconciled EXCEPT ![m] = EmptyPending ]
               IN
-              /\ clientWorking' = nextWorking
-              /\ clientQueue'   = nextQueue
-              /\ clientTabRev'  = nextRev
-              /\ clientPending' = cleared
-              /\ everConfirmed' = everConfirmed \cup {m} \cup ReconciledSet(clientMsgs, nextQueue)
+              /\ clientWorking'       = nextWorking
+              /\ clientDone'          = nextDone
+              /\ clientUnansweredMsg' = IF ~isStale /\ nextDone THEN FALSE ELSE clientUnansweredMsg
+              /\ clientQueue'         = nextQueue
+              /\ clientTabRev'        = nextRev
+              /\ clientPending'       = cleared
+              /\ everConfirmed'       = everConfirmed \cup {m} \cup ReconciledSet(clientMsgs, nextQueue)
               /\ UNCHANGED << clientMsgs >>
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo, usedMutations, retryCount >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo,
+                    usedMutations, retryCount >>
 
 (* 6. Client observes HTTP network error / timeout (may happen before OR after server commit!). *)
 ClientReceiveHttpFail(m) ==
@@ -224,8 +251,9 @@ ClientReceiveHttpFail(m) ==
               IF cur.status = "sending"
               THEN [ clientPending EXCEPT ![m] = [ cur EXCEPT !.status = "failed" ] ]
               ELSE clientPending
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo,
-                    clientWorking, clientMsgs, clientQueue, clientTabRev, usedMutations, retryCount, everConfirmed >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo,
+                    clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, usedMutations, retryCount, everConfirmed >>
 
 (* 7. Client consumes Head(wsFifo) in strict WS FIFO order and reconciles pending outgoing. *)
 ClientDeliverWs ==
@@ -237,35 +265,41 @@ ClientDeliverWs ==
               LET nextMsgs == AppendMsgIfAbsent(clientMsgs, f.msg)
                   nextP    == ReconcilePending(clientPending, nextMsgs, clientQueue)
               IN
-              /\ clientMsgs'    = nextMsgs
-              /\ clientPending' = nextP
-              /\ everConfirmed' = everConfirmed \cup ReconciledSet(nextMsgs, clientQueue)
-              /\ UNCHANGED << clientWorking, clientQueue, clientTabRev >>
+              /\ clientMsgs'          = nextMsgs
+              /\ clientUnansweredMsg' = TRUE
+              /\ clientPending'       = nextP
+              /\ everConfirmed'       = everConfirmed \cup ReconciledSet(nextMsgs, clientQueue)
+              /\ UNCHANGED << clientWorking, clientDone, clientQueue, clientTabRev >>
           ELSE
               \* tab_updated (always authoritative on ordered WS; never regresses clientTabRev)
               LET nextP == ReconcilePending(clientPending, clientMsgs, f.queue)
               IN
-              /\ clientWorking' = f.working
-              /\ clientQueue'   = f.queue
-              /\ clientTabRev'  = IF f.tabRev > clientTabRev THEN f.tabRev ELSE clientTabRev
-              /\ clientPending' = nextP
-              /\ everConfirmed' = everConfirmed \cup ReconciledSet(clientMsgs, f.queue)
+              /\ clientWorking'       = f.working
+              /\ clientDone'          = f.done
+              /\ clientUnansweredMsg' = IF f.done THEN FALSE ELSE clientUnansweredMsg
+              /\ clientQueue'         = f.queue
+              /\ clientTabRev'        = IF f.tabRev > clientTabRev THEN f.tabRev ELSE clientTabRev
+              /\ clientPending'       = nextP
+              /\ everConfirmed'       = everConfirmed \cup ReconciledSet(clientMsgs, f.queue)
               /\ UNCHANGED << clientMsgs >>
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, httpState, usedMutations, retryCount >>
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, httpState,
+                    usedMutations, retryCount >>
 
 (* 8. Client receives an authoritative tab_sync snapshot (e.g. after reconnect/foreground). *)
 ClientTabSync ==
     /\ wsFifo = <<>>
     /\ LET nextP == ReconcilePending(clientPending, serverMsgs, serverQueue)
        IN
-       /\ clientWorking' = serverWorking
-       /\ clientMsgs'    = serverMsgs
-       /\ clientQueue'   = serverQueue
-       /\ clientTabRev'  = serverTabRev
-       /\ clientPending' = nextP
-       /\ everConfirmed' = everConfirmed \cup ReconciledSet(serverMsgs, serverQueue)
-    /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, httpState, wsFifo,
-                    usedMutations, retryCount >>
+       /\ clientWorking'       = serverWorking
+       /\ clientDone'          = serverDone
+       /\ clientUnansweredMsg' = FALSE
+       /\ clientMsgs'          = serverMsgs
+       /\ clientQueue'         = serverQueue
+       /\ clientTabRev'        = serverTabRev
+       /\ clientPending'       = nextP
+       /\ everConfirmed'       = everConfirmed \cup ReconciledSet(serverMsgs, serverQueue)
+    /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, httpState,
+                    wsFifo, usedMutations, retryCount >>
 
 -----------------------------------------------------------------------------
 (* Daemon Actions *)
@@ -280,31 +314,33 @@ ServerHandleSend(m) ==
            \* Idempotent dedup hit: mutation already committed in serverMsgs.
            /\ httpState' = [ httpState EXCEPT ![m] =
                                [ kind |-> "resp_msg", msgId |-> serverMsgs[existingMsgIdx].id ] ]
-           /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo >>
+           /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo >>
        ELSE IF InQueue(serverQueue, m) THEN
            \* Idempotent dedup hit: mutation already present in serverQueue.
            /\ httpState' = [ httpState EXCEPT ![m] =
                                [ kind |-> "resp_queued", queue |-> serverQueue,
-                                 working |-> serverWorking, tabRev |-> serverTabRev ] ]
-           /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo >>
+                                 working |-> serverWorking, done |-> serverDone,
+                                 tabRev |-> serverTabRev ] ]
+           /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo >>
        ELSE IF serverWorking THEN
            \* Tab is working -> enqueue onto serverQueue.
            /\ Len(serverQueue) < MaxQueue
            /\ Len(wsFifo) + 1 <= MaxInFlightWs
            /\ LET nextQueue == Append(serverQueue, m)
                   nextRev   == serverTabRev + 1
-                  tabEv     == [ kind |-> "tab_updated", working |-> TRUE,
+                  tabEv     == [ kind |-> "tab_updated", working |-> TRUE, done |-> FALSE,
                                  queue |-> nextQueue, tabRev |-> nextRev ]
               IN
+              /\ serverDone'   = FALSE
               /\ serverQueue'  = nextQueue
               /\ serverTabRev' = nextRev
               /\ wsFifo'       = Append(wsFifo, tabEv)
               /\ httpState'    = [ httpState EXCEPT ![m] =
                                      [ kind |-> "resp_queued", queue |-> nextQueue,
-                                       working |-> TRUE, tabRev |-> nextRev ] ]
+                                       working |-> TRUE, done |-> FALSE, tabRev |-> nextRev ] ]
               /\ UNCHANGED << serverWorking, serverMsgs >>
        ELSE
-           \* Tab is idle -> drain any existing queue + m into a single turn immediately.
+           \* Tab is idle/done -> drain any existing queue + m into a single turn immediately.
            /\ Len(serverMsgs) < MaxMsgs
            /\ Len(wsFifo) + 2 <= MaxInFlightWs
            /\ LET newId   == Len(serverMsgs) + 1
@@ -312,17 +348,18 @@ ServerHandleSend(m) ==
                   mutSet  == SeqToSet(serverQueue) \cup {m}
                   newMsg  == [ id |-> newId, muts |-> mutSet ]
                   msgEv   == [ kind |-> "msg_created", msg |-> newMsg ]
-                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE,
+                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE, done |-> FALSE,
                                queue |-> <<>>, tabRev |-> nextRev ]
               IN
               /\ serverWorking' = TRUE
+              /\ serverDone'    = FALSE
               /\ serverMsgs'    = Append(serverMsgs, newMsg)
               /\ serverQueue'   = <<>>
               /\ serverTabRev'  = nextRev
               /\ wsFifo'        = Append(Append(wsFifo, msgEv), tabEv)
               /\ httpState'     = [ httpState EXCEPT ![m] = [ kind |-> "resp_msg", msgId |-> newId ] ]
-    /\ UNCHANGED << clientWorking, clientMsgs, clientQueue, clientTabRev, clientPending,
-                    usedMutations, retryCount, everConfirmed >>
+    /\ UNCHANGED << clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, clientPending, usedMutations, retryCount, everConfirmed >>
 
 (* 10. Daemon handles POST /interrupt with prompt (processQueue = TRUE or FALSE). *)
 ServerHandleInterrupt(m) ==
@@ -335,8 +372,9 @@ ServerHandleInterrupt(m) ==
            \* Idempotent dedup hit: return current tab without duplicating.
            /\ httpState' = [ httpState EXCEPT ![m] =
                                [ kind |-> "resp_cleared", queue |-> serverQueue,
-                                 working |-> serverWorking, tabRev |-> serverTabRev ] ]
-           /\ UNCHANGED << serverWorking, serverMsgs, serverQueue, serverTabRev, wsFifo >>
+                                 working |-> serverWorking, done |-> serverDone,
+                                 tabRev |-> serverTabRev ] ]
+           /\ UNCHANGED << serverWorking, serverDone, serverMsgs, serverQueue, serverTabRev, wsFifo >>
        ELSE IF op = "interrupt_drain" THEN
            \* Interrupt active turn and immediately combine existing queue + m into next turn.
            /\ Len(serverMsgs) < MaxMsgs
@@ -346,38 +384,40 @@ ServerHandleInterrupt(m) ==
                   mutSet  == SeqToSet(serverQueue) \cup {m}
                   newMsg  == [ id |-> newId, muts |-> mutSet ]
                   msgEv   == [ kind |-> "msg_created", msg |-> newMsg ]
-                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE,
+                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE, done |-> FALSE,
                                queue |-> <<>>, tabRev |-> nextRev ]
               IN
               /\ serverWorking' = TRUE
+              /\ serverDone'    = FALSE
               /\ serverMsgs'    = Append(serverMsgs, newMsg)
               /\ serverQueue'   = <<>>
               /\ serverTabRev'  = nextRev
               /\ wsFifo'        = Append(Append(wsFifo, msgEv), tabEv)
               /\ httpState'     = [ httpState EXCEPT ![m] =
                                       [ kind |-> "resp_cleared", queue |-> <<>>,
-                                        working |-> TRUE, tabRev |-> nextRev ] ]
+                                        working |-> TRUE, done |-> FALSE, tabRev |-> nextRev ] ]
        ELSE
-           \* interrupt_queue (processQueue=FALSE): stop active turn and keep m queued (idle).
+           \* interrupt_queue (processQueue=FALSE): stop active turn and keep m queued (idle, NOT done).
            /\ Len(serverQueue) < MaxQueue
            /\ Len(wsFifo) + 1 <= MaxInFlightWs
            /\ LET nextQueue == Append(serverQueue, m)
                   nextRev   == serverTabRev + 1
-                  tabEv     == [ kind |-> "tab_updated", working |-> FALSE,
+                  tabEv     == [ kind |-> "tab_updated", working |-> FALSE, done |-> FALSE,
                                  queue |-> nextQueue, tabRev |-> nextRev ]
               IN
               /\ serverWorking' = FALSE
+              /\ serverDone'    = FALSE
               /\ serverQueue'   = nextQueue
               /\ serverTabRev'  = nextRev
               /\ wsFifo'        = Append(wsFifo, tabEv)
               /\ httpState'     = [ httpState EXCEPT ![m] =
                                       [ kind |-> "resp_queued", queue |-> nextQueue,
-                                        working |-> FALSE, tabRev |-> nextRev ] ]
+                                        working |-> FALSE, done |-> FALSE, tabRev |-> nextRev ] ]
               /\ UNCHANGED << serverMsgs >>
-    /\ UNCHANGED << clientWorking, clientMsgs, clientQueue, clientTabRev, clientPending,
-                    usedMutations, retryCount, everConfirmed >>
+    /\ UNCHANGED << clientWorking, clientDone, clientUnansweredMsg, clientMsgs, clientQueue,
+                    clientTabRev, clientPending, usedMutations, retryCount, everConfirmed >>
 
-(* 11. Active turn finishes: if queue is non-empty, drain all queued prompts into one combined turn. *)
+(* 11. Active turn finishes: if queue is non-empty, drain all queued prompts without ever marking DONE. *)
 ServerCompleteTurn ==
     /\ serverWorking
     /\ IF Len(serverQueue) = 0 THEN
@@ -385,9 +425,10 @@ ServerCompleteTurn ==
            /\ LET nextRev == serverTabRev + 1
               IN
               /\ serverWorking' = FALSE
+              /\ serverDone'    = TRUE
               /\ serverTabRev'  = nextRev
               /\ wsFifo'        = Append(wsFifo, [ kind |-> "tab_updated", working |-> FALSE,
-                                                   queue |-> <<>>, tabRev |-> nextRev ])
+                                                   done |-> TRUE, queue |-> <<>>, tabRev |-> nextRev ])
               /\ UNCHANGED << serverMsgs, serverQueue >>
        ELSE
            /\ Len(serverMsgs) < MaxMsgs
@@ -397,16 +438,17 @@ ServerCompleteTurn ==
                   mutSet  == SeqToSet(serverQueue)
                   newMsg  == [ id |-> newId, muts |-> mutSet ]
                   msgEv   == [ kind |-> "msg_created", msg |-> newMsg ]
-                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE,
+                  tabEv   == [ kind |-> "tab_updated", working |-> TRUE, done |-> FALSE,
                                queue |-> <<>>, tabRev |-> nextRev ]
               IN
               /\ serverWorking' = TRUE
+              /\ serverDone'    = FALSE
               /\ serverMsgs'    = Append(serverMsgs, newMsg)
               /\ serverQueue'   = <<>>
               /\ serverTabRev'  = nextRev
               /\ wsFifo'        = Append(Append(wsFifo, msgEv), tabEv)
-    /\ UNCHANGED << httpState, clientWorking, clientMsgs, clientQueue, clientTabRev, clientPending,
-                    usedMutations, retryCount, everConfirmed >>
+    /\ UNCHANGED << httpState, clientWorking, clientDone, clientUnansweredMsg, clientMsgs,
+                    clientQueue, clientTabRev, clientPending, usedMutations, retryCount, everConfirmed >>
 
 Next ==
     \/ \E m \in Mutations : ClientStartSend(m)
@@ -428,7 +470,10 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
     /\ serverWorking \in BOOLEAN
+    /\ serverDone \in BOOLEAN
     /\ clientWorking \in BOOLEAN
+    /\ clientDone \in BOOLEAN
+    /\ clientUnansweredMsg \in BOOLEAN
     /\ Len(serverMsgs) <= MaxMsgs
     /\ Len(clientMsgs) <= MaxMsgs
     /\ Len(serverQueue) <= MaxQueue
@@ -438,6 +483,30 @@ TypeOK ==
     /\ everConfirmed \subseteq Mutations
     /\ \A m \in Mutations : retryCount[m] \in 0..MaxRetries
     /\ \A m \in Mutations : clientPending[m].status \in {"none", "sending", "confirmed", "failed"}
+
+(*
+ * Daemon invariant: server never marks a tab DONE while a turn is working or
+ * queued follow-up work is pending.
+ *)
+ServerNeverDoneWhileWorkingOrQueued ==
+    serverDone => (~serverWorking /\ Len(serverQueue) = 0)
+
+(*
+ * Client invariant: the app never marks a tab finished while working, queued,
+ * holding any pending/failed optimistic prompt, or awaiting the assistant turn
+ * after a user message arrived; and whenever no unread WS work-start frame is
+ * still in flight, finished implies the daemon is neither working nor queued.
+ *)
+NeverFinishedWhileWorkingOrPending ==
+    /\ ClientMarksFinished =>
+           /\ ~clientWorking
+           /\ Len(clientQueue) = 0
+           /\ ~clientUnansweredMsg
+           /\ \A m \in Mutations : clientPending[m].status = "none"
+    /\ (ClientMarksFinished /\ ~HasUnreadWorkingWs) =>
+           /\ serverDone
+           /\ ~serverWorking
+           /\ Len(serverQueue) = 0
 
 (*
  * Daemon TabMutationDedup invariant:
@@ -496,6 +565,8 @@ SettledConvergence ==
         /\ clientMsgs = serverMsgs
         /\ clientQueue = serverQueue
         /\ clientWorking = serverWorking
+        /\ clientDone = serverDone
+        /\ ClientMarksFinished = serverDone
 
 (*
  * Once a mutation (including interruptTab) is FAILED, no reconnect, snapshot,

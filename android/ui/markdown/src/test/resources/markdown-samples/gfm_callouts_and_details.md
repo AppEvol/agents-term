@@ -18,7 +18,7 @@ Superscript & footnote citations[^1] work alongside named notes[^api].
 > Destructive commands cannot be undone.
 
 <details>
-<summary>Collapsed <strong>HTML</strong> (<code>&lt;details&gt;</code>)</summary>
+<summary>Collapsed <strong>HTML</strong> <em>summary</em> with <code>&lt;details&gt;</code>, <b>b</b>, <i>i</i>, and <del>del</del><br>second line</summary>
 
 Hidden paragraph.
 </details>

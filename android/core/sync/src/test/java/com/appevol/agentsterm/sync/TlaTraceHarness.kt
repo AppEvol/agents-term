@@ -92,24 +92,45 @@ internal class TlaTraceRecorder(private val allTabs: List<String>) {
         gen: Int,
         serverTabs: Set<String>,
         serverMsgs: Map<String, List<ChatMessage>>,
+        serverTabStatuses: Map<String, TabStatus>,
         repo: AgentsTermRepository,
     ) {
         val step = records.size
         val uiState = repo.snapshotState()
+        val chromeState = repo.chromeState.value
         val effState = repo.snapshotStateWithPendingDeltas()
         val clientTabs = uiState.tabs.map { it.id }.toSet()
+        val clientTabStatuses = uiState.tabs.associate { it.id to it.status }
         val selected = uiState.selectedTabId ?: "NONE"
         val rec = buildString {
             append("  [\n")
             append("    step |-> ").append(step).append(",\n")
             append("    action |-> ").append(tlaStr(action)).append(",\n")
             append("    connected |-> ").append(if (connected) "TRUE" else "FALSE").append(",\n")
+            append("    hasLiveSnapshot |-> ")
+                .append(if (uiState.isWorkspaceSynced) "TRUE" else "FALSE")
+                .append(",\n")
             append("    gen |-> ").append(gen).append(",\n")
             append("    serverTabs |-> ").append(tlaStringSet(serverTabs)).append(",\n")
             append("    clientTabs |-> ").append(tlaStringSet(clientTabs)).append(",\n")
             append("    selectedTab |-> ").append(tlaStr(selected)).append(",\n")
             append("    syncedTabs |-> ").append(tlaStringSet(uiState.syncedTabIds)).append(",\n")
             append("    loadingTabs |-> ").append(tlaStringSet(uiState.loadingTabIds)).append(",\n")
+            append("    syncingTabs |-> ")
+                .append(tlaStringSet(uiState.syncingLatestTabIds))
+                .append(",\n")
+            append("    clientFinishedTabs |-> ")
+                .append(tlaStringSet(uiState.finishedTabIds))
+                .append(",\n")
+            append("    clientChromeFinishedTabs |-> ")
+                .append(tlaStringSet(chromeState.finishedTabIds))
+                .append(",\n")
+            append("    serverTabStatus |-> ")
+                .append(tlaTabStatusMap(serverTabStatuses))
+                .append(",\n")
+            append("    clientTabStatus |-> ")
+                .append(tlaTabStatusMap(clientTabStatuses))
+                .append(",\n")
             append("    serverMsgs |-> ").append(tlaTabMsgsMap(serverMsgs)).append(",\n")
             append("    clientMsgs |-> ").append(tlaTabMsgsMap(uiState.messagesByTab)).append(",\n")
             append("    effectiveMsgs |-> ")
@@ -134,6 +155,19 @@ internal class TlaTraceRecorder(private val allTabs: List<String>) {
 
     private fun tlaStringSet(values: Set<String>): String =
         values.sorted().joinToString(prefix = "{", postfix = "}", separator = ", ") { tlaStr(it) }
+
+    private fun tlaTabStatusMap(map: Map<String, TabStatus>): String {
+        val entries = allTabs.map { tabId ->
+            val statusStr =
+                when (map[tabId]) {
+                    TabStatus.WORKING -> "working"
+                    TabStatus.DONE -> "done"
+                    else -> "idle"
+                }
+            "$tabId |-> ${tlaStr(statusStr)}"
+        }
+        return entries.joinToString(prefix = "[", postfix = "]", separator = ", ")
+    }
 
     private fun tlaTabMsgsMap(map: Map<String, List<ChatMessage>>): String {
         val entries = allTabs.map { tabId -> "$tabId |-> ${tlaMsgSeq(map[tabId].orEmpty())}" }
@@ -505,6 +539,36 @@ internal class TabSyncVerificationHarness(
         record("server_finish_message")
     }
 
+    fun deliverTabUpdated(tabId: String) {
+        if (connected && tabId in serverTabs) {
+            currentSocket.emitEvent(WsServerEvent.TabUpdated(tab = tabRecord(tabId)))
+            testScope.runCurrent()
+        }
+        record("tab_updated")
+    }
+
+    fun reconnectOpenOnly() {
+        check(!connected) { "Already connected" }
+        repo.connect(config)
+        testScope.runCurrent()
+        currentSocket.emitOpen()
+        connected = true
+        testScope.runCurrent()
+        record("reconnect_open")
+    }
+
+    fun deliverReconnectSnapshot() {
+        check(connected) { "Must be open before delivering snapshot" }
+        currentSocket.emitEvent(
+            WsServerEvent.Snapshot(
+                tabs = serverTabRecords(),
+                streamEpoch = streamEpoch,
+            ),
+        )
+        testScope.runCurrent()
+        record("ws_snapshot")
+    }
+
     fun serverDeleteTab(tabId: String, recordStep: Boolean = true) {
         serverTabs.remove(tabId)
         serverMsgs.remove(tabId)
@@ -636,6 +700,7 @@ internal class TabSyncVerificationHarness(
             gen = gen,
             serverTabs = serverTabs.toSet(),
             serverMsgs = serverMsgs.mapValues { it.value.toList() },
+            serverTabStatuses = serverTabs.associateWith { tabRecord(it).status },
             repo = repo,
         )
     }
@@ -644,14 +709,18 @@ internal class TabSyncVerificationHarness(
 
     private fun tabRecord(tabId: String): TabRecord {
         val msgs = serverMsgs[tabId].orEmpty()
+        val lastStatus = msgs.lastOrNull()?.status
         return TabRecord(
             id = tabId,
             title = "Tab $tabId",
             agent = AgentKind.Claude,
             cwd = "/work",
             status =
-                if (msgs.lastOrNull()?.status == MessageStatus.STREAMING) TabStatus.WORKING
-                else TabStatus.IDLE,
+                when (lastStatus) {
+                    MessageStatus.STREAMING -> TabStatus.WORKING
+                    MessageStatus.COMPLETE -> TabStatus.DONE
+                    else -> TabStatus.IDLE
+                },
             lastMessagePreview = msgs.lastOrNull()?.text,
             messageCount = msgs.size,
             lastMessageId = msgs.lastOrNull()?.id,

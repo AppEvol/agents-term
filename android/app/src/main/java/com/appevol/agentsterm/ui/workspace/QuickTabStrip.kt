@@ -390,8 +390,10 @@ private fun QuickTabItem(
                         modifier = Modifier.size(14.dp).testTag("quick_tab_done_icon_${tab.id}"),
                     )
                 } else {
+                    val displayStatus =
+                        if (tab.status == TabStatus.DONE) TabStatus.IDLE else tab.status
                     TabStatusDot(
-                        status = tab.status,
+                        status = displayStatus,
                         dotSize = 8.dp,
                     )
                 }

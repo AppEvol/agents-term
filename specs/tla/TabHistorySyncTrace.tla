@@ -59,6 +59,7 @@ ValidAction(a) ==
         "server_create_message",
         "ws_delta",
         "server_finish_message",
+        "tab_updated",
         "tab_deleted",
         "flush_pending",
         "select_tab",
@@ -68,6 +69,7 @@ ValidAction(a) ==
         "http_older_start",
         "http_older_ok",
         "disconnect",
+        "reconnect_open",
         "ws_snapshot",
         "settle_check"
     }
@@ -84,8 +86,10 @@ StepAllowed(prev, next) ==
                   next.clientTabs \subseteq prev.clientTabs
            /\ (next.action = "disconnect") =>
                   ~next.connected
+           /\ (next.action = "reconnect_open") =>
+                  (next.connected /\ ~next.hasLiveSnapshot)
            /\ (next.action = "ws_snapshot") =>
-                  (next.connected /\ next.clientTabs = next.serverTabs)
+                  (next.connected /\ next.hasLiveSnapshot /\ next.clientTabs = next.serverTabs)
 
 -----------------------------------------------------------------------------
 (* Spec *)
@@ -163,16 +167,34 @@ ClientLeqEffectiveLeqServer ==
                   IN /\ cSeq[i].textLen  <= eMsg.textLen
                      /\ cSeq[i].thinkLen <= eMsg.thinkLen
 
+ChromeSnapshotFinishedMatch ==
+    Cur.clientFinishedTabs = Cur.clientChromeFinishedTabs
+
+NeverFinishedWhenSyncUnclear ==
+    \A t \in Cur.clientFinishedTabs :
+        /\ Cur.connected
+        /\ Cur.hasLiveSnapshot
+        /\ t \in Cur.clientTabs
+        /\ Cur.clientTabStatus[t] = "done"
+        /\ t \notin Cur.loadingTabs
+        /\ t \notin Cur.syncingTabs
+        /\ (Cur.selectedTab = t =>
+                /\ t \in Cur.syncedTabs
+                /\ (Len(Cur.effectiveMsgs[t]) > 0 =>
+                        LastMsg(Cur.effectiveMsgs[t]).status # "streaming"))
+
 SettledMatchesServer ==
     (Cur.action = "settle_check" /\ Cur.connected) =>
         \A t \in (Cur.clientTabs \cap Cur.serverTabs) :
-            t \in Cur.syncedTabs =>
-                LET eff == Cur.effectiveMsgs[t]
-                    srv == Cur.serverMsgs[t]
-                IN /\ t \notin Cur.loadingTabs
-                   /\ Len(eff) = Len(srv)
-                   /\ \A i \in 1..Len(srv) :
-                          /\ eff[i].id = srv[i].id
-                          /\ (srv[i].status = "done" => eff[i] = srv[i])
+            /\ ((t \in Cur.clientFinishedTabs) <=> (Cur.serverTabStatus[t] = "done"))
+            /\ (t \in Cur.syncedTabs =>
+                    LET eff == Cur.effectiveMsgs[t]
+                        srv == Cur.serverMsgs[t]
+                    IN /\ t \notin Cur.loadingTabs
+                       /\ t \notin Cur.syncingTabs
+                       /\ Len(eff) = Len(srv)
+                       /\ \A i \in 1..Len(srv) :
+                              /\ eff[i].id = srv[i].id
+                              /\ (srv[i].status = "done" => eff[i] = srv[i]))
 
 =============================================================================

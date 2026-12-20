@@ -2,6 +2,8 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -129,6 +131,77 @@ class CodeSyntaxHighlighterTest {
         val result = highlightCode(code, "", palette)
         assertTrue(result.text.spanStyles.isEmpty())
         assertTrue(result.diffBands.isEmpty())
+    }
+
+    @Test
+    fun cacheReusesAliasHitsAndInvalidatesOnPaletteChange() {
+        val cache = CodeHighlightCache()
+        val code = "val answer = 42"
+        val first = cache.getOrHighlight(code, "kotlin", palette)
+        val second = cache.getOrHighlight(code, "kt", palette)
+        assertSame(first, second)
+        assertEquals(1, cache.size)
+        assertEquals(code.length, cache.cachedChars)
+
+        val altPalette = palette.copy(keyword = Color(0xFFFF00FF))
+        val recolored = cache.getOrHighlight(code, "kotlin", altPalette)
+        assertNotSame(first, recolored)
+        assertTrue(hasColoredToken(recolored.text, "val", altPalette.keyword))
+        assertEquals(2, cache.size)
+        assertEquals(code.length * 2, cache.cachedChars)
+    }
+
+    @Test
+    fun cacheSkipsBlankUnknownAndOversizedInputs() {
+        val cache = CodeHighlightCache(maxEntries = 4, maxTotalChars = 20)
+        cache.getOrHighlight("", "kotlin", palette)
+        cache.getOrHighlight("plain text", "", palette)
+        cache.getOrHighlight("plain text", "unknown-lang", palette)
+        cache.getOrHighlight("val longName = 1234567890", "kotlin", palette)
+        assertEquals(0, cache.size)
+        assertEquals(0, cache.cachedChars)
+    }
+
+    @Test
+    fun cacheEnforcesLruEntryAndCharBoundsAndClears() {
+        val cache = CodeHighlightCache(maxEntries = 3, maxTotalChars = 20)
+        val a = cache.getOrHighlight("val a = 1", "kt", palette) // 9 chars
+        val b = cache.getOrHighlight("val b = 2", "kt", palette) // 9 chars (18 total)
+        // Promote `a` so `b` is eldest.
+        assertSame(a, cache.getOrHighlight("val a = 1", "kt", palette))
+        // Inserting 10 chars forces eviction of `b` (18 + 10 = 28 > 20).
+        val c = cache.getOrHighlight("val cc = 3", "kt", palette)
+        assertEquals(2, cache.size)
+        assertEquals(19, cache.cachedChars)
+        assertSame(a, cache.getOrHighlight("val a = 1", "kt", palette))
+        assertSame(c, cache.getOrHighlight("val cc = 3", "kt", palette))
+        assertNotSame(b, cache.getOrHighlight("val b = 2", "kt", palette))
+
+        cache.clear()
+        assertEquals(0, cache.size)
+        assertEquals(0, cache.cachedChars)
+
+        // Entry-count bound also evicts eldest entry.
+        val entryCache = CodeHighlightCache(maxEntries = 2, maxTotalChars = 100)
+        val e1 = entryCache.getOrHighlight("val x = 1", "kt", palette)
+        val e2 = entryCache.getOrHighlight("val y = 2", "kt", palette)
+        assertSame(e1, entryCache.getOrHighlight("val x = 1", "kt", palette))
+        entryCache.getOrHighlight("val z = 3", "kt", palette)
+        assertEquals(2, entryCache.size)
+        assertNotSame(e2, entryCache.getOrHighlight("val y = 2", "kt", palette))
+    }
+
+    @Test
+    fun markdownRenderCacheClearsCodeHighlightCache() {
+        val renderCache = MarkdownRenderCache()
+        val first = renderCache.codeHighlightCache.getOrHighlight("val x = 1", "kt", palette)
+        assertEquals(1, renderCache.codeHighlightCache.size)
+        renderCache.clear()
+        assertEquals(0, renderCache.codeHighlightCache.size)
+        assertNotSame(
+            first,
+            renderCache.codeHighlightCache.getOrHighlight("val x = 1", "kt", palette),
+        )
     }
 
     private fun hasColoredToken(

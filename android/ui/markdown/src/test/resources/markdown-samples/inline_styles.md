@@ -1,4 +1,4 @@
-Plain text with **bold**, *italic*, ***bold italic*** and ~~struck out~~ words. Emphasis can sit mid-word, as in un**frigging**believable, and literal asterisks like 2 * 3 * 4 or snake_case_names stay as they are.
+Plain text with **bold**, *italic*, ***bold italic*** and ~~struck out~~ words. Italic spacing: *summary* with upright, *half* width, (*half*), *really*!, and *one* *two*. Emphasis can sit mid-word, as in un**frigging**believable, and literal asterisks like 2 * 3 * 4 or snake_case_names stay as they are.
 
 A [web link](https://example.com/docs), a bare URL https://github.com/nedn/agents-term/issues/55, and a file link [MarkdownText.kt](file:///home/me/app/MarkdownText.kt#L10-L20) that copies its path.
 

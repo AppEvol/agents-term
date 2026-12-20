@@ -6,8 +6,10 @@
 //! excerpt while keeping the visible chat transcript clean.
 
 use crate::content::attachments::attachments_label;
-use crate::protocol::{ChatMessage, MessageReplyRef, MessageRole, PinnedMessageSummary};
-use crate::sys::util::{escape_xml_attr, truncate_chars_with_ellipsis};
+use crate::protocol::{
+    ChatMessage, MessageReplyRef, MessageRole, MessageSegmentType, PinnedMessageSummary,
+};
+use crate::sys::util::{escape_xml_attr, summarize_task_prompt, truncate_chars_with_ellipsis};
 
 /// Maximum characters stored in a compact preview (`MessageReplyRef.preview` /
 /// `PinnedMessageSummary.preview`).
@@ -37,6 +39,31 @@ pub fn normalize_reply_to_message_id(raw: Option<&str>) -> Result<Option<String>
         return Err("replyToMessageId contains invalid characters");
     }
     Ok(Some(trimmed.to_string()))
+}
+
+/// Builds a compact single-line preview for a tab's latest assistant response.
+///
+/// Multi-segment turns (e.g. a swarm coordinator that posts "Dispatched worker...", calls tools,
+/// and later concludes "PR merged and complete") store all text segments concatenated in `msg.text`.
+/// Preferring the last non-empty text segment and stripping Markdown link targets before truncation
+/// ensures the tab drawer and task summary card show the final outcome rather than the opening
+/// status update or a half-truncated URL.
+pub fn latest_assistant_preview(msg: &ChatMessage, max_chars: usize) -> Option<String> {
+    let raw = msg
+        .segments
+        .iter()
+        .rev()
+        .filter(|s| s.seg_type == MessageSegmentType::Text)
+        .filter_map(|s| s.text.as_deref().map(str::trim))
+        .find(|s| !s.is_empty())
+        .or_else(|| {
+            let t = msg.text.trim();
+            (!t.is_empty()).then_some(t)
+        })?;
+    summarize_task_prompt(raw, max_chars).or_else(|| {
+        let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        (!collapsed.is_empty()).then(|| truncate_chars_with_ellipsis(&collapsed, max_chars))
+    })
 }
 
 /// Builds a compact single-line preview for a chat message (for reply cards and pinned banners).
@@ -394,6 +421,35 @@ mod tests {
 
         let m_empty = base_msg("m7", MessageRole::Assistant, "");
         assert_eq!(message_preview_text(&m_empty, 240), "Message");
+    }
+
+    #[test]
+    fn latest_assistant_preview_prefers_final_text_segment_and_cleans_markdown_links() {
+        let mut msg = base_msg(
+            "m_multi",
+            MessageRole::Assistant,
+            "Dispatched pr-shepherd to open the PR.\n\n**[PR #526](https://github.com/AppEvol/agents-term/pull/526)** passed CI and is now merged into `main`!",
+        );
+        msg.segments = vec![
+            crate::protocol::MessageSegment::tool("t1"),
+            crate::protocol::MessageSegment::text(
+                "Dispatched `pr-shepherd` to push and open the PR.",
+            ),
+            crate::protocol::MessageSegment::tool("t2"),
+            crate::protocol::MessageSegment::text(
+                "**[PR #526](https://github.com/AppEvol/agents-term/pull/526)** passed CI and is now merged into `main`!",
+            ),
+        ];
+        assert_eq!(
+            latest_assistant_preview(&msg, 120).as_deref(),
+            Some("**PR #526** passed CI and is now merged into main!")
+        );
+
+        let plain = base_msg("m_plain", MessageRole::Assistant, "All fixed!");
+        assert_eq!(
+            latest_assistant_preview(&plain, 120).as_deref(),
+            Some("All fixed!")
+        );
     }
 
     #[test]

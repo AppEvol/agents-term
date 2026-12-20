@@ -36,15 +36,22 @@ internal class OptimisticSendTraceRecorder {
     fun record(
         action: String,
         serverWorking: Boolean,
+        serverDone: Boolean,
         serverMsgs: List<ChatMessage>,
         serverQueue: List<QueuedMessage>,
+        hasUnreadWorkingWs: Boolean,
         repo: AgentsTermRepository,
         tabId: String,
     ) {
         val step = records.size
         val ui = repo.snapshotState()
+        val chrome = repo.chromeState.value
         val tab = ui.tabs.firstOrNull { it.id == tabId }
+        val chromeTab = chrome.tabs.firstOrNull { it.id == tabId }
         val clientWorking = tab?.status == TabStatus.WORKING
+        val clientDone = tab?.status == TabStatus.DONE
+        val clientFinished = tab != null && ui.isTabFinished(tab)
+        val clientChromeFinished = chromeTab != null && chrome.isTabFinished(chromeTab)
         val clientMsgs = ui.messagesByTab[tabId].orEmpty().filter { it.role == MessageRole.USER }
         val clientQueue = tab?.queuedMessages.orEmpty()
         val clientPending = repo.tabStore(tabId)?.pendingOutgoing?.value.orEmpty()
@@ -53,9 +60,18 @@ internal class OptimisticSendTraceRecorder {
             append("    step |-> ").append(step).append(",\n")
             append("    action |-> ").append(strLit(action)).append(",\n")
             append("    serverWorking |-> ").append(boolLit(serverWorking)).append(",\n")
-            append("    serverMsgs |-> ").append(msgSeqLit(serverMsgs)).append(",\n")
+            append("    serverDone |-> ").append(boolLit(serverDone)).append(",\n")
+            append("    serverMsgs |-> ")
+                .append(msgSeqLit(serverMsgs.filter { it.role == MessageRole.USER }))
+                .append(",\n")
             append("    serverQueue |-> ").append(queueSeqLit(serverQueue)).append(",\n")
             append("    clientWorking |-> ").append(boolLit(clientWorking)).append(",\n")
+            append("    clientDone |-> ").append(boolLit(clientDone)).append(",\n")
+            append("    clientFinished |-> ").append(boolLit(clientFinished)).append(",\n")
+            append("    clientChromeFinished |-> ")
+                .append(boolLit(clientChromeFinished))
+                .append(",\n")
+            append("    hasUnreadWorkingWs |-> ").append(boolLit(hasUnreadWorkingWs)).append(",\n")
             append("    clientMsgs |-> ").append(msgSeqLit(clientMsgs)).append(",\n")
             append("    clientQueue |-> ").append(queueSeqLit(clientQueue)).append(",\n")
             append("    clientPending |-> ").append(pendingSeqLit(clientPending)).append("\n")
@@ -136,6 +152,9 @@ internal class OptimisticSendVerificationHarness(
 ) {
     val tabId = "t1"
     var serverWorking = false
+        private set
+
+    var serverDone = false
         private set
 
     val serverMsgs = mutableListOf<ChatMessage>()
@@ -284,7 +303,23 @@ internal class OptimisticSendVerificationHarness(
         check(serverWorking) { "No active server turn to complete" }
         if (serverQueue.isEmpty()) {
             serverWorking = false
+            serverDone = true
+            val reply =
+                ChatMessage(
+                    id = "msg_${nextMsgNum++}",
+                    tabId = tabId,
+                    role = MessageRole.ASSISTANT,
+                    text = "Done.",
+                    status = MessageStatus.COMPLETE,
+                    createdAt = ++clock,
+                    updatedAt = clock,
+                )
+            serverMsgs.add(reply)
+            serverSeq += 1L
             serverUpdatedAt += 10L
+            wsFifo.addLast(
+                WsServerEvent.MessageCreated(tabId = tabId, seq = serverSeq, message = reply),
+            )
             wsFifo.addLast(WsServerEvent.TabUpdated(currentServerTab()))
         } else {
             val drainedMuts = serverQueue.mapNotNull { it.clientMutationId }
@@ -454,6 +489,7 @@ internal class OptimisticSendVerificationHarness(
                     clientMutationId = call.mutationId,
                 )
             serverWorking = false
+            serverDone = false
             serverQueue.add(q)
             serverUpdatedAt += 10L
             val tabSnap = currentServerTab()
@@ -479,6 +515,7 @@ internal class OptimisticSendVerificationHarness(
         serverMsgs.add(msg)
         serverSeq += 1L
         serverWorking = true
+        serverDone = false
         serverUpdatedAt += 10L
         wsFifo.addLast(WsServerEvent.MessageCreated(tabId = tabId, seq = serverSeq, message = msg))
         wsFifo.addLast(WsServerEvent.TabUpdated(currentServerTab()))
@@ -495,7 +532,12 @@ internal class OptimisticSendVerificationHarness(
             title = "Claude",
             agent = AgentKind.Claude,
             cwd = "/tmp",
-            status = if (serverWorking) TabStatus.WORKING else TabStatus.IDLE,
+            status =
+                when {
+                    serverWorking -> TabStatus.WORKING
+                    serverDone -> TabStatus.DONE
+                    else -> TabStatus.IDLE
+                },
             queuedMessages = serverQueue.toList(),
             updatedAt = serverUpdatedAt,
             messageCount = serverMsgs.size,
@@ -504,11 +546,21 @@ internal class OptimisticSendVerificationHarness(
         )
 
     private fun record(action: String) {
+        val hasUnreadWorkingWs = wsFifo.any { ev ->
+            when (ev) {
+                is WsServerEvent.MessageCreated -> ev.message.role == MessageRole.USER
+                is WsServerEvent.TabUpdated ->
+                    ev.tab.status == TabStatus.WORKING || ev.tab.queuedMessages.isNotEmpty()
+                else -> false
+            }
+        }
         recorder.record(
             action = action,
             serverWorking = serverWorking,
+            serverDone = serverDone,
             serverMsgs = serverMsgs.toList(),
             serverQueue = serverQueue.toList(),
+            hasUnreadWorkingWs = hasUnreadWorkingWs,
             repo = repo,
             tabId = tabId,
         )

@@ -886,7 +886,11 @@ class AgentsTermRepository(
             reconnectJob?.cancel()
             reconnectJob = null
             store.updateChrome {
-                it.copy(connectionState = ConnectionState.CONNECTED, connectionError = null)
+                it.copy(
+                    connectionState = ConnectionState.CONNECTED,
+                    isWorkspaceSynced = false,
+                    connectionError = null,
+                )
             }
         }
     }

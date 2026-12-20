@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.core.graphics.Insets
@@ -291,6 +292,35 @@ class TabSummaryUiTest {
         )
         composeRule.onNodeWithTag("top_bar_tab_subtitle").performClick()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun taskSummaryBannerShowsSyncingInsteadOfFinishedWhileTabSyncIsInFlight() {
+        val doneTab = tabA.copy(status = TabStatus.DONE)
+        val syncingHistory =
+            kotlinx.coroutines.flow.MutableStateFlow(
+                com.appevol.agentsterm.data.TabHistoryUiState(
+                    isSynced = true,
+                    isSyncingLatest = true,
+                ),
+            )
+        composeRule.setContent {
+            AgentsTermTheme {
+                ActiveTabSummaryBanner(
+                    activeTab = doneTab,
+                    showTaskSummary = true,
+                    showTaskSummaryWhenEmpty = false,
+                    imeVisible = false,
+                    activeTabFinished = false,
+                    activeTabHistoryFlow = syncingHistory,
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Syncing…").assertIsDisplayed()
+        composeRule.onNodeWithText("Finished").assertDoesNotExist()
     }
 
     @Test
