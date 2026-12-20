@@ -25,10 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.markdown.ui.R
@@ -43,14 +47,17 @@ import kotlinx.coroutines.delay
 internal fun CodeBlockCard(language: String, code: String, leafKey: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val syntaxPalette = rememberCodeSyntaxPalette()
+    val syntaxHighlighted =
+        remember(code, language, syntaxPalette) { highlightCode(code, language, syntaxPalette) }
     val searchHighlight = LocalMarkdownSearchHighlight.current
     val activeSearchIdx = searchHighlight?.activeMatchIndexFor(leafKey) ?: -1
-    val highlightedCode =
+    val displayCode =
         if (searchHighlight == null) {
-            null
+            syntaxHighlighted.text
         } else {
             remember(
-                code,
+                syntaxHighlighted.text,
                 searchHighlight.matcher,
                 activeSearchIdx,
                 searchHighlight.matchBackground,
@@ -58,7 +65,7 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
                 searchHighlight.activeMatchContentColor,
                 leafKey,
             ) {
-                applyPlainTextSearchHighlight(code, searchHighlight, leafKey)
+                applyAnnotatedSearchHighlight(syntaxHighlighted.text, searchHighlight, leafKey)
             }
         }
 
@@ -119,30 +126,41 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
                 }
             }
             val scrollState = rememberScrollState()
+            val diffBands = syntaxHighlighted.diffBands
+            var codeLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            val codePad = 12.dp
             val codeModifier =
                 Modifier.fillMaxWidth()
                     .horizontalFadingEdges(scrollState)
                     .horizontalScroll(scrollState)
-                    .padding(12.dp)
-            if (highlightedCode != null) {
-                Text(
-                    text = highlightedCode,
-                    fontFamily = MarkdownMonoFont,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = codeModifier,
-                )
-            } else {
-                Text(
-                    text = code,
-                    fontFamily = MarkdownMonoFont,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = codeModifier,
-                )
-            }
+                    .padding(codePad)
+                    .drawBehind {
+                        val layout = codeLayout ?: return@drawBehind
+                        if (diffBands.isEmpty()) return@drawBehind
+                        val padPx = codePad.toPx()
+                        val fullWidth = size.width + padPx * 2f
+                        val textLen = layout.layoutInput.text.length
+                        for (band in diffBands) {
+                            if (band.startOffset >= textLen) continue
+                            val line = layout.getLineForOffset(band.startOffset)
+                            val top = layout.getLineTop(line)
+                            val bottom = layout.getLineBottom(line)
+                            drawRect(
+                                color = band.color,
+                                topLeft = Offset(-padPx, top),
+                                size = Size(fullWidth, bottom - top),
+                            )
+                        }
+                    }
+            Text(
+                text = displayCode,
+                fontFamily = MarkdownMonoFont,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                onTextLayout = { layout -> if (diffBands.isNotEmpty()) codeLayout = layout },
+                modifier = codeModifier,
+            )
         }
     }
 }

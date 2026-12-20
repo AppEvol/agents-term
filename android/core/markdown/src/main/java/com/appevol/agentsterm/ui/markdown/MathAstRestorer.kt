@@ -1,9 +1,14 @@
 package com.appevol.agentsterm.ui.markdown
 
 import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.CustomBlock
 import org.commonmark.node.Node
 import org.commonmark.node.Text
 import org.commonmark.parser.Parser
+
+internal interface MathRestorableLines {
+    val bodyLines: ArrayList<String>
+}
 
 internal class SpatialMathTokens(
     val markerStart: Char,
@@ -79,6 +84,38 @@ internal fun restoreMathInAst(
                     )
                 text.literal = restored.text
                 cursor = restored.nextCursor
+            }
+
+            override fun visit(customBlock: CustomBlock) {
+                if (customBlock is MathRestorableLines) {
+                    val spans = customBlock.sourceSpans
+                    if (spans.isNotEmpty()) {
+                        val spanStart = spans.first().inputIndex
+                        while (
+                            cursor < replacements.size && replacements[cursor].start < spanStart
+                        ) {
+                            cursor++
+                        }
+                    }
+                    val lines = customBlock.bodyLines
+                    for (idx in lines.indices) {
+                        val line = lines[idx]
+                        if (line.indexOf(math.markerStart) == -1) continue
+                        val restored =
+                            replacePlaceholdersInLiteral(
+                                literal = line,
+                                markerStart = math.markerStart,
+                                markerBody = math.markerBody,
+                                replacements = replacements,
+                                startCursor = cursor,
+                                spatialValues = spatialValues,
+                                inlineValues = inlineValues,
+                            )
+                        lines[idx] = restored.text
+                        cursor = restored.nextCursor
+                    }
+                }
+                super.visit(customBlock)
             }
         },
     )
@@ -189,6 +226,24 @@ private fun appendExpandedBlock(
 
         is MdBlock.Quote ->
             out.add(block.copy(blocks = expandSpatialMathBlocks(block.blocks, tokens)))
+
+        is MdBlock.Details ->
+            out.add(
+                block.copy(
+                    summary = replaceTokensInInlines(block.summary, tokens),
+                    blocks = expandSpatialMathBlocks(block.blocks, tokens),
+                ),
+            )
+
+        is MdBlock.Footnotes ->
+            out.add(
+                block.copy(
+                    items =
+                        block.items.map { item ->
+                            item.copy(blocks = expandSpatialMathBlocks(item.blocks, tokens))
+                        },
+                ),
+            )
 
         is MdBlock.ItemList ->
             out.add(
@@ -303,6 +358,7 @@ private fun containsSpatialToken(inlines: List<MdInline>, markerStart: Char): Bo
             is MdInline.Link -> containsSpatialToken(inline.children, markerStart)
             is MdInline.Code,
             is MdInline.Image,
+            is MdInline.FootnoteRef,
             MdInline.LineBreak -> false
         }
     }
@@ -335,6 +391,7 @@ private fun replaceTokensInInline(inline: MdInline, tokens: SpatialMathTokens): 
         is MdInline.Text,
         is MdInline.Code,
         is MdInline.Image,
+        is MdInline.FootnoteRef,
         MdInline.LineBreak -> inline
     }
 
@@ -418,17 +475,19 @@ private fun inlineMathSpansToMdInlines(spans: List<InlineMathSpan>): List<MdInli
                                 inlineMathSpansToMdInlines(span.children),
                             ),
                         )
-                    // Integration hook (#525): switch to MdEmphasis.Superscript / Subscript once
-                    // merged with fix/525-md-features' MarkdownModel.kt.
                     InlineMathStyle.Superscript ->
-                        appendInlineMergingText(
-                            out,
-                            MdInline.Text("^{${inlineMathSpansPlainText(span.children)}}"),
+                        out.add(
+                            MdInline.Styled(
+                                MdEmphasis.Superscript,
+                                inlineMathSpansToMdInlines(span.children),
+                            ),
                         )
                     InlineMathStyle.Subscript ->
-                        appendInlineMergingText(
-                            out,
-                            MdInline.Text("_{${inlineMathSpansPlainText(span.children)}}"),
+                        out.add(
+                            MdInline.Styled(
+                                MdEmphasis.Subscript,
+                                inlineMathSpansToMdInlines(span.children),
+                            ),
                         )
                 }
         }

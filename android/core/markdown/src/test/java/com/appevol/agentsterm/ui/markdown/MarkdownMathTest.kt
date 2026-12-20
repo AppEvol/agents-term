@@ -28,6 +28,13 @@ class MarkdownMathTest {
             is MdBlock.Image -> block.alt.ifBlank { block.target }
             is MathBlock -> block.text
             is MdBlock.Quote -> block.blocks.joinToString("\n") { blockPlain(it) }
+            is MdBlock.Details ->
+                (listOf(inlinesPlain(block.summary)) + block.blocks.map { blockPlain(it) })
+                    .joinToString("\n")
+            is MdBlock.Footnotes ->
+                block.items.joinToString("\n") { item ->
+                    "[${item.index}] " + item.blocks.joinToString(" ") { blockPlain(it) }
+                }
             is ItemList ->
                 block.items.joinToString("\n") { item ->
                     item.blocks.joinToString("\n") { blockPlain(it) }
@@ -47,6 +54,7 @@ class MarkdownMathTest {
                 is Styled -> inlinesPlain(inline.children)
                 is Link -> "${inlinesPlain(inline.children)} (${inline.target})"
                 is MdInline.Image -> "${inline.alt.ifBlank { inline.target }} (${inline.target})"
+                is MdInline.FootnoteRef -> "[${inline.index}]"
                 LineBreak -> "\n"
             }
         }
@@ -685,6 +693,66 @@ D_{\mathrm{KL}}(P \parallel Q) &= \sum_{x \in \mathcal{X}} P(x)\log \frac{P(x)}{
         assertEquals(
             listOf(Styled(MdEmphasis.Bold, listOf(Text("E")))),
             inTable.rows[0].cells[0],
+        )
+
+        val eulerParagraph =
+            MarkdownParser.parse("Euler: \$e^{i\\pi} + 1 = 0\$.").single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Euler: e"),
+                Styled(MdEmphasis.Superscript, listOf(Text("iπ"))),
+                Text(" + 1 = 0."),
+            ),
+            eulerParagraph.content,
+        )
+
+        val limitParagraph =
+            MarkdownParser.parse("Limit: \$\\lim_{n \\to \\infty} f(n)\$.").single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Limit: lim"),
+                Styled(MdEmphasis.Subscript, listOf(Text("n → ∞"))),
+                Text(" f(n)."),
+            ),
+            limitParagraph.content,
+        )
+    }
+
+    @Test
+    fun mathRendersInsideDetailsAndFootnotes() {
+        val md =
+            """
+            See proof[^m].
+
+            <details open>
+            <summary>Math inside details</summary>
+
+            Inline $\det(AB) = \det(A)\det(B)$.
+
+            $$\binom{n}{k} = \frac{n!}{k!(n - k)!}$$
+            </details>
+
+            [^m]: Expectation $\mathbb{E}[X^2]$ with ${'$'}e^{i\pi}$.
+            """
+                .trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        assertEquals(3, blocks.size)
+        val details = blocks[1] as MdBlock.Details
+        assertEquals(
+            listOf(Text("Inline det(AB) = det(A)det(B).")),
+            (details.blocks[0] as Paragraph).content,
+        )
+        assertTrue(details.blocks[1] is MathBlock)
+
+        val footnotes = blocks[2] as MdBlock.Footnotes
+        val footnotePara = footnotes.items.single().blocks.single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Expectation 𝔼[X²] with e"),
+                Styled(MdEmphasis.Superscript, listOf(Text("iπ"))),
+                Text("."),
+            ),
+            footnotePara.content,
         )
     }
 }

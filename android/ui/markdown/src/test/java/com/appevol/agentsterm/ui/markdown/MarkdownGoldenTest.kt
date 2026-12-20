@@ -144,6 +144,8 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
                 "quotes_and_rules",
                 "chat_reply",
                 "math",
+                "gfm_callouts_and_details",
+                "code_highlighting_and_diff",
             )
 
         @JvmStatic

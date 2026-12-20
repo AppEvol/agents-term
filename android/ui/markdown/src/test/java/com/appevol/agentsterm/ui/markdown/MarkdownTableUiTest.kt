@@ -709,6 +709,7 @@ class MarkdownTableUiTest {
                 is MdInline.Styled -> inline.children.plainText()
                 is MdInline.Link -> inline.children.plainText()
                 is MdInline.Image -> inline.alt.ifBlank { inline.target }
+                is MdInline.FootnoteRef -> "[${inline.index}]"
                 MdInline.LineBreak -> "\n"
             }
         }

@@ -12,6 +12,16 @@ enum class MdEmphasis {
     Italic,
     Bold,
     Strikethrough,
+    Superscript,
+    Subscript,
+}
+
+enum class MdAlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
 }
 
 enum class MdAlign {
@@ -34,8 +44,14 @@ sealed interface MdInline {
     /** An inline image `![alt](target)`; [alt] is plain text (or empty when omitted). */
     data class Image(val target: String, val alt: String) : MdInline
 
+    /** A resolved GFM footnote marker (`[^label]`), numbered in first-reference order. */
+    data class FootnoteRef(val label: String, val index: Int) : MdInline
+
     data object LineBreak : MdInline
 }
+
+/** One resolved GFM footnote definition rendered in [MdBlock.Footnotes]. */
+@Immutable data class MdFootnote(val label: String, val index: Int, val blocks: List<MdBlock>)
 
 /** [task] is null for a plain item, otherwise whether the task checkbox is ticked. */
 @Immutable data class MdListItem(val task: Boolean?, val blocks: List<MdBlock>)
@@ -79,7 +95,17 @@ sealed interface MdBlock {
         }
     }
 
-    data class Quote(val blocks: List<MdBlock>) : MdBlock
+    data class Quote(val blocks: List<MdBlock>, val alert: MdAlertKind? = null) : MdBlock
+
+    /** Collapsible HTML `<details>` block with an optional `<summary>` header. */
+    data class Details(
+        val summary: List<MdInline>,
+        val blocks: List<MdBlock>,
+        val open: Boolean = false,
+    ) : MdBlock
+
+    /** Resolved GFM footnote definitions appended at the bottom of the document. */
+    data class Footnotes(val items: List<MdFootnote>) : MdBlock
 
     /** [tight] lists have no blank lines between items and render without paragraph gaps. */
     data class ItemList(

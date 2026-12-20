@@ -1,31 +1,43 @@
 package com.appevol.agentsterm.ui.markdown
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.markdown.ui.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.themedCorner
 
 /*
  * Renders Markdown as the app shows it in chat.
@@ -208,6 +222,8 @@ fun MdBlock.contentType(): String =
         is MdBlock.Image -> "md_image"
         is MdBlock.MathBlock -> "md_math"
         is MdBlock.Quote -> "md_quote"
+        is MdBlock.Details -> "md_details"
+        is MdBlock.Footnotes -> "md_footnotes"
         is MdBlock.ItemList -> "md_list"
         is MdBlock.Table -> "md_table"
         MdBlock.Rule -> "md_rule"
@@ -338,6 +354,10 @@ private fun MarkdownBlockContent(
 
         is MdBlock.Quote -> MarkdownQuote(block, style, listDepth, leafPath = leafPath)
 
+        is MdBlock.Details -> MarkdownDetails(block, style, listDepth, leafPath = leafPath)
+
+        is MdBlock.Footnotes -> MarkdownFootnotes(block, style, listDepth, leafPath = leafPath)
+
         is MdBlock.ItemList -> MarkdownList(block, style, listDepth, leafPath = leafPath)
 
         is MdBlock.Table -> MarkdownTable(block, style, leafPath = leafPath)
@@ -408,6 +428,11 @@ private fun MarkdownQuote(
     listDepth: Int,
     leafPath: String,
 ) {
+    val alert = quote.alert
+    if (alert != null) {
+        MarkdownAlertCallout(alert, quote.blocks, style, listDepth, leafPath)
+        return
+    }
     val barColor = style.accentColor.copy(alpha = 0.5f)
     MarkdownBlocks(
         blocks = quote.blocks,
@@ -425,6 +450,213 @@ private fun MarkdownQuote(
                 }
                 .padding(start = 13.dp),
     )
+}
+
+private data class AlertAppearance(
+    val color: Color,
+    val icon: ImageVector,
+    val labelRes: Int,
+)
+
+@Composable
+private fun alertAppearance(kind: MdAlertKind): AlertAppearance {
+    val colors = AppTheme.colors
+    return when (kind) {
+        MdAlertKind.Note ->
+            AlertAppearance(colors.info, AppIcons.InfoOutline, R.string.markdown_alert_note)
+        MdAlertKind.Tip ->
+            AlertAppearance(colors.success, AppIcons.AutoAwesome, R.string.markdown_alert_tip)
+        MdAlertKind.Important ->
+            AlertAppearance(colors.accent, AppIcons.Shield, R.string.markdown_alert_important)
+        MdAlertKind.Warning ->
+            AlertAppearance(colors.warning, Icons.Rounded.Warning, R.string.markdown_alert_warning)
+        MdAlertKind.Caution ->
+            AlertAppearance(colors.danger, AppIcons.ErrorOutline, R.string.markdown_alert_caution)
+    }
+}
+
+@Composable
+private fun MarkdownAlertCallout(
+    kind: MdAlertKind,
+    blocks: List<MdBlock>,
+    style: MarkdownStyle,
+    listDepth: Int,
+    leafPath: String,
+) {
+    val appearance = alertAppearance(kind)
+    val isDark = AppTheme.isDark
+    val containerColor = appearance.color.copy(alpha = if (isDark) 0.12f else 0.08f)
+    val shape = themedCorner(10.dp)
+    val label = stringResource(appearance.labelRes)
+    val accentStyle =
+        remember(style.body, appearance.color) {
+            style.body.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = appearance.color,
+            )
+        }
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(containerColor)
+                .drawBehind {
+                    drawRect(
+                        color = appearance.color,
+                        size = Size(3.5.dp.toPx(), size.height),
+                    )
+                }
+                .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                painter = rememberVectorPainter(appearance.icon),
+                contentDescription = null,
+                tint = appearance.color,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(text = label, style = accentStyle)
+        }
+        if (blocks.isNotEmpty()) {
+            MarkdownBlocks(
+                blocks = blocks,
+                style = style,
+                spacing = 6.dp,
+                listDepth = listDepth,
+                leafPath = leafPath,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownDetails(
+    details: MdBlock.Details,
+    style: MarkdownStyle,
+    listDepth: Int,
+    leafPath: String,
+) {
+    var expanded by remember(details.open, leafPath) { mutableStateOf(details.open) }
+    val shape = themedCorner(10.dp)
+    val summaryStyle = remember(style.body) { style.body.copy(fontWeight = FontWeight.Medium) }
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, style.outlineColor),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter =
+                        rememberVectorPainter(
+                            if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                        ),
+                    contentDescription =
+                        stringResource(
+                            if (expanded) R.string.markdown_details_collapse
+                            else R.string.markdown_details_expand,
+                        ),
+                    tint = style.mutedColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                MarkdownInlineText(
+                    content = details.summary,
+                    textStyle = summaryStyle,
+                    style = style,
+                    leafKey = childMarkdownLeafPath(leafPath, "s"),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (expanded && details.blocks.isNotEmpty()) {
+                HorizontalDivider(color = style.outlineColor)
+                MarkdownBlocks(
+                    blocks = details.blocks,
+                    style = style,
+                    spacing = 8.dp,
+                    listDepth = listDepth,
+                    leafPath = leafPath,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownFootnotes(
+    footnotes: MdBlock.Footnotes,
+    style: MarkdownStyle,
+    listDepth: Int,
+    leafPath: String,
+) {
+    val footnoteStyle =
+        remember(style) {
+            val scale = 0.88f
+            val baseSize = style.body.fontSize
+            val baseLine = style.body.lineHeight
+            style.copy(
+                textColor = style.mutedColor,
+                body =
+                    style.body.copy(
+                        fontSize =
+                            if (baseSize != TextUnit.Unspecified) (baseSize.value * scale).sp
+                            else 13.sp,
+                        lineHeight =
+                            if (baseLine != TextUnit.Unspecified) (baseLine.value * scale).sp
+                            else 19.sp,
+                    ),
+            )
+        }
+    val markerStyle =
+        remember(footnoteStyle.body, style.inline.linkColor) {
+            footnoteStyle.body.copy(
+                color = style.inline.linkColor,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HorizontalDivider(color = style.outlineColor)
+        footnotes.items.forEachIndexed { idx, item ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = "[${item.index}]",
+                    style = markerStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                MarkdownBlocks(
+                    blocks = item.blocks,
+                    style = footnoteStyle,
+                    spacing = TightSpacing,
+                    listDepth = listDepth,
+                    leafPath = childMarkdownLeafPath(leafPath, "f$idx"),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
 }
 
 private val bullets = listOf("•", "◦", "▪")

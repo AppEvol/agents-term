@@ -374,7 +374,7 @@ internal fun MarkdownInlineText(
             modifier.drawBehind {
                 val chips = chipHolder.chips
                 if (chips.isEmpty()) return@drawBehind
-                val radius = CornerRadius(4.dp.toPx())
+                val radius = CornerRadius(3.dp.toPx())
                 val flat = CornerRadius.Zero
                 for (chip in chips) {
                     if (!chip.openStart && !chip.openEnd) {
