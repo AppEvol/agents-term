@@ -94,6 +94,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             is MathNode.Aligned -> layoutAligned(node, level)
             is MathNode.Boxed -> layoutBoxed(node, level)
             is MathNode.UnderOver -> layoutUnderOver(node, level)
+            is MathNode.ExtensibleArrow -> layoutExtensibleArrow(node, level)
             is MathNode.Substack -> layoutSubstack(node, level)
         }
 
@@ -209,31 +210,35 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
 
         val axis = axisHeight(fontSize)
         val thickness = ruleThickness(fontSize)
-        val overhang = fontSize * FRAC_OVERHANG_RATIO
-        val outerPad = fontSize * FRAC_OUTER_PAD_RATIO
-        val numGap = fontSize * FRAC_NUM_GAP_RATIO
-        val denGap = fontSize * FRAC_DEN_GAP_RATIO
+        val overhang = if (node.showRule) fontSize * FRAC_OVERHANG_RATIO else 0f
+        val outerPad = if (node.showRule) fontSize * FRAC_OUTER_PAD_RATIO else 0f
+        val numGap = fontSize * if (node.showRule) FRAC_NUM_GAP_RATIO else BINOM_HALF_GAP_RATIO
+        val denGap = fontSize * if (node.showRule) FRAC_DEN_GAP_RATIO else BINOM_HALF_GAP_RATIO
 
         val barWidth = max(numBox.width, denBox.width) + overhang * 2f
         val totalWidth = barWidth + outerPad * 2f
 
         val ruleY = -axis
-        val numBaselineY = ruleY - thickness * 0.5f - numGap - numBox.descent
-        val denBaselineY = ruleY + thickness * 0.5f + denGap + denBox.ascent
+        val numClearance = if (node.showRule) numBox.descent else numBox.visualDescent
+        val denClearance = if (node.showRule) denBox.ascent else denBox.visualAscent
+        val numBaselineY = ruleY - thickness * 0.5f - numGap - numClearance
+        val denBaselineY = ruleY + thickness * 0.5f + denGap + denClearance
 
         val numX = (totalWidth - numBox.width) * 0.5f
         val denX = (totalWidth - denBox.width) * 0.5f
-        val ruleBox = MathBox.HorizontalRule(barWidth, thickness, yOffsetFromBaseline = ruleY)
+
+        val children = ArrayList<MathBox.Placed>(if (node.showRule) 3 else 2)
+        children.add(MathBox.Placed(numBox, dx = numX, dy = numBaselineY))
+        if (node.showRule) {
+            val ruleBox = MathBox.HorizontalRule(barWidth, thickness, yOffsetFromBaseline = ruleY)
+            children.add(MathBox.Placed(ruleBox, dx = outerPad, dy = 0f))
+        }
+        children.add(MathBox.Placed(denBox, dx = denX, dy = denBaselineY))
 
         val ascent = max(-(numBaselineY - numBox.ascent), axis + thickness * 0.5f)
         val descent = max(denBaselineY + denBox.descent, thickness * 0.5f)
         return MathBox.Container(
-            children =
-                listOf(
-                    MathBox.Placed(numBox, dx = numX, dy = numBaselineY),
-                    MathBox.Placed(ruleBox, dx = outerPad, dy = 0f),
-                    MathBox.Placed(denBox, dx = denX, dy = denBaselineY),
-                ),
+            children = children,
             width = totalWidth,
             ascent = ascent,
             descent = descent,
@@ -490,6 +495,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         const val FRAC_OUTER_PAD_RATIO = 0.10f
         const val FRAC_NUM_GAP_RATIO = 0.18f
         const val FRAC_DEN_GAP_RATIO = 0.24f
+        const val BINOM_HALF_GAP_RATIO = 0.18f
         const val SQRT_TOP_GAP_RATIO = 0.15f
         const val SQRT_RIGHT_PAD_RATIO = 0.12f
         const val STACKED_LIMIT_GAP_RATIO = 0.14f

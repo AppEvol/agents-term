@@ -86,6 +86,58 @@ class MathLayoutEngineTest {
         )
     }
 
+    @Test
+    fun binomOmitsFractionRuleAndKeepsVerticalSeparation() {
+        val fontSize = 40f
+        val block = MarkdownParser.parse("""\[\binom{n}{k}\]""").single() as MdBlock.MathBlock
+        val engine = MathLayoutEngine(fontSize)
+        val delimBox = engine.layout(block.node) as MathBox.Container
+        val fracBox = delimBox.children[1].box as MathBox.Container
+        assertEquals(2, fracBox.children.size)
+        assertTrue(fracBox.children.none { it.box is MathBox.HorizontalRule })
+
+        val num = fracBox.children[0]
+        val den = fracBox.children[1]
+        val numBounds = tightInkBounds(num.box)
+        val denBounds = tightInkBounds(den.box)
+        val gap = (den.dy + denBounds.top) - (num.dy + numBounds.bottom)
+        assertTrue(
+            "Expected binom vertical gap in [0.25em, 0.75em], got ${gap / fontSize}em",
+            gap in (0.25f * fontSize)..(0.75f * fontSize),
+        )
+    }
+
+    @Test
+    fun extensibleArrowStretchesToFitWideLabelsAboveAndBelow() {
+        val fontSize = 40f
+        val shortBlock =
+            MarkdownParser.parse("""\[X \xrightarrow{d} Y\]""").single() as MdBlock.MathBlock
+        val longBlock =
+            MarkdownParser.parse(
+                    """\[X \xleftarrow[n \to \infty]{\text{in probability}} Y\]""",
+                )
+                .single() as MdBlock.MathBlock
+        val engine = MathLayoutEngine(fontSize)
+        val shortArrow = (engine.layout(shortBlock.node) as MathBox.Container).children[1].box
+        val longArrow = (engine.layout(longBlock.node) as MathBox.Container).children[1].box
+        val shortContainer = shortArrow as MathBox.Container
+        val longContainer = longArrow as MathBox.Container
+
+        assertEquals(2, shortContainer.children.size)
+        assertEquals(3, longContainer.children.size)
+        val longShaft = longContainer.children[0].box as MathBox.StrokedPath
+        val longAbove = longContainer.children[1].box
+        val longBelow = longContainer.children[2].box
+        assertTrue(
+            "Expected stretched arrow width > short arrow width",
+            longArrow.width > shortArrow.width * 1.8f,
+        )
+        assertTrue(
+            "Expected arrow shaft to exceed above/below label widths",
+            longShaft.width > maxOf(longAbove.width, longBelow.width),
+        )
+    }
+
     private fun delimiterInkGap(
         leftPlaced: MathBox.Placed,
         rightPlaced: MathBox.Placed,

@@ -87,6 +87,7 @@ class MathGoldenTest(private val sample: String, private val viewport: Viewport)
                 "math_matrices_cases",
                 "math_annotations_accents",
                 "math_limits_matrices",
+                "math_issue_525",
                 "math_edge_cases",
             )
 
