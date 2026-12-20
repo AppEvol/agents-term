@@ -36,6 +36,20 @@ _RUST_PATH_CRATE_RE = re.compile(r"\bcrate::([A-Za-z_][A-Za-z0-9_]*)")
 
 _GRADLE_PROJECT_DEP_RE = re.compile(r'\bproject\(\s*"(:[^"]+)"\s*\)')
 _SETTINGS_PROJECT_DIR_RE = re.compile(r'project\(\s*"(:[^"]+)"\s*\)\.projectDir\s*=\s*file\(\s*"([^"]+)"\s*\)')
+_IGNORED_VARIANTS_FLAG_RE = re.compile(r"-Pdependency\.analysis\.android\.ignored\.variants=([A-Za-z0-9_,]+)")
+_DEFAULT_IGNORED_NON_DEBUG_VARIANTS: Tuple[str, ...] = (
+    "release",
+    "releaseE2e",
+    "benchmark",
+    "benchmarkProfile",
+)
+_TEST_ONLY_ALLOWED_CONFIG_RE = re.compile(r"^test(?:Debug)?(?:Implementation|CompileOnly|RuntimeOnly)$")
+_DEPENDENCY_CONFIG_SUFFIX_ALT = (
+    "Implementation|Api|CompileOnlyApi|CompileOnly|RuntimeOnly|"
+    "AnnotationProcessor|Ksp|LintChecks|LintPublish|CoreLibraryDesugaring|BaselineProfile"
+)
+_NON_FAIL_SEVERITY_RE = re.compile(r'\bseverity\s*\(\s*"(warn|ignore)"\s*\)')
+_FAIL_SEVERITY_RE = re.compile(r'\bseverity\s*\(\s*"fail"\s*\)')
 
 _KOTLIN_PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z0-9_.]+)", re.M)
 _KOTLIN_IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z0-9_.*]+)", re.M)
@@ -125,6 +139,14 @@ def _validate_section_schema(section_name: str, section: Dict[str, Any]) -> List
             for tgt in targets:
                 if tgt not in known_nodes:
                     errors.append(f"{section_name}: 'allow_edges[{rel_file!r}]' references undeclared target '{tgt}'")
+
+    test_only_modules = section.get("test_only_modules", [])
+    if not isinstance(test_only_modules, list) or not all(isinstance(m, str) for m in test_only_modules):
+        errors.append(f"{section_name}: 'test_only_modules' must be a list of strings")
+    else:
+        for mod in test_only_modules:
+            if mod not in known_nodes:
+                errors.append(f"{section_name}: 'test_only_modules' references undeclared module '{mod}'")
     return errors
 
 
@@ -435,20 +457,267 @@ def _discover_android_gradle_modules(repo_root: Path) -> Dict[str, Path]:
     return module_dirs
 
 
+def _skip_kotlin_string(code: str, start: int) -> int:
+    """Advance past a Kotlin double-quoted, triple-quoted, or char literal starting at ``start``."""
+    n = len(code)
+    if code[start : start + 3] == '"""':
+        i = start + 3
+        while i < n and code[i : i + 3] != '"""':
+            i += 1
+        return min(n, i + 3)
+    if code[start] == '"':
+        i = start + 1
+        while i < n:
+            if code[i] == "\\" and i + 1 < n:
+                i += 2
+            elif code[i] == '"':
+                return i + 1
+            else:
+                i += 1
+        return n
+    if code[start] == "'":
+        if start + 2 < n and code[start + 1] == "\\" and start + 3 < n:
+            end_q = code.find("'", start + 2)
+            if end_q != -1 and end_q - start <= 10:
+                return end_q + 1
+        elif start + 2 < n and code[start + 2] == "'" and code[start + 1] != "\n":
+            return start + 3
+    return start + 1
+
+
+def _find_matching_brace(code: str, open_idx: int) -> int:
+    """Return index of the ``}`` matching ``code[open_idx] == '{'`` (skipping string literals), or -1."""
+    n = len(code)
+    depth = 0
+    i = open_idx
+    while i < n:
+        ch = code[i]
+        if ch in ('"', "'"):
+            i = _skip_kotlin_string(code, i)
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _extract_named_blocks(code: str, name: str) -> List[str]:
+    """Extract inner bodies of top-level ``<name> { ... }`` blocks from comment-stripped Kotlin DSL."""
+    blocks: List[str] = []
+    pattern = re.compile(rf"\b{re.escape(name)}\s*\{{")
+    n = len(code)
+    i = 0
+    while i < n:
+        ch = code[i]
+        if ch in ('"', "'"):
+            i = _skip_kotlin_string(code, i)
+            continue
+        m = pattern.match(code, i)
+        if m and (i == 0 or not (code[i - 1].isalnum() or code[i - 1] == "_")):
+            open_idx = m.end() - 1
+            close_idx = _find_matching_brace(code, open_idx)
+            if close_idx == -1:
+                break
+            blocks.append(code[open_idx + 1 : close_idx])
+            i = close_idx + 1
+            continue
+        i += 1
+    return blocks
+
+
+def _extract_ignored_variants(repo_root: Path) -> Tuple[str, ...]:
+    """Return non-debug variants ignored by CI buildHealthDebug (defaults union build_android.py)."""
+    variants: Set[str] = set(_DEFAULT_IGNORED_NON_DEBUG_VARIANTS)
+    build_android = repo_root / "infra" / "release" / "build_android.py"
+    if build_android.is_file():
+        text = build_android.read_text(encoding="utf-8")
+        for csv in _IGNORED_VARIANTS_FLAG_RE.findall(text):
+            for entry in csv.split(","):
+                cleaned = entry.strip()
+                if cleaned:
+                    variants.add(cleaned)
+    return tuple(sorted(variants, key=lambda v: (-len(v), v)))
+
+
+def _build_ignored_variant_config_re(ignored_variants: Sequence[str]) -> re.Pattern[str]:
+    variant_alt = "|".join(re.escape(v) for v in ignored_variants)
+    return re.compile(
+        rf"(?:(?:testFixtures|androidTest|test)?(?:{variant_alt})(?:UnitTest|AndroidTest)?(?:{_DEPENDENCY_CONFIG_SUFFIX_ALT})"
+        rf"|ksp(?:TestFixtures|AndroidTest|Test)?(?:{variant_alt})(?:UnitTest|AndroidTest)?)",
+        re.IGNORECASE,
+    )
+
+
+def _find_enclosing_dependency_config(block_body: str, project_start: int) -> Optional[str]:
+    """Walk backward from ``project(...)`` to extract the enclosing Gradle dependency configuration name."""
+    depth = 0
+    outer_open: Optional[int] = None
+    i = project_start - 1
+    while i >= 0:
+        ch = block_body[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                outer_open = i
+                depth = -1
+            elif depth > 0:
+                depth -= 1
+        elif ch in (";", "\n", "{") and depth == -1:
+            break
+        i -= 1
+
+    if outer_open is None:
+        return None
+    prefix = block_body[:outer_open].rstrip()
+    m_ident = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", prefix)
+    if m_ident:
+        ident = m_ident.group(1)
+        if ident in ("add", "addProvider"):
+            m_add_cfg = re.match(r'\s*"([^"]+)"\s*,', block_body[outer_open + 1 :])
+            return m_add_cfg.group(1) if m_add_cfg else None
+        if ident in ("testFixtures", "platform", "enforcedPlatform"):
+            # Keep walking outward past helper wrappers like testImplementation(testFixtures(project(...))).
+            return _find_enclosing_dependency_config(block_body, m_ident.start())
+        return ident
+    m_quoted = re.search(r'"([^"]+)"$', prefix)
+    if m_quoted:
+        return m_quoted.group(1)
+    return None
+
+
+def _check_dependency_analysis_policy(repo_root: Path) -> List[str]:
+    """Verify root build.gradle.kts keeps dependencyAnalysis fail severity and no global ignored variants."""
+    errors: List[str] = []
+    root_build = repo_root / "build.gradle.kts"
+    if not root_build.is_file():
+        return ["android_gradle: missing root build.gradle.kts (cannot verify dependencyAnalysis policy)"]
+
+    stripped = _strip_comments_only(root_build.read_text(encoding="utf-8"))
+    analysis_blocks = _extract_named_blocks(stripped, "dependencyAnalysis")
+    if not analysis_blocks:
+        return ["android_gradle: root build.gradle.kts missing dependencyAnalysis { ... } block"]
+
+    found_fail = False
+    for analysis_body in analysis_blocks:
+        for issues_body in _extract_named_blocks(analysis_body, "issues"):
+            for non_fail in _NON_FAIL_SEVERITY_RE.finditer(issues_body):
+                errors.append(
+                    f"android_gradle: build.gradle.kts downgrades dependencyAnalysis severity to "
+                    f'"{non_fail.group(1)}" inside issues {{ ... }}'
+                )
+            for all_body in _extract_named_blocks(issues_body, "all"):
+                for on_any_body in _extract_named_blocks(all_body, "onAny"):
+                    if _FAIL_SEVERITY_RE.search(on_any_body):
+                        found_fail = True
+
+    if not found_fail:
+        errors.append(
+            'android_gradle: build.gradle.kts must keep dependencyAnalysis issues.all.onAny { severity("fail") }'
+        )
+
+    # Verify buildHealthDebug only excludes :microbenchmark (which CI analyzes via :microbenchmark:projectHealth).
+    bhd_match = re.search(r'tasks\.register\s*\(\s*"buildHealthDebug"\s*\)\s*\{', stripped)
+    if not bhd_match:
+        errors.append('android_gradle: root build.gradle.kts missing tasks.register("buildHealthDebug")')
+    else:
+        open_idx = bhd_match.end() - 1
+        close_idx = _find_matching_brace(stripped, open_idx)
+        if close_idx != -1:
+            bhd_body = stripped[open_idx + 1 : close_idx]
+            for excluded in re.findall(r'sub\.path\s*!=\s*"([^"]+)"', bhd_body):
+                if excluded != ":microbenchmark":
+                    errors.append(
+                        f"android_gradle: buildHealthDebug excludes unexpected module '{excluded}' "
+                        f"(only ':microbenchmark' is analyzed separately)"
+                    )
+
+    gradle_props = repo_root / "gradle.properties"
+    if gradle_props.is_file():
+        for line in gradle_props.read_text(encoding="utf-8").splitlines():
+            clean = line.strip()
+            if not clean or clean.startswith(("#", "!")):
+                continue
+            if clean.startswith("dependency.analysis.android.ignored.variants"):
+                errors.append(
+                    "android_gradle: gradle.properties must not set dependency.analysis.android.ignored.variants "
+                    "globally (it would disable analysis for :microbenchmark and local buildHealth runs)"
+                )
+    return errors
+
+
+def _check_ignored_variant_dependencies(
+    repo_root: Path,
+    module_dirs: Dict[str, Path],
+    ignored_variants: Sequence[str],
+) -> List[str]:
+    """Fail if any non-:microbenchmark Android module declares dependencies on ignored variants."""
+    if not ignored_variants:
+        return []
+    errors: List[str] = []
+    cfg_re = _build_ignored_variant_config_re(ignored_variants)
+    bare_call_re = re.compile(rf"(?<![A-Za-z0-9_])({cfg_re.pattern})\s*\(", re.IGNORECASE)
+    quoted_cfg_re = re.compile(rf'"({cfg_re.pattern})"', re.IGNORECASE)
+
+    for mod_name, build_file in sorted(module_dirs.items()):
+        if mod_name == ":microbenchmark":
+            continue
+        rel_str = build_file.relative_to(repo_root).as_posix()
+        raw_no_comments = _strip_comments_only(build_file.read_text(encoding="utf-8"))
+        for dep_body in _extract_named_blocks(raw_no_comments, "dependencies"):
+            found: Set[str] = set()
+            dep_no_strings = _strip_c_style_comments_and_strings(dep_body, nested_block_comments=False)
+            for m in bare_call_re.finditer(dep_no_strings):
+                found.add(m.group(1))
+            for m in quoted_cfg_re.finditer(dep_body):
+                found.add(m.group(1))
+            for cfg_name in sorted(found):
+                errors.append(
+                    f"android_gradle: forbidden ignored-variant dependency configuration '{cfg_name}' "
+                    f"in {rel_str} (non-debug variants {list(ignored_variants)} are skipped by buildHealthDebug)"
+                )
+    return errors
+
+
 def check_android_gradle(repo_root: Path, section: Dict[str, Any]) -> List[str]:
     module_dirs = _discover_android_gradle_modules(repo_root)
+    test_only_modules: Set[str] = set(section.get("test_only_modules", ()))
 
     discovered = set(module_dirs.keys())
     observed: Dict[str, Tuple[str, Set[str]]] = {}
+    errors: List[str] = []
 
     for mod_name, build_file in sorted(module_dirs.items()):
         # Strip comments only (strings hold `:core-*` / `:ui-*` / `:feature-*` names)
         raw_no_comments = _strip_comments_only(build_file.read_text(encoding="utf-8"))
-        deps = set(_GRADLE_PROJECT_DEP_RE.findall(raw_no_comments))
         rel_str = build_file.relative_to(repo_root).as_posix()
+        deps: Set[str] = set()
+        if test_only_modules:
+            for dep_body in _extract_named_blocks(raw_no_comments, "dependencies"):
+                for m in _GRADLE_PROJECT_DEP_RE.finditer(dep_body):
+                    target = m.group(1)
+                    if target in test_only_modules:
+                        cfg_name = _find_enclosing_dependency_config(dep_body, m.start())
+                        if cfg_name is None or not _TEST_ONLY_ALLOWED_CONFIG_RE.match(cfg_name):
+                            shown = cfg_name or "<unknown>"
+                            errors.append(
+                                f"android_gradle: test-only module '{target}' referenced via non-test "
+                                f"configuration '{shown}' in {rel_str} (use testImplementation)"
+                            )
+                    else:
+                        deps.add(target)
+        else:
+            deps = set(_GRADLE_PROJECT_DEP_RE.findall(raw_no_comments))
         observed[rel_str] = (mod_name, deps)
 
-    return _check_observed_edges("android_gradle", section, discovered, observed)
+    errors.extend(_check_observed_edges("android_gradle", section, discovered, observed))
+    errors.extend(_check_dependency_analysis_policy(repo_root))
+    errors.extend(_check_ignored_variant_dependencies(repo_root, module_dirs, _extract_ignored_variants(repo_root)))
+    return errors
 
 
 def _strip_comments_only(text: str) -> str:

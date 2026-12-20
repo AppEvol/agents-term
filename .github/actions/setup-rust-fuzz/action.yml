@@ -6,26 +6,52 @@ description: >-
 runs:
   using: composite
   steps:
-    - name: Cache Cargo registry, cargo-fuzz binary, and fuzz build artifacts
+    # Install the pinned nightly toolchain before rust-cache so rust-cache
+    # hashes nightly's rustc version rather than the runner's default stable.
+    - name: Install pinned nightly Rust toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        RUST_FUZZ_NIGHTLY="nightly-2026-11-20"
+        rustup toolchain install "${RUST_FUZZ_NIGHTLY}" --profile minimal --component clippy --no-self-update
+
+    # Prune daemon/fuzz/target and ~/.cargo via Swatinem/rust-cache (matching
+    # cache-cargo/action.yml) instead of caching raw unpruned ASan binaries.
+    # Save only on main so PRs and ephemeral merge_group refs do not bloat or
+    # orphan duplicate cache entries.
+    - name: Cache Cargo registry and pruned fuzz build artifacts
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      env:
+        RUSTUP_TOOLCHAIN: nightly-2026-11-20
+      with:
+        workspaces: daemon/fuzz -> target
+        prefix-key: cargo-fuzz-nightly
+        shared-key: cargo-fuzz-nightly
+        cache-bin: 'false'
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    # Keep cargo-fuzz in a separate small cache keyed only on this action file
+    # so lockfile updates do not force reinstalling cargo-fuzz.
+    - name: Cache cargo-fuzz binary
+      if: github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          ~/.cargo/bin/cargo-fuzz
-          daemon/fuzz/target
-        key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('.github/actions/setup-rust-fuzz/action.yml', 'daemon/Cargo.toml', 'daemon/Cargo.lock', 'daemon/fuzz/Cargo.toml', 'daemon/fuzz/Cargo.lock') }}
-        restore-keys: |
-          cargo-fuzz-${{ runner.os }}-
+        path: ~/.cargo/bin/cargo-fuzz
+        key: cargo-fuzz-bin-${{ runner.os }}-${{ hashFiles('.github/actions/setup-rust-fuzz/action.yml') }}
 
-    - name: Install pinned nightly Rust toolchain and cargo-fuzz
+    - name: Restore cargo-fuzz binary (read-only)
+      if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cargo/bin/cargo-fuzz
+        key: cargo-fuzz-bin-${{ runner.os }}-${{ hashFiles('.github/actions/setup-rust-fuzz/action.yml') }}
+
+    - name: Ensure pinned cargo-fuzz binary is installed
       shell: bash
       run: |
         set -euo pipefail
         RUST_FUZZ_NIGHTLY="nightly-2026-11-20"
         CARGO_FUZZ_VERSION="0.13.2"
-
-        rustup toolchain install "${RUST_FUZZ_NIGHTLY}" --profile minimal --component clippy --no-self-update
 
         installed_version=""
         if command -v cargo-fuzz >/dev/null 2>&1; then

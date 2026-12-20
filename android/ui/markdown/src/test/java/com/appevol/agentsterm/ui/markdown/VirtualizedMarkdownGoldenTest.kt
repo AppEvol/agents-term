@@ -19,10 +19,11 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.markdown.MarkdownGoldenTest.Viewport
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.github.takahirom.roborazzi.captureRoboImage
-import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,9 +130,9 @@ class VirtualizedMarkdownGoldenTest(
             compose
                 .onNodeWithTag(ROOT_TAG)
                 .captureRoboImage(
-                    File(
-                        GOLDEN_DIR,
-                        "${scenario.filePrefix}__${viewport.name.lowercase()}.png",
+                    TestIo.repoFile(
+                        RepoTestInput.UI_MARKDOWN_SNAPSHOTS,
+                        "markdown/${scenario.filePrefix}__${viewport.name.lowercase()}.png",
                     ),
                 )
         }
@@ -145,7 +146,6 @@ class VirtualizedMarkdownGoldenTest(
 
     companion object {
         private const val ROOT_TAG = "virtualized-markdown-golden-root"
-        private const val GOLDEN_DIR = "src/test/snapshots/markdown"
         private const val WINDOW_HEIGHT_DP = 3000
 
         private val tableViewports =

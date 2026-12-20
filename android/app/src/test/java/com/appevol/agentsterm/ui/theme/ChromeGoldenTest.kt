@@ -9,10 +9,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ActivityScenario
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
-import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -90,7 +91,11 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
     fun matchesGolden() {
         RuntimeEnvironment.setQualifiers("w${WIDTH_DP}dp-h${surface.windowHeightDp}dp-${DPI}dpi")
         RuntimeEnvironment.setFontScale(1f)
-        val golden = File(GOLDEN_DIR, "${surface}__${theme.name.lowercase()}.png")
+        val golden =
+            TestIo.repoFile(
+                RepoTestInput.APP_SNAPSHOTS,
+                "chrome/${surface}__${theme.name.lowercase()}.png",
+            )
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
@@ -111,7 +116,6 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
 
     companion object {
         private const val ROOT_TAG = "chrome-golden-root"
-        private const val GOLDEN_DIR = "src/test/snapshots/chrome"
 
         /** Google Pixel 8, 9 and 9a, at a whole-number density to keep the images small. */
         private const val WIDTH_DP = 412

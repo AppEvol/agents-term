@@ -53,12 +53,13 @@ import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.HttpStatusException
 import com.appevol.agentsterm.sync.isAuthError
 import com.appevol.agentsterm.sync.isUnknownEndpointError
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.FakeSocketHandle
 import com.appevol.agentsterm.ui.settings.SettingsScreen
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
-import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,20 +99,12 @@ class DaemonSelfUpdateTest {
             Regex("^[0-9a-f]{40}$").matches(hash),
         )
 
-        val script =
-            listOf(
-                    File("scripts/daemon_build_hash.py"),
-                    File("../scripts/daemon_build_hash.py"),
-                    File("../../scripts/daemon_build_hash.py"),
-                )
-                .firstOrNull { it.isFile }
-        requireNotNull(script) { "Could not locate scripts/daemon_build_hash.py" }
-        val proc = ProcessBuilder("python3", script.canonicalPath).redirectErrorStream(true).start()
-        val scriptOutput = proc.inputStream.bufferedReader().readText().trim()
+        val result = TestIo.runRepoScript(RepoTestInput.DAEMON_BUILD_HASH_SCRIPT)
+        val scriptOutput = result.output.trim()
         assertEquals(
             "scripts/daemon_build_hash.py exited non-zero: $scriptOutput",
             0,
-            proc.waitFor(),
+            result.exitCode,
         )
         assertEquals(scriptOutput, hash)
     }

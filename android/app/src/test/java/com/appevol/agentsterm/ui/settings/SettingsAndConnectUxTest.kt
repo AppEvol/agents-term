@@ -32,8 +32,8 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugSharingSettings
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -205,7 +205,9 @@ class SettingsAndConnectUxTest {
                         SettingsDebugActions(
                             onUpdateSettings = { transform -> settings = transform(settings) },
                             onUploadDumpToVm = { _, shot -> uploadedShot = shot },
-                            onExportOfflineZip = { _, _ -> Result.success(File("unused.zip")) },
+                            onExportOfflineZip = { _, _ ->
+                                Result.success(TestIo.tempFile("unused.zip"))
+                            },
                         ),
                 )
             }

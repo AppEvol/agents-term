@@ -426,6 +426,7 @@ print("BUILD SUCCESSFUL in 1s")
             self.assertIn(["shell", "wm", "dismiss-keyguard"], adb_calls)
             gradle_args = json.loads(gradle_log.read_text(encoding="utf-8"))
             self.assertIn(":app:connectedDebugAndroidTest", gradle_args)
+            self.assertIn("--rerun", gradle_args)
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmSshPort=2222", gradle_args)
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591", gradle_args)
 
@@ -438,6 +439,8 @@ include(":core-data")
 project(":core-data").projectDir = file("android/core/data")
 include(":core-markdown")
 project(":core-markdown").projectDir = file("android/core/markdown")
+include(":core-testing")
+project(":core-testing").projectDir = file("android/core/testing")
 include(":microbenchmark")
 project(":microbenchmark").projectDir = file("android/benchmarks/micro")
 """.strip()
@@ -448,10 +451,15 @@ project(":microbenchmark").projectDir = file("android/benchmarks/micro")
             "android/app/src/test/java/AppTest.kt",
             "android/core/data/src/test/java/DataTest.kt",
             "android/core/markdown/src/test/java/MarkdownTest.kt",
+            "android/core/testing/src/test/java/TestingTest.kt",
         ):
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("class DummyTest\n", encoding="utf-8")
+        (root / "android/core/testing/build.gradle.kts").write_text(
+            "plugins {\n    alias(libs.plugins.kotlin.jvm)\n}\n",
+            encoding="utf-8",
+        )
         (root / "android/benchmarks/micro/src/androidTest/java").mkdir(parents=True, exist_ok=True)
 
     def test_multi_module_unit_discovers_only_testable_modules_and_retries_owning_module(self) -> None:
@@ -463,7 +471,15 @@ project(":microbenchmark").projectDir = file("android/benchmarks/micro")
             self._setup_multi_module_checkout(root)
 
             targets = android_retries.resolve_targets("android-unit", repo_root=root)
-            self.assertEqual([t.module for t in targets], [":app", ":core-data", ":core-markdown"])
+            self.assertEqual(
+                [t.task for t in targets],
+                [
+                    ":app:testDebugUnitTest",
+                    ":core-data:testDebugUnitTest",
+                    ":core-markdown:testDebugUnitTest",
+                    ":core-testing:test",
+                ],
+            )
 
             calls_log = base / "gradle-calls.log"
             fake_gradle = root / "gradle"
@@ -528,6 +544,14 @@ md_out.mkdir(parents=True, exist_ok=True)
     '</testsuite>',
     encoding="utf-8",
 )
+testing_out = Path("android/core/testing/build/test-results/test")
+testing_out.mkdir(parents=True, exist_ok=True)
+(testing_out / "TEST-TestingTest.xml").write_text(
+    '<testsuite tests="1">'
+    '<testcase classname="com.appevol.agentsterm.testing.TestingTest" name="okTesting"/>'
+    '</testsuite>',
+    encoding="utf-8",
+)
 print("1 test completed, 1 failed")
 print("2 tests completed, 1 failed")
 print("Execution failed for task ':core-data:testDebugUnitTest'.")
@@ -557,19 +581,23 @@ sys.exit(1)
             self.assertIn(":app:testDebugUnitTest", calls[0])
             self.assertIn(":core-data:testDebugUnitTest", calls[0])
             self.assertIn(":core-markdown:testDebugUnitTest", calls[0])
+            self.assertIn(":core-testing:test", calls[0])
             self.assertNotIn(":microbenchmark:testDebugUnitTest", calls[0])
+            self.assertNotIn("--rerun", calls[0])
 
             retry_calls = calls[1:]
             for call in retry_calls:
                 self.assertNotIn("--continue", call)
                 self.assertNotIn(":core-markdown:testDebugUnitTest", call)
+                self.assertNotIn(":core-testing:test", call)
+                self.assertIn("--rerun", call)
 
             reports = [
                 json.loads(p.read_text(encoding="utf-8"))
                 for p in root.glob("allure-results/android-unit/*-result.json")
             ]
-            # 4 original cases + 2 retries for flakyApp + 2 retries for flakyData = 8
-            self.assertEqual(len(reports), 8)
+            # 5 original cases + 2 retries for flakyApp + 2 retries for flakyData = 9
+            self.assertEqual(len(reports), 9)
             self.assertEqual(
                 {r["fullName"] for r in reports},
                 {
@@ -577,6 +605,7 @@ sys.exit(1)
                     "com.appevol.agentsterm.AppTest.flakyApp",
                     "com.appevol.agentsterm.data.DataTest.flakyData",
                     "com.appevol.agentsterm.ui.markdown.MarkdownTest.okMd",
+                    "com.appevol.agentsterm.testing.TestingTest.okTesting",
                 },
             )
 

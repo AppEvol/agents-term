@@ -762,10 +762,19 @@ class BuildAndroidTest(unittest.TestCase):
             (
                 "lintAllDebug",
                 ":app:assembleDebug",
-                "buildHealth",
+                "buildHealthDebug",
+                "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
                 "-Pagentsterm.composeCompilerReports=true",
                 "--stacktrace",
             ),
+        )
+        self.assertEqual(
+            build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS,
+            (":microbenchmark:projectHealth", "--stacktrace"),
+        )
+        self.assertEqual(
+            build_android.GRADLE_UNIT_TEST_ARGS,
+            ("-Pagentsterm.composeCompilerReports=true",),
         )
         capture_file = self.tmp / "gradle_capture.jsonl"
         (self.work / "config").mkdir(parents=True, exist_ok=True)
@@ -864,18 +873,24 @@ class BuildAndroidTest(unittest.TestCase):
                 invocations = [
                     json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
                 ]
-                self.assertEqual(len(invocations), 2)
+                self.assertEqual(len(invocations), 3)
                 self.assertEqual(
                     invocations[0]["args"],
                     [
                         "lintAllDebug",
                         ":app:assembleDebug",
-                        "buildHealth",
+                        "buildHealthDebug",
+                        "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
                         "-Pagentsterm.composeCompilerReports=true",
                         "--stacktrace",
                     ],
                 )
-                self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
+                self.assertEqual(
+                    invocations[1]["args"],
+                    [":microbenchmark:projectHealth", "--stacktrace"],
+                )
+                self.assertIn(":app:testDebugUnitTest", invocations[2]["args"])
+                self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
                 for captured in invocations:
                     self.assertEqual(captured["APP_VERSION_CODE"], expected_code)
                     self.assertEqual(captured["APP_VERSION_NAME"], expected_name)

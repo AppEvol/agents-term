@@ -19,7 +19,7 @@ import com.appevol.agentsterm.data.SingleReminderResponse
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
-import java.io.File
+import com.appevol.agentsterm.testing.TestIo
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -162,7 +162,7 @@ class ReminderMirrorStoreTest {
 
     @Test
     fun mirrorStorePersistsNotesOutboxAndMediaAtomically() {
-        val dir = File(tempFolder.root, "mirror")
+        val dir = TestIo.childWithin(tempFolder.root, "mirror")
         val store = ReminderMirrorStore(dir)
 
         assertTrue(store.loadNotes().isEmpty())
@@ -270,7 +270,7 @@ class ReminderMirrorStoreTest {
     @Test
     fun controllerPersistsLocallyAndReconcilesHostCheckoutsHandoffsAndDeletes() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val dir = File(tempFolder.root, "ctrl_mirror")
+        val dir = TestIo.childWithin(tempFolder.root, "ctrl_mirror")
         val mirror = ReminderMirrorStore(dir)
         val phoneOnlyNote =
             ReminderNote(
@@ -409,7 +409,7 @@ class ReminderMirrorStoreTest {
     @Test
     fun pruneWithoutArgsPreservesNewlyAttachedMediaAndLoadMediaFallsBackOnReadError() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val dir = File(tempFolder.root, "race_mirror")
+        val dir = TestIo.childWithin(tempFolder.root, "race_mirror")
         val mirror = ReminderMirrorStore(dir)
         val created =
             mirror.createLocalNote(

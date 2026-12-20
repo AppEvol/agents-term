@@ -17,6 +17,7 @@ from unittest import mock
 from infra import REPO_ROOT
 from infra.process import acquire_file_lock, lock_path_for, stream_command
 from infra.reporting.allure_model import read_results
+from infra.runners import android_e2e
 from infra.runners.cargo_runner import parse_cargo_test_output
 from infra.runners.native_retries import cargo_failed_targets
 
@@ -512,6 +513,30 @@ Caused by:
                 "Cargo build / test execution": "broken",
             },
         )
+
+
+class AndroidE2EBuildOnlyTest(unittest.TestCase):
+    def test_build_only_assembles_debug_and_android_test_apks_without_emulator(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentsterm-e2e-build-") as tmp:
+            root = Path(tmp)
+            with mock.patch.object(
+                android_e2e, "stream_command", return_value=(0, "ok")
+            ) as stream_mock, mock.patch.object(android_e2e, "prepare_emulator") as prep_mock, mock.patch.object(
+                android_e2e, "run_suite_locked"
+            ) as run_mock:
+                code = android_e2e.run_android_e2e(
+                    ["-Pagentsterm.ghosttyVtAbis=x86_64"],
+                    build_only=True,
+                    repo_root=root,
+                )
+
+            self.assertEqual(code, 0)
+            cmd = stream_mock.call_args.args[0]
+            self.assertIn(":app:assembleDebug", cmd)
+            self.assertIn(":app:assembleDebugAndroidTest", cmd)
+            self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", cmd)
+            prep_mock.assert_not_called()
+            run_mock.assert_not_called()
 
 
 if __name__ == "__main__":

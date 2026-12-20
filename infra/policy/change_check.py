@@ -1,8 +1,9 @@
 """Detect daemon binary, daemon test, and Android source changes for CI job selection.
 
-Verifies signed prebuilt Rust daemon binaries from the latest GitHub Release on
-non-publishing runs so CI can skip redundant Rust cross-compiles while preserving
-fresh builds on official main releases.
+Verifies signed prebuilt Rust daemon binaries from the latest GitHub Release so
+CI can skip redundant Rust cross-compiles whenever the signed release matches
+the current source build hash, while preserving fresh builds on manual main
+dispatches.
 """
 
 from __future__ import annotations
@@ -43,7 +44,10 @@ DAEMON_E2E_HARNESS_RE = re.compile(r"^(e2e/docker-vm/|scripts/(daemon_build_hash
 INSTALLER_TESTS_RE = re.compile(r"^(daemon/installer/|scripts/release_signing\.py$)")
 COMMON_INFRA_RE = re.compile(r"^infra/([^/]+\.py$|(runners|reporting|policy)/)")
 DOC_PATH_RE = re.compile(r"^(docs/|[^/]+\.md$)")
-EMBEDDED_DOC_RE = re.compile(r"^docs/(live-debugging|agents_debugging_tips)\.md$")
+EMBEDDED_DOC_RE = re.compile(r"^docs/(live-debugging|agents_debugging_tips|reminders)\.md$")
+TLA_VERIFICATION_RE = re.compile(
+    r"^(specs/tla/|scripts/run-tla-checks\.sh$|\.github/workflows/_verification-and-tooling\.yml$|infra/policy/)"
+)
 
 # Scripts, TLA+ trace specs, and infra tests directly exercised by Android build/unit/E2E/benchmark jobs.
 ANDROID_SCRIPT_RE = re.compile(
@@ -76,11 +80,11 @@ NON_ANDROID_TOOLING_RE = re.compile(
 DAEMON_ONLY_EXTRA_RE = re.compile(r"^(daemon/|rust-toolchain\.toml$|e2e/docker-vm/|docs/|[^/]+\.md$)")
 
 # Android modules that `:microbenchmark` does not depend on (it depends only on
-# `:core-data`, `:core-markdown`, `:core-terminal`, and `:core-trace`). PR/merge_group changes
-# restricted to these paths (plus daemon/docs/non-Android paths) can skip microbenchmarks while
+# `:core-data`, `:core-markdown`, `:core-terminal`, and `:core-trace`). Changes
+# restricted to these paths (plus daemon/docs/non-Android paths) skip microbenchmarks while
 # still running unit tests, E2E, and macrobenchmarks.
 ANDROID_NON_MICROBENCHMARK_RE = re.compile(
-    r"^android/(app|core/(attachments|sync|ui)|ui/markdown|feature/(desktop|terminal)|"
+    r"^android/(app|core/(attachments|sync|ui|testing)|ui/markdown|feature/(desktop|terminal|reminders)|"
     r"benchmarks/macro|release-e2e)/"
 )
 
@@ -120,6 +124,7 @@ class PathClassification:
     daemon_anneal_changed: bool = False
     daemon_e2e_harness_changed: bool = False
     installer_tests_changed: bool = False
+    tla_verification_changed: bool = False
     docs_only: bool = False
     non_android_only: bool = False
     daemon_only: bool = False
@@ -141,6 +146,8 @@ class ChangeCheckResult:
     run_android_e2e: bool
     run_android_benchmarks: bool
     run_android_microbenchmarks: bool = True
+    run_tla_verification: bool = True
+    run_python_tooling_tests: bool = True
 
     def to_github_outputs(self) -> Dict[str, str]:
         return {
@@ -155,6 +162,8 @@ class ChangeCheckResult:
             "run_android_e2e": _bool_str(self.run_android_e2e),
             "run_android_benchmarks": _bool_str(self.run_android_benchmarks),
             "run_android_microbenchmarks": _bool_str(self.run_android_microbenchmarks),
+            "run_tla_verification": _bool_str(self.run_tla_verification),
+            "run_python_tooling_tests": _bool_str(self.run_python_tooling_tests),
         }
 
     def to_markdown_summary(self) -> str:
@@ -174,16 +183,16 @@ class ChangeCheckResult:
                 f"- Run Android E2E (debug + release APK): `{_bool_str(self.run_android_e2e)}`",
                 f"- Run Android benchmarks (micro + macro): `{_bool_str(self.run_android_benchmarks)}`",
                 f"- Run Android microbenchmarks: `{_bool_str(self.run_android_microbenchmarks)}`",
+                f"- Run TLA+ verification: `{_bool_str(self.run_tla_verification)}`",
+                f"- Run Python tooling & viewer tests: `{_bool_str(self.run_python_tooling_tests)}`",
                 "",
             ]
         )
 
 
 def requires_fresh_daemon_build(event_name: str, github_ref: str) -> bool:
-    """Official main releases must always compile fresh daemon binaries from HEAD."""
-    if github_ref == "refs/heads/main" and event_name in ("push", "workflow_dispatch"):
-        return True
-    return event_name == "push" and not github_ref
+    """Manual main dispatches force fresh daemon binaries; pushes reuse verified signed releases."""
+    return github_ref == "refs/heads/main" and event_name == "workflow_dispatch"
 
 
 def resolve_base_sha(
@@ -214,6 +223,7 @@ def classify_changed_files(
     daemon_anneal_changed = False
     daemon_e2e_harness_changed = False
     installer_tests_changed = False
+    tla_verification_changed = False
 
     for rel in changed_files:
         if DAEMON_RS_TESTS_RE.search(rel) or WIRE_MODELS_RE.search(rel):
@@ -226,6 +236,8 @@ def classify_changed_files(
             daemon_e2e_harness_changed = True
         if INSTALLER_TESTS_RE.search(rel):
             installer_tests_changed = True
+        if TLA_VERIFICATION_RE.search(rel):
+            tla_verification_changed = True
         if COMMON_INFRA_RE.search(rel):
             daemon_rs_tests_changed = True
             daemon_anneal_changed = True
@@ -246,6 +258,7 @@ def classify_changed_files(
         daemon_anneal_changed=daemon_anneal_changed,
         daemon_e2e_harness_changed=daemon_e2e_harness_changed,
         installer_tests_changed=installer_tests_changed,
+        tla_verification_changed=tla_verification_changed or not diff_routable,
         docs_only=docs_only,
         non_android_only=non_android_only,
         daemon_only=daemon_only,
@@ -431,13 +444,13 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
     binary_changed = True
     published_hash = "none"
 
-    # Docs-only and non-Android tooling pushes on main do not publish a new release,
-    # so they verify and reuse the signed latest release binaries instead of compiling fresh ones.
-    skip_fresh_main_build = classification.docs_only or classification.non_android_only
-    if requires_fresh_daemon_build(event_name, github_ref) and not skip_fresh_main_build:
+    # Manual main dispatches compile fresh daemon binaries; PRs, merge_group, and
+    # pushes to main verify and reuse the signed latest release binaries when their
+    # embedded build hash matches HEAD.
+    if requires_fresh_daemon_build(event_name, github_ref):
         published_hash = "skipped (fresh main release build)"
         print(
-            "Official main release run: skipping latest release reuse and compiling fresh daemon binaries.",
+            "Manual main dispatch run: skipping latest release reuse and compiling fresh daemon binaries.",
             flush=True,
         )
     else:
@@ -505,13 +518,14 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         skip_android_benchmarks = skip_all_android or (
             classification.daemon_only and event_name in ("pull_request", "merge_group")
         )
-        skip_android_microbenchmarks = skip_android_benchmarks or (
-            classification.non_microbenchmark_only and event_name in ("pull_request", "merge_group")
-        )
+        skip_android_microbenchmarks = skip_android_benchmarks or classification.non_microbenchmark_only
         run_android_build = not skip_all_android
         run_android_e2e = not skip_all_android
         run_android_benchmarks = not skip_android_benchmarks
         run_android_microbenchmarks = not skip_android_microbenchmarks
+
+    run_tla_verification = classification.tla_verification_changed or force_daemon_tests
+    run_python_tooling_tests = not classification.docs_only
 
     result = ChangeCheckResult(
         expected_hash=expected_hash,
@@ -527,6 +541,8 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_android_e2e=run_android_e2e,
         run_android_benchmarks=run_android_benchmarks,
         run_android_microbenchmarks=run_android_microbenchmarks,
+        run_tla_verification=run_tla_verification,
+        run_python_tooling_tests=run_python_tooling_tests,
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))

@@ -184,3 +184,25 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
             env["RELEASE_E2E_DIAGNOSTICS_DIR"],
             str((self.tmp / "emulator-diagnostics" / r.RELEASE_E2E_DIAGNOSTICS_SUITE).resolve()),
         )
+
+    def test_run_android_release_e2e_build_only_skips_emulator_and_validates_outputs(self) -> None:
+        self.assertEqual(r.run_android_release_e2e(build_only=True, skip_build=True, repo_root=self.tmp), 2)
+
+        def fake_stream(cmd: list[str], **_kwargs: object) -> tuple[int, str]:
+            self.assertIn(":app:assembleReleaseE2e", cmd)
+            self.assertIn(":release-e2e:assembleReleaseE2e", cmd)
+            for rel in (r.DEFAULT_APP_APK, r.DEFAULT_MAPPING_FILE, r.DEFAULT_HELPER_APK):
+                path = self.tmp / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"ok")
+            return 0, "BUILD SUCCESSFUL"
+
+        with mock.patch.object(r, "stream_command", side_effect=fake_stream) as stream_mock, mock.patch.object(
+            r, "acquire_file_lock"
+        ) as lock_mock, mock.patch.object(r, "prepare_emulator") as prep_mock:
+            code = r.run_android_release_e2e(build_only=True, repo_root=self.tmp)
+
+        self.assertEqual(code, 0)
+        stream_mock.assert_called_once()
+        lock_mock.assert_not_called()
+        prep_mock.assert_not_called()

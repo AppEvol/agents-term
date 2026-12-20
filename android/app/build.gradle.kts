@@ -332,6 +332,7 @@ dependencies {
     runtimeOnly(libs.androidx.compose.runtime.tracing)
     runtimeOnly(libs.androidx.profileinstaller)
     runtimeOnly(libs.kotlinx.coroutines.android)
+    testImplementation(project(":core-testing"))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)
     testImplementation(libs.androidx.junit)

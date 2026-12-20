@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Mapping, Optional, Sequence, Tuple
 
+from infra.reporting.http_fetch import fetch_bytes
+
 DEFAULT_ALLURE_REPORT_DIR = "allure-report"
 DEFAULT_VIEWER_DIR = "artifact-viewer"
 DEFAULT_PAGES_OUT_DIR = "pages-site"
@@ -21,23 +23,41 @@ def _copy_optional_suite_artifacts(
     required_file: str,
     optional_files: Tuple[str, ...],
     badge_file: Optional[str] = None,
+    pages_url: str = "",
 ) -> None:
-    if source_dir is None:
+    if source_dir is not None and (source_dir / required_file).is_file():
+        shutil.copy2(source_dir / required_file, out_dir / required_file)
+        for name in optional_files:
+            src = source_dir / name
+            if src.is_file():
+                shutil.copy2(src, out_dir / name)
+        if badge_file is not None:
+            badge_src = source_dir / badge_file
+            if badge_src.is_file():
+                badges_dir = out_dir / "badges"
+                badges_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(badge_src, badges_dir / badge_file)
         return
-    primary = source_dir / required_file
-    if not primary.is_file():
+
+    base_url = pages_url.rstrip("/")
+    if not base_url:
         return
-    shutil.copy2(primary, out_dir / required_file)
+
+    primary_bytes = fetch_bytes(f"{base_url}/{required_file}", label=required_file)
+    if primary_bytes is None:
+        print(f"Warning: could not carry forward {required_file} from {base_url}; skipping.", file=sys.stderr)
+        return
+    (out_dir / required_file).write_bytes(primary_bytes)
     for name in optional_files:
-        src = source_dir / name
-        if src.is_file():
-            shutil.copy2(src, out_dir / name)
+        data = fetch_bytes(f"{base_url}/{name}", label=name)
+        if data is not None:
+            (out_dir / name).write_bytes(data)
     if badge_file is not None:
-        badge_src = source_dir / badge_file
-        if badge_src.is_file():
+        badge_bytes = fetch_bytes(f"{base_url}/badges/{badge_file}", label=badge_file)
+        if badge_bytes is not None:
             badges_dir = out_dir / "badges"
             badges_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(badge_src, badges_dir / badge_file)
+            (badges_dir / badge_file).write_bytes(badge_bytes)
 
 
 def stage_pages_site(
@@ -49,6 +69,7 @@ def stage_pages_site(
     macrobenchmark_results_dir: Optional[Path] = None,
     test_roi_results_dir: Optional[Path] = None,
     ci_runtime_results_dir: Optional[Path] = None,
+    pages_url: str = "",
 ) -> Path:
     """Assemble the GitHub Pages output directory from Allure, viewer, and optional dashboard inputs."""
     allure_index = allure_report_dir / "index.html"
@@ -80,6 +101,7 @@ def stage_pages_site(
         required_file="benchmarks.json",
         optional_files=("benchmark-history.jsonl", "benchmarks.html"),
         badge_file="benchmarks.svg",
+        pages_url=pages_url,
     )
     _copy_optional_suite_artifacts(
         macrobenchmark_results_dir,
@@ -87,6 +109,7 @@ def stage_pages_site(
         required_file="macrobenchmarks.json",
         optional_files=("macrobenchmark-history.jsonl", "macrobenchmarks.html"),
         badge_file="macrobenchmarks.svg",
+        pages_url=pages_url,
     )
     _copy_optional_suite_artifacts(
         test_roi_results_dir,
@@ -158,6 +181,11 @@ def build_parser(env: Optional[Mapping[str, str]] = None) -> argparse.ArgumentPa
         default=source_env.get("PAGES_OUT_DIR") or DEFAULT_PAGES_OUT_DIR,
         help="Output directory for the staged Pages bundle (default: $PAGES_OUT_DIR or pages-site).",
     )
+    parser.add_argument(
+        "--pages-url",
+        default=source_env.get("PAGES_URL") or "",
+        help="GitHub Pages base URL used to carry forward skipped benchmark dashboards (default: $PAGES_URL).",
+    )
     return parser
 
 
@@ -176,6 +204,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             ),
             test_roi_results_dir=Path(args.test_roi_results_dir) if args.test_roi_results_dir else None,
             ci_runtime_results_dir=Path(args.ci_runtime_results_dir) if args.ci_runtime_results_dir else None,
+            pages_url=args.pages_url,
         )
     except (FileNotFoundError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

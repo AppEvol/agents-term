@@ -9,8 +9,12 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 
 REQUIRED_JOBS: Tuple[Tuple[str, str], ...] = (
     ("STATIC_CHECKS", "static-checks"),
-    ("VERIFICATION_AND_TOOLING", "verification-and-tooling"),
     ("CHANGE_CHECK", "change-check"),
+)
+
+VERIFICATION_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
+    "RUN_TLA_VERIFICATION",
+    "RUN_PYTHON_TOOLING_TESTS",
 )
 
 ANDROID_JOB_GATES: Tuple[Tuple[str, str, str], ...] = (
@@ -48,6 +52,11 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
 
     for env_var, job in REQUIRED_JOBS:
         check(job, env_var, allow_skipped=False)
+
+    # Verification & Tooling (TLA+, Python tooling tests) may only be skipped when both
+    # change-check flags are explicitly "false".
+    allow_verification_skipped = all(env.get(flag, "") == "false" for flag in VERIFICATION_WORKFLOW_RUN_FLAGS)
+    check("verification-and-tooling", "VERIFICATION_AND_TOOLING", allow_skipped=allow_verification_skipped)
 
     # Each Android job may only be skipped when change-check explicitly set its run flag to "false".
     for env_var, job, run_flag in ANDROID_JOB_GATES:

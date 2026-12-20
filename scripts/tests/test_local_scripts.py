@@ -804,6 +804,74 @@ PY
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(list(cache_dir.glob("zig-*.tmp.*")), [], "zig staging dir leaked after tar failure")
 
+    def test_build_libghostty_vt_filters_and_deduplicates_android_abis(self) -> None:
+        cache_dir = self.tmp / "ghostty-abis-cache"
+        out_dir = self.tmp / "ghostty-abis-out"
+        ndk = _create_fake_ndk(self.tmp / "ndk-r29", "29.0.14206865")
+        clang_dir = ndk / "toolchains" / "llvm" / "prebuilt" / "linux-x86_64" / "bin"
+        clang_dir.mkdir(parents=True, exist_ok=True)
+        cc_log = self.tmp / "clang-calls.log"
+        for prefix in ("aarch64-linux-android", "x86_64-linux-android", "armv7a-linux-androideabi"):
+            _write_executable(
+                clang_dir / f"{prefix}24-clang",
+                textwrap.dedent(
+                    f"""\
+                    #!/usr/bin/env bash
+                    set -euo pipefail
+                    printf '%s\\n' "$(basename "$0")" >> "{cc_log}"
+                    out=""
+                    while [ $# -gt 0 ]; do
+                      if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+                    done
+                    printf 'fake-android-so' > "$out"
+                    """
+                ),
+            )
+        for zig_target in ("aarch64-linux-android", "x86_64-linux-android", "arm-linux-androideabi"):
+            prefix = cache_dir / "built-1.1.0" / f"{zig_target}-ReleaseSmall"
+            (prefix / "lib").mkdir(parents=True)
+            (prefix / "include" / "ghostty").mkdir(parents=True)
+            (prefix / "lib" / "libghostty-vt.a").write_bytes(b"fake-archive")
+            (prefix / "include" / "ghostty" / "vt.h").write_text("// fake header\n", encoding="utf-8")
+
+        proc = subprocess.run(
+            [str(BUILD_GHOSTTY_VT), "--android-only"],
+            env=self._base_env(
+                GHOSTTY_VT_CACHE_DIR=str(cache_dir),
+                GHOSTTY_VT_OUT_DIR=str(out_dir),
+                GHOSTTY_VT_ANDROID_NDK_HOME=str(ndk),
+                GHOSTTY_VT_ANDROID_ABIS="x86_64,x86_64,arm64-v8a",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        self.assertTrue((out_dir / "jniLibs" / "x86_64" / "libghostty_vt_jni.so").is_file())
+        self.assertTrue((out_dir / "jniLibs" / "arm64-v8a" / "libghostty_vt_jni.so").is_file())
+        self.assertFalse((out_dir / "jniLibs" / "armeabi-v7a" / "libghostty_vt_jni.so").exists())
+        calls = cc_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls, ["x86_64-linux-android24-clang", "aarch64-linux-android24-clang"])
+
+    def test_build_libghostty_vt_rejects_invalid_android_abis(self) -> None:
+        ndk = _create_fake_ndk(self.tmp / "ndk-invalid-abi", "29.0.14206865")
+        for bad_spec in ("mips64", "x86_64,", ",x86_64", "x86_64,,arm64-v8a", "x86_64, arm64-v8a"):
+            with self.subTest(abis=bad_spec):
+                proc = subprocess.run(
+                    [str(BUILD_GHOSTTY_VT), "--android-only"],
+                    env=self._base_env(
+                        GHOSTTY_VT_CACHE_DIR=str(self.tmp / "cache"),
+                        GHOSTTY_VT_OUT_DIR=str(self.tmp / "out"),
+                        GHOSTTY_VT_ANDROID_NDK_HOME=str(ndk),
+                        GHOSTTY_VT_ANDROID_ABIS=bad_spec,
+                    ),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(proc.returncode, 2, msg=f"abis={bad_spec!r} stderr={proc.stderr}")
+                self.assertIn("GHOSTTY_VT_ANDROID_ABIS", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

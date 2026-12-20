@@ -25,6 +25,7 @@ class StagePagesSiteTest(unittest.TestCase):
         macrobenchmark_dir: Optional[Path] = None,
         test_roi_dir: Optional[Path] = None,
         ci_runtime_dir: Optional[Path] = None,
+        pages_url: str = "",
         argv: Sequence[str] = (),
     ) -> Tuple[int, str, str]:
         env: Dict[str, str] = {
@@ -36,6 +37,7 @@ class StagePagesSiteTest(unittest.TestCase):
             "MACROBENCHMARK_RESULTS_DIR": str(macrobenchmark_dir) if macrobenchmark_dir is not None else "",
             "TEST_ROI_RESULTS_DIR": str(test_roi_dir) if test_roi_dir is not None else "",
             "CI_RUNTIME_RESULTS_DIR": str(ci_runtime_dir) if ci_runtime_dir is not None else "",
+            "PAGES_URL": pages_url,
         }
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -284,6 +286,72 @@ class StagePagesSiteTest(unittest.TestCase):
                 (out_dir / "badges" / "ci-runtime.svg").read_text(encoding="utf-8"),
                 "<svg>cli-rt</svg>",
             )
+
+    def test_carries_forward_missing_benchmark_dashboards_from_pages_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            out_dir = root / "pages-site"
+            local_macro = root / "macrobenchmark-results"
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+            local_macro.mkdir()
+            (local_macro / "macrobenchmarks.json").write_text('{"local":true}\n', encoding="utf-8")
+
+            remote_payloads = {
+                "https://example.test/pages/benchmarks.json": b'{"remote":true}\n',
+                "https://example.test/pages/benchmark-history.jsonl": b'{"commit":"abc"}\n',
+                "https://example.test/pages/benchmarks.html": b"<html>Remote Bench</html>",
+                "https://example.test/pages/badges/benchmarks.svg": b"<svg>remote</svg>",
+            }
+            seen_urls = []
+
+            def fake_fetch(url: str, **_kwargs: object) -> Optional[bytes]:
+                seen_urls.append(url)
+                return remote_payloads.get(url)
+
+            with mock.patch("infra.reporting.pages_site.fetch_bytes", side_effect=fake_fetch):
+                code, _stdout, stderr = self._run_stage(
+                    allure_dir,
+                    viewer_dir,
+                    out_dir,
+                    macrobenchmark_dir=local_macro,
+                    pages_url="https://example.test/pages/",
+                )
+
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual((out_dir / "benchmarks.json").read_text(encoding="utf-8"), '{"remote":true}\n')
+            self.assertEqual((out_dir / "benchmark-history.jsonl").read_text(encoding="utf-8"), '{"commit":"abc"}\n')
+            self.assertEqual((out_dir / "benchmarks.html").read_text(encoding="utf-8"), "<html>Remote Bench</html>")
+            self.assertEqual((out_dir / "badges" / "benchmarks.svg").read_text(encoding="utf-8"), "<svg>remote</svg>")
+            self.assertEqual((out_dir / "macrobenchmarks.json").read_text(encoding="utf-8"), '{"local":true}\n')
+            self.assertFalse(any("macrobenchmark" in url for url in seen_urls))
+
+    def test_failed_carry_forward_warns_without_failing_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            out_dir = root / "pages-site"
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+
+            with mock.patch("infra.reporting.pages_site.fetch_bytes", return_value=None):
+                code, _stdout, stderr = self._run_stage(
+                    allure_dir,
+                    viewer_dir,
+                    out_dir,
+                    pages_url="https://example.test/pages",
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn("could not carry forward benchmarks.json", stderr)
+            self.assertFalse((out_dir / "benchmarks.json").exists())
 
 
 if __name__ == "__main__":

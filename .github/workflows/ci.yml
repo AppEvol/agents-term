@@ -51,7 +51,14 @@ jobs:
 
   verification-and-tooling:
     name: Verification & Tooling
+    needs: [change-check]
+    if: >-
+      needs.change-check.outputs.run_tla_verification == 'true' ||
+      needs.change-check.outputs.run_python_tooling_tests == 'true'
     uses: ./.github/workflows/_verification-and-tooling.yml
+    with:
+      run_tla_verification: ${{ needs.change-check.outputs.run_tla_verification == 'true' }}
+      run_python_tooling_tests: ${{ needs.change-check.outputs.run_python_tooling_tests == 'true' }}
 
   change-check:
     name: Daemon Change Check (reuse verified binaries when unchanged)
@@ -69,6 +76,8 @@ jobs:
       run_android_e2e: ${{ steps.detect.outputs.run_android_e2e }}
       run_android_benchmarks: ${{ steps.detect.outputs.run_android_benchmarks }}
       run_android_microbenchmarks: ${{ steps.detect.outputs.run_android_microbenchmarks }}
+      run_tla_verification: ${{ steps.detect.outputs.run_tla_verification }}
+      run_python_tooling_tests: ${{ steps.detect.outputs.run_python_tooling_tests }}
 
     steps:
       - name: Checkout repository
@@ -186,7 +195,8 @@ jobs:
         with:
           suite-id: android-e2e
           allure-suite: android-e2e
-          script: python3 -m infra android-e2e
+          prebuild-script: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
+          script: python3 -m infra android-e2e -Pagentsterm.ghosttyVtAbis=x86_64
           with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
@@ -216,7 +226,8 @@ jobs:
         with:
           suite-id: release-apk-e2e
           allure-suite: release-apk-e2e
-          script: python3 -W error::ResourceWarning -m infra android-release-e2e
+          prebuild-script: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
+          script: python3 -W error::ResourceWarning -m infra android-release-e2e --skip-build
           with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
@@ -323,7 +334,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/_pages.yml
     with:
-      download_microbenchmarks: ${{ needs.android-benchmarks.result == 'success' }}
+      download_microbenchmarks: ${{ needs.android-benchmarks.result == 'success' && needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
       download_macrobenchmarks: ${{ needs.android-benchmarks.result == 'success' }}
 
   ci-gate:
@@ -372,6 +383,8 @@ jobs:
           RUN_RUST_DAEMON_ANNEAL: ${{ needs.change-check.outputs.run_rust_daemon_anneal }}
           RUN_DAEMON_VM_E2E: ${{ needs.change-check.outputs.run_daemon_vm_e2e }}
           RUN_INSTALLER_TESTS: ${{ needs.change-check.outputs.run_installer_tests }}
+          RUN_TLA_VERIFICATION: ${{ needs.change-check.outputs.run_tla_verification }}
+          RUN_PYTHON_TOOLING_TESTS: ${{ needs.change-check.outputs.run_python_tooling_tests }}
         run: python3 -W error::ResourceWarning -m infra ci-gate
 
   release:

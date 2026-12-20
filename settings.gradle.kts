@@ -93,6 +93,10 @@ include(":core-terminal")
 
 project(":core-terminal").projectDir = file("android/core/terminal")
 
+include(":core-testing")
+
+project(":core-testing").projectDir = file("android/core/testing")
+
 include(":core-trace")
 
 project(":core-trace").projectDir = file("android/core/trace")

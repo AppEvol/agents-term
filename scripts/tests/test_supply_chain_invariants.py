@@ -128,7 +128,7 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         #    workflows and composite actions must not use broad prefix restore-keys.
         for path in yaml_files:
             for line_no, target, _comment, block in _iter_yaml_steps_with_uses(path):
-                if not target.startswith("actions/cache@"):
+                if not target.startswith(("actions/cache@", "actions/cache/restore@")):
                     continue
                 block_text = "\n".join(block)
                 if "agentsterm-ghostty-vt" in block_text or "ghostty-vt-" in block_text:
@@ -143,6 +143,39 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                         block_text,
                         f"{path}:{line_no} daemon/target cargo cache must not use broad restore-keys",
                     )
+
+    def test_ci_caches_prevent_pr_bloat_and_composite_post_output_loss(self) -> None:
+        # Unpruned daemon/fuzz/target via raw actions/cache exceeded 3.7 GiB across 3 copies.
+        setup_fuzz = (ACTIONS_DIR / "setup-rust-fuzz" / "action.yml").read_text(encoding="utf-8")
+        self.assertIn("Swatinem/rust-cache@", setup_fuzz)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", setup_fuzz)
+        for line_no, target, _comment, block in _iter_yaml_steps_with_uses(
+            ACTIONS_DIR / "setup-rust-fuzz" / "action.yml"
+        ):
+            if target.startswith(("actions/cache@", "actions/cache/restore@")):
+                self.assertNotIn(
+                    "daemon/fuzz/target",
+                    "\n".join(block),
+                    f"setup-rust-fuzz/action.yml:{line_no} must not raw-cache unpruned daemon/fuzz/target",
+                )
+
+        # setup-android must keep Gradle caches read-only outside main and avoid
+        # letting Android-only callers save a partial ghostty-vt cache missing the host lib.
+        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
+        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", setup_android)
+        self.assertIn("ghostty-vt-all-", setup_android)
+
+        # Composite actions must not reference steps.*.outputs.* in actions/cache@ path:
+        # because post-job evaluation drops composite step outputs, silently skipping saves.
+        for path in sorted(ACTIONS_DIR.glob("*/action.yml")):
+            for line_no, target, _comment, block in _iter_yaml_steps_with_uses(path):
+                if not target.startswith("actions/cache@"):
+                    continue
+                self.assertNotRegex(
+                    "\n".join(block),
+                    r"path:.*steps\.[^.]+\.outputs\.",
+                    f"{path}:{line_no} actions/cache post-step cannot rely on composite steps.*.outputs.*; use restore+save",
+                )
 
     def test_allure_ci_cache_key_hashes_package_lock(self) -> None:
         workflow_texts = "\n".join(wf.read_text(encoding="utf-8") for wf in sorted(WORKFLOWS_DIR.glob("*.yml")))

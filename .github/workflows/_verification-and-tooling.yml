@@ -2,6 +2,17 @@ name: Verification & Tooling
 
 on:
   workflow_call:
+    inputs:
+      run_tla_verification:
+        description: Whether to run exhaustive TLA+ TLC model checks
+        type: boolean
+        required: false
+        default: true
+      run_python_tooling_tests:
+        description: Whether to run Python script, infra, and viewer unit tests
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -10,6 +21,7 @@ jobs:
   tla-verification:
     name: TLA+ Formal Verification (TLC)
     runs-on: ubuntu-latest
+    if: inputs.run_tla_verification
     timeout-minutes: 10
 
     steps:
@@ -36,6 +48,7 @@ jobs:
   python-tooling-tests:
     name: Python Tooling & Viewer Tests
     runs-on: ubuntu-latest
+    if: inputs.run_python_tooling_tests
     timeout-minutes: 5
 
     steps:

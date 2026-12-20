@@ -27,6 +27,7 @@ import com.appevol.agentsterm.data.ReminderSchedule
 import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.data.Weekday
 import com.appevol.agentsterm.reminders.alarm.ReminderPermissionStatus
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
@@ -597,7 +598,7 @@ class NotesTabScreenTest {
 
     @Test
     fun noteImageThumbnailFallsBackToLoadBytesWhenCachedFileIsUnreadable() {
-        val unreadable = java.io.File.createTempFile("note_unreadable_", ".png")
+        val unreadable = TestIo.newTempFile("note_unreadable_", ".png")
         unreadable.writeBytes(byteArrayOf(1, 2, 3))
         unreadable.setReadable(false)
         var loadCalled = false

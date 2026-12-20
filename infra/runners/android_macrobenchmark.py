@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from infra.process import acquire_file_lock, stream_command
 from infra.reporting.benchmarks import find_benchmark_json_files
+from infra.retry import retry_case
 from infra.runners.android_benchmark_outputs import (
     BENCHMARK_OUTPUT_SUFFIXES,
     BENCHMARK_PROFILE_SUFFIXES,
@@ -19,7 +23,10 @@ from infra.runners.android_benchmark_outputs import (
     pull_benchmark_outputs,
 )
 from infra.runners.android_benchmark_retries import (
+    BenchmarkCaseResult,
+    Case,
     find_retryable_perfetto_failures,
+    is_transient_perfetto_failure,
     publish_junit_to_allure,
     reset_perfetto_on_device,
     retry_transient_perfetto_failures,
@@ -47,13 +54,15 @@ BASELINE_PROFILE_TASK = ":macrobenchmark:connectedBenchmarkProfileAndroidTest"
 BASELINE_PROFILE_TEST_CLASS = "com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator"
 MACROBENCHMARK_TASK = ":macrobenchmark:connectedBenchmarkAndroidTest"
 TARGET_APP_PACKAGE = "com.appevol.agentsterm"
+MACROBENCHMARK_TEST_PACKAGE = "com.appevol.agentsterm.macrobenchmark"
+MACROBENCHMARK_TEST_RUNNER = f"{MACROBENCHMARK_TEST_PACKAGE}/androidx.test.runner.AndroidJUnitRunner"
 
 MACROBENCHMARK_BUILD = Path("android/benchmarks/macro/build")
 MACROBENCHMARK_JUNIT_DIR = MACROBENCHMARK_BUILD / "outputs/androidTest-results/connected"
 MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MACROBENCHMARK_BUILD / "outputs/connected_android_test_additional_output"
 MACROBENCHMARK_ALLURE_DIR = Path("allure-results/android-macrobenchmark")
 MACROBENCHMARK_DIAGNOSTICS_SUITE = "android-macrobenchmark"
-MACROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = ("/sdcard/Android/media/com.appevol.agentsterm.macrobenchmark",)
+MACROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = (f"/sdcard/Android/media/{MACROBENCHMARK_TEST_PACKAGE}",)
 STAGED_BASELINE_PROFILE_DIR = Path("android/app/build/generated/ci-baseline-profile")
 APP_TRACE_DIR_ENV = "APP_TRACE_DIR"
 DEFAULT_APP_TRACE_DIR = Path("app-traces/macrobenchmark")
@@ -61,6 +70,29 @@ DEFAULT_SUPPRESSED_ERRORS = "EMULATOR,LOW-BATTERY"
 
 _RUNNER_CLASS_ARG_PREFIX = "-Pandroid.testInstrumentationRunnerArguments.class="
 _RUNNER_NOT_CLASS_ARG_PREFIX = "-Pandroid.testInstrumentationRunnerArguments.notClass="
+
+_INSTR_STATUS_PREFIX = "INSTRUMENTATION_STATUS: "
+_INSTR_STATUS_CODE_PREFIX = "INSTRUMENTATION_STATUS_CODE: "
+_INSTR_RESULT_PREFIX = "INSTRUMENTATION_RESULT: "
+_INSTR_CODE_PREFIX = "INSTRUMENTATION_CODE: "
+_INSTR_TERMINAL_STATUS_MAP: Dict[int, str] = {
+    0: "passed",
+    -1: "broken",
+    -2: "failed",
+    -3: "skipped",
+    -4: "skipped",
+}
+
+
+@dataclass(frozen=True)
+class InstrumentationParseResult:
+    """Parsed outcomes, durations, and runner metadata from ``am instrument -w -r``."""
+
+    cases: Dict[Case, BenchmarkCaseResult]
+    durations_seconds: Dict[Case, float]
+    in_flight: Tuple[Case, ...]
+    final_code: Optional[int]
+    result_summary: str
 
 
 def _remove_dir_if_exists(path: Path) -> None:
@@ -301,6 +333,580 @@ def _run_gradle_phase(
     return code, baseline
 
 
+class _InstrumentationStreamParser:
+    """Incremental parser for ``adb shell am instrument -w -r`` stdout."""
+
+    def __init__(self, *, clock_fn: Callable[[], float] = time.monotonic) -> None:
+        self._clock_fn = clock_fn
+        self._status_fields: Dict[str, str] = {}
+        self._result_fields: Dict[str, str] = {}
+        self._active_section: Optional[Tuple[Dict[str, str], str]] = None
+        self._start_times: Dict[Case, float] = {}
+        self.cases: Dict[Case, BenchmarkCaseResult] = {}
+        self.durations_seconds: Dict[Case, float] = {}
+        self.final_code: Optional[int] = None
+
+    def _append_field(self, target: Dict[str, str], payload: str) -> None:
+        if "=" in payload:
+            key, _, value = payload.partition("=")
+            target[key] = value
+            self._active_section = (target, key)
+        elif self._active_section is not None and self._active_section[0] is target:
+            prev_key = self._active_section[1]
+            target[prev_key] = f"{target[prev_key]}\n{payload}"
+
+    def feed_line(self, raw_line: str) -> None:
+        line = raw_line.rstrip("\r\n")
+        if line.startswith(_INSTR_STATUS_PREFIX):
+            self._append_field(self._status_fields, line[len(_INSTR_STATUS_PREFIX) :])
+            return
+        if line.startswith(_INSTR_STATUS_CODE_PREFIX):
+            self._active_section = None
+            raw_code = line[len(_INSTR_STATUS_CODE_PREFIX) :].strip()
+            try:
+                status_code = int(raw_code)
+            except ValueError:
+                self._status_fields = {}
+                return
+            cls = self._status_fields.get("class", "").strip()
+            method = self._status_fields.get("test", "").strip()
+            stack = self._status_fields.get("stack", "").strip()
+            self._status_fields = {}
+            if not cls or not method:
+                return
+            case: Case = (cls, method)
+            now = self._clock_fn()
+            if status_code == 1:
+                self._start_times[case] = now
+                return
+            mapped_status = _INSTR_TERMINAL_STATUS_MAP.get(status_code)
+            if mapped_status is None:
+                return
+            # AndroidJUnitRunner emits -1/-2 on failure and may follow with an extra status;
+            # keep failure/error statuses and recorded durations authoritative over a trailing 0.
+            existing = self.cases.get(case)
+            if existing is not None and existing.status in ("failed", "broken") and mapped_status == "passed":
+                self._start_times.pop(case, None)
+                return
+            started_at = self._start_times.pop(case, now)
+            self.durations_seconds[case] = max(0.0, now - started_at)
+            detail = stack if mapped_status in ("failed", "broken") else ""
+            self.cases[case] = BenchmarkCaseResult(case=case, status=mapped_status, detail=detail)
+            return
+        if line.startswith(_INSTR_RESULT_PREFIX):
+            self._append_field(self._result_fields, line[len(_INSTR_RESULT_PREFIX) :])
+            return
+        if line.startswith(_INSTR_CODE_PREFIX):
+            self._active_section = None
+            raw_code = line[len(_INSTR_CODE_PREFIX) :].strip()
+            try:
+                self.final_code = int(raw_code)
+            except ValueError:
+                self.final_code = None
+            return
+        if self._active_section is not None:
+            target, prev_key = self._active_section
+            target[prev_key] = f"{target[prev_key]}\n{line}"
+
+    def finish(self) -> InstrumentationParseResult:
+        summary_parts = [
+            f"{key}={value.strip()}"
+            for key, value in sorted(self._result_fields.items())
+            if key in ("shortMsg", "longMsg", "Error") and value.strip()
+        ]
+        return InstrumentationParseResult(
+            cases=dict(self.cases),
+            durations_seconds=dict(self.durations_seconds),
+            in_flight=tuple(sorted(self._start_times)),
+            final_code=self.final_code,
+            result_summary="; ".join(summary_parts),
+        )
+
+
+def parse_am_instrument_output(
+    output_text: str,
+    *,
+    clock_fn: Callable[[], float] = time.monotonic,
+) -> InstrumentationParseResult:
+    """Parse ``adb shell am instrument -w -r`` text output into structured case results."""
+    parser = _InstrumentationStreamParser(clock_fn=clock_fn)
+    for line in output_text.splitlines():
+        parser.feed_line(line)
+    return parser.finish()
+
+
+def extract_runner_filter_args(
+    *,
+    class_filter: Optional[str] = None,
+    extra_gradle_args: Sequence[str] = (),
+    exclude_baseline_profile_generator: bool = True,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Resolve ``(class_filter, not_class_filter)`` from CLI flags and Gradle-style ``-P`` args."""
+    resolved_class = class_filter.strip() if class_filter else ""
+    resolved_not_class = ""
+    for arg in extra_gradle_args:
+        if arg.startswith(_RUNNER_CLASS_ARG_PREFIX):
+            resolved_class = arg[len(_RUNNER_CLASS_ARG_PREFIX) :].strip()
+        elif arg.startswith(_RUNNER_NOT_CLASS_ARG_PREFIX):
+            resolved_not_class = arg[len(_RUNNER_NOT_CLASS_ARG_PREFIX) :].strip()
+    if not resolved_class and not resolved_not_class and exclude_baseline_profile_generator:
+        resolved_not_class = BASELINE_PROFILE_TEST_CLASS
+    return (resolved_class or None), (resolved_not_class or None)
+
+
+def build_am_instrument_command(
+    *,
+    suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
+    class_filter: Optional[str] = None,
+    not_class_filter: Optional[str] = None,
+) -> List[str]:
+    """Build the ``adb shell am instrument -w -r`` command for prebuilt macrobenchmark APKs."""
+    # Quote `-e` argument values for the remote `/system/bin/sh` so `#` and `,` are passed verbatim.
+    cmd: List[str] = ["adb", "shell", "am", "instrument", "-w", "-r"]
+    if suppress_errors:
+        cmd.extend(["-e", "androidx.benchmark.suppressErrors", shlex.quote(suppress_errors)])
+    if class_filter:
+        cmd.extend(["-e", "class", shlex.quote(class_filter)])
+    if not_class_filter:
+        cmd.extend(["-e", "notClass", shlex.quote(not_class_filter)])
+    cmd.append(MACROBENCHMARK_TEST_RUNNER)
+    return cmd
+
+
+def install_macrobenchmark_apks(*, app_apk: Path, test_apk: Path) -> None:
+    """Clean-install prebuilt `:app:benchmark` and `:macrobenchmark:benchmark` APKs."""
+    for pkg in (TARGET_APP_PACKAGE, MACROBENCHMARK_TEST_PACKAGE):
+        _uninstall_target_package(pkg)
+    subprocess.run(["adb", "install", "-r", "-t", "-g", str(app_apk)], check=True, timeout=120)
+    subprocess.run(["adb", "install", "-r", "-t", "-g", str(test_apk)], check=True, timeout=120)
+
+
+def write_junit_xml(
+    result: InstrumentationParseResult,
+    output_path: Path,
+    *,
+    suite_name: str = "macrobenchmark",
+) -> None:
+    """Write parsed ``am instrument`` case results as JUnit XML for Allure/retry reuse."""
+    failures = sum(1 for item in result.cases.values() if item.status == "failed")
+    errors = sum(1 for item in result.cases.values() if item.status == "broken")
+    skipped = sum(1 for item in result.cases.values() if item.status == "skipped")
+    total_time = sum(result.durations_seconds.values())
+    suite_el = ET.Element(
+        "testsuite",
+        attrib={
+            "name": suite_name,
+            "tests": str(len(result.cases)),
+            "failures": str(failures),
+            "errors": str(errors),
+            "skipped": str(skipped),
+            "time": f"{total_time:.3f}",
+        },
+    )
+    for case in sorted(result.cases):
+        item = result.cases[case]
+        duration = result.durations_seconds.get(case, 0.0)
+        case_el = ET.SubElement(
+            suite_el,
+            "testcase",
+            attrib={
+                "classname": case[0],
+                "name": case[1],
+                "time": f"{duration:.3f}",
+            },
+        )
+        if item.status == "failed":
+            msg = item.detail.splitlines()[0] if item.detail else "Instrumentation test failed"
+            fail_el = ET.SubElement(case_el, "failure", attrib={"message": msg})
+            fail_el.text = item.detail
+        elif item.status == "broken":
+            msg = item.detail.splitlines()[0] if item.detail else "Instrumentation test error"
+            err_el = ET.SubElement(case_el, "error", attrib={"message": msg})
+            err_el.text = item.detail
+        elif item.status == "skipped":
+            ET.SubElement(case_el, "skipped")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(suite_el).write(output_path, encoding="utf-8", xml_declaration=True)
+
+
+def _stream_instrument_command(
+    cmd: Sequence[str],
+    *,
+    log_path: Path,
+    cwd: Path,
+    clock_fn: Callable[[], float] = time.monotonic,
+) -> Tuple[int, str, InstrumentationParseResult]:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    parser = _InstrumentationStreamParser(clock_fn=clock_fn)
+    lines: List[str] = []
+    with log_path.open("w", encoding="utf-8") as log_file, subprocess.Popen(
+        list(cmd),
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            log_file.write(line)
+            lines.append(line)
+            parser.feed_line(line)
+        exit_code = proc.wait()
+    return exit_code, "".join(lines), parser.finish()
+
+
+def _validate_instrument_result(
+    exit_code: int,
+    parsed: InstrumentationParseResult,
+    *,
+    expected_single_case: Optional[Case] = None,
+) -> Optional[str]:
+    if exit_code != 0:
+        return f"am instrument exited {exit_code}"
+    if parsed.final_code != -1:
+        suffix = f" ({parsed.result_summary})" if parsed.result_summary else ""
+        return f"am instrument terminated with INSTRUMENTATION_CODE={parsed.final_code}{suffix}"
+    if parsed.in_flight:
+        return f"am instrument did not finish in-flight test(s): {list(parsed.in_flight)}"
+    if not parsed.cases:
+        return "am instrument completed without reporting any test cases"
+    if expected_single_case is not None and list(parsed.cases) != [expected_single_case]:
+        return f"Requested {expected_single_case} but am instrument ran {list(parsed.cases)}"
+    return None
+
+
+def _run_prebuilt_phase(
+    *,
+    app_apk: Path,
+    test_apk: Path,
+    suppress_errors: str,
+    class_filter: Optional[str],
+    not_class_filter: Optional[str],
+    log_path: Path,
+    junit_subdir: Path,
+    additional_output_subdir: Path,
+    allure_dir: Path,
+    diagnostics_dir: Path,
+    repo_root: Path,
+    stream_instrument_fn: Optional[Callable[..., Tuple[int, str, InstrumentationParseResult]]] = None,
+    install_fn: Optional[Callable[..., None]] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> Tuple[int, Optional[EmulatorBaseline]]:
+    resolved_stream_fn = stream_instrument_fn if stream_instrument_fn is not None else _stream_instrument_command
+    resolved_install_fn = install_fn if install_fn is not None else install_macrobenchmark_apks
+    baseline: Optional[EmulatorBaseline] = None
+    try:
+        wait_for_device()
+        resolved_install_fn(app_apk=app_apk, test_apk=test_apk)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print(f"ERROR: Failed to install prebuilt macrobenchmark APKs: {exc}", file=sys.stderr)
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+            label="macrobenchmark-install-failure",
+            reason=f"Prebuilt macrobenchmark APK install failed: {exc}",
+            baseline=baseline,
+            wait_timeout_seconds=15,
+            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir=additional_output_subdir,
+            gradle_log=log_path if log_path.is_file() else None,
+            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+        )
+        return 1, baseline
+
+    cmd = build_am_instrument_command(
+        suppress_errors=suppress_errors,
+        class_filter=class_filter,
+        not_class_filter=not_class_filter,
+    )
+    exit_code = 1
+    log_text = ""
+    parsed = InstrumentationParseResult(
+        cases={},
+        durations_seconds={},
+        in_flight=(),
+        final_code=None,
+        result_summary="",
+    )
+    validation_error: Optional[str] = None
+    for attempt in (1, 2):
+        prepare_device()
+        clean_device_benchmark_outputs(MACROBENCHMARK_DEVICE_MEDIA_DIRS)
+        baseline = safe_capture_baseline()
+        _remove_dir_if_exists(junit_subdir)
+        _remove_dir_if_exists(additional_output_subdir)
+        exit_code, log_text, parsed = resolved_stream_fn(cmd, log_path=log_path, cwd=repo_root)
+        validation_error = _validate_instrument_result(exit_code, parsed)
+        if validation_error is None:
+            break
+        if attempt == 1 and is_transient_adb_sync_error(log_text):
+            print(
+                "Transient ADB sync/offline error during macrobenchmark (prebuilt APK); "
+                "capturing emulator diagnostics, waiting for device, and retrying once.",
+                file=sys.stderr,
+            )
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                label=f"macrobenchmark-attempt-{attempt}-transient-adb-drop",
+                reason=f"Transient ADB sync/offline error during prebuilt macrobenchmark ({validation_error})",
+                baseline=baseline,
+                wait_fn=wait_for_device,
+                device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=additional_output_subdir,
+                gradle_log=log_path,
+                junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+            )
+            continue
+        break
+
+    if parsed.cases:
+        write_junit_xml(parsed, junit_subdir / "TEST-macrobenchmark.xml")
+
+    if validation_error is not None:
+        print(f"ERROR: Prebuilt macrobenchmark failed: {validation_error}", file=sys.stderr)
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+            label="macrobenchmark-instrumentation-failure",
+            reason=f"Prebuilt macrobenchmark failed: {validation_error}",
+            baseline=baseline,
+            wait_timeout_seconds=15,
+            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir=additional_output_subdir,
+            gradle_log=log_path,
+            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+        )
+        publish_junit_to_allure(
+            junit_subdir,
+            allure_dir,
+            parent_suite="Android Macrobenchmarks",
+            framework="android-junit",
+            tags=("android-macrobenchmark",),
+        )
+        return 1, baseline
+
+    failed = [item for item in parsed.cases.values() if item.status in ("failed", "broken")]
+    if failed and all(is_transient_perfetto_failure(item.detail) for item in failed):
+        retry_cases = [item.case for item in failed]
+        case_names = ", ".join(f"{cls}.{method}" for cls, method in retry_cases)
+        print(
+            f"Transient Perfetto failure in {len(retry_cases)} macrobenchmark case(s) ({case_names}); "
+            "running isolated retries.",
+            file=sys.stderr,
+        )
+        publish_junit_to_allure(
+            junit_subdir,
+            allure_dir,
+            parent_suite="Android Macrobenchmarks",
+            framework="android-junit",
+            tags=("android-macrobenchmark",),
+            attempt=0,
+        )
+        original_dir = additional_output_subdir / "original"
+        _remove_dir_if_exists(original_dir)
+        initial_pull = pull_benchmark_outputs(
+            MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            original_dir,
+            suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+            wait_fn=wait_for_device,
+        )
+        if initial_pull.pulled:
+            print(
+                f"Pulled {len(initial_pull.pulled)} initial partial macrobenchmark output file(s) into {original_dir}.",
+            )
+        if initial_pull.failed:
+            for remote_path, detail in initial_pull.failed:
+                print(
+                    f"ERROR: Failed to pull initial partial macrobenchmark output {remote_path}: {detail}",
+                    file=sys.stderr,
+                )
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                label="macrobenchmark-initial-partial-pull-failure",
+                reason=f"Failed to pull {len(initial_pull.failed)} initial partial macrobenchmark output file(s)",
+                baseline=baseline,
+                wait_timeout_seconds=15,
+                device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=additional_output_subdir,
+                gradle_log=log_path,
+                junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+            )
+            return 1, baseline
+
+        all_recovered = True
+        for case_idx, case in enumerate(retry_cases, start=1):
+            cls, method = case
+            case_name = f"{cls}.{method}"
+            case_cmd = build_am_instrument_command(
+                suppress_errors=suppress_errors,
+                class_filter=f"{cls}#{method}",
+            )
+            case_output_dir = additional_output_subdir / f"recovered-{case_idx}"
+
+            def _run_attempt(
+                retry_attempt: int,
+                *,
+                _case: Case = case,
+                _case_idx: int = case_idx,
+                _case_name: str = case_name,
+                _case_cmd: List[str] = case_cmd,
+                _case_output_dir: Path = case_output_dir,
+            ) -> Optional[str]:
+                reset_perfetto_on_device(sleep_fn=sleep_fn)
+                prepare_device()
+                clean_device_benchmark_outputs(MACROBENCHMARK_DEVICE_MEDIA_DIRS)
+                _remove_dir_if_exists(junit_subdir)
+                attempt_log = (
+                    log_path.parent / f"{log_path.stem}-retry-{_case_idx}-attempt-{retry_attempt}{log_path.suffix}"
+                )
+                a_code, _a_log, a_parsed = resolved_stream_fn(_case_cmd, log_path=attempt_log, cwd=repo_root)
+                a_err = _validate_instrument_result(a_code, a_parsed, expected_single_case=_case)
+                if a_err is not None:
+                    print(
+                        f"Invalid isolated macrobenchmark retry for {_case_name} (attempt {retry_attempt}): {a_err}",
+                        file=sys.stderr,
+                    )
+                    capture_failure_diagnostics(
+                        diagnostics_dir=diagnostics_dir,
+                        suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                        label=f"macrobenchmark-perfetto-retry-{_case_idx}-attempt-{retry_attempt}-invalid",
+                        reason=f"Invalid isolated retry for {_case_name} on attempt {retry_attempt}: {a_err}",
+                        baseline=baseline,
+                        wait_timeout_seconds=15,
+                        device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        additional_output_dir=additional_output_subdir,
+                        gradle_log=attempt_log,
+                        junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                    )
+                    return None
+                write_junit_xml(a_parsed, junit_subdir / "TEST-macrobenchmark.xml")
+                publish_junit_to_allure(
+                    junit_subdir,
+                    allure_dir,
+                    parent_suite="Android Macrobenchmarks",
+                    framework="android-junit",
+                    tags=("android-macrobenchmark",),
+                    attempt=retry_attempt,
+                )
+                status = a_parsed.cases[_case].status
+                if status == "passed":
+                    _remove_dir_if_exists(_case_output_dir)
+                    pull_result = pull_benchmark_outputs(
+                        MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        _case_output_dir,
+                        suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+                        wait_fn=wait_for_device,
+                    )
+                    if pull_result.failed:
+                        for remote_path, detail in pull_result.failed:
+                            print(
+                                f"ERROR: Failed to pull recovered macrobenchmark output {remote_path}: {detail}",
+                                file=sys.stderr,
+                            )
+                        capture_failure_diagnostics(
+                            diagnostics_dir=diagnostics_dir,
+                            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                            label=f"macrobenchmark-perfetto-retry-{_case_idx}-attempt-{retry_attempt}-pull-failure",
+                            reason=f"Failed to pull recovered outputs for {_case_name} on attempt {retry_attempt}",
+                            baseline=baseline,
+                            wait_timeout_seconds=15,
+                            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                            additional_output_dir=additional_output_subdir,
+                            gradle_log=attempt_log,
+                            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                        )
+                        _remove_dir_if_exists(_case_output_dir)
+                        return None
+                else:
+                    capture_failure_diagnostics(
+                        diagnostics_dir=diagnostics_dir,
+                        suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                        label=f"macrobenchmark-perfetto-retry-{_case_idx}-attempt-{retry_attempt}-failure",
+                        reason=f"Isolated retry {retry_attempt} failed for {_case_name} ({status})",
+                        baseline=baseline,
+                        wait_timeout_seconds=15,
+                        device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        additional_output_dir=additional_output_subdir,
+                        gradle_log=attempt_log,
+                        junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                    )
+                return status
+
+            if not retry_case(case_name, _run_attempt):
+                _remove_dir_if_exists(case_output_dir)
+                all_recovered = False
+
+        return (0 if all_recovered else 1), baseline
+
+    if failed:
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+            label="macrobenchmark-test-failure",
+            reason=f"{len(failed)} prebuilt macrobenchmark case(s) failed",
+            baseline=baseline,
+            wait_timeout_seconds=15,
+            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir=additional_output_subdir,
+            gradle_log=log_path,
+            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+        )
+        publish_junit_to_allure(
+            junit_subdir,
+            allure_dir,
+            parent_suite="Android Macrobenchmarks",
+            framework="android-junit",
+            tags=("android-macrobenchmark",),
+        )
+        return 1, baseline
+
+    pull_result = pull_benchmark_outputs(
+        MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+        additional_output_subdir,
+        suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+        wait_fn=wait_for_device,
+    )
+    if pull_result.pulled:
+        print(f"Pulled {len(pull_result.pulled)} macrobenchmark output file(s) via adb pull.")
+    code = 0
+    if pull_result.failed:
+        for remote_path, detail in pull_result.failed:
+            print(
+                f"ERROR: Failed to pull macrobenchmark output {remote_path}: {detail}",
+                file=sys.stderr,
+            )
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+            label="macrobenchmark-adb-pull-failure",
+            reason=f"Failed to pull {len(pull_result.failed)} macrobenchmark output file(s) via adb pull",
+            baseline=baseline,
+            wait_timeout_seconds=15,
+            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir=additional_output_subdir,
+            gradle_log=log_path,
+            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+        )
+        code = 1
+
+    publish_junit_to_allure(
+        junit_subdir,
+        allure_dir,
+        parent_suite="Android Macrobenchmarks",
+        framework="android-junit",
+        tags=("android-macrobenchmark",),
+    )
+    return code, baseline
+
+
 def run_android_macrobenchmark(
     extra_gradle_args: Sequence[str] = (),
     *,
@@ -309,11 +915,28 @@ def run_android_macrobenchmark(
     generate_baseline_profile: bool = True,
     baseline_profile_dir: Optional[Path] = None,
     staged_profile_dir: Optional[Path] = None,
+    app_apk: Optional[Path] = None,
+    test_apk: Optional[Path] = None,
+    class_filter: Optional[str] = None,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Acquire the VM-wide emulator lock, generate unobfuscated baseline profiles, and run macrobenchmarks."""
+    if (app_apk is None) != (test_apk is None):
+        print("ERROR: --app-apk and --test-apk must be provided together", file=sys.stderr)
+        return 2
+    use_prebuilt_apks = app_apk is not None and test_apk is not None
+    if use_prebuilt_apks and generate_baseline_profile and baseline_profile_dir is None:
+        print("ERROR: --app-apk/--test-apk require --skip-profile-gen (or --baseline-profile-dir)", file=sys.stderr)
+        return 2
+    if use_prebuilt_apks:
+        assert app_apk is not None and test_apk is not None
+        for apk_path, label in ((app_apk, "macrobenchmark app APK"), (test_apk, "macrobenchmark test APK")):
+            if not apk_path.is_file():
+                print(f"ERROR: Missing {label}: {apk_path}", file=sys.stderr)
+                return 1
+
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
         diagnostics_dir = diagnostics_dir_for(repo_root, MACROBENCHMARK_DIAGNOSTICS_SUITE)
         clean_diagnostics_dir(diagnostics_dir)
@@ -387,27 +1010,50 @@ def run_android_macrobenchmark(
             _uninstall_target_package()
 
         benchmark_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
-        benchmark_cmd = build_gradle_command(
-            suppress_errors=suppress_errors,
-            disable_utp_additional_test_output=disable_utp_additional_test_output,
-            baseline_profile_dir=active_profile_dir,
-            exclude_baseline_profile_generator=True,
-            extra_gradle_args=extra_gradle_args,
-        )
-        code, baseline = _run_gradle_phase(
-            phase_name="macrobenchmark",
-            task_name=MACROBENCHMARK_TASK,
-            cmd=benchmark_cmd,
-            log_path=benchmark_log_path,
-            junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmark",
-            additional_output_subdir=benchmark_output_dir,
-            allure_dir=allure_dir,
-            diagnostics_dir=diagnostics_dir,
-            disable_utp_additional_test_output=disable_utp_additional_test_output,
-            pull_suffixes=BENCHMARK_OUTPUT_SUFFIXES,
-            repo_root=repo_root,
-            sleep_fn=sleep_fn,
-        )
+        if use_prebuilt_apks:
+            assert app_apk is not None and test_apk is not None
+            resolved_class, resolved_not_class = extract_runner_filter_args(
+                class_filter=class_filter,
+                extra_gradle_args=extra_gradle_args,
+                exclude_baseline_profile_generator=True,
+            )
+            benchmark_log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/am-instrument.log"
+            code, baseline = _run_prebuilt_phase(
+                app_apk=app_apk,
+                test_apk=test_apk,
+                suppress_errors=suppress_errors,
+                class_filter=resolved_class,
+                not_class_filter=resolved_not_class,
+                log_path=benchmark_log_path,
+                junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmark",
+                additional_output_subdir=benchmark_output_dir,
+                allure_dir=allure_dir,
+                diagnostics_dir=diagnostics_dir,
+                repo_root=repo_root,
+                sleep_fn=sleep_fn,
+            )
+        else:
+            benchmark_cmd = build_gradle_command(
+                suppress_errors=suppress_errors,
+                disable_utp_additional_test_output=disable_utp_additional_test_output,
+                baseline_profile_dir=active_profile_dir,
+                exclude_baseline_profile_generator=True,
+                extra_gradle_args=extra_gradle_args,
+            )
+            code, baseline = _run_gradle_phase(
+                phase_name="macrobenchmark",
+                task_name=MACROBENCHMARK_TASK,
+                cmd=benchmark_cmd,
+                log_path=benchmark_log_path,
+                junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmark",
+                additional_output_subdir=benchmark_output_dir,
+                allure_dir=allure_dir,
+                diagnostics_dir=diagnostics_dir,
+                disable_utp_additional_test_output=disable_utp_additional_test_output,
+                pull_suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+                repo_root=repo_root,
+                sleep_fn=sleep_fn,
+            )
 
         resolved_trace_dir = (
             trace_dir
@@ -424,11 +1070,12 @@ def run_android_macrobenchmark(
             return code
         json_files = find_benchmark_json_files(repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR)
         if not json_files:
+            runner_label = "am instrument (prebuilt APKs)" if use_prebuilt_apks else MACROBENCHMARK_TASK
             capture_failure_diagnostics(
                 diagnostics_dir=diagnostics_dir,
                 suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
                 label="missing-json",
-                reason=f"{MACROBENCHMARK_TASK} exited 0 without producing *-benchmarkData.json",
+                reason=f"{runner_label} exited 0 without producing *-benchmarkData.json",
                 baseline=baseline,
                 device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
                 additional_output_dir=repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
@@ -436,7 +1083,7 @@ def run_android_macrobenchmark(
                 junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
             )
             print(
-                f"ERROR: {MACROBENCHMARK_TASK} succeeded but produced no *-benchmarkData.json under "
+                f"ERROR: {runner_label} succeeded but produced no *-benchmarkData.json under "
                 f"{repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR}",
                 file=sys.stderr,
             )
@@ -480,6 +1127,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Destination directory for merged Phase 1 baseline-prof.txt and startup-prof.txt.",
     )
     parser.add_argument(
+        "--app-apk",
+        type=Path,
+        default=None,
+        help="Prebuilt :app:benchmark APK to install and test via `adb shell am instrument` (skips Gradle).",
+    )
+    parser.add_argument(
+        "--test-apk",
+        type=Path,
+        default=None,
+        help="Prebuilt :macrobenchmark:benchmark APK to install and test via `adb shell am instrument` (skips Gradle).",
+    )
+    parser.add_argument(
+        "--class-filter",
+        default=None,
+        help="Comma-separated AndroidJUnitRunner class/method filter (used in prebuilt-APK mode).",
+    )
+    parser.add_argument(
         "--trace-dir",
         type=Path,
         default=None,
@@ -494,5 +1158,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         generate_baseline_profile=not args.skip_profile_gen,
         baseline_profile_dir=args.baseline_profile_dir,
         staged_profile_dir=args.staged_profile_dir,
+        app_apk=args.app_apk,
+        test_apk=args.test_apk,
+        class_filter=args.class_filter,
         trace_dir=args.trace_dir,
     )

@@ -1,7 +1,8 @@
 name: Rust daemon build and test
 description: >-
-  Run Rust daemon formatting, Clippy, unit/integration tests with Allure and
-  Perfetto trace uploads, and optional static Linux musl release binary builds.
+  Run Rust daemon unit/integration tests with Allure and Perfetto trace uploads,
+  and optional static Linux musl release binary builds. Formatting and Clippy
+  run unconditionally in static-checks (scripts/static-checks.sh).
 
 inputs:
   binary-changed:
@@ -18,14 +19,6 @@ runs:
       uses: ./.github/actions/setup-rust
       with:
         key-prefix: cargo
-
-    - name: Check formatting and Clippy
-      shell: bash
-      working-directory: daemon
-      run: |
-        cargo fmt --check
-        cargo clippy --all-targets -- -D warnings
-        cargo clippy --all-targets --all-features -- -D warnings
 
     - name: Run Rust daemon unit and integration tests
       shell: bash

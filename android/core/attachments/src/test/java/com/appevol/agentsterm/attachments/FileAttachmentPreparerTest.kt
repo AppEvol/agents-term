@@ -3,8 +3,8 @@ package com.appevol.agentsterm.attachments
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.exifinterface.media.ExifInterface
+import com.appevol.agentsterm.testing.TestIo
 import java.io.ByteArrayOutputStream
-import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -108,7 +108,7 @@ class FileAttachmentPreparerTest {
 
     @Test
     fun prepareRotatesImageThumbnailAccordingToExifOrientation() {
-        val jpegFile = File.createTempFile("exif_file_", ".jpg")
+        val jpegFile = TestIo.newTempFile("exif_file_", ".jpg")
         try {
             jpegFile.outputStream().use { out ->
                 Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)

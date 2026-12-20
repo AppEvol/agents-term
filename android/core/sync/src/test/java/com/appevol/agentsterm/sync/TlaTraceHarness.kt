@@ -14,9 +14,9 @@ import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
-import java.io.File
-import java.nio.file.Files
-import java.util.concurrent.TimeUnit
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
+import com.appevol.agentsterm.testing.TestSandbox
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestDispatcher
@@ -28,20 +28,11 @@ import okhttp3.WebSocket
 import okio.ByteString
 
 internal object TlcTraceValidator {
-    private val repoRoot: File by lazy { locateRepoRoot() }
-
     private val tlaJarPath: String by lazy {
-        val script = File(repoRoot, "scripts/run-tla-checks.sh")
-        check(script.isFile) { "Missing TLA runner script at ${script.absolutePath}" }
-        val proc =
-            ProcessBuilder(script.absolutePath, "--ensure-jar")
-                .directory(repoRoot)
-                .redirectErrorStream(true)
-                .start()
-        val output = proc.inputStream.bufferedReader().readText().trim()
-        val finished = proc.waitFor(120, TimeUnit.SECONDS)
-        check(finished && proc.exitValue() == 0) {
-            "Failed to prepare tla2tools.jar (exit=${if (finished) proc.exitValue() else -1}):\n$output"
+        val result = TestIo.runRepoScript(RepoTestInput.TLA_RUNNER_SCRIPT, "--ensure-jar")
+        val output = result.output.trim()
+        check(!result.timedOut && result.exitCode == 0) {
+            "Failed to prepare tla2tools.jar (exit=${result.exitCode}):\n$output"
         }
         output.lineSequence().last().trim()
     }
@@ -51,45 +42,27 @@ internal object TlcTraceValidator {
         label: String,
         specName: String = "TabHistorySyncTrace",
     ) {
-        val workDir = Files.createTempDirectory("tla-trace-$label-").toFile()
-        val metaDir = File(workDir, "meta").apply { mkdirs() }
-        try {
-            File(workDir, "TraceData.tla").writeText(traceModuleSource)
-            val specDir = File(repoRoot, "specs/tla")
-            val proc =
-                ProcessBuilder(
-                        "java",
-                        "-XX:+UseParallelGC",
-                        "-DTLA-Library=${workDir.absolutePath}:${specDir.absolutePath}",
-                        "-cp",
-                        tlaJarPath,
-                        "tlc2.TLC",
-                        "-workers",
-                        "1",
-                        "-cleanup",
-                        "-metadir",
-                        metaDir.absolutePath,
-                        "-config",
-                        File(specDir, "$specName.cfg").absolutePath,
-                        File(specDir, "$specName.tla").absolutePath,
-                    )
-                    .directory(repoRoot)
-                    .redirectErrorStream(true)
-                    .start()
-            val output = proc.inputStream.bufferedReader().readText()
-            val finished = proc.waitFor(60, TimeUnit.SECONDS)
-            if (!finished || proc.exitValue() != 0) {
-                val lines = output.lines()
+        TestSandbox.create("tla-trace-$label-").use { sandbox ->
+            val metaDir = sandbox.dir("meta")
+            sandbox.file("TraceData.tla").writeText(traceModuleSource)
+            val result =
+                TestIo.runTlc(
+                    tlaJarPath = tlaJarPath,
+                    specName = specName,
+                    workDir = sandbox.root,
+                    metaDir = metaDir,
+                    timeoutSeconds = 60,
+                )
+            if (result.timedOut || result.exitCode != 0) {
+                val lines = result.output.lines()
                 val errors = lines.filter { it.startsWith("Error:") }.joinToString("\n")
                 val tail = lines.takeLast(20).joinToString("\n")
-                val stepSnippet = extractTraceSnippet(traceModuleSource, output)
+                val stepSnippet = extractTraceSnippet(traceModuleSource, result.output)
                 throw AssertionError(
                     "TLC trace validation failed for '$label' " +
-                        "(exit=${if (finished) proc.exitValue() else -1}):\n$errors\n---\n$tail$stepSnippet",
+                        "(exit=${result.exitCode}):\n$errors\n---\n$tail$stepSnippet",
                 )
             }
-        } finally {
-            workDir.deleteRecursively()
         }
     }
 
@@ -107,17 +80,6 @@ internal object TlcTraceValidator {
         val from = (pos - 800).coerceAtLeast(0)
         val to = (pos + 900).coerceAtMost(traceModuleSource.length)
         return "\nTrace around step $stepIndex:\n" + traceModuleSource.substring(from, to)
-    }
-
-    private fun locateRepoRoot(): File {
-        var dir: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
-        while (dir != null) {
-            if (File(dir, "specs/tla/TabHistorySyncTrace.tla").isFile) {
-                return dir
-            }
-            dir = dir.parentFile
-        }
-        error("Could not locate repository root containing specs/tla/TabHistorySyncTrace.tla")
     }
 }
 

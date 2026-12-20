@@ -352,15 +352,56 @@ build_host_jni() {
   printf '%s' "$expected_stamp" > "$stamp_file"
 }
 
+resolve_android_abis() {
+  local spec="${GHOSTTY_VT_ANDROID_ABIS:-arm64-v8a,x86_64,armeabi-v7a}"
+  if [[ "$spec" == ,* || "$spec" == *, || "$spec" == *,,* ]]; then
+    echo "ERROR: invalid GHOSTTY_VT_ANDROID_ABIS='$spec' (empty ABI entry)" >&2
+    exit 2
+  fi
+  local -a raw=()
+  IFS=',' read -r -a raw <<< "$spec"
+  ANDROID_ABIS=()
+  local abi seen existing
+  for abi in "${raw[@]}"; do
+    case "$abi" in
+      arm64-v8a | x86_64 | armeabi-v7a) ;;
+      *)
+        echo "ERROR: unsupported Android ABI '$abi' in GHOSTTY_VT_ANDROID_ABIS (expected comma-separated subset of arm64-v8a,x86_64,armeabi-v7a)" >&2
+        exit 2
+        ;;
+    esac
+    seen=0
+    if [ "${#ANDROID_ABIS[@]}" -gt 0 ]; then
+      for existing in "${ANDROID_ABIS[@]}"; do
+        if [ "$existing" = "$abi" ]; then
+          seen=1
+          break
+        fi
+      done
+    fi
+    if [ "$seen" -eq 0 ]; then
+      ANDROID_ABIS+=("$abi")
+    fi
+  done
+}
+
+if [ "$MODE" = "all" ] || [ "$MODE" = "android" ]; then
+  resolve_android_abis
+fi
+
 if [ "$MODE" = "all" ] || [ "$MODE" = "host" ]; then
   build_host_jni
 fi
 
 if [ "$MODE" = "all" ] || [ "$MODE" = "android" ]; then
   NDK_HOME="$(resolve_ndk_home)"
-  build_android_abi "arm64-v8a" "aarch64-linux-android" "aarch64-linux-android" "$NDK_HOME"
-  build_android_abi "x86_64" "x86_64-linux-android" "x86_64-linux-android" "$NDK_HOME"
-  build_android_abi "armeabi-v7a" "arm-linux-androideabi" "armv7a-linux-androideabi" "$NDK_HOME"
+  for abi in "${ANDROID_ABIS[@]}"; do
+    case "$abi" in
+      arm64-v8a) build_android_abi "arm64-v8a" "aarch64-linux-android" "aarch64-linux-android" "$NDK_HOME" ;;
+      x86_64) build_android_abi "x86_64" "x86_64-linux-android" "x86_64-linux-android" "$NDK_HOME" ;;
+      armeabi-v7a) build_android_abi "armeabi-v7a" "arm-linux-androideabi" "armv7a-linux-androideabi" "$NDK_HOME" ;;
+    esac
+  done
 fi
 
 echo "==> libghostty-vt JNI artifacts ready under $OUT_ROOT"

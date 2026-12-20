@@ -2,8 +2,8 @@ package com.appevol.agentsterm.attachments
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.appevol.agentsterm.testing.TestIo
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -152,7 +152,7 @@ class VmInlineImageStoreTest {
         assertEquals(1, fetches.get())
         assertNotNull(store.bytesForShare("tab_1", "/tmp/shared.png"))
 
-        val folder = File(tempFolder.root, VmInlineImageStore.CACHE_FOLDER)
+        val folder = TestIo.childWithin(tempFolder.root, VmInlineImageStore.CACHE_FOLDER)
         assertTrue(folder.listFiles().orEmpty().isNotEmpty())
         now += 2_000L
         store.pruneDiskCache()

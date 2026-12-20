@@ -293,6 +293,7 @@ def build_unittest_command(
 def run_android_release_e2e(
     extra_gradle_args: Sequence[str] = (),
     *,
+    build_only: bool = False,
     skip_build: bool = False,
     record_perfetto: bool = True,
     trace_dir: Optional[Path] = None,
@@ -306,6 +307,35 @@ def run_android_release_e2e(
     repo_root: Path = Path("."),
 ) -> int:
     """Build, install, and execute the host-driven Release APK E2E suite on the emulator."""
+    if build_only and skip_build:
+        print("ERROR: --build-only and --skip-build are mutually exclusive", file=sys.stderr)
+        return 2
+
+    app_apk = repo_root / DEFAULT_APP_APK
+    mapping_file = repo_root / DEFAULT_MAPPING_FILE
+    helper_apk = repo_root / DEFAULT_HELPER_APK
+    gradle_log = repo_root / "android/app/build/ci-release-e2e/gradle-assemble.log"
+
+    if build_only:
+        gradle_cmd = build_gradle_assemble_command(
+            update_server_port=update_server_port,
+            extra_gradle_args=extra_gradle_args,
+        )
+        gradle_log.parent.mkdir(parents=True, exist_ok=True)
+        build_code, _ = stream_command(gradle_cmd, log_path=gradle_log, cwd=repo_root)
+        if build_code != 0:
+            print(f"ERROR: Gradle assembleReleaseE2e failed (exit {build_code})", file=sys.stderr)
+            return build_code
+        for required_path, label in (
+            (app_apk, "releaseE2e APK"),
+            (mapping_file, "R8 mapping file"),
+            (helper_apk, "release-e2e helper APK"),
+        ):
+            if not required_path.is_file():
+                print(f"ERROR: Missing {label}: {required_path}", file=sys.stderr)
+                return 1
+        return 0
+
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
         diagnostics_dir = diagnostics_dir_for(repo_root, RELEASE_E2E_DIAGNOSTICS_SUITE)
         clean_diagnostics_dir(diagnostics_dir)
@@ -319,11 +349,7 @@ def run_android_release_e2e(
             if trace_dir is not None
             else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
         )
-        app_apk = repo_root / DEFAULT_APP_APK
-        mapping_file = repo_root / DEFAULT_MAPPING_FILE
-        helper_apk = repo_root / DEFAULT_HELPER_APK
         resolved_daemon_binary = daemon_binary if daemon_binary is not None else (repo_root / DEFAULT_DAEMON_BINARY)
-        gradle_log = repo_root / "android/app/build/ci-release-e2e/gradle-assemble.log"
 
         if not skip_build:
             gradle_cmd = build_gradle_assemble_command(
@@ -411,6 +437,11 @@ def run_android_release_e2e(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--build-only",
+        action="store_true",
+        help="Assemble :app:releaseE2e and :release-e2e APKs without touching the emulator or Docker VM.",
+    )
+    parser.add_argument(
         "--skip-build",
         action="store_true",
         help="Reuse already-built :app:releaseE2e and :release-e2e APKs instead of running Gradle.",
@@ -450,6 +481,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args, extra = parser.parse_known_args(list(argv) if argv is not None else None)
     return run_android_release_e2e(
         extra,
+        build_only=args.build_only,
         skip_build=args.skip_build,
         record_perfetto=not args.no_perfetto,
         trace_dir=args.trace_dir,

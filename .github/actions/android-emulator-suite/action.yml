@@ -22,6 +22,24 @@ inputs:
     description: Download daemon binaries and start/stop the zero-dependency Docker E2E VM.
     required: false
     default: 'false'
+  skip-android-setup:
+    description: Skip setup-android (for prebuilt-APK suites that only need adb and the emulator).
+    required: false
+    default: 'false'
+  download-artifact-name:
+    description: Optional artifact name to download before running the emulator (e.g. prebuilt APKs).
+    required: false
+    default: ''
+  download-artifact-path:
+    description: Destination directory for download-artifact-name.
+    required: false
+    default: ''
+  prebuild-script:
+    description: >-
+      Optional command to run before booting the emulator. Runs in parallel with
+      `docker-vm start` when with-docker-vm is true.
+    required: false
+    default: ''
   debug-keystore:
     description: Ensure debug.keystore exists in setup-android.
     required: false
@@ -62,10 +80,18 @@ runs:
       uses: ./.github/actions/setup-python
 
     - name: Set up JDK, Android SDK, Gradle and build caches
+      if: inputs.skip-android-setup != 'true'
       uses: ./.github/actions/setup-android
       with:
         debug-keystore: ${{ inputs.debug-keystore }}
         cache-ghostty-vt: ${{ inputs.cache-ghostty-vt }}
+
+    - name: Download prebuilt suite artifact
+      if: inputs.download-artifact-name != '' && inputs.download-artifact-path != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.download-artifact-name }}
+        path: ${{ inputs.download-artifact-path }}
 
     - name: Download static Rust daemon binary
       if: inputs.with-docker-vm == 'true'
@@ -74,13 +100,35 @@ runs:
         name: daemon-binaries
         path: dist-daemon
 
-    - name: Start zero-dependency Docker E2E VM container
-      if: inputs.with-docker-vm == 'true'
+    - name: Start Docker E2E VM and/or prebuild APKs before emulator boot
+      if: inputs.with-docker-vm == 'true' || inputs.prebuild-script != ''
       id: docker_vm
       shell: bash
       env:
         E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.suite-id }}
-      run: python3 -W error::ResourceWarning -m infra docker-vm start
+        WITH_DOCKER_VM: ${{ inputs.with-docker-vm }}
+        PREBUILD_SCRIPT: ${{ inputs.prebuild-script }}
+      run: |
+        set -euo pipefail
+        if [ "$WITH_DOCKER_VM" = "true" ] && [ -n "$PREBUILD_SCRIPT" ]; then
+          vm_log="$RUNNER_TEMP/docker-vm-start.log"
+          docker_rc=0
+          prebuild_rc=0
+          python3 -W error::ResourceWarning -m infra docker-vm start >"$vm_log" 2>&1 &
+          vm_pid=$!
+          bash -euo pipefail -c "$PREBUILD_SCRIPT" &
+          prebuild_pid=$!
+          if ! wait "$vm_pid"; then docker_rc=$?; fi
+          if ! wait "$prebuild_pid"; then prebuild_rc=$?; fi
+          echo "=== docker-vm start output ==="
+          cat "$vm_log"
+          if [ "$docker_rc" -ne 0 ]; then exit "$docker_rc"; fi
+          if [ "$prebuild_rc" -ne 0 ]; then exit "$prebuild_rc"; fi
+        elif [ "$WITH_DOCKER_VM" = "true" ]; then
+          python3 -W error::ResourceWarning -m infra docker-vm start
+        else
+          bash -euo pipefail -c "$PREBUILD_SCRIPT"
+        fi
 
     - name: Run suite on Android emulator
       uses: ./.github/actions/run-android-emulator
