@@ -84,7 +84,7 @@ DAEMON_ONLY_EXTRA_RE = re.compile(r"^(daemon/|rust-toolchain\.toml$|e2e/docker-v
 # restricted to these paths (plus daemon/docs/non-Android paths) skip microbenchmarks while
 # still running unit tests, E2E, and macrobenchmarks.
 ANDROID_NON_MICROBENCHMARK_RE = re.compile(
-    r"^android/(app|core/(attachments|sync|ui)|ui/markdown|feature/(desktop|terminal|reminders)|"
+    r"^android/(app|core/(attachments|sync|ui|testing)|ui/markdown|feature/(desktop|terminal|reminders)|"
     r"benchmarks/macro|release-e2e)/"
 )
 

@@ -93,8 +93,12 @@
       ":microbenchmark",
       ":release-e2e"
     ],
+    "test_only_modules": [
+      ":core-testing"
+    ],
     "allowed": {
       ":core-trace": [],
+      ":core-testing": [],
       ":core-data": [
         ":core-trace"
       ],

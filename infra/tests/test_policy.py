@@ -856,6 +856,7 @@ class ChangeCheckTest(unittest.TestCase):
             "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
             "android/feature/terminal/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt",
             "android/feature/reminders/src/main/java/com/appevol/agentsterm/reminders/ReminderController.kt",
+            "android/core/testing/src/main/java/com/appevol/agentsterm/testing/TestIo.kt",
         ):
             with self.subTest(skip_micro=rel_path):
                 base = self._git("rev-parse", "HEAD").stdout.strip()

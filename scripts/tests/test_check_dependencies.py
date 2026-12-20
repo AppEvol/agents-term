@@ -24,6 +24,26 @@ def _minimal_valid_repo(root: Path) -> Dict[str, Any]:
     _write(root / "daemon/src/sys/mod.rs", "pub fn ok() {}\n")
     _write(root / "daemon/src/server/mod.rs", "use crate::sys::ok;\npub fn serve() { ok(); }\n")
 
+    _write(
+        root / "build.gradle.kts",
+        (
+            "dependencyAnalysis {\n"
+            "    issues {\n"
+            "        all {\n"
+            '            onAny { severity("fail") }\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+            'tasks.register("buildHealthDebug") {\n'
+            "    subprojects.forEach { sub ->\n"
+            '        if (sub.path != ":microbenchmark") {\n'
+            '            dependsOn("${sub.path}:projectHealth")\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        ),
+    )
+
     _write(root / "android/core/trace/build.gradle.kts", "dependencies {}\n")
     _write(
         root / "android/core/data/build.gradle.kts",
@@ -232,6 +252,192 @@ class DependencyRulesUnitTest(unittest.TestCase):
 
             errors = checker.check_repository(root, root / "config/dependency-rules.json")
             self.assertTrue(any("undeclared dependency cycle" in e for e in errors), errors)
+
+    def test_dependency_analysis_policy_enforces_fail_severity_and_build_health_debug(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _minimal_valid_repo(root)
+
+            # Missing root build.gradle.kts fails closed.
+            (root / "build.gradle.kts").unlink()
+            errors = checker.check_repository(root, root / "config/dependency-rules.json")
+            self.assertTrue(any("missing root build.gradle.kts" in e for e in errors), errors)
+
+            # Downgrading onAny or overriding a rule to warn/ignore fails.
+            _write(
+                root / "build.gradle.kts",
+                (
+                    "dependencyAnalysis {\n"
+                    "    issues {\n"
+                    "        all {\n"
+                    '            onAny { severity("fail") }\n'
+                    '            onUnusedDependencies { severity("ignore") }\n'
+                    "        }\n"
+                    "    }\n"
+                    "}\n"
+                    'tasks.register("buildHealthDebug") {\n'
+                    "    subprojects.forEach { sub ->\n"
+                    '        if (sub.path != ":microbenchmark" && sub.path != ":app") {}\n'
+                    "    }\n"
+                    "}\n"
+                ),
+            )
+            errors = checker.check_repository(root, root / "config/dependency-rules.json")
+            joined = "\n".join(errors)
+            self.assertIn('downgrades dependencyAnalysis severity to "ignore"', joined)
+            self.assertIn("buildHealthDebug excludes unexpected module ':app'", joined)
+
+            # Global ignored.variants in gradle.properties fails.
+            _write(root / "gradle.properties", "dependency.analysis.android.ignored.variants=release\n")
+            errors = checker.check_repository(root, root / "config/dependency-rules.json")
+            self.assertTrue(any("gradle.properties must not set" in e for e in errors), errors)
+
+    def test_rejects_ignored_non_debug_variant_dependencies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _minimal_valid_repo(root)
+            cfg["android_gradle"]["ignored"] = [":microbenchmark", ":macrobenchmark"]
+            _write(root / "config/dependency-rules.json", json.dumps(cfg, indent=2) + "\n")
+            _write(
+                root / "settings.gradle.kts",
+                (
+                    'project(":core-trace").projectDir = file("android/core/trace")\n'
+                    'project(":core-data").projectDir = file("android/core/data")\n'
+                    'project(":core-terminal").projectDir = file("android/core/terminal")\n'
+                    'project(":app").projectDir = file("android/app")\n'
+                    'project(":microbenchmark").projectDir = file("android/benchmarks/micro")\n'
+                    'project(":macrobenchmark").projectDir = file("android/benchmarks/macro")\n'
+                ),
+            )
+            # :microbenchmark is analyzed with release enabled, so release* there is allowed;
+            # debugRuntimeOnly and comments are also allowed everywhere.
+            _write(
+                root / "android/benchmarks/micro/build.gradle.kts",
+                "dependencies { releaseImplementation(libs.foo) }\n",
+            )
+            _write(
+                root / "android/benchmarks/macro/build.gradle.kts",
+                "dependencies { implementation(libs.foo) }\n",
+            )
+            _write(
+                root / "android/app/build.gradle.kts",
+                (
+                    "dependencies {\n"
+                    '    implementation(project(":core-data"))\n'
+                    '    implementation(project(":core-terminal"))\n'
+                    "    debugRuntimeOnly(libs.compose.test.manifest)\n"
+                    "    // releaseImplementation(libs.commented)\n"
+                    "}\n"
+                ),
+            )
+            self.assertEqual(checker.check_repository(root, root / "config/dependency-rules.json"), [])
+
+            cases = (
+                ("android/app/build.gradle.kts", "releaseImplementation(libs.foo)", "releaseImplementation"),
+                ("android/app/build.gradle.kts", "releaseE2eApi(libs.foo)", "releaseE2eApi"),
+                ("android/app/build.gradle.kts", "benchmarkRuntimeOnly(libs.foo)", "benchmarkRuntimeOnly"),
+                (
+                    "android/app/build.gradle.kts",
+                    "benchmarkProfileCompileOnly(libs.foo)",
+                    "benchmarkProfileCompileOnly",
+                ),
+                ("android/app/build.gradle.kts", "kspRelease(libs.foo)", "kspRelease"),
+                (
+                    "android/app/build.gradle.kts",
+                    "testReleaseImplementation(libs.foo)",
+                    "testReleaseImplementation",
+                ),
+                (
+                    "android/app/build.gradle.kts",
+                    "androidTestBenchmarkImplementation(libs.foo)",
+                    "androidTestBenchmarkImplementation",
+                ),
+                ("android/app/build.gradle.kts", '"releaseImplementation"(libs.foo)', "releaseImplementation"),
+                ("android/app/build.gradle.kts", 'add("benchmarkApi", libs.foo)', "benchmarkApi"),
+                (
+                    "android/benchmarks/macro/build.gradle.kts",
+                    "benchmarkImplementation(libs.foo)",
+                    "benchmarkImplementation",
+                ),
+            )
+            for rel_path, line, expected_cfg in cases:
+                with self.subTest(rel_path=rel_path, line=line):
+                    _write(root / "android/benchmarks/macro/build.gradle.kts", "dependencies {}\n")
+                    _write(
+                        root / "android/app/build.gradle.kts",
+                        'dependencies { implementation(project(":core-data")); implementation(project(":core-terminal")) }\n',
+                    )
+                    _write(root / rel_path, f"dependencies {{\n    {line}\n}}\n")
+                    errors = checker.check_repository(root, root / "config/dependency-rules.json")
+                    self.assertTrue(
+                        any(
+                            f"forbidden ignored-variant dependency configuration '{expected_cfg}'" in e for e in errors
+                        ),
+                        errors,
+                    )
+
+            # Adding a new ignored variant in infra/release/build_android.py automatically enforces it.
+            _write(
+                root / "infra/release/build_android.py",
+                'ARGS = ("-Pdependency.analysis.android.ignored.variants=release,staging",)\n',
+            )
+            _write(
+                root / "android/app/build.gradle.kts",
+                "dependencies { stagingImplementation(libs.foo) }\n",
+            )
+            errors = checker.check_repository(root, root / "config/dependency-rules.json")
+            self.assertTrue(
+                any("forbidden ignored-variant dependency configuration 'stagingImplementation'" in e for e in errors),
+                errors,
+            )
+
+    def test_test_only_modules_allow_only_test_configurations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = _minimal_valid_repo(root)
+            cfg["android_gradle"]["allowed"][":core-testing"] = []
+            cfg["android_gradle"]["test_only_modules"] = [":core-testing"]
+            _write(root / "config/dependency-rules.json", json.dumps(cfg, indent=2) + "\n")
+            _write(
+                root / "settings.gradle.kts",
+                (
+                    'project(":core-trace").projectDir = file("android/core/trace")\n'
+                    'project(":core-data").projectDir = file("android/core/data")\n'
+                    'project(":core-terminal").projectDir = file("android/core/terminal")\n'
+                    'project(":core-testing").projectDir = file("android/core/testing")\n'
+                    'project(":app").projectDir = file("android/app")\n'
+                ),
+            )
+            _write(root / "android/core/testing/build.gradle.kts", "dependencies {}\n")
+
+            for ok_dep in (
+                'testImplementation(project(":core-testing"))',
+                'testDebugRuntimeOnly(project(":core-testing"))',
+                'testImplementation(testFixtures(project(":core-testing")))',
+            ):
+                with self.subTest(ok_dep=ok_dep):
+                    _write(root / "android/core/trace/build.gradle.kts", f"dependencies {{ {ok_dep} }}\n")
+                    self.assertEqual(checker.check_repository(root, root / "config/dependency-rules.json"), [])
+
+            for bad_dep, expected_cfg in (
+                ('implementation(project(":core-testing"))', "implementation"),
+                ('api(project(":core-testing"))', "api"),
+                ('debugRuntimeOnly(project(":core-testing"))', "debugRuntimeOnly"),
+                ('"implementation"(project(":core-testing"))', "implementation"),
+                ('add("runtimeOnly", project(":core-testing"))', "runtimeOnly"),
+                ('androidTestImplementation(project(":core-testing"))', "androidTestImplementation"),
+            ):
+                with self.subTest(bad_dep=bad_dep):
+                    _write(root / "android/core/trace/build.gradle.kts", f"dependencies {{ {bad_dep} }}\n")
+                    errors = checker.check_repository(root, root / "config/dependency-rules.json")
+                    self.assertTrue(
+                        any(
+                            f"test-only module ':core-testing' referenced via non-test configuration '{expected_cfg}'"
+                            in e
+                            for e in errors
+                        ),
+                        errors,
+                    )
 
 
 if __name__ == "__main__":
