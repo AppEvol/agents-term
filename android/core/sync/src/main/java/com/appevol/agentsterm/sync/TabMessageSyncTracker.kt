@@ -15,9 +15,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 const val MESSAGES_PAGE_SIZE = 20
+const val DEFAULT_SYNC_WATCHDOG_TIMEOUT_MS = 8_000L
+const val MAX_SYNC_WATCHDOG_TIMEOUT_MS = 30_000L
+
+internal fun computeSyncWatchdogTimeoutMs(
+    baseTimeoutMs: Long,
+    consecutiveTimeouts: Int,
+): Long {
+    if (baseTimeoutMs <= 0L) return 0L
+    val cap = maxOf(baseTimeoutMs, MAX_SYNC_WATCHDOG_TIMEOUT_MS)
+    var timeout = baseTimeoutMs
+    repeat(consecutiveTimeouts.coerceAtLeast(0)) {
+        if (timeout >= cap) return cap
+        timeout = if (timeout > cap / 2L) cap else timeout * 2L
+    }
+    return timeout
+}
 
 internal val WsServerEvent.isLiveTailEvent: Boolean
     get() =
@@ -123,6 +140,9 @@ internal class TabMessageSyncTracker(
     private val debugRecorder: DebugRecorder?,
     private val currentGeneration: () -> Long,
     private val pageSize: Int = MESSAGES_PAGE_SIZE,
+    private val syncWatchdogTimeoutMs: Long = DEFAULT_SYNC_WATCHDOG_TIMEOUT_MS,
+    private val onSyncWatchdogTimeout: ((tabId: String, syncId: Long, generation: Long) -> Unit)? =
+        null,
 ) {
     private var currentStreamEpoch: String? = null
     private val syncedTabIds = mutableSetOf<String>()
@@ -131,6 +151,8 @@ internal class TabMessageSyncTracker(
     private var pendingSyncId: Long? = null
     private var nextSyncId: Long = 0L
     private val olderPageJobs = mutableMapOf<String, Job>()
+    private var syncWatchdogJob: Job? = null
+    private var consecutiveWatchdogTimeouts: Int = 0
 
     fun hasActiveSubscriptionLocked(): Boolean = subscribedTabId != null
 
@@ -210,6 +232,7 @@ internal class TabMessageSyncTracker(
         }
 
         val syncId = ++nextSyncId
+        val generation = currentGeneration()
         val frame = buildSubscribeFrameLocked(tabId, syncId, forceReset)
         val showLoading = shouldShowTabLoadingIndicator(store, tabId)
         val afterSeq = if (forceReset || tabId !in syncedTabIds) null else appliedSeqByTab[tabId]
@@ -223,12 +246,15 @@ internal class TabMessageSyncTracker(
         if (!sendWsFrame(frame) && pendingSyncId == syncId) {
             subscribedTabId = null
             pendingSyncId = null
+            cancelSyncWatchdogLocked()
             if (showLoading || showSyncingLatest) {
                 store.updateTabHistory(tabId) {
                     it.copy(isLoading = false, isSyncingLatest = false)
                 }
             }
             pushSubscriptionStateToStoreLocked()
+        } else if (pendingSyncId == syncId) {
+            startSyncWatchdogLocked(tabId, syncId, generation)
         }
     }
 
@@ -278,6 +304,7 @@ internal class TabMessageSyncTracker(
         }
         subscribedTabId = null
         pendingSyncId = null
+        cancelSyncWatchdogLocked()
         if (currentTab != null) {
             store.updateTabHistory(currentTab) {
                 it.copy(isLoading = false, isSyncingLatest = false)
@@ -288,6 +315,16 @@ internal class TabMessageSyncTracker(
                 )
         }
         pushSubscriptionStateToStoreLocked()
+    }
+
+    /**
+     * Resets/extends the active `tab_sync` watchdog whenever any WebSocket traffic arrives while a
+     * sync response is pending, proving the underlying socket is still alive.
+     */
+    fun onSocketFrameReceivedLocked() {
+        val tabId = subscribedTabId ?: return
+        val syncId = pendingSyncId ?: return
+        startSyncWatchdogLocked(tabId, syncId, currentGeneration())
     }
 
     /**
@@ -308,7 +345,11 @@ internal class TabMessageSyncTracker(
         if (!matchesPendingTabSyncLocked(tabId, event.syncId)) return null
         if (!store.hasTab(tabId)) return null
 
-        if (event.syncId == pendingSyncId) pendingSyncId = null
+        if (event.syncId == pendingSyncId) {
+            pendingSyncId = null
+            cancelSyncWatchdogLocked()
+        }
+        consecutiveWatchdogTimeouts = 0
         event.streamEpoch.takeIf { it.isNotBlank() }?.let { currentStreamEpoch = it }
         pendingDeltas.clear(tabId = tabId)
 
@@ -474,6 +515,7 @@ internal class TabMessageSyncTracker(
         val incomingById = incomingTabs.associateBy { it.id }
         subscribedTabId = null
         pendingSyncId = null
+        cancelSyncWatchdogLocked()
         syncedTabIds.retainAll(incomingById.keys)
         if (epochChanged) appliedSeqByTab.clear()
         else appliedSeqByTab.keys.retainAll(incomingById.keys)
@@ -528,6 +570,7 @@ internal class TabMessageSyncTracker(
         if (subscribedTabId == tabId) {
             subscribedTabId = null
             pendingSyncId = null
+            cancelSyncWatchdogLocked()
         }
         olderPageJobs.remove(tabId)?.cancel()
         pushSubscriptionStateToStoreLocked()
@@ -573,8 +616,10 @@ internal class TabMessageSyncTracker(
     fun onSocketResetLocked(clearCachedSync: Boolean = false) {
         subscribedTabId = null
         pendingSyncId = null
+        cancelSyncWatchdogLocked()
         cancelAllOlderPageJobsLocked()
         if (clearCachedSync) {
+            consecutiveWatchdogTimeouts = 0
             currentStreamEpoch = null
             syncedTabIds.clear()
             appliedSeqByTab.clear()
@@ -703,6 +748,49 @@ internal class TabMessageSyncTracker(
                 store.updateTabHistory(id) { it.copy(isLoadingOlder = false) }
             }
         }
+    }
+
+    private fun startSyncWatchdogLocked(tabId: String, syncId: Long, generation: Long) {
+        cancelSyncWatchdogLocked()
+        val callback = onSyncWatchdogTimeout ?: return
+        val timeoutMs =
+            computeSyncWatchdogTimeoutMs(
+                baseTimeoutMs = syncWatchdogTimeoutMs,
+                consecutiveTimeouts = consecutiveWatchdogTimeouts,
+            )
+        if (timeoutMs <= 0L) return
+        var jobRef: Job? = null
+        val launched =
+            scope.launch(start = CoroutineStart.LAZY) {
+                delay(timeoutMs)
+                val timedOut =
+                    synchronized(lock) {
+                        val matchesSubscription =
+                            pendingSyncId == syncId && subscribedTabId == tabId
+                        if (
+                            syncWatchdogJob === jobRef &&
+                                matchesSubscription &&
+                                currentGeneration() == generation
+                        ) {
+                            syncWatchdogJob = null
+                            consecutiveWatchdogTimeouts++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                if (timedOut) {
+                    callback(tabId, syncId, generation)
+                }
+            }
+        jobRef = launched
+        syncWatchdogJob = launched
+        launched.start()
+    }
+
+    private fun cancelSyncWatchdogLocked() {
+        syncWatchdogJob?.cancel()
+        syncWatchdogJob = null
     }
 
     private fun cancelAllOlderPageJobsLocked() {

@@ -4,11 +4,28 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import com.appevol.agentsterm.data.ConnectionConfig
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -35,15 +52,22 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36])
 class DesktopStreamSessionTest {
     private lateinit var server: MockWebServer
+    private lateinit var okHttpClient: OkHttpClient
     private lateinit var session: DesktopStreamSession
+    private val serverSides = CopyOnWriteArrayList<ServerSide>()
 
     /** One connection the session made, as the daemon's end sees it. */
     private class ServerSide : WebSocketListener() {
         val opened = LinkedBlockingQueue<WebSocket>()
         val received = LinkedBlockingQueue<ByteString>()
         val ended = LinkedBlockingQueue<String>()
+        val hasOpened = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
+        @Volatile private var activeSocket: WebSocket? = null
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            activeSocket = webSocket
+            hasOpened.set(true)
             opened.put(webSocket)
         }
 
@@ -53,10 +77,24 @@ class DesktopStreamSessionTest {
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             ended.put("closed")
+            webSocket.close(code, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            closed.countDown()
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             ended.put("failed")
+            closed.countDown()
+        }
+
+        fun awaitClosed() {
+            if (!hasOpened.get()) return
+            if (!closed.await(2, TimeUnit.SECONDS)) {
+                activeSocket?.cancel()
+                closed.await(1, TimeUnit.SECONDS)
+            }
         }
 
         fun socket(): WebSocket = checkNotNull(opened.poll(5, TimeUnit.SECONDS)) { "no connection" }
@@ -64,11 +102,13 @@ class DesktopStreamSessionTest {
 
     @Before
     fun setUp() {
+        serverSides.clear()
         server = MockWebServer()
         server.start()
+        okHttpClient = OkHttpClient()
         session =
             DesktopStreamSession(
-                socketClient = OkHttpDesktopSocketClient.fromBaseClient(OkHttpClient()),
+                socketClient = OkHttpDesktopSocketClient.fromBaseClient(okHttpClient),
                 ioDispatcher = Dispatchers.IO,
                 presentDispatcher = Dispatchers.Unconfined,
                 reconnectBaseDelayMs = 20L,
@@ -79,6 +119,9 @@ class DesktopStreamSessionTest {
     @After
     fun tearDown() {
         session.close()
+        serverSides.forEach(ServerSide::awaitClosed)
+        okHttpClient.dispatcher.executorService.shutdown()
+        okHttpClient.connectionPool.evictAll()
         server.shutdown()
     }
 
@@ -86,7 +129,10 @@ class DesktopStreamSessionTest {
         get() = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
 
     private fun expectConnection(): ServerSide =
-        ServerSide().also { server.enqueue(MockResponse().withWebSocketUpgrade(it)) }
+        ServerSide().also {
+            serverSides.add(it)
+            server.enqueue(MockResponse().withWebSocketUpgrade(it))
+        }
 
     private fun tile(
         color: Int,
@@ -270,5 +316,359 @@ class DesktopStreamSessionTest {
                 Color.blue(checkNotNull(session.frame.value).bitmap.getPixel(5, 5)) > 200
         }
         watching.close()
+    }
+
+    private class FakeDesktopWebSocket(
+        private val config: ConnectionConfig,
+        val listener: WebSocketListener,
+    ) : WebSocket {
+        val cancelCount = AtomicInteger(0)
+        @Volatile var isClosedOrCanceled = false
+
+        override fun request(): Request = Request.Builder().url(config.desktopStreamWsUrl()).build()
+
+        override fun queueSize(): Long = 0L
+
+        override fun send(text: String): Boolean = !isClosedOrCanceled
+
+        override fun send(bytes: ByteString): Boolean = !isClosedOrCanceled
+
+        override fun close(code: Int, reason: String?): Boolean {
+            if (isClosedOrCanceled) return false
+            isClosedOrCanceled = true
+            listener.onClosed(this, code, reason.orEmpty())
+            return true
+        }
+
+        override fun cancel() {
+            cancelCount.incrementAndGet()
+            if (isClosedOrCanceled) return
+            isClosedOrCanceled = true
+            listener.onFailure(this, IOException("canceled"), null)
+        }
+
+        fun sendTile(bytes: ByteString) {
+            listener.onMessage(this, bytes)
+        }
+
+        fun dropFromServer() {
+            if (isClosedOrCanceled) return
+            isClosedOrCanceled = true
+            listener.onClosed(this, 1011, "dropped")
+        }
+    }
+
+    private class FakeDesktopSocketClient : DesktopSocketClient {
+        val sockets = CopyOnWriteArrayList<FakeDesktopWebSocket>()
+
+        override fun openDesktopStream(
+            config: ConnectionConfig,
+            listener: WebSocketListener,
+        ): WebSocket = FakeDesktopWebSocket(config, listener).also { sockets.add(it) }
+    }
+
+    @Test
+    fun pingIntervalAlignedTo25SecondsAndZeroReadTimeout() {
+        assertEquals(25L, OkHttpDesktopSocketClient.PING_INTERVAL_SECONDS)
+        val wrapper = OkHttpDesktopSocketClient.fromBaseClient(OkHttpClient())
+        val clientField = OkHttpDesktopSocketClient::class.java.getDeclaredField("client")
+        clientField.isAccessible = true
+        val client = clientField.get(wrapper) as OkHttpClient
+        assertEquals(25_000, client.pingIntervalMillis)
+        assertEquals(0, client.readTimeoutMillis)
+    }
+
+    @Test
+    fun jitteredBackoffAndWatchdogBackoffBoundsAndCaps() {
+        assertEquals(225L, computeDesktopReconnectDelayMs(0, 300L, 15_000L) { 0.0 })
+        assertEquals(300L, computeDesktopReconnectDelayMs(0, 300L, 15_000L) { 0.5 })
+        assertEquals(375L, computeDesktopReconnectDelayMs(0, 300L, 15_000L) { 1.0 })
+        assertEquals(1_200L, computeDesktopReconnectDelayMs(2, 300L, 15_000L) { 0.5 })
+        assertEquals(11_250L, computeDesktopReconnectDelayMs(10, 300L, 15_000L) { 0.0 })
+        assertEquals(15_000L, computeDesktopReconnectDelayMs(10, 300L, 15_000L) { 1.0 })
+        assertEquals(
+            15_000L,
+            computeDesktopReconnectDelayMs(20, Long.MAX_VALUE / 2, 15_000L) { 1.0 },
+        )
+        assertEquals(0L, computeDesktopReconnectDelayMs(0, 0L, 15_000L) { 0.5 })
+
+        assertEquals(10_000L, computeDesktopWatchdogTimeoutMs(10_000L, 0))
+        assertEquals(20_000L, computeDesktopWatchdogTimeoutMs(10_000L, 1))
+        assertEquals(30_000L, computeDesktopWatchdogTimeoutMs(10_000L, 2))
+        assertEquals(30_000L, computeDesktopWatchdogTimeoutMs(10_000L, 5))
+        assertEquals(0L, computeDesktopWatchdogTimeoutMs(0L, 2))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun networkRoamingPreservesLiveSocketAcceleratesConnectingAndExemptsLoopback() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakeDesktopSocketClient()
+        val remoteConfig = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val wsSession =
+            DesktopStreamSession(
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                presentDispatcher = dispatcher,
+                reconnectBaseDelayMs = 300L,
+                reconnectMaxDelayMs = 15_000L,
+                connectWatchdogTimeoutMs = 10_000L,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        val watch = wsSession.watch()
+        try {
+            wsSession.setSource(remoteConfig)
+            runCurrent()
+            val ws1 = fakeClient.sockets[0]
+
+            // While CONNECTING (no frame yet), networkChanged replaces stalled handshake.
+            wsSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(1, ws1.cancelCount.get())
+            assertEquals(2, fakeClient.sockets.size)
+
+            // Once LIVE, networkChanged causes ZERO socket.cancel() calls.
+            val ws2 = fakeClient.sockets[1]
+            ws2.sendTile(tile(Color.RED, rect = listOf(0, 0, 64, 48)))
+            runCurrent()
+            assertEquals(DesktopStreamState.LIVE, wsSession.state.value)
+            wsSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            wsSession.onNetworkChanged(isOnline = false, networkChanged = false)
+            wsSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(0, ws2.cancelCount.get())
+            assertEquals(2, fakeClient.sockets.size)
+
+            // Non-loopback offline pauses retries when socket drops.
+            wsSession.onNetworkChanged(isOnline = false, networkChanged = false)
+            ws2.dropFromServer()
+            testScheduler.advanceTimeBy(30_000L)
+            runCurrent()
+            assertEquals(2, fakeClient.sockets.size)
+            assertEquals(DesktopStreamState.RECONNECTING, wsSession.state.value)
+
+            // Online wakes immediately; subsequent drop + networkChanged cancels backoff.
+            wsSession.onNetworkChanged(isOnline = true, networkChanged = false)
+            runCurrent()
+            assertEquals(3, fakeClient.sockets.size)
+            fakeClient.sockets[2].dropFromServer()
+            runCurrent()
+            wsSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(4, fakeClient.sockets.size)
+        } finally {
+            watch.close()
+            wsSession.close()
+        }
+
+        // Loopback hosts are exempt from offline pause.
+        for (host in listOf("127.0.0.1", "127.0.1.1", "::1", "[::1]", "localhost")) {
+            val lbClient = FakeDesktopSocketClient()
+            val lbSession =
+                DesktopStreamSession(
+                    socketClient = lbClient,
+                    ioDispatcher = dispatcher,
+                    presentDispatcher = dispatcher,
+                    reconnectBaseDelayMs = 300L,
+                    randomUnit = { 0.5 },
+                    clockMs = { testScheduler.currentTime },
+                )
+            val lbWatch = lbSession.watch()
+            try {
+                lbSession.setSource(ConnectionConfig(host = host, port = 7501, token = "tok"))
+                runCurrent()
+                lbSession.onNetworkChanged(isOnline = false, networkChanged = false)
+                lbClient.sockets[0].dropFromServer()
+                testScheduler.advanceTimeBy(300L)
+                runCurrent()
+                assertEquals("Expected loopback $host to keep retrying", 2, lbClient.sockets.size)
+            } finally {
+                lbWatch.close()
+                lbSession.close()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun connectWatchdogResetsOnTilesBacksOff10s20s30sAndResetsAfterPresent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakeDesktopSocketClient()
+        val remoteConfig = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val wsSession =
+            DesktopStreamSession(
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                presentDispatcher = dispatcher,
+                reconnectBaseDelayMs = 300L,
+                reconnectMaxDelayMs = 15_000L,
+                connectWatchdogTimeoutMs = 10_000L,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        val watch = wsSession.watch()
+        try {
+            wsSession.setSource(remoteConfig)
+            runCurrent()
+            val ws0 = fakeClient.sockets[0]
+
+            // Multi-tile update arriving at 6s, 12s, 18s, final at 24s never trips watchdog.
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendTile(tile(Color.RED, rect = listOf(0, 0, 16, 48), last = false))
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendTile(tile(Color.GREEN, rect = listOf(16, 0, 16, 48), last = false))
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendTile(tile(Color.BLUE, rect = listOf(32, 0, 16, 48), last = false))
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            assertEquals(0, ws0.cancelCount.get())
+            ws0.sendTile(tile(Color.YELLOW, rect = listOf(48, 0, 16, 48), last = true))
+            runCurrent()
+            assertEquals(DesktopStreamState.LIVE, wsSession.state.value)
+            testScheduler.advanceTimeBy(60_000L)
+            runCurrent()
+            assertEquals(0, ws0.cancelCount.get())
+
+            // Consecutive blackhole timeouts back off 10s -> 20s -> 30s -> 30s cap.
+            ws0.dropFromServer()
+            runCurrent()
+            testScheduler.advanceTimeBy(300L)
+            runCurrent()
+            val ws1 = fakeClient.sockets[1]
+            testScheduler.advanceTimeBy(9_999L)
+            runCurrent()
+            assertEquals(0, ws1.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("1st timeout at 10s", 1, ws1.cancelCount.get())
+
+            testScheduler.advanceTimeBy(600L)
+            runCurrent()
+            val ws2 = fakeClient.sockets[2]
+            testScheduler.advanceTimeBy(19_999L)
+            runCurrent()
+            assertEquals(0, ws2.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("2nd timeout at 20s", 1, ws2.cancelCount.get())
+
+            testScheduler.advanceTimeBy(1_200L)
+            runCurrent()
+            val ws3 = fakeClient.sockets[3]
+            testScheduler.advanceTimeBy(29_999L)
+            runCurrent()
+            assertEquals(0, ws3.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("3rd timeout capped at 30s", 1, ws3.cancelCount.get())
+
+            testScheduler.advanceTimeBy(2_400L)
+            runCurrent()
+            val ws4 = fakeClient.sockets[4]
+            testScheduler.advanceTimeBy(29_999L)
+            runCurrent()
+            assertEquals(0, ws4.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("4th timeout stays capped at 30s", 1, ws4.cancelCount.get())
+
+            // Complete frame renders -> resets backoff back to 10s.
+            testScheduler.advanceTimeBy(4_800L)
+            runCurrent()
+            val ws5 = fakeClient.sockets[5]
+            ws5.sendTile(tile(Color.CYAN, rect = listOf(0, 0, 64, 48), last = true))
+            runCurrent()
+            assertEquals(DesktopStreamState.LIVE, wsSession.state.value)
+            ws5.dropFromServer()
+            runCurrent()
+            testScheduler.advanceTimeBy(300L)
+            runCurrent()
+            val ws6 = fakeClient.sockets[6]
+            testScheduler.advanceTimeBy(9_999L)
+            runCurrent()
+            assertEquals(0, ws6.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("Reset back to 10s after render", 1, ws6.cancelCount.get())
+        } finally {
+            watch.close()
+            wsSession.close()
+        }
+    }
+
+    @Test
+    fun pipelinedUpdatesPresentInStrictFifoOrderAndDiscardCleanlyOnClose() {
+        val queued = LinkedBlockingQueue<Runnable>()
+        val manualPresentDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    queued.put(block)
+                }
+            }
+        val localClient = OkHttpClient()
+        val pipelinedSession =
+            DesktopStreamSession(
+                socketClient = OkHttpDesktopSocketClient.fromBaseClient(localClient),
+                ioDispatcher = Dispatchers.IO,
+                presentDispatcher = manualPresentDispatcher,
+                reconnectBaseDelayMs = 20L,
+                reconnectMaxDelayMs = 100L,
+            )
+        val observed = CopyOnWriteArrayList<Pair<Long, Int>>()
+        val collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        collectorScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            pipelinedSession.frame.collect { frame ->
+                if (frame != null) {
+                    observed.add(frame.revision to frame.bitmap.getPixel(10, 10))
+                }
+            }
+        }
+        val daemon = expectConnection()
+        val watch = pipelinedSession.watch()
+        try {
+            pipelinedSession.setSource(config)
+            val ws = daemon.socket()
+            // Send two back-to-back updates before the presenter runs.
+            ws.send(tile(Color.RED, rect = listOf(0, 0, 64, 48)))
+            ws.send(tile(Color.GREEN, rect = listOf(0, 0, 64, 48)))
+            waitUntil("presenter drain task queued") { queued.isNotEmpty() }
+            Thread.sleep(60L)
+            assertEquals("Only one serialized drain task should be scheduled", 1, queued.size)
+            assertNull(daemon.received.poll(100, TimeUnit.MILLISECONDS))
+
+            // Drain once -> presents RED (rev 1) then GREEN (rev 2), ACKing both in order.
+            queued.poll()!!.run()
+            assertEquals(2, observed.size)
+            assertEquals(1L, observed[0].first)
+            assertTrue(Color.red(observed[0].second) > 200 && Color.green(observed[0].second) < 40)
+            assertEquals(2L, observed[1].first)
+            assertTrue(Color.green(observed[1].second) > 200 && Color.red(observed[1].second) < 40)
+            assertEquals(DESKTOP_STREAM_ACK, daemon.received.poll(5, TimeUnit.SECONDS))
+            assertEquals(DESKTOP_STREAM_ACK, daemon.received.poll(5, TimeUnit.SECONDS))
+            assertNull(daemon.received.poll(100, TimeUnit.MILLISECONDS))
+
+            // Queue two more updates while presenter is paused, then close before draining.
+            ws.send(tile(Color.YELLOW, rect = listOf(0, 0, 64, 48)))
+            ws.send(tile(Color.CYAN, rect = listOf(0, 0, 64, 48)))
+            waitUntil("second drain task queued") { queued.isNotEmpty() }
+            Thread.sleep(60L)
+            pipelinedSession.close()
+
+            // Running the queued drain after close must publish no stale frame and send no ACK.
+            queued.poll()?.run()
+            assertEquals(2L, pipelinedSession.frame.value?.revision)
+            assertNull(daemon.received.poll(100, TimeUnit.MILLISECONDS))
+        } finally {
+            collectorScope.cancel()
+            watch.close()
+            pipelinedSession.close()
+            daemon.awaitClosed()
+            localClient.dispatcher.executorService.shutdown()
+            localClient.connectionPool.evictAll()
+        }
     }
 }

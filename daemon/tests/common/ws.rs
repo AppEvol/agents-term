@@ -10,6 +10,7 @@ pub struct TestWsClient {
     pub stream: TcpStream,
     negotiated_extensions: Option<String>,
     inflate: Option<flate2::Decompress>,
+    pings_received: usize,
 }
 
 pub struct TestWsFrameMeta {
@@ -78,6 +79,10 @@ impl TestWsClient {
 
     pub fn negotiated_extensions(&self) -> Option<&str> {
         self.negotiated_extensions.as_deref()
+    }
+
+    pub fn take_pings_received(&mut self) -> usize {
+        std::mem::take(&mut self.pings_received)
     }
 
     pub fn connect_with_headers(
@@ -194,6 +199,7 @@ impl TestWsClient {
             stream,
             negotiated_extensions,
             inflate,
+            pings_received: 0,
         })
     }
 
@@ -276,6 +282,36 @@ impl TestWsClient {
         self.read_frame_with_meta().map(|meta| meta.frame)
     }
 
+    fn inflate_frame_payload(&mut self, mut payload: Vec<u8>) -> Vec<u8> {
+        let inflate = self
+            .inflate
+            .as_mut()
+            .expect("received RSV1 compressed frame without negotiated permessage-deflate");
+        payload.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+        let mut inflated = Vec::with_capacity(payload.len() * 4 + 64);
+        let mut offset = 0usize;
+        let mut chunk = [0u8; 8192];
+        while offset < payload.len() {
+            let before_in = inflate.total_in() as usize;
+            let before_out = inflate.total_out() as usize;
+            inflate
+                .decompress(
+                    &payload[offset..],
+                    &mut chunk,
+                    flate2::FlushDecompress::Sync,
+                )
+                .expect("inflate permessage-deflate frame");
+            let consumed = inflate.total_in() as usize - before_in;
+            let produced = inflate.total_out() as usize - before_out;
+            offset += consumed;
+            inflated.extend_from_slice(&chunk[..produced]);
+            if consumed == 0 && produced == 0 {
+                break;
+            }
+        }
+        inflated
+    }
+
     pub fn read_frame_with_meta(&mut self) -> Option<TestWsFrameMeta> {
         loop {
             let mut hdr = [0u8; 2];
@@ -313,33 +349,7 @@ impl TestWsClient {
             }
             let wire_len = payload.len();
             if rsv1 && (opcode == 0x1 || opcode == 0x2) {
-                let inflate = self
-                    .inflate
-                    .as_mut()
-                    .expect("received RSV1 compressed frame without negotiated permessage-deflate");
-                payload.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
-                let mut inflated = Vec::with_capacity(wire_len * 4 + 64);
-                let mut offset = 0usize;
-                let mut chunk = [0u8; 8192];
-                while offset < payload.len() {
-                    let before_in = inflate.total_in() as usize;
-                    let before_out = inflate.total_out() as usize;
-                    inflate
-                        .decompress(
-                            &payload[offset..],
-                            &mut chunk,
-                            flate2::FlushDecompress::Sync,
-                        )
-                        .expect("inflate permessage-deflate frame");
-                    let consumed = inflate.total_in() as usize - before_in;
-                    let produced = inflate.total_out() as usize - before_out;
-                    offset += consumed;
-                    inflated.extend_from_slice(&chunk[..produced]);
-                    if consumed == 0 && produced == 0 {
-                        break;
-                    }
-                }
-                payload = inflated;
+                payload = self.inflate_frame_payload(payload);
             }
             match opcode {
                 0x1 => {
@@ -371,7 +381,10 @@ impl TestWsClient {
                         close_code,
                     });
                 }
-                0x9 => self.send_frame(0xA, &payload),
+                0x9 => {
+                    self.pings_received += 1;
+                    self.send_frame(0xA, &payload);
+                }
                 _ => continue,
             }
         }

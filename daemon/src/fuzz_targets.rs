@@ -52,8 +52,9 @@ use crate::pty::{
 };
 use crate::runner::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
 use crate::server::{
-    check_browser_origin_headers, is_authorized_request, is_json_content_type,
-    reject_non_json_content_type, sanitize_dump_segment, token_digest,
+    accepts_gzip, check_browser_origin_headers, gunzip_bounded, is_authorized_request,
+    is_json_content_type, parse_request_encoding, reject_non_json_content_type,
+    sanitize_dump_segment, token_digest,
 };
 use crate::sys::config::{is_safe_tab_id, is_valid_host};
 use crate::sys::http_client::{
@@ -424,6 +425,29 @@ pub fn fuzz_update_verify_and_http(data: &[u8]) {
             resp.body.len() <= FUZZ_HTTP_BODY_CAP,
             "HTTP body exceeded cap: {}",
             resp.body.len()
+        );
+    }
+
+    let mut enc_headers = HeaderMap::new();
+    if let Ok(val) = HeaderValue::from_str(text.trim()) {
+        enc_headers.insert(axum::http::header::ACCEPT_ENCODING, val.clone());
+        enc_headers.insert(axum::http::header::CONTENT_ENCODING, val);
+    } else {
+        for line in text.lines().take(4) {
+            if let Ok(val) = HeaderValue::from_str(line.trim()) {
+                enc_headers.append(axum::http::header::ACCEPT_ENCODING, val.clone());
+                enc_headers.append(axum::http::header::CONTENT_ENCODING, val);
+            }
+        }
+    }
+    let _ = accepts_gzip(&enc_headers);
+    let _ = parse_request_encoding(&enc_headers);
+
+    if let Ok(decoded) = gunzip_bounded(data, FUZZ_HTTP_BODY_CAP) {
+        assert!(
+            decoded.len() <= FUZZ_HTTP_BODY_CAP,
+            "gunzip_bounded exceeded cap: {}",
+            decoded.len()
         );
     }
 }

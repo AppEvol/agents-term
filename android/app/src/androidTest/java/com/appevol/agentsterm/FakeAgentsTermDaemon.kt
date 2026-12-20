@@ -76,6 +76,8 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.GzipSource
+import okio.buffer
 
 /**
  * In-process fake AgentsTerm VM daemon implementing the full HTTP + WebSocket contract expected by
@@ -661,8 +663,15 @@ class FakeAgentsTermDaemon(
         return jsonResponse(200, encodeAgentsTermJson(listing))
     }
 
+    private fun readRequestBodyUtf8(request: RecordedRequest): String =
+        if (request.getHeader("Content-Encoding")?.trim().equals("gzip", ignoreCase = true)) {
+            GzipSource(request.body).buffer().use { it.readUtf8() }
+        } else {
+            request.body.readUtf8()
+        }
+
     private fun handleDebugDumpUpload(request: RecordedRequest): MockResponse {
-        val req = decodeAgentsTermJson<DebugDumpUploadRequest>(request.body.readUtf8())
+        val req = decodeAgentsTermJson<DebugDumpUploadRequest>(readRequestBodyUtf8(request))
         uploadedDebugDumps.add(req)
         val remoteDir = "/home/ci/.agents-term/debug-dumps/20261124_${req.dumpId}"
         val resp =

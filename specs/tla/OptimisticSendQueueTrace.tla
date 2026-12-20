@@ -52,9 +52,18 @@ ValidAction(a) ==
         "settle_check"
     }
 
+FailedNeverAutoRetries(prev, next) ==
+    \A i \in 1..Len(prev.clientPending) :
+        prev.clientPending[i].status = "failed" =>
+            \A j \in 1..Len(next.clientPending) :
+                (next.clientPending[j].mut = prev.clientPending[i].mut /\
+                 next.clientPending[j].status = "sending") =>
+                    next.action = "client_retry"
+
 StepAllowed(prev, next) ==
     /\ ValidAction(next.action)
     /\ next.step = prev.step + 1
+    /\ (next.action = "init" \/ FailedNeverAutoRetries(prev, next))
 
 -----------------------------------------------------------------------------
 (* Spec *)

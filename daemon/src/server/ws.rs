@@ -21,28 +21,34 @@ use super::{
     WS_CLIENT_QUEUE_CAPACITY, WS_MAX_MESSAGE_BYTES,
 };
 
-/// Minimum single-frame payload size compressed on `/ws` with `permessage-deflate`.
+/// Minimum single-frame payload size compressed on WebSockets with `permessage-deflate`.
 const WS_COMPRESSION_THRESHOLD_BYTES: usize = 64;
-/// Fast-balanced deflate level (3) for low-latency streaming deltas and large `tab_sync` frames.
+/// Fast-balanced deflate level (3) for low-latency streaming deltas, `tab_sync`, and PTY streams.
 const WS_DEFLATE_LEVEL: u32 = 3;
+/// Maximum number of immediately ready outbound `/ws` messages batched into one socket flush.
+const WS_SEND_BATCH_MAX: usize = 16;
+
+pub(super) fn deflate_options(server_max_window_bits: Option<u8>) -> DeflateOptions {
+    DeflateOptions {
+        level: CompressionLevel::new(WS_DEFLATE_LEVEL),
+        server_max_window_bits,
+        // Never advertise `client_max_window_bits` — OkHttp 4.12 rejects any non-null value.
+        client_max_window_bits: None,
+        // Keep server sliding window across frames so small `message_delta` / PTY streams shrink.
+        server_no_context_takeover: false,
+        // Avoid retaining a per-client inbound inflate window on the daemon.
+        client_no_context_takeover: true,
+        compression_threshold: WS_COMPRESSION_THRESHOLD_BYTES,
+        pool: None,
+    }
+}
 
 fn chat_ws_options() -> Options {
     let mut options = Options::default()
         .with_utf8()
         .with_max_payload_read(WS_MAX_MESSAGE_BYTES + 1)
         .with_max_read_buffer(WS_MAX_MESSAGE_BYTES + 1);
-    options.compression = Some(DeflateOptions {
-        level: CompressionLevel::new(WS_DEFLATE_LEVEL),
-        server_max_window_bits: None,
-        // Never advertise `client_max_window_bits` — OkHttp 4.12 rejects any non-null value.
-        client_max_window_bits: None,
-        // Keep server sliding window across frames so small `message_delta` streams shrink 3-5x.
-        server_no_context_takeover: false,
-        // Avoid retaining a per-client inbound inflate window on the daemon.
-        client_no_context_takeover: true,
-        compression_threshold: WS_COMPRESSION_THRESHOLD_BYTES,
-        pool: None,
-    });
+    options.compression = Some(deflate_options(None));
     options
 }
 
@@ -74,6 +80,29 @@ pub(super) async fn ws_send_with_timeout(
         .await
         .map_err(|_| ())?
         .map_err(|_| ())
+}
+
+async fn ws_send_batch_with_timeout(
+    socket: &mut HttpWebSocket,
+    first_text: String,
+    rx: &mut mpsc::Receiver<String>,
+) -> Result<(), ()> {
+    tokio::time::timeout(PTY_WS_WRITE_TIMEOUT, async {
+        socket.feed(Frame::text(first_text)).await.map_err(|_| ())?;
+        let mut count = 1usize;
+        while count < WS_SEND_BATCH_MAX {
+            match rx.try_recv() {
+                Ok(next_text) => {
+                    socket.feed(Frame::text(next_text)).await.map_err(|_| ())?;
+                    count += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        socket.flush().await.map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 pub(super) async fn finish_ws_close(socket: &mut HttpWebSocket, flush_obligated_close: bool) {
@@ -185,7 +214,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
             maybe_out = rx.recv() => {
                 match maybe_out {
                     Some(text) => {
-                        if ws_send_with_timeout(&mut socket, Frame::text(text)).await.is_err() {
+                        if ws_send_batch_with_timeout(&mut socket, text, &mut rx).await.is_err() {
                             peer_unresponsive = true;
                             break;
                         }

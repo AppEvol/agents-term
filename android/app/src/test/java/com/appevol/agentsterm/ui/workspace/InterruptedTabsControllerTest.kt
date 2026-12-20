@@ -91,6 +91,8 @@ class InterruptedTabsControllerTest {
                 api = api,
                 settings = FakeConnectionSettings(testConfig),
                 ioDispatcher = dispatcher,
+                // Fake WS handles do not reply with tab_sync during 10s countdown advances.
+                syncWatchdogTimeoutMs = 0L,
             )
         repo.connect(testConfig)
         val socket = api.openedSockets.last()

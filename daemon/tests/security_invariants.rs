@@ -907,3 +907,100 @@ fn cli_refuses_no_auth_flag() {
         "--no-auth must never be accepted by serve"
     );
 }
+
+#[test]
+fn unauthenticated_and_origin_requests_never_trigger_gunzip() {
+    use std::io::Write;
+    let daemon = TestDaemon::start_scratch("agentsterm-auth-before-gunzip");
+    let bearer = format!("Bearer {}", daemon.token);
+
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(&vec![b'a'; 11 * 1024 * 1024])
+        .expect("compress bomb");
+    let huge_bomb = enc.finish().expect("finish bomb");
+    assert!(huge_bomb.len() < 128 * 1024);
+
+    // Invalid bearer token + corrupt gzip on /api/debug/dumps -> 401 (never 400).
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Authorization", "Bearer wrong-token"),
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "gzip"),
+        ],
+        b"corrupt-not-gzip",
+    );
+    assert_eq!(code, 401, "expected 401 before gunzip, got {code}: {body}");
+
+    // Missing bearer token + huge zip bomb on /api/debug/dumps -> 401 (never 413).
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "gzip"),
+        ],
+        &huge_bomb,
+    );
+    assert_eq!(code, 401, "expected 401 before gunzip, got {code}: {body}");
+
+    // Invalid bearer token + huge zip bomb on /api/debug/dumps -> 401 (never 413).
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Authorization", "Bearer wrong-token"),
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "gzip"),
+        ],
+        &huge_bomb,
+    );
+    assert_eq!(code, 401, "expected 401 before gunzip, got {code}: {body}");
+
+    // Invalid bearer token + unsupported Content-Encoding -> 401 (never 415).
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Authorization", "Bearer wrong-token"),
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "br"),
+        ],
+        b"{}",
+    );
+    assert_eq!(
+        code, 401,
+        "expected 401 before Content-Encoding check, got {code}: {body}"
+    );
+
+    // Browser Origin + corrupt gzip (even with valid bearer) -> 403 (never 400).
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Authorization", bearer.as_str()),
+            ("Origin", "https://evil.example"),
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "gzip"),
+        ],
+        b"corrupt-not-gzip",
+    );
+    assert_eq!(code, 403, "expected 403 before gunzip, got {code}: {body}");
+
+    // Valid bearer token + unsupported Content-Encoding -> 415.
+    let (code, body) = daemon.raw_request(
+        "POST",
+        "/api/debug/dumps",
+        &[
+            ("Authorization", bearer.as_str()),
+            ("Content-Type", "application/json"),
+            ("Content-Encoding", "br"),
+        ],
+        b"{}",
+    );
+    assert_eq!(
+        code, 415,
+        "expected 415 for br encoding, got {code}: {body}"
+    );
+}

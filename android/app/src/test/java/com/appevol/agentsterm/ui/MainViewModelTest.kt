@@ -62,6 +62,9 @@ import com.appevol.agentsterm.debug.ScreenRecording
 import com.appevol.agentsterm.debug.ScreenRecordingPlatform
 import com.appevol.agentsterm.debug.UiSnapshot
 import com.appevol.agentsterm.debug.UiWindow
+import com.appevol.agentsterm.desktop.DesktopController
+import com.appevol.agentsterm.desktop.DesktopSocketClient
+import com.appevol.agentsterm.desktop.DesktopStreamSession
 import com.appevol.agentsterm.di.AppContainer
 import com.appevol.agentsterm.skills.SkillRegistry
 import com.appevol.agentsterm.storage.AppSettings
@@ -69,6 +72,8 @@ import com.appevol.agentsterm.storage.CachedAppUpdateState
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.HttpStatusException
+import com.appevol.agentsterm.sync.NetworkConnectivityEvent
+import com.appevol.agentsterm.sync.NetworkConnectivityMonitor
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
@@ -89,6 +94,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1215,9 +1223,12 @@ internal class TestAppContainer(
         JankStatsTracker(debugRecorder = debugRecorder)
     val fakeApi = FakeViewModelApiClient(debugRecorder)
     override val api: AgentsTermApiClient = fakeApi
+    val fakeNetworkMonitor = FakeNetworkConnectivityMonitor()
+    override val networkMonitor: NetworkConnectivityMonitor = fakeNetworkMonitor
     override val sshClient: SshBootstrapClient = SshBootstrapClient(settings, debugRecorder)
     val fakePtyClient = FakePtySocketClient()
     override val ptySocketClient: PtySocketClient = fakePtyClient
+    val fakeDesktopClient = FakeDesktopSocketClient()
     override val appReleaseFetcher: AppReleaseFetcher =
         object : AppReleaseFetcher {
             override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> =
@@ -1240,12 +1251,37 @@ internal class TestAppContainer(
             onOperationalError = onOperationalError,
             clockMs = clockMs,
             ioDispatcher = ioDispatcher,
+            networkMonitor = networkMonitor,
+            // Fake WS handles in MainViewModelTest do not synthesize tab_sync replies across
+            // advanceUntilIdle() calls; watchdog behavior is covered in :core-sync and chaos tests.
+            syncWatchdogTimeoutMs = 0L,
         )
 
     override fun createPtySessionManager(): PtySessionManager =
         PtySessionManager(
             socketClient = ptySocketClient,
             debugRecorder = debugRecorder,
+            // Fake PTY sockets never send Ready; avoid infinite watchdog loops on advanceUntilIdle.
+            handshakeTimeoutMs = 0L,
+            ioDispatcher = ioDispatcher,
+        )
+
+    override fun createDesktopController(
+        repo: AgentsTermRepository,
+        scope: CoroutineScope,
+    ): DesktopController =
+        DesktopController(
+            repo = repo,
+            api = api,
+            stream =
+                DesktopStreamSession(
+                    socketClient = fakeDesktopClient,
+                    ioDispatcher = ioDispatcher,
+                    presentDispatcher = mainDispatcher,
+                    // Fake desktop sockets never send an initial frame across advanceUntilIdle().
+                    connectWatchdogTimeoutMs = 0L,
+                ),
+            scope = scope,
         )
 
     override fun createChatFeedStore(scope: CoroutineScope): ChatFeedStore =
@@ -1529,13 +1565,62 @@ internal class FakeDebugPlatform : DebugPlatform {
         }
 }
 
+internal class FakeNetworkConnectivityMonitor(
+    @Volatile var online: Boolean = true,
+) : NetworkConnectivityMonitor {
+    private val mutableEvents =
+        MutableSharedFlow<NetworkConnectivityEvent>(extraBufferCapacity = 16)
+    override val events: Flow<NetworkConnectivityEvent> = mutableEvents
+    val subscriptionCount: StateFlow<Int> = mutableEvents.subscriptionCount
+    override val isOnline: Boolean
+        get() = online
+
+    fun emit(event: NetworkConnectivityEvent) {
+        when (event) {
+            NetworkConnectivityEvent.Lost -> online = false
+            NetworkConnectivityEvent.Available,
+            NetworkConnectivityEvent.Changed,
+            NetworkConnectivityEvent.VpnChanged -> online = true
+        }
+        check(mutableEvents.tryEmit(event)) { "Network event buffer overflow for $event" }
+    }
+
+    override fun close() = Unit
+}
+
 internal class FakePtySocketClient : PtySocketClient {
     val openedRequests = CopyOnWriteArrayList<PtyConnectRequest>()
+    private val openedSockets = CopyOnWriteArrayList<Pair<WebSocket, WebSocketListener>>()
 
     override fun openPtySocket(request: PtyConnectRequest, listener: WebSocketListener): WebSocket {
         openedRequests += request
-        return NoOpWebSocket()
+        val socket = NoOpWebSocket()
+        openedSockets += socket to listener
+        return socket
     }
+
+    fun lastSocket(): WebSocket? = openedSockets.lastOrNull()?.first
+
+    fun lastListener(): WebSocketListener? = openedSockets.lastOrNull()?.second
+}
+
+internal class FakeDesktopSocketClient : DesktopSocketClient {
+    private val openedSockets = CopyOnWriteArrayList<Pair<WebSocket, WebSocketListener>>()
+    val openedCount: Int
+        get() = openedSockets.size
+
+    override fun openDesktopStream(
+        config: ConnectionConfig,
+        listener: WebSocketListener,
+    ): WebSocket {
+        val socket = NoOpWebSocket()
+        openedSockets += socket to listener
+        return socket
+    }
+
+    fun lastSocket(): WebSocket? = openedSockets.lastOrNull()?.first
+
+    fun lastListener(): WebSocketListener? = openedSockets.lastOrNull()?.second
 }
 
 internal class FakeViewModelApiClient(

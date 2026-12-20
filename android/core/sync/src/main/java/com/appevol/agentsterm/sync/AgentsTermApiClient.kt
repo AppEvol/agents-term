@@ -31,7 +31,6 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageSkillInput
-import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
@@ -52,11 +51,9 @@ import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabNotesMutationResponse
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallResponse
-import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateMessageRequest
 import com.appevol.agentsterm.data.UpdateQueuedMessageRequest
@@ -86,6 +83,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -104,8 +102,6 @@ private const val DEFAULT_ATTACHMENT_READ_TIMEOUT_MS = 10_000L
 private const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
 private const val DEFAULT_READ_TIMEOUT_MS = 30_000L
 private const val DEFAULT_WRITE_TIMEOUT_MS = 30_000L
-private const val DEFAULT_PING_INTERVAL_MS = 20_000L
-private const val ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS = 2
 
 fun isAuthStatusCode(statusCode: Int?): Boolean =
     statusCode == HTTP_UNAUTHORIZED || statusCode == HTTP_FORBIDDEN
@@ -169,21 +165,51 @@ open class AgentsTermApiClient(
     connectTimeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
     readTimeoutMs: Long = DEFAULT_READ_TIMEOUT_MS,
     writeTimeoutMs: Long = DEFAULT_WRITE_TIMEOUT_MS,
-    pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
+    pingIntervalMs: Long = DEFAULT_WS_PING_INTERVAL_MS,
 ) {
     @Volatile var isAppInForeground: () -> Boolean = { true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val pendingWsActivity = ThreadLocal<(() -> Unit)?>()
 
+    /** REST-only client: zero WebSocket pings and a short idle keep-alive pool for mobile NATs. */
     val httpClient: OkHttpClient =
-        (baseClient?.newBuilder() ?: OkHttpClient.Builder())
+        (baseClient?.newBuilder()
+                ?: OkHttpClient.Builder()
+                    .connectionPool(
+                        ConnectionPool(
+                            HTTP_POOL_MAX_IDLE_CONNECTIONS,
+                            HTTP_POOL_KEEP_ALIVE_SECONDS,
+                            TimeUnit.SECONDS,
+                        ),
+                    ))
             .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .writeTimeout(writeTimeoutMs, TimeUnit.MILLISECONDS)
+            .pingInterval(0L, TimeUnit.MILLISECONDS)
+            .build()
+
+    /** Dedicated WebSocket client with its own pool so REST evictions never touch live sockets. */
+    val wsClient: OkHttpClient =
+        httpClient
+            .newBuilder()
+            .connectionPool(
+                ConnectionPool(
+                    HTTP_POOL_MAX_IDLE_CONNECTIONS,
+                    HTTP_POOL_KEEP_ALIVE_SECONDS,
+                    TimeUnit.SECONDS,
+                ),
+            )
+            .readTimeout(0L, TimeUnit.MILLISECONDS)
             .pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS)
             .build()
 
     private val attachmentDownloadClient =
         httpClient.newBuilder().readTimeout(attachmentReadTimeoutMs, TimeUnit.MILLISECONDS).build()
+
+    /** Drains idle pooled REST connections without disturbing live WebSockets in [wsClient]. */
+    open fun evictIdleConnections() {
+        httpClient.connectionPool.evictAll()
+    }
 
     private fun buildApiUrl(
         config: ConnectionConfig,
@@ -329,9 +355,16 @@ open class AgentsTermApiClient(
     private suspend inline fun <reified T> executeJson(
         request: Request,
         logPayload: Boolean = true,
+        allowRetry: Boolean = request.method == "GET",
     ): T =
         withContext(jsonDispatcher) {
-            val bodyStr = executeRawJson(request, logPayload)
+            val bodyStr =
+                executeWithStaleSocketRetry(allowRetry = allowRetry) { forceClose ->
+                    val attemptReq =
+                        if (forceClose) request.newBuilder().header("Connection", "close").build()
+                        else request
+                    executeRawJson(attemptReq, logPayload)
+                }
             decodeAgentsTermJson(bodyStr)
         }
 
@@ -596,27 +629,17 @@ open class AgentsTermApiClient(
                     .withAuth(config)
                     .post(encodeAgentsTermJson(body).toRequestBody(jsonMediaType))
                     .build()
-            var lastError: IOException? = null
-            val maxAttempts = if (allowRetry) 2 else 1
-            for (attempt in 1..maxAttempts) {
-                val req =
-                    if (attempt == 1) {
-                        baseReq
-                    } else {
-                        baseReq.newBuilder().header("Connection", "close").build()
-                    }
-                val bodyStr =
-                    try {
-                        executeRawJson(req)
-                    } catch (err: HttpStatusException) {
-                        throw err
-                    } catch (err: IOException) {
-                        lastError = err
-                        continue
-                    }
-                return@withContext decodeAgentsTermJson(bodyStr)
-            }
-            throw lastError ?: IOException("Request failed")
+            val bodyStr =
+                executeWithStaleSocketRetry(allowRetry = allowRetry) { forceClose ->
+                    val req =
+                        if (forceClose) {
+                            baseReq.newBuilder().header("Connection", "close").build()
+                        } else {
+                            baseReq
+                        }
+                    executeRawJson(req)
+                }
+            decodeAgentsTermJson(bodyStr)
         }
 
     open suspend fun sendMessage(
@@ -734,9 +757,8 @@ open class AgentsTermApiClient(
         tabId: String,
         attachmentId: String,
     ): ByteArray {
-        var lastError: IOException? = null
         val url = buildApiUrl(config, "api", "tabs", tabId, "attachments", attachmentId)
-        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+        return executeWithStaleSocketRetry(allowRetry = true) { forceClose ->
             val req =
                 Request.Builder()
                     .url(url)
@@ -744,19 +766,12 @@ open class AgentsTermApiClient(
                     .apply {
                         // Force a fresh socket on retry so a stalled/half-closed keep-alive
                         // connection is bypassed.
-                        if (attempt > 1) header("Connection", "close")
+                        if (forceClose) header("Connection", "close")
                     }
                     .get()
                     .build()
-            try {
-                return executeAttachmentDownload(req)
-            } catch (err: HttpStatusException) {
-                throw err
-            } catch (err: IOException) {
-                lastError = err
-            }
+            executeAttachmentDownload(req)
         }
-        throw lastError ?: IOException("Attachment download failed")
     }
 
     sealed interface InlineImageDownloadResult {
@@ -776,7 +791,6 @@ open class AgentsTermApiClient(
         path: String,
         ifNoneMatch: String? = null,
     ): InlineImageDownloadResult {
-        var lastError: IOException? = null
         val url =
             buildApiUrl(
                 config,
@@ -786,7 +800,7 @@ open class AgentsTermApiClient(
                 "image",
                 queryParams = mapOf("path" to path),
             )
-        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+        return executeWithStaleSocketRetry(allowRetry = true) { forceClose ->
             val req =
                 Request.Builder()
                     .url(url)
@@ -795,19 +809,12 @@ open class AgentsTermApiClient(
                         if (!ifNoneMatch.isNullOrBlank()) {
                             header("If-None-Match", ifNoneMatch)
                         }
-                        if (attempt > 1) header("Connection", "close")
+                        if (forceClose) header("Connection", "close")
                     }
                     .get()
                     .build()
-            try {
-                return executeInlineImageDownload(req)
-            } catch (err: HttpStatusException) {
-                throw err
-            } catch (err: IOException) {
-                lastError = err
-            }
+            executeInlineImageDownload(req)
         }
-        throw lastError ?: IOException("Inline image download failed")
     }
 
     open suspend fun listTabArtifacts(
@@ -844,26 +851,18 @@ open class AgentsTermApiClient(
     ): String {
         val url = buildApiUrl(config, "api", "tabs", tabId, "artifacts", artifactId, "content")
         return withContext(jsonDispatcher) {
-            var lastError: IOException? = null
-            for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
-                val req =
-                    Request.Builder()
-                        .url(url)
-                        .withAuth(config)
-                        .apply {
-                            if (attempt > 1) header("Connection", "close")
-                        }
-                        .get()
-                        .build()
-                try {
-                    return@withContext String(executeAttachmentDownload(req), Charsets.UTF_8)
-                } catch (err: HttpStatusException) {
-                    throw err
-                } catch (err: IOException) {
-                    lastError = err
+            val bytes =
+                executeWithStaleSocketRetry(allowRetry = true) { forceClose ->
+                    val req =
+                        Request.Builder()
+                            .url(url)
+                            .withAuth(config)
+                            .apply { if (forceClose) header("Connection", "close") }
+                            .get()
+                            .build()
+                    executeAttachmentDownload(req)
                 }
-            }
-            throw lastError ?: IOException("Artifact download failed")
+            String(bytes, Charsets.UTF_8)
         }
     }
 
@@ -1157,13 +1156,36 @@ open class AgentsTermApiClient(
         config: ConnectionConfig,
         body: DebugDumpUploadRequest,
     ): DebugDumpUploadResponse =
-        executeJsonWithBody(
-            url = buildApiUrl(config, "api", "debug", "dumps"),
-            config = config,
-            method = "POST",
-            body = body,
-            logPayload = false,
-        )
+        withContext(jsonDispatcher) {
+            val url = buildApiUrl(config, "api", "debug", "dumps")
+            val rawBytes = encodeAgentsTermJson(body).encodeToByteArray()
+            val gzipReq =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .header("Content-Encoding", "gzip")
+                    .post(gzipRequestBody(rawBytes, jsonMediaType))
+                    .build()
+            val bodyStr =
+                try {
+                    executeRawJson(gzipReq, logPayload = false)
+                } catch (err: HttpStatusException) {
+                    if (
+                        err.statusCode != HTTP_UNSUPPORTED_MEDIA_TYPE &&
+                            err.statusCode != HTTP_BAD_REQUEST
+                    ) {
+                        throw err
+                    }
+                    val plainReq =
+                        Request.Builder()
+                            .url(url)
+                            .withAuth(config)
+                            .post(rawBytes.toRequestBody(jsonMediaType))
+                            .build()
+                    executeRawJson(plainReq, logPayload = false)
+                }
+            decodeAgentsTermJson(bodyStr)
+        }
 
     open suspend fun listReminders(
         config: ConnectionConfig,
@@ -1343,25 +1365,17 @@ open class AgentsTermApiClient(
         noteId: String,
         mediaId: String,
     ): ByteArray {
-        var lastError: IOException? = null
         val url = buildApiUrl(config, "api", "reminders", noteId, "media", mediaId)
-        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+        return executeWithStaleSocketRetry(allowRetry = true) { forceClose ->
             val req =
                 Request.Builder()
                     .url(url)
                     .withAuth(config)
-                    .apply { if (attempt > 1) header("Connection", "close") }
+                    .apply { if (forceClose) header("Connection", "close") }
                     .get()
                     .build()
-            try {
-                return executeAttachmentDownload(req)
-            } catch (err: HttpStatusException) {
-                throw err
-            } catch (err: IOException) {
-                lastError = err
-            }
+            executeAttachmentDownload(req)
         }
-        throw lastError ?: IOException("Reminder media download failed")
     }
 
     open suspend fun deleteReminderMedia(
@@ -1450,11 +1464,46 @@ open class AgentsTermApiClient(
         return executeJson(req)
     }
 
+    /**
+     * Opens the chat WebSocket while delivering throttled socket read-activity callbacks to
+     * [onActivity] on real [AgentsTermApiClient] instances. Subclasses overriding the 4-arg
+     * [openWebSocket] continue to work transparently without needing an extra override.
+     */
+    internal fun openWebSocketWithActivity(
+        config: ConnectionConfig,
+        onOpen: () -> Unit,
+        onEvent: (WsServerEvent) -> Unit,
+        onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+        onActivity: () -> Unit,
+    ): WebSocket {
+        pendingWsActivity.set(onActivity)
+        return try {
+            openWebSocket(config, onOpen, onEvent, onClosed)
+        } finally {
+            pendingWsActivity.remove()
+        }
+    }
+
     open fun openWebSocket(
         config: ConnectionConfig,
         onOpen: () -> Unit,
         onEvent: (WsServerEvent) -> Unit,
         onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+    ): WebSocket =
+        openWebSocketImpl(
+            config = config,
+            onOpen = onOpen,
+            onEvent = onEvent,
+            onClosed = onClosed,
+            onActivity = pendingWsActivity.get(),
+        )
+
+    private fun openWebSocketImpl(
+        config: ConnectionConfig,
+        onOpen: () -> Unit,
+        onEvent: (WsServerEvent) -> Unit,
+        onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+        onActivity: (() -> Unit)?,
     ): WebSocket {
         val wsReqId = generateRequestId()
         val req =
@@ -1489,7 +1538,21 @@ open class AgentsTermApiClient(
             }
         }
 
-        return httpClient.newWebSocket(
+        // Bound the HTTP 101 upgrade handshake with the REST readTimeout so a blackholed upgrade
+        // cannot hang CONNECTING forever; OkHttp resets socket.soTimeout to 0 immediately after the
+        // 101 upgrade in RealConnection.newWebSocketStreams.
+        val callClient =
+            wsClient
+                .newBuilder()
+                .readTimeout(httpClient.readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+                .apply {
+                    if (onActivity != null && req.url.scheme == "http") {
+                        socketFactory(ProgressTrackingSocketFactory(onReadProgress = onActivity))
+                    }
+                }
+                .build()
+
+        return callClient.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -1513,6 +1576,7 @@ open class AgentsTermApiClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    onActivity?.invoke()
                     runCatching {
                         appTrace(AppTrace.WS_DECODE_ENVELOPE) { decodeWsServerEvent(text) }
                     }
@@ -1568,269 +1632,5 @@ open class AgentsTermApiClient(
                 }
             },
         )
-    }
-}
-
-/**
- * Keeps WebSocket telemetry from flooding the [DebugRecorder] ring buffer (#33, #188).
- *
- * Routine high-frequency frames are only counted and written as one `ws_frame_batch` summary per
- * window, without payload:
- * - `message_delta` streaming text,
- * - `tab_updated` that does not change the tab's status (progress text, `updatedAt`, unread),
- * - `tool_update` for a tool that is running or finished normally,
- * - `model_throughput` and `app_state_request` (the debug CLI command is logged separately as
- *   `app_state_command`).
- *
- * Every other frame (tab created/deleted, messages created/updated, tab status changes, failed
- * tools, unknown types) is still recorded as its own `ws_event` with a short payload.
- */
-class WsFrameLogAggregator(
-    private val debugRecorder: DebugRecorder?,
-    private val flushIntervalMs: Long = DEFAULT_FLUSH_INTERVAL_MS,
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
-) {
-    private val lock = Any()
-    private var frames = 0
-    private var deltas = 0
-    private var textChars = 0
-    private var thinkingChars = 0
-    private var tabUpdates = 0
-    private var toolUpdates = 0
-    private var throughput = 0
-    private var appStateRequests = 0
-    private val tabIds = LinkedHashSet<String>()
-    private var windowStartMs = 0L
-    private val lastTabStatus = HashMap<String, TabStatus>()
-
-    fun onFrame(event: WsServerEvent, rawText: String) {
-        if (debugRecorder == null) return
-        if (isRoutine(event)) {
-            countRoutine(event)
-        } else {
-            debugRecorder.record(
-                category = "ws",
-                event = "ws_event",
-                detail = describe(event),
-                payload = rawText,
-                payloadLimit = EVENT_PAYLOAD_CHARS,
-            )
-        }
-    }
-
-    fun flush() {
-        if (debugRecorder == null) return
-        val summary: String
-        val ts: Long
-        synchronized(lock) {
-            if (frames == 0) return
-            ts = clockMs()
-            summary = drainSummaryLocked(ts)
-        }
-        debugRecorder.record(category = "ws", event = BATCH_EVENT, detail = summary, ts = ts)
-    }
-
-    private fun isRoutine(event: WsServerEvent): Boolean =
-        when (event) {
-            is WsServerEvent.MessageDelta,
-            is WsServerEvent.ModelThroughput,
-            is WsServerEvent.HostHealth,
-            is WsServerEvent.AppStateRequest,
-            is WsServerEvent.PhoneNotesRequest -> true
-
-            is WsServerEvent.ToolUpdate -> event.toolCall.status in ROUTINE_TOOL_STATUSES
-
-            is WsServerEvent.TabUpdated ->
-                synchronized(lock) {
-                    lastTabStatus.put(event.tab.id, event.tab.status) == event.tab.status
-                }
-
-            is WsServerEvent.TabStatus ->
-                if (event.tabId.isBlank()) {
-                    false
-                } else {
-                    synchronized(lock) {
-                        lastTabStatus.put(event.tabId, event.status) == event.status
-                    }
-                }
-
-            is WsServerEvent.Snapshot,
-            is WsServerEvent.TabCreated,
-            is WsServerEvent.TabDeleted,
-            is WsServerEvent.TabSync,
-            is WsServerEvent.MessageCreated,
-            is WsServerEvent.MessageUpdated,
-            is WsServerEvent.MessagesTruncated,
-            is WsServerEvent.ArtifactCreated,
-            is WsServerEvent.ArtifactUpdated,
-            is WsServerEvent.DaemonUpdateStatus,
-            is WsServerEvent.DesktopStatus,
-            is WsServerEvent.ReminderCreated,
-            is WsServerEvent.ReminderUpdated,
-            is WsServerEvent.ReminderDeleted,
-            is WsServerEvent.Unknown -> false
-        }
-
-    private fun countRoutine(event: WsServerEvent) {
-        val summary: String?
-        val ts: Long
-        synchronized(lock) {
-            val now = clockMs()
-            if (frames == 0) windowStartMs = now
-            frames++
-            val tabId =
-                when (event) {
-                    is WsServerEvent.MessageDelta -> {
-                        deltas++
-                        textChars += event.textDelta?.length ?: 0
-                        thinkingChars += event.thinkingDelta?.length ?: 0
-                        event.tabId
-                    }
-
-                    is WsServerEvent.TabUpdated -> {
-                        tabUpdates++
-                        event.tab.id
-                    }
-
-                    is WsServerEvent.TabStatus -> {
-                        tabUpdates++
-                        event.tabId
-                    }
-
-                    is WsServerEvent.ToolUpdate -> {
-                        toolUpdates++
-                        event.tabId
-                    }
-
-                    is WsServerEvent.ModelThroughput -> {
-                        throughput++
-                        null
-                    }
-
-                    is WsServerEvent.AppStateRequest -> {
-                        appStateRequests++
-                        null
-                    }
-
-                    else -> null
-                }
-            tabId?.takeIf { it.isNotBlank() }?.let { tabIds.add(it) }
-            if (now - windowStartMs >= flushIntervalMs) {
-                summary = drainSummaryLocked(now)
-                ts = now
-            } else {
-                summary = null
-                ts = 0L
-            }
-        }
-        if (summary != null) {
-            debugRecorder?.record(category = "ws", event = BATCH_EVENT, detail = summary, ts = ts)
-        }
-    }
-
-    private fun drainSummaryLocked(nowMs: Long): String {
-        val elapsedMs = (nowMs - windowStartMs).coerceAtLeast(0L)
-        val detail = buildString {
-            append("frames=").append(frames)
-            if (deltas > 0)
-                append(" deltas=").append(deltas).append(" textChars=").append(textChars)
-            if (thinkingChars > 0) append(" thinkingChars=").append(thinkingChars)
-            if (tabUpdates > 0) append(" tabUpdates=").append(tabUpdates)
-            if (toolUpdates > 0) append(" toolUpdates=").append(toolUpdates)
-            if (throughput > 0) append(" throughput=").append(throughput)
-            if (appStateRequests > 0) append(" appStateRequests=").append(appStateRequests)
-            append(" tabs=").append(tabIds.size)
-            append(" windowMs=").append(elapsedMs)
-        }
-        frames = 0
-        deltas = 0
-        textChars = 0
-        thinkingChars = 0
-        tabUpdates = 0
-        toolUpdates = 0
-        throughput = 0
-        appStateRequests = 0
-        tabIds.clear()
-        windowStartMs = nowMs
-        return detail
-    }
-
-    private fun describe(event: WsServerEvent): String =
-        when (event) {
-            is WsServerEvent.Snapshot -> "type=snapshot"
-            is WsServerEvent.TabCreated -> formatDetail("tab_created", tabStatus = event.tab.status)
-            is WsServerEvent.TabUpdated -> formatDetail("tab_updated", tabStatus = event.tab.status)
-            is WsServerEvent.TabStatus ->
-                formatDetail("tab_status", tabId = event.tabId, tabStatus = event.status)
-            is WsServerEvent.TabDeleted -> formatDetail("tab_deleted", tabId = event.tabId)
-            is WsServerEvent.TabSync ->
-                formatDetail("tab_sync", tabId = event.tabId, tabStatus = event.tab.status)
-            is WsServerEvent.MessageCreated ->
-                formatDetail(
-                    "message_created",
-                    tabId = event.tabId,
-                    messageId = event.message.id,
-                    messageStatus = event.message.status,
-                )
-            is WsServerEvent.MessageDelta ->
-                formatDetail("message_delta", tabId = event.tabId, messageId = event.messageId)
-            is WsServerEvent.ToolUpdate ->
-                formatDetail(
-                    "tool_update",
-                    tabId = event.tabId,
-                    messageId = event.messageId,
-                    tool = event.toolCall,
-                )
-            is WsServerEvent.MessageUpdated ->
-                formatDetail(
-                    "message_updated",
-                    tabId = event.tabId,
-                    messageId = event.message.id,
-                    messageStatus = event.message.status,
-                )
-            is WsServerEvent.MessagesTruncated ->
-                formatDetail(
-                    "messages_truncated",
-                    tabId = event.tabId,
-                    messageId = event.fromMessageId,
-                )
-            is WsServerEvent.ArtifactCreated ->
-                formatDetail("artifact_created", tabId = event.tabId)
-            is WsServerEvent.ArtifactUpdated ->
-                formatDetail("artifact_updated", tabId = event.tabId)
-            is WsServerEvent.ModelThroughput -> "type=model_throughput"
-            is WsServerEvent.DaemonUpdateStatus -> "type=daemon_update_status"
-            is WsServerEvent.DesktopStatus ->
-                "type=desktop_status state=${event.desktop.state.wireValue}"
-            is WsServerEvent.HostHealth -> "type=host_health"
-            is WsServerEvent.ReminderCreated -> "type=reminder_created id=${event.reminder.id}"
-            is WsServerEvent.ReminderUpdated -> "type=reminder_updated id=${event.reminder.id}"
-            is WsServerEvent.ReminderDeleted -> "type=reminder_deleted id=${event.reminderId}"
-            is WsServerEvent.AppStateRequest -> "type=app_state_request"
-            is WsServerEvent.PhoneNotesRequest -> "type=phone_notes_request"
-            is WsServerEvent.Unknown -> "type=${event.type}"
-        }
-
-    private fun formatDetail(
-        type: String,
-        tabId: String? = null,
-        messageId: String? = null,
-        tabStatus: TabStatus? = null,
-        messageStatus: MessageStatus? = null,
-        tool: ToolCallItem? = null,
-    ): String = buildString {
-        append("type=").append(type)
-        tabId?.takeIf { it.isNotBlank() }?.let { append(" tab=").append(it) }
-        messageId?.takeIf { it.isNotBlank() }?.let { append(" msg=").append(it) }
-        tabStatus?.let { append(" tabStatus=").append(it.wireValue) }
-        messageStatus?.let { append(" msgStatus=").append(it.wireValue) }
-        tool?.let { append(" tool=").append(it.name).append(':').append(it.status.wireValue) }
-    }
-
-    companion object {
-        const val BATCH_EVENT = "ws_frame_batch"
-        private const val DEFAULT_FLUSH_INTERVAL_MS = 10_000L
-        private const val EVENT_PAYLOAD_CHARS = 512
-        private val ROUTINE_TOOL_STATUSES = setOf(ToolCallStatus.RUNNING, ToolCallStatus.DONE)
     }
 }

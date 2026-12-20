@@ -26,11 +26,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageReplyRef
-import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.NoteStatus
-import com.appevol.agentsterm.data.OutgoingDeliveryState
-import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
@@ -57,12 +54,8 @@ import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.data.isShell
-import com.appevol.agentsterm.data.markPendingOutgoingItemFailed
 import com.appevol.agentsterm.data.normalizeFsPath
-import com.appevol.agentsterm.data.removePendingOutgoingItem
 import com.appevol.agentsterm.data.toTabRecord
-import com.appevol.agentsterm.data.upsertPendingOutgoingItem
 import com.appevol.agentsterm.debug.AppStateRequestHandler
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.storage.ConnectionSettings
@@ -70,6 +63,7 @@ import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -84,11 +78,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.WebSocket
 
-private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> =
+internal inline fun <T> runCatchingCancellable(block: () -> T): Result<T> =
     runCatching(block).onFailure { err -> if (err is CancellationException) throw err }
 
-private const val DEFAULT_RECONNECT_BASE_DELAY_MS = 1_500L
-private const val DEFAULT_RECONNECT_MAX_DELAY_MS = 15_000L
 private const val DEFAULT_DELTA_FLUSH_INTERVAL_MS = 60L
 private const val FOREGROUND_CONNECT_GRACE_MS = 2_000L
 
@@ -208,12 +200,6 @@ private fun resolveForegroundAction(
         else -> ForegroundAction.RECONNECT
     }
 }
-
-private fun computeReconnectDelayMs(
-    baseDelayMs: Long,
-    maxDelayMs: Long,
-    attempt: Int,
-): Long = (baseDelayMs * (1 shl attempt.coerceAtMost(4))).coerceAtMost(maxDelayMs)
 
 private fun flushPendingDeltasForActiveTabLocked(
     pendingDeltas: PendingDeltaBuffer,
@@ -550,6 +536,9 @@ class AgentsTermRepository(
     private val deltaFlushIntervalMs: Long = DEFAULT_DELTA_FLUSH_INTERVAL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val networkMonitor: NetworkConnectivityMonitor = NoOpNetworkConnectivityMonitor,
+    private val syncWatchdogTimeoutMs: Long = DEFAULT_SYNC_WATCHDOG_TIMEOUT_MS,
+    private val reconnectRandomUnit: () -> Double = { Random.nextDouble() },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -595,6 +584,8 @@ class AgentsTermRepository(
                 sendWsFrame = { frame -> webSocket?.send(frame) == true },
                 debugRecorder = debugRecorder,
                 currentGeneration = { socketGeneration },
+                syncWatchdogTimeoutMs = syncWatchdogTimeoutMs,
+                onSyncWatchdogTimeout = ::handleSyncWatchdogTimeout,
             )
             .also { tabMessageSyncRef = it }
 
@@ -621,6 +612,14 @@ class AgentsTermRepository(
 
     init {
         api.isAppInForeground = foregroundProbe
+        observeNetworkEvents()
+    }
+
+    private fun isEffectivelyOnline(config: ConnectionConfig): Boolean =
+        networkMonitor.isOnline || isLoopbackHost(config.host)
+
+    private fun observeNetworkEvents() {
+        scope.launch { networkMonitor.events.collect { event -> handleNetworkEvent(event) } }
     }
 
     val outgoingPrompts: OutgoingPromptController =
@@ -905,9 +904,16 @@ class AgentsTermRepository(
         when (event) {
             is WsServerEvent.AppStateRequest -> handleAppStateRequest(event, generation)
             is WsServerEvent.PhoneNotesRequest -> handlePhoneNotesRequest(event, generation)
-            is WsServerEvent.TabSync -> handleTabSync(config, event, generation)
-            is WsServerEvent.MessageDelta -> handleMessageDelta(event, generation)
+            is WsServerEvent.TabSync -> {
+                handleSocketActivity(generation)
+                handleTabSync(config, event, generation)
+            }
+            is WsServerEvent.MessageDelta -> {
+                handleSocketActivity(generation)
+                handleMessageDelta(event, generation)
+            }
             else -> {
+                handleSocketActivity(generation)
                 applyEnvelopeAndDispatchEffects(
                         event = event,
                         lastSavedTabId = lastSavedTabId,
@@ -946,6 +952,97 @@ class AgentsTermRepository(
         }
     }
 
+    private fun handleSocketActivity(generation: Long) {
+        synchronized(socketLock) {
+            if (generation != socketGeneration || !shouldStayConnected) return
+            tabMessageSync.onSocketFrameReceivedLocked()
+        }
+    }
+
+    private fun handleSyncWatchdogTimeout(tabId: String, syncId: Long, generation: Long) {
+        val configToReconnect =
+            synchronized(socketLock) {
+                if (generation != socketGeneration || !shouldStayConnected || !isInForeground) {
+                    return
+                }
+                reconnectAttempt = 0
+                store.chromeState.value.config.takeIf { it.isValid } ?: return
+            }
+        debugRecorder?.record(
+            category = "ws",
+            event = "tab_sync_watchdog_timeout",
+            detail = "tab_sync timed out tab=$tabId syncId=$syncId gen=$generation; reconnecting",
+        )
+        api.evictIdleConnections()
+        openSocketNow(configToReconnect, expectedGeneration = generation)
+    }
+
+    private fun handleNetworkEvent(event: NetworkConnectivityEvent) {
+        val currentConfig = store.chromeState.value.config
+        if (!currentConfig.isValid) return
+        if (event == NetworkConnectivityEvent.Lost) {
+            if (isLoopbackHost(currentConfig.host)) return
+            pauseReconnectForOffline()
+            return
+        }
+        api.evictIdleConnections()
+        debugRecorder?.record(
+            category = "network",
+            event = "network_changed",
+            detail = "event=${event::class.java.simpleName}; evicted idle REST sockets",
+        )
+        val (action, selectedTabId) =
+            synchronized(socketLock) {
+                val chrome = store.chromeState.value
+                if (!chrome.config.isValid || !shouldStayConnected || !isInForeground) return
+                val nextAction =
+                    resolveForegroundAction(
+                        connectionState = chrome.connectionState,
+                        shouldStayConnected = shouldStayConnected,
+                        hasActiveSocket = webSocket != null,
+                        msSinceConnectAttempt = clockMs() - lastConnectAttemptMs,
+                        graceMs = FOREGROUND_CONNECT_GRACE_MS,
+                    )
+                if (nextAction == ForegroundAction.RECONNECT) {
+                    reconnectAttempt = 0
+                    reconnectJob?.cancel()
+                    reconnectJob = null
+                }
+                nextAction to chrome.selectedTabId
+            }
+        when (action) {
+            ForegroundAction.RECONNECT -> connect(store.chromeState.value.config)
+            ForegroundAction.REFRESH_ACTIVE_TAB -> {
+                // Non-destructive roam check: keep the live socket open and send tab_subscribe so
+                // the progress-resetting watchdog verifies liveness without tearing down healthy
+                // Tailscale/WireGuard tunnels.
+                selectedTabId?.let { tabMessageSync.subscribeTab(it) }
+            }
+            ForegroundAction.NONE -> Unit
+        }
+    }
+
+    private fun pauseReconnectForOffline() {
+        synchronized(socketLock) {
+            if (!shouldStayConnected) return
+            reconnectJob?.cancel()
+            reconnectJob = null
+            store.updateChrome {
+                if (it.connectionState == ConnectionState.AUTH_ERROR) it
+                else
+                    it.copy(
+                        connectionState = ConnectionState.ERROR,
+                        connectionError = "Waiting for network…",
+                    )
+            }
+        }
+        debugRecorder?.record(
+            category = "network",
+            event = "network_lost",
+            detail = "Network lost; paused automatic reconnects",
+        )
+    }
+
     private fun handleSocketClosed(
         config: ConnectionConfig,
         generation: Long,
@@ -961,8 +1058,16 @@ class AgentsTermRepository(
                 tabMessageSync.onSocketResetLocked(clearCachedSync = false)
                 val isAuthFailure = isAuthStatusCode(httpStatusCode)
                 val stayConnected = shouldStayConnected
-                store.applySocketClosed(stayConnected, isAuthFailure, isInForeground, reason)
-                stayConnected && !isAuthFailure && isInForeground
+                val online = isEffectivelyOnline(config)
+                val canRetryInForeground = stayConnected && !isAuthFailure && isInForeground
+                store.applySocketClosed(
+                    stayConnected = stayConnected,
+                    isAuthFailure = isAuthFailure,
+                    isInForeground = isInForeground,
+                    reason =
+                        if (!online && canRetryInForeground) "Waiting for network…" else reason,
+                )
+                canRetryInForeground && online
             }
         if (shouldReconnect) scheduleReconnect(config, expectedGeneration = generation)
     }
@@ -1013,7 +1118,7 @@ class AgentsTermRepository(
         val lastSavedTabId = settings.loadLastTabId(config.host, config.port)
         val socketClosed = AtomicBoolean(false)
         val newSocket =
-            api.openWebSocket(
+            api.openWebSocketWithActivity(
                 config = config,
                 onOpen = { handleSocketOpened(generation) },
                 onEvent = { envelope ->
@@ -1022,6 +1127,7 @@ class AgentsTermRepository(
                 onClosed = { reason, httpStatusCode ->
                     handleSocketClosed(config, generation, socketClosed, reason, httpStatusCode)
                 },
+                onActivity = { handleSocketActivity(generation) },
             )
         attachSocketOrCancel(generation, socketClosed, newSocket)
     }
@@ -1087,14 +1193,19 @@ class AgentsTermRepository(
         expectedGeneration: Long,
     ) {
         synchronized(socketLock) {
-            if (expectedGeneration != socketGeneration || !shouldStayConnected || !isInForeground)
-                return
+            val canRetry =
+                expectedGeneration == socketGeneration &&
+                    shouldStayConnected &&
+                    isInForeground &&
+                    isEffectivelyOnline(config)
+            if (!canRetry) return
             reconnectJob?.cancel()
             val delayMs =
-                computeReconnectDelayMs(
-                    reconnectBaseDelayMs,
-                    reconnectMaxDelayMs,
-                    reconnectAttempt++,
+                computeReconnectBackoffDelayMs(
+                    baseDelayMs = reconnectBaseDelayMs,
+                    maxDelayMs = reconnectMaxDelayMs,
+                    attempt = reconnectAttempt++,
+                    randomUnit = reconnectRandomUnit,
                 )
             reconnectJob = scope.launch {
                 delay(delayMs)
@@ -1653,294 +1764,4 @@ class AgentsTermRepository(
         store.updateChrome { it.copy(bannerMessage = msg) }
         onOperationalError?.invoke(msg)
     }
-}
-
-class OutgoingPromptController
-internal constructor(
-    private val api: AgentsTermApiClient,
-    private val debugRecorder: DebugRecorder?,
-    private val clockMs: () -> Long,
-    private val store: WorkspaceStore,
-    private val showBanner: (String) -> Unit,
-    private val onOperationalError: ((String) -> Unit)?,
-) {
-    suspend fun sendMessage(
-        tabId: String,
-        text: String,
-        overridePermissionMode: PermissionMode? = null,
-        attachmentIds: List<String> = emptyList(),
-        skills: List<MessageSkillInput> = emptyList(),
-        attachments: List<MessageAttachment> = emptyList(),
-        clientMutationId: String? = null,
-        replyTo: MessageReplyRef? = null,
-    ): Result<Unit> {
-        val chrome = store.chromeState.value
-        val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
-        val mutationId = normalizeOrCreateMutationId(clientMutationId)
-        val existingPending = findPending(tabId, mutationId)
-        val effectiveReplyTo = replyTo ?: existingPending?.replyTo
-        val target =
-            existingPending?.target
-                ?: if (chrome.tabs.firstOrNull { it.id == tabId }?.status == TabStatus.WORKING) {
-                    OutgoingTarget.QUEUE
-                } else {
-                    OutgoingTarget.MESSAGE
-                }
-        val pendingItem =
-            PendingOutgoingMessage(
-                clientMutationId = mutationId,
-                tabId = tabId,
-                text = text,
-                overridePermissionMode = overridePermissionMode,
-                attachments = resolvedAttachments,
-                skills = skills.map { MessageSkill(id = it.id, name = it.name) },
-                skillInputs = skills,
-                replyTo = effectiveReplyTo,
-                createdAt = existingPending?.createdAt ?: clockMs(),
-                target = target,
-                deliveryState = OutgoingDeliveryState.SENDING,
-            )
-        store.updateTabPendingOutgoing(tabId, createIfMissing = true) {
-            upsertPendingOutgoingItem(it, pendingItem)
-        }
-        debugRecorder?.record(
-            "ui",
-            "send_message",
-            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode?.wireValue ?: "none"} skills=${skills.size} replyTo=${effectiveReplyTo?.messageId ?: "none"}",
-            payload = sendMessageDebugPayload(chrome, tabId, text),
-        )
-        return runCatchingCancellable {
-            val resp =
-                api.sendMessage(
-                    config = chrome.config,
-                    tabId = tabId,
-                    text = text,
-                    overridePermissionMode = overridePermissionMode,
-                    attachmentIds = resolvedAttachments.map { it.id },
-                    skills = skills,
-                    clientMutationId = mutationId,
-                    replyToMessageId = effectiveReplyTo?.messageId,
-                )
-            applySendMessageResponse(store, tabId, mutationId, resp)
-            Unit
-        }
-            .onFailure { err ->
-                recordFailure(tabId, mutationId, err, fallbackMessage = "Failed to send message")
-            }
-    }
-
-    suspend fun interruptTab(
-        tabId: String,
-        processQueue: Boolean,
-        text: String?,
-        overridePermissionMode: PermissionMode?,
-        attachmentIds: List<String>,
-        skills: List<MessageSkillInput>,
-        attachments: List<MessageAttachment>,
-        clientMutationId: String?,
-        replyTo: MessageReplyRef? = null,
-    ) {
-        val chrome = store.chromeState.value
-        val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
-        val trimmedText = text?.trim().orEmpty()
-        val hasPrompt = trimmedText.isNotEmpty() || resolvedAttachments.isNotEmpty()
-        val mutationId = if (hasPrompt) normalizeOrCreateMutationId(clientMutationId) else null
-        val effectiveReplyTo =
-            if (hasPrompt) replyTo ?: mutationId?.let { findPending(tabId, it)?.replyTo } else null
-        if (mutationId != null) {
-            upsertPendingInterrupt(
-                tabId = tabId,
-                mutationId = mutationId,
-                trimmedText = trimmedText,
-                overridePermissionMode = overridePermissionMode,
-                resolvedAttachments = resolvedAttachments,
-                skills = skills,
-                processQueue = processQueue,
-                replyTo = effectiveReplyTo,
-            )
-        }
-        debugRecorder?.record(
-            "ui",
-            "interrupt_tab",
-            "Interrupting tab=$tabId processQueue=$processQueue hasText=${trimmedText.isNotEmpty()} mut=${mutationId ?: "none"} skills=${skills.size} replyTo=${effectiveReplyTo?.messageId ?: "none"}",
-        )
-        runCatchingCancellable {
-            val updated =
-                api.interruptTab(
-                    config = chrome.config,
-                    tabId = tabId,
-                    processQueue = processQueue,
-                    text = trimmedText.takeIf { it.isNotEmpty() },
-                    overridePermissionMode = overridePermissionMode,
-                    attachmentIds = resolvedAttachments.map { it.id },
-                    skills = skills,
-                    clientMutationId = mutationId,
-                    replyToMessageId = effectiveReplyTo?.messageId,
-                )
-            if (updated != null) {
-                // Interrupt with prompt targets the queue tray; once the daemon accepts it,
-                // the prompt is either already in updated.queuedMessages (processQueue=false)
-                // or drained into a turn (processQueue=true), so clear the pending queue row.
-                store.applyTabReplaced(updated, clearPendingMutationId = mutationId)
-            } else if (mutationId != null) {
-                store.updateTabPendingOutgoing(tabId) { removePendingOutgoingItem(it, mutationId) }
-            }
-        }
-            .onFailure { err ->
-                if (mutationId != null) {
-                    recordFailure(tabId, mutationId, err, fallbackMessage = "Failed to interrupt")
-                } else {
-                    showBanner(err.message ?: "Failed to interrupt")
-                }
-            }
-    }
-
-    suspend fun retry(tabId: String, clientMutationId: String) {
-        val pending = findPending(tabId, clientMutationId) ?: return
-        if (pending.deliveryState != OutgoingDeliveryState.FAILED) return
-        if (pending.isInterruptWithPrompt) {
-            interruptTab(
-                tabId = pending.tabId,
-                processQueue = pending.processQueue,
-                text = pending.text.takeIf { it.isNotBlank() },
-                overridePermissionMode = pending.overridePermissionMode,
-                attachmentIds = emptyList(),
-                skills = pending.skillInputs,
-                attachments = pending.attachments,
-                clientMutationId = pending.clientMutationId,
-                replyTo = pending.replyTo,
-            )
-        } else {
-            sendMessage(
-                tabId = pending.tabId,
-                text = pending.text,
-                overridePermissionMode = pending.overridePermissionMode,
-                attachmentIds = emptyList(),
-                skills = pending.skillInputs,
-                attachments = pending.attachments,
-                clientMutationId = pending.clientMutationId,
-                replyTo = pending.replyTo,
-            )
-        }
-    }
-
-    fun dismiss(tabId: String, clientMutationId: String) {
-        store.updateTabPendingOutgoing(tabId) { removePendingOutgoingItem(it, clientMutationId) }
-    }
-
-    private fun upsertPendingInterrupt(
-        tabId: String,
-        mutationId: String,
-        trimmedText: String,
-        overridePermissionMode: PermissionMode?,
-        resolvedAttachments: List<MessageAttachment>,
-        skills: List<MessageSkillInput>,
-        processQueue: Boolean,
-        replyTo: MessageReplyRef? = null,
-    ) {
-        val existingPending = findPending(tabId, mutationId)
-        val pendingItem =
-            PendingOutgoingMessage(
-                clientMutationId = mutationId,
-                tabId = tabId,
-                text = trimmedText,
-                overridePermissionMode = overridePermissionMode,
-                attachments = resolvedAttachments,
-                skills = skills.map { MessageSkill(id = it.id, name = it.name) },
-                skillInputs = skills,
-                replyTo = replyTo ?: existingPending?.replyTo,
-                createdAt = existingPending?.createdAt ?: clockMs(),
-                target = OutgoingTarget.QUEUE,
-                isInterruptWithPrompt = true,
-                processQueue = processQueue,
-                deliveryState = OutgoingDeliveryState.SENDING,
-            )
-        store.updateTabPendingOutgoing(tabId, createIfMissing = true) {
-            upsertPendingOutgoingItem(it, pendingItem)
-        }
-    }
-
-    private fun recordFailure(
-        tabId: String,
-        mutationId: String,
-        err: Throwable,
-        fallbackMessage: String,
-    ) {
-        val message = err.message ?: fallbackMessage
-        val retryable = isRetryableSendError(err)
-        debugRecorder?.record(
-            "error",
-            "send_message_failed",
-            "Prompt send failed tab=$tabId mut=$mutationId retryable=$retryable: $message",
-        )
-        val marked =
-            store.updateTabPendingOutgoing(tabId) {
-                markPendingOutgoingItemFailed(it, mutationId, message, retryable)
-            }
-        if (marked) {
-            onOperationalError?.invoke(message)
-        }
-    }
-
-    private fun resolveAttachments(
-        attachments: List<MessageAttachment>,
-        attachmentIds: List<String>,
-    ): List<MessageAttachment> =
-        if (attachments.isNotEmpty()) attachments
-        else attachmentIds.map { MessageAttachment(id = it) }
-
-    private fun normalizeOrCreateMutationId(clientMutationId: String?): String =
-        clientMutationId?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
-
-    private fun findPending(tabId: String, mutationId: String): PendingOutgoingMessage? =
-        store.tabPendingOutgoing(tabId).firstOrNull { it.clientMutationId == mutationId }
-}
-
-private fun applySendMessageResponse(
-    store: WorkspaceStore,
-    tabId: String,
-    mutationId: String,
-    resp: SendMessageResponse,
-) {
-    resp.tab?.let { store.applyTabReplaced(it) }
-    val userMessage = resp.userMessage
-    when {
-        userMessage != null ->
-            store.confirmPendingOutgoing(
-                tabId = tabId,
-                clientMutationId = mutationId,
-                serverMessageId = userMessage.id,
-            )
-        resp.queued == true && resp.queuedMessage != null ->
-            store.updateTabPendingOutgoing(tabId) { removePendingOutgoingItem(it, mutationId) }
-        resp.queued == false ->
-            store.updateTabPendingOutgoing(tabId) { removePendingOutgoingItem(it, mutationId) }
-        else -> Unit
-    }
-}
-
-private const val HTTP_REQUEST_TIMEOUT = 408
-private const val HTTP_CONFLICT = 409
-private const val HTTP_TOO_MANY_REQUESTS = 429
-private const val HTTP_SERVER_ERROR_MIN = 500
-
-private fun isRetryableSendError(err: Throwable): Boolean {
-    if (err !is HttpStatusException) return true
-    return err.statusCode >= HTTP_SERVER_ERROR_MIN ||
-        err.statusCode == HTTP_REQUEST_TIMEOUT ||
-        err.statusCode == HTTP_CONFLICT ||
-        err.statusCode == HTTP_TOO_MANY_REQUESTS
-}
-
-/**
- * Omits raw user input for shell tabs (and unknown tabs, failing closed) so shell commands and
- * inline secrets are never written into the debug event buffer.
- */
-private fun sendMessageDebugPayload(
-    chrome: WorkspaceChromeState,
-    tabId: String,
-    text: String,
-): String? {
-    val tab = chrome.tabs.firstOrNull { it.id == tabId }
-    return if (tab == null || tab.agent.isShell) null else text.take(500)
 }

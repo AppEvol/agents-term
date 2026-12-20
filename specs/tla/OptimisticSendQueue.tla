@@ -568,4 +568,15 @@ SettledConvergence ==
         /\ clientDone = serverDone
         /\ ClientMarksFinished = serverDone
 
+(*
+ * Once a mutation (including interruptTab) is FAILED, no reconnect, snapshot,
+ * tab_sync, WS frame, or HTTP event may transition it back to SENDING without an
+ * explicit user retry (ClientRetryFailed, which increments retryCount).
+ *)
+FailedNeverAutoRetries ==
+    [][\A m \in Mutations :
+          (clientPending[m].status = "failed" /\ clientPending'[m].status = "sending") =>
+              /\ retryCount'[m] = retryCount[m] + 1
+              /\ httpState'[m].kind = "req"]_vars
+
 =============================================================================
