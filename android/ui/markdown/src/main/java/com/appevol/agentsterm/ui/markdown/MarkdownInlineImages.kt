@@ -146,6 +146,7 @@ private fun collectVmImages(
 
             is MdInline.Text,
             is MdInline.Code,
+            is MdInline.FootnoteRef,
             MdInline.LineBreak -> Unit
         }
     }

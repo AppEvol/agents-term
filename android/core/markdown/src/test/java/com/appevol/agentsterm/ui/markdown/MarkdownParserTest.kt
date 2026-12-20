@@ -374,4 +374,200 @@ class MarkdownParserTest {
         assertTrue(first != differentRow)
         assertTrue(first != differentAlign)
     }
+
+    @Test
+    fun gfmAlertsParseAllKindsAndPreserveRegularBlockQuotes() {
+        val md =
+            """
+            > [!NOTE]
+            > Useful info.
+            >
+            > Second paragraph.
+
+            > [!TIP]
+            > Helpful shortcut.
+
+            > [!IMPORTANT]
+            > Key requirement.
+
+            > [!WARNING] Single-line caution.
+
+            > [!CAUTION]
+            > Dangerous action.
+
+            > [!UNKNOWN]
+            > Regular quote.
+
+            > Plain quote.
+            """
+                .trimIndent()
+        val quotes = parse(md).map { it as Quote }
+        assertEquals(
+            listOf(
+                MdAlertKind.Note,
+                MdAlertKind.Tip,
+                MdAlertKind.Important,
+                MdAlertKind.Warning,
+                MdAlertKind.Caution,
+                null,
+                null,
+            ),
+            quotes.map { it.alert },
+        )
+        assertEquals(
+            listOf(Paragraph(text("Useful info.")), Paragraph(text("Second paragraph."))),
+            quotes[0].blocks,
+        )
+        assertEquals(listOf(Paragraph(text("Single-line caution."))), quotes[3].blocks)
+    }
+
+    @Test
+    fun gfmAlertEmptyBodyWhileStreaming() {
+        val quote = parse("> [!TIP]").single() as Quote
+        assertEquals(MdAlertKind.Tip, quote.alert)
+        assertEquals(emptyList<MdBlock>(), quote.blocks)
+    }
+
+    @Test
+    fun gfmFootnotesNumberByFirstReferenceAndDoNotCollideWithLinksOrCode() {
+        val md =
+            """
+            First ref[^note], code `[^1]`, regex [^a-z], and url ref[^1].
+
+            ```
+            literal [^note]
+            ```
+
+            [^1]: https://example.com/ref
+            [^note]: Details with **bold**
+              continuation line.
+            [^unused]: Appended last.
+            """
+                .trimIndent()
+        val blocks = parse(md)
+        assertEquals(3, blocks.size)
+        val paragraph = blocks[0] as Paragraph
+        assertEquals(
+            listOf(
+                Text("First ref"),
+                MdInline.FootnoteRef(label = "note", index = 1),
+                Text(", code "),
+                Code("[^1]"),
+                Text(", regex [^a-z], and url ref"),
+                MdInline.FootnoteRef(label = "1", index = 2),
+                Text("."),
+            ),
+            paragraph.content,
+        )
+        val footnotes = blocks[2] as MdBlock.Footnotes
+        assertEquals(listOf("note", "1", "unused"), footnotes.items.map { it.label })
+        assertEquals(listOf(1, 2, 3), footnotes.items.map { it.index })
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Text("Details with "),
+                        Styled(MdEmphasis.Bold, text("bold")),
+                        LineBreak,
+                        Text("continuation line."),
+                    ),
+                ),
+            ),
+            footnotes.items[0].blocks,
+        )
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Link("https://example.com/ref", text("https://example.com/ref")),
+                    ),
+                ),
+            ),
+            footnotes.items[1].blocks,
+        )
+    }
+
+    @Test
+    fun detailsAndSummaryParseNestedMarkdownAndInlineHtml() {
+        val md =
+            """
+            <details>
+            <summary>Inspect <strong>HTML</strong> (<code>&lt;details&gt;</code>)</summary>
+
+            Inside with **bold** and a fence:
+
+            ```html
+            </details>
+            ```
+            </details>
+
+            <details open>
+            <summary>Open by default</summary>
+            - Item one
+            </details>
+
+            <details>
+            No summary tag
+            </details>
+
+            <details><summary>Inline</summary>Body</details>
+            """
+                .trimIndent()
+        val blocks = parse(md).map { it as MdBlock.Details }
+        assertEquals(4, blocks.size)
+
+        val first = blocks[0]
+        assertEquals(false, first.open)
+        assertEquals(
+            listOf(
+                Text("Inspect "),
+                Styled(MdEmphasis.Bold, text("HTML")),
+                Text(" ("),
+                Code("<details>"),
+                Text(")"),
+            ),
+            first.summary,
+        )
+        assertEquals(2, first.blocks.size)
+        assertEquals(CodeBlock("html", "</details>"), first.blocks[1])
+
+        assertTrue(blocks[1].open)
+        assertEquals(1, (blocks[1].blocks.single() as ItemList).items.size)
+
+        assertEquals(text("Details"), blocks[2].summary)
+        assertEquals(listOf(Paragraph(text("No summary tag"))), blocks[2].blocks)
+
+        assertEquals(text("Inline"), blocks[3].summary)
+        assertEquals(listOf(Paragraph(text("Body"))), blocks[3].blocks)
+    }
+
+    @Test
+    fun streamingMarkdownStateMatchesFullParseForNewGfmFeatures() {
+        val doc =
+            """
+            Intro citing[^a].
+
+            > [!NOTE]
+            > Alert body.
+
+            <details open>
+            <summary>More <code>&lt;info&gt;</code></summary>
+
+            Hidden **text**.
+            </details>
+
+            [^a]: Footnote body.
+            """
+                .trimIndent()
+        val streaming = StreamingMarkdownState()
+        for (len in 1..doc.length) {
+            val prefix = doc.substring(0, len)
+            assertEquals(
+                "Mismatch at length $len",
+                MarkdownParser.parse(prefix),
+                streaming.update(prefix, isStreaming = true),
+            )
+        }
+        assertEquals(MarkdownParser.parse(doc), streaming.update(doc, isStreaming = false))
+    }
 }

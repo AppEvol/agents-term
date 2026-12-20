@@ -168,7 +168,26 @@ private fun appendExpandedBlock(
     when (block) {
         is MdBlock.Paragraph -> expandParagraph(block, tokens, out)
 
-        is MdBlock.Quote -> out.add(MdBlock.Quote(expandSpatialMathBlocks(block.blocks, tokens)))
+        is MdBlock.Quote ->
+            out.add(block.copy(blocks = expandSpatialMathBlocks(block.blocks, tokens)))
+
+        is MdBlock.Details ->
+            out.add(
+                block.copy(
+                    summary = replaceTokensInInlines(block.summary, tokens),
+                    blocks = expandSpatialMathBlocks(block.blocks, tokens),
+                ),
+            )
+
+        is MdBlock.Footnotes ->
+            out.add(
+                block.copy(
+                    items =
+                        block.items.map { item ->
+                            item.copy(blocks = expandSpatialMathBlocks(item.blocks, tokens))
+                        },
+                ),
+            )
 
         is MdBlock.ItemList ->
             out.add(
@@ -270,6 +289,7 @@ private fun containsSpatialToken(inlines: List<MdInline>, markerStart: Char): Bo
             is MdInline.Link -> containsSpatialToken(inline.children, markerStart)
             is MdInline.Code,
             is MdInline.Image,
+            is MdInline.FootnoteRef,
             MdInline.LineBreak -> false
         }
     }
@@ -298,6 +318,7 @@ private fun replaceTokensInInline(inline: MdInline, tokens: SpatialMathTokens): 
 
         is MdInline.Code,
         is MdInline.Image,
+        is MdInline.FootnoteRef,
         MdInline.LineBreak -> inline
     }
 

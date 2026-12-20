@@ -256,6 +256,7 @@ private fun appendInlinePlainText(sb: StringBuilder, content: List<MdInline>) {
             is MdInline.Styled -> appendInlinePlainText(sb, inline.children)
             is MdInline.Link -> appendInlinePlainText(sb, inline.children)
             is MdInline.Image -> sb.append(inline.alt.ifBlank { inline.target })
+            is MdInline.FootnoteRef -> sb.append('[').append(inline.index).append(']')
             MdInline.LineBreak -> sb.append('\n')
         }
     }
@@ -291,21 +292,57 @@ fun collectMdBlockSearchLeaves(
             if (block.text.isNotEmpty()) out.add(MarkdownSearchLeaf(pathPrefix, block.text))
         }
 
-        is MdBlock.Quote -> {
-            block.blocks.forEachIndexed { index, child ->
-                collectMdBlockSearchLeaves(
-                    block = child,
-                    pathPrefix = childMarkdownLeafPath(pathPrefix, index.toString()),
-                    out = out,
-                )
-            }
-        }
+        is MdBlock.Quote -> collectMdBlockListSearchLeaves(block.blocks, pathPrefix, out)
+
+        is MdBlock.Details -> collectMdDetailsSearchLeaves(block, pathPrefix, out)
+
+        is MdBlock.Footnotes -> collectMdFootnotesSearchLeaves(block, pathPrefix, out)
 
         is MdBlock.ItemList -> collectMdItemListSearchLeaves(block, pathPrefix, out)
 
         is MdBlock.Table -> collectMdTableSearchLeaves(block, pathPrefix, out)
 
         MdBlock.Rule -> Unit
+    }
+}
+
+private fun collectMdBlockListSearchLeaves(
+    blocks: List<MdBlock>,
+    pathPrefix: String,
+    out: MutableList<MarkdownSearchLeaf>,
+) {
+    blocks.forEachIndexed { index, child ->
+        collectMdBlockSearchLeaves(
+            block = child,
+            pathPrefix = childMarkdownLeafPath(pathPrefix, index.toString()),
+            out = out,
+        )
+    }
+}
+
+private fun collectMdDetailsSearchLeaves(
+    details: MdBlock.Details,
+    pathPrefix: String,
+    out: MutableList<MarkdownSearchLeaf>,
+) {
+    val summaryText = inlinePlainText(details.summary)
+    if (summaryText.isNotEmpty()) {
+        out.add(MarkdownSearchLeaf(childMarkdownLeafPath(pathPrefix, "s"), summaryText))
+    }
+    collectMdBlockListSearchLeaves(details.blocks, pathPrefix, out)
+}
+
+private fun collectMdFootnotesSearchLeaves(
+    footnotes: MdBlock.Footnotes,
+    pathPrefix: String,
+    out: MutableList<MarkdownSearchLeaf>,
+) {
+    footnotes.items.forEachIndexed { itemIdx, footnote ->
+        collectMdBlockListSearchLeaves(
+            footnote.blocks,
+            childMarkdownLeafPath(pathPrefix, "f$itemIdx"),
+            out,
+        )
     }
 }
 

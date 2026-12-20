@@ -28,6 +28,13 @@ class MarkdownMathTest {
             is MdBlock.Image -> block.alt.ifBlank { block.target }
             is MathBlock -> block.text
             is MdBlock.Quote -> block.blocks.joinToString("\n") { blockPlain(it) }
+            is MdBlock.Details ->
+                (listOf(inlinesPlain(block.summary)) + block.blocks.map { blockPlain(it) })
+                    .joinToString("\n")
+            is MdBlock.Footnotes ->
+                block.items.joinToString("\n") { item ->
+                    "[${item.index}] " + item.blocks.joinToString(" ") { blockPlain(it) }
+                }
             is ItemList ->
                 block.items.joinToString("\n") { item ->
                     item.blocks.joinToString("\n") { blockPlain(it) }
@@ -47,6 +54,7 @@ class MarkdownMathTest {
                 is Styled -> inlinesPlain(inline.children)
                 is Link -> "${inlinesPlain(inline.children)} (${inline.target})"
                 is MdInline.Image -> "${inline.alt.ifBlank { inline.target }} (${inline.target})"
+                is MdInline.FootnoteRef -> "[${inline.index}]"
                 LineBreak -> "\n"
             }
         }

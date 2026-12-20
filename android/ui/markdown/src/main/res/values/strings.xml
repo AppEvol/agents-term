@@ -8,4 +8,11 @@
     <string name="markdown_image_open_label">View %1$s full screen</string>
     <string name="markdown_image_unavailable">Image unavailable</string>
     <string name="markdown_image_retry">Could not load image · Tap to retry</string>
+    <string name="markdown_alert_note">Note</string>
+    <string name="markdown_alert_tip">Tip</string>
+    <string name="markdown_alert_important">Important</string>
+    <string name="markdown_alert_warning">Warning</string>
+    <string name="markdown_alert_caution">Caution</string>
+    <string name="markdown_details_expand">Expand details</string>
+    <string name="markdown_details_collapse">Collapse details</string>
 </resources>
