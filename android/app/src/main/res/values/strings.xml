@@ -276,6 +276,10 @@
     <string name="theme_christmas_description">Evergreen winter night with holly crimson, candlelight gold and snow.</string>
     <string name="theme_garden_tea_name">Garden Tea</string>
     <string name="theme_garden_tea_description">Sunlit English garden afternoon tea: porcelain cream, sage green, dusty rose and gilt trim.</string>
+    <string name="theme_halftone_jellyfish_dark_name">Jellyfish Dark</string>
+    <string name="theme_halftone_jellyfish_dark_description">Abyssal indigo and wisteria halftone jellyfish with glowing square tiles and drifting numeral margins.</string>
+    <string name="theme_halftone_jellyfish_light_name">Jellyfish Light</string>
+    <string name="theme_halftone_jellyfish_light_description">Porcelain white and deep violet halftone jellyfish with crisp square tiles and drifting numeral margins.</string>
     <string name="comic_banner">AGENTS TERM</string>
     <string name="theme_system_name">Match system</string>
     <string name="theme_system_description">Daylight or Midnight, following your phone\'s dark mode.</string>

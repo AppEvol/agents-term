@@ -73,8 +73,25 @@ internal data class BarStyle(
      * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
      */
     val cyber: CyberTrim? = null,
+    /**
+     * When set, the bar is trimmed with square halftone pixel accents along its bottom rule (or a
+     * subtle panel-header accent when [HalftoneTrim.subtle]). See HalftoneJellyfish.kt.
+     */
+    val halftone: HalftoneTrim? = null,
     /** When set, draws a crisp 1dp bottom rule along the bar edge. */
     val bottomDivider: Color? = null,
+)
+
+/**
+ * Square halftone pixel trim along the bottom edge of a title bar, or a subtle header rule when
+ * [subtle] is true. See HalftoneJellyfish.kt.
+ */
+@Immutable
+internal data class HalftoneTrim(
+    val accent: Color,
+    val secondary: Color,
+    val divider: Color,
+    val subtle: Boolean = false,
 )
 
 /**
@@ -218,6 +235,32 @@ internal data class BotanicalTexture(
 )
 
 /**
+ * Halftone jellyfish visual tokens shared across edge margin strips, the connect hero illustration,
+ * and chrome framing. Both [tileRamp] lists run from low intensity (index 0) to high intensity.
+ * [numeralFlipAt] is a 0..100 intensity threshold selecting between [numeralOnDarkTile] and
+ * [numeralOnLightTile] so rotated tile numerals stay legible. See HalftoneJellyfish.kt.
+ */
+@Immutable
+internal data class HalftoneJellyfishTexture(
+    val isDark: Boolean,
+    val tileRamp: List<Color>,
+    val numeralOnDarkTile: Color,
+    val numeralOnLightTile: Color,
+    val numeralFlipAt: Int,
+    val glow: Color,
+    val border: Color,
+    val borderStrong: Color,
+    val elevatedSurface: Color,
+    val selectedChipBg: Color,
+    val selectedChipContent: Color,
+    val heroBackground: Color,
+    val heroBadgeBg: Color,
+    val heroBadgeText: Color,
+    val heroTitle: Color,
+    val heroSubtitle: Color,
+)
+
+/**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
  * [warm] at the bottom, over faint [stain]s.
  */
@@ -252,6 +295,9 @@ internal sealed interface Backdrop {
 
     /** Sunlit botanical linen watermarks on screens and an afternoon tea garden connect hero. */
     data class Botanical(val texture: BotanicalTexture) : Backdrop
+
+    /** Drifting halftone numeral strips and a glowing jellyfish hero. See HalftoneJellyfish.kt. */
+    data class HalftoneJellyfish(val texture: HalftoneJellyfishTexture) : Backdrop
 }
 
 /**
@@ -357,7 +403,8 @@ internal data class ChromeStyle(
                 is Backdrop.Gearwork -> false
                 is Backdrop.CyberCircuit,
                 is Backdrop.Snowfall,
-                is Backdrop.Botanical -> true
+                is Backdrop.Botanical,
+                is Backdrop.HalftoneJellyfish -> true
             }
 }
 

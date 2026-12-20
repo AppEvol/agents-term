@@ -156,10 +156,12 @@ private fun MaterialThemedButton(
     val isCyber = backdrop is Backdrop.CyberCircuit
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
+    val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
         when {
             isCyber && shape == ButtonDefaults.shape -> CutCornerShape(8.dp)
             isCodeRain && shape == ButtonDefaults.shape -> themedCorner(6.dp)
+            halftone != null && shape == ButtonDefaults.shape -> themedCorner(8.dp)
             else -> shape
         }
     val brushed =
@@ -206,6 +208,11 @@ private fun MaterialThemedButton(
                     disabledContainerColor = CyberpunkSurfaceContainer,
                     disabledContentColor = CyberpunkInkFaint,
                 )
+            halftone != null && !isDefault ->
+                ButtonDefaults.buttonColors(
+                    containerColor = halftone.selectedChipBg,
+                    contentColor = halftone.selectedChipContent,
+                )
             else -> colors
         }
     val border =
@@ -224,6 +231,11 @@ private fun MaterialThemedButton(
                     color = if (enabled) ChristmasOutline else ChristmasOutlineVariant,
                 )
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
+            halftone != null ->
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (enabled) halftone.borderStrong else halftone.border,
+                )
             else -> null
         }
     Button(
@@ -307,22 +319,29 @@ fun ThemedOutlinedButton(
             val backdrop = AppTheme.chrome.backdrop
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isCodeRain = backdrop is Backdrop.CodeRain
+            val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             val effectiveShape =
                 when {
                     isCyber && shape == ButtonDefaults.outlinedShape -> CutCornerShape(8.dp)
                     isCodeRain && shape == ButtonDefaults.outlinedShape -> themedCorner(6.dp)
+                    halftone != null && shape == ButtonDefaults.outlinedShape -> themedCorner(8.dp)
                     else -> shape
                 }
             val effectiveBorder =
-                if (isCyber && border == ButtonDefaults.outlinedButtonBorder(enabled)) {
-                    BorderStroke(
-                        width = if (enabled) 1.25.dp else 1.dp,
-                        color =
-                            if (enabled) CyberpunkNeonCyan.copy(alpha = 0.88f)
-                            else CyberpunkOutlineVariant,
-                    )
-                } else {
-                    border
+                when {
+                    isCyber && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
+                        BorderStroke(
+                            width = if (enabled) 1.25.dp else 1.dp,
+                            color =
+                                if (enabled) CyberpunkNeonCyan.copy(alpha = 0.88f)
+                                else CyberpunkOutlineVariant,
+                        )
+                    halftone != null && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
+                        BorderStroke(
+                            width = 1.dp,
+                            color = if (enabled) halftone.borderStrong else halftone.border,
+                        )
+                    else -> border
                 }
             OutlinedButton(
                 onClick,
@@ -423,7 +442,7 @@ private fun MaterialThemedFilterChip(
     leadingIcon: @Composable (() -> Unit)?,
 ) {
     val scheme = MaterialTheme.colorScheme
-    when (AppTheme.chrome.backdrop) {
+    when (val backdrop = AppTheme.chrome.backdrop) {
         is Backdrop.CyberCircuit ->
             FilterChip(
                 selected = selected,
@@ -508,6 +527,33 @@ private fun MaterialThemedFilterChip(
                 modifier = modifier,
                 leadingIcon = leadingIcon,
                 shape = themedCorner(6.dp),
+            )
+        is Backdrop.HalftoneJellyfish ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                shape = themedCorner(8.dp),
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = backdrop.texture.elevatedSurface,
+                        labelColor = scheme.onSurfaceVariant,
+                        iconColor = scheme.primary,
+                        selectedContainerColor = backdrop.texture.selectedChipBg,
+                        selectedLabelColor = backdrop.texture.selectedChipContent,
+                        selectedLeadingIconColor = backdrop.texture.selectedChipContent,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = backdrop.texture.border,
+                        selectedBorderColor = backdrop.texture.borderStrong,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
             )
         Backdrop.Plain,
         is Backdrop.Paper,
@@ -997,6 +1043,7 @@ private fun effectiveFieldShape(shape: Shape): Shape {
     return when (AppTheme.chrome.backdrop) {
         is Backdrop.CyberCircuit -> CutCornerShape(8.dp)
         is Backdrop.CodeRain -> themedCorner(6.dp)
+        is Backdrop.HalftoneJellyfish -> themedCorner(8.dp)
         else -> shape
     }
 }
@@ -1151,7 +1198,7 @@ private fun ComicFilterChip(
 private fun outlinedTextFieldColors(): TextFieldColors? =
     when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material ->
-            when (AppTheme.chrome.backdrop) {
+            when (val backdrop = AppTheme.chrome.backdrop) {
                 is Backdrop.CyberCircuit ->
                     OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = CyberpunkSurfaceContainer,
@@ -1208,6 +1255,22 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorLabelColor = ChristmasBerryRed,
                         errorSupportingTextColor = ChristmasBerryRed,
                     )
+                is Backdrop.HalftoneJellyfish -> {
+                    val scheme = MaterialTheme.colorScheme
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = backdrop.texture.elevatedSurface,
+                        unfocusedContainerColor = backdrop.texture.elevatedSurface,
+                        errorContainerColor = backdrop.texture.elevatedSurface,
+                        disabledContainerColor = scheme.surfaceContainerLow,
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = backdrop.texture.borderStrong,
+                        errorBorderColor = scheme.error,
+                        focusedLabelColor = scheme.primary,
+                        unfocusedLabelColor = scheme.onSurfaceVariant,
+                        errorLabelColor = scheme.error,
+                        errorSupportingTextColor = scheme.error,
+                    )
+                }
                 Backdrop.Plain,
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> OutlinedTextFieldDefaults.colors()
@@ -1322,11 +1385,16 @@ fun ThemedSegmentedBar(
                 )
             }
         }
-        PanelStyle.Material ->
+        PanelStyle.Material -> {
+            val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
             Surface(
                 shape = themedCorner(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = halftone?.elevatedSurface ?: MaterialTheme.colorScheme.surfaceContainer,
+                border =
+                    BorderStroke(
+                        1.dp,
+                        halftone?.border ?: MaterialTheme.colorScheme.outlineVariant,
+                    ),
                 modifier = modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -1335,6 +1403,7 @@ fun ThemedSegmentedBar(
                     content = content,
                 )
             }
+        }
     }
 }
 
@@ -1348,7 +1417,9 @@ fun ThemedSegmentedTab(
     modifier: Modifier = Modifier,
 ) {
     val panels = AppTheme.chrome.panels
-    val isCyber = AppTheme.chrome.backdrop is Backdrop.CyberCircuit
+    val backdrop = AppTheme.chrome.backdrop
+    val isCyber = backdrop is Backdrop.CyberCircuit
+    val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val cyberAction =
         if (isCyber && selected) AppTheme.chrome.primaryAction as? PrimaryActionStyle.Brushed
         else null
@@ -1357,6 +1428,7 @@ fun ThemedSegmentedTab(
             panels is PanelStyle.Retro -> MaterialTheme.colorScheme.onSurface
             panels is PanelStyle.Inked -> if (selected) panels.inks.ink else panels.inks.inkMuted
             cyberAction != null -> cyberAction.content
+            halftone != null && selected -> halftone.selectedChipContent
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -1374,6 +1446,7 @@ fun ThemedSegmentedTab(
                 panels is PanelStyle.Inked ->
                     if (selected) panels.inks.accentPale else Color.Transparent
                 cyberAction != null -> Color.Transparent
+                halftone != null && selected -> halftone.selectedChipBg
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
             },
@@ -1381,6 +1454,7 @@ fun ThemedSegmentedTab(
             when {
                 panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
                 cyberAction != null -> BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
+                halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
                 else -> null
             },
         modifier =
