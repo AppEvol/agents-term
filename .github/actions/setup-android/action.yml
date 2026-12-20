@@ -20,10 +20,33 @@ inputs:
     description: Cache the libghostty-vt toolchain and static libraries (native build).
     required: false
     default: 'false'
+  ghostty-vt-cache-profile:
+    description: >-
+      Cache profile for libghostty-vt ('all' for host + all Android ABIs, or
+      'android' for Android-only callers). Only 'all' writes the shared cache on
+      main so Android-only jobs never overwrite it without the host JVM library.
+      When omitted, defaults to 'all' if cache-robolectric is 'true', else 'android'.
+    required: false
+    default: ''
 
 runs:
   using: composite
   steps:
+    - name: Validate ghostty-vt-cache-profile input
+      if: inputs.cache-ghostty-vt == 'true' && inputs.ghostty-vt-cache-profile != ''
+      shell: bash
+      env:
+        GHOSTTY_VT_CACHE_PROFILE: ${{ inputs.ghostty-vt-cache-profile }}
+      run: |
+        set -euo pipefail
+        case "$GHOSTTY_VT_CACHE_PROFILE" in
+          all | android) ;;
+          *)
+            echo "ERROR: Invalid ghostty-vt-cache-profile '$GHOSTTY_VT_CACHE_PROFILE' (expected 'all' or 'android')" >&2
+            exit 1
+            ;;
+        esac
+
     - name: Set up JDK 21
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
@@ -45,9 +68,11 @@ runs:
       uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       with:
         gradle-version: 9.9.3
+        # Keep Gradle caches read-only on PRs and ephemeral merge_group refs.
+        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
     - name: Cache Robolectric android-all jars
-      if: inputs.cache-robolectric == 'true'
+      if: inputs.cache-robolectric == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.m2/repository/org/robolectric
@@ -55,9 +80,33 @@ runs:
         restore-keys: |
           robolectric-${{ runner.os }}-
 
-    - name: Cache libghostty-vt 1.1.0 toolchain and static libraries
-      if: inputs.cache-ghostty-vt == 'true'
+    - name: Restore Robolectric android-all jars (read-only)
+      if: inputs.cache-robolectric == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+        restore-keys: |
+          robolectric-${{ runner.os }}-
+
+    # Only 'all' callers (host JVM + all 3 Android ABIs) save the shared cache
+    # on main so --android-only jobs cannot save a partial cache missing the
+    # host JVM library, and PRs/merge_group never create orphaned copies.
+    - name: Cache libghostty-vt 1.1.0 toolchain and static libraries (host + all Android ABIs)
+      if: >-
+        inputs.cache-ghostty-vt == 'true' &&
+        github.ref == 'refs/heads/main' &&
+        (inputs.ghostty-vt-cache-profile == 'all' || (inputs.ghostty-vt-cache-profile == '' && inputs.cache-robolectric == 'true'))
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/agentsterm-ghostty-vt
-        key: ghostty-vt-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+        key: ghostty-vt-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+
+    - name: Restore libghostty-vt 1.1.0 toolchain and static libraries (read-only)
+      if: >-
+        inputs.cache-ghostty-vt == 'true' &&
+        !(github.ref == 'refs/heads/main' && (inputs.ghostty-vt-cache-profile == 'all' || (inputs.ghostty-vt-cache-profile == '' && inputs.cache-robolectric == 'true')))
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/agentsterm-ghostty-vt
+        key: ghostty-vt-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
