@@ -297,12 +297,16 @@
       "github": [],
       "process": [],
       "retry": [],
+      "gradle_retry": [
+        "process"
+      ],
       "policy": [
         "__init__",
         "github"
       ],
       "release": [
-        "__init__"
+        "__init__",
+        "gradle_retry"
       ],
       "reporting": [
         "__init__",
@@ -310,6 +314,7 @@
       ],
       "runners": [
         "__init__",
+        "gradle_retry",
         "process",
         "reporting",
         "retry"

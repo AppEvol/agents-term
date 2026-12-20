@@ -19,7 +19,8 @@ VERIFICATION_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
 
 ANDROID_JOB_GATES: Tuple[Tuple[str, str, str], ...] = (
     ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit", "RUN_ANDROID_BUILD"),
-    ("ANDROID_LINT_AND_HEALTH", "android-lint-and-health", "RUN_ANDROID_BUILD"),
+    ("ANDROID_LINT", "android-lint", "RUN_ANDROID_BUILD"),
+    ("ANDROID_DEPENDENCY_HEALTH", "android-dependency-health", "RUN_ANDROID_BUILD"),
     ("ANDROID_E2E_BUILD", "android-e2e-build", "RUN_ANDROID_E2E"),
     ("ANDROID_E2E", "android-e2e", "RUN_ANDROID_E2E"),
     ("ANDROID_E2E_REAL_VM", "android-e2e-real-vm", "RUN_ANDROID_E2E"),

@@ -2293,50 +2293,60 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertIn(":app:assembleBenchmark", build_block)
         self.assertIn(":macrobenchmark:assembleBenchmark", build_block)
         self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", build_block)
+        self.assertIn("actions/cache/restore@", build_block)
+        self.assertIn("baseline-profile-v1-", build_block)
+        self.assertIn("-Pagentsterm.baselineProfileDir=${profile_dir}", build_block)
 
-        profile_block = _extract_workflow_job_block(
-            self.WORKFLOW_PATH,
-            "android-macrobenchmark-baseline-profile",
-        )
-        self.assertTrue(profile_block, "Expected android-macrobenchmark-baseline-profile job")
-        self.assertIn("--profile-gen-only", profile_block)
-        self.assertIn(":app:assembleBenchmark", profile_block)
-        self.assertIn("-Pagentsterm.baselineProfileDir=android/app/build/generated/ci-baseline-profile", profile_block)
-        self.assertIn("--skip-profile-gen", profile_block)
-        self.assertIn("--keep-allure", profile_block)
-        self.assertIn("name: baseline-profile", profile_block)
-        self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", profile_block)
-        profile_filter_match = re.search(
-            r"--class-filter\s+'([^']+)'",
-            profile_block,
-        )
-        self.assertIsNotNone(profile_filter_match, "baseline-profile job must specify --class-filter")
-        assert profile_filter_match is not None
+        bp_build_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "baseline-profile-build")
+        self.assertTrue(bp_build_block, "Expected baseline-profile-build job in _android-benchmarks.yml")
+        self.assertIn(":app:assembleBenchmarkProfile", bp_build_block)
+        self.assertIn(":macrobenchmark:assembleBenchmarkProfile", bp_build_block)
+        self.assertIn("-Pagentsterm.ghosttyVtAbis=x86_64", bp_build_block)
 
-        shards: List[Dict[str, str]] = [
-            {
-                "id": "baseline-profile",
-                "class_filter": profile_filter_match.group(1),
-                "prebuilt": "false",
-            }
-        ]
+        bp_gen_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "baseline-profile-generate")
+        self.assertIn("needs: [baseline-profile-build]", bp_gen_block)
+        self.assertIn("skip-android-setup: 'true'", bp_gen_block)
+        self.assertIn("--profile-gen-only", bp_gen_block)
+        self.assertIn("--skip-profile-stage", bp_gen_block)
+        self.assertIn("--app-apk baseline-profile-apks/app-benchmarkProfile.apk", bp_gen_block)
+        self.assertIn("--test-apk baseline-profile-apks/macrobenchmark-benchmarkProfile.apk", bp_gen_block)
+        bp_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "baseline-profile-generate")
+        expected_bp_methods = set(all_macro_tests[android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS])
+        self.assertEqual(len(bp_shards), len(expected_bp_methods))
+        covered_bp_methods: List[str] = []
+        for shard in bp_shards:
+            raw_filter = shard.get("class_filter", "")
+            self.assertTrue(raw_filter, f"Baseline profile shard {shard.get('id')} is missing class_filter")
+            for token in (part.strip() for part in raw_filter.split(",") if part.strip()):
+                cls, sep, method = token.partition("#")
+                self.assertEqual(cls, android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS)
+                self.assertTrue(sep and method, f"Expected explicit method filter in {token!r}")
+                covered_bp_methods.append(method)
+        self.assertEqual(len(covered_bp_methods), len(set(covered_bp_methods)))
+        self.assertEqual(set(covered_bp_methods), expected_bp_methods)
+
+        bp_merge_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "baseline-profile-merge")
+        self.assertIn("needs: [baseline-profile-generate]", bp_merge_block)
+        self.assertIn("--stage-profiles-from baseline-profile-raw", bp_merge_block)
+        self.assertIn("--staged-profile-dir android/app/build/generated/ci-baseline-profile", bp_merge_block)
+        self.assertIn("name: baseline-profile", bp_merge_block)
+        self.assertIn("actions/cache/save@", bp_merge_block)
+        self.assertIn("baseline-profile-v1-", bp_merge_block)
+
         matrix_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "android-macrobenchmark")
         self.assertIn("needs: [macrobenchmark-build]", matrix_block)
         self.assertIn("skip-android-setup: 'true'", matrix_block)
         self.assertIn("--app-apk macrobenchmark-apks/app-benchmark.apk", matrix_block)
         self.assertIn("--test-apk macrobenchmark-apks/macrobenchmark-benchmark.apk", matrix_block)
-        matrix_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark")
+        shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark")
         self.assertEqual(
-            {s.get("id", "") for s in matrix_shards},
-            {"tab-switching", "heavy-chat-scroll", "stream-pty-newtab-startup"},
+            {s.get("id", "") for s in shards},
+            {"tab-switching", "heavy-chat-scroll", "baseline-profile-benchmarks", "stream-pty-newtab-startup"},
         )
-        for shard in matrix_shards:
-            shard["prebuilt"] = "true"
-            shards.append(shard)
 
         report_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "macrobenchmark-report")
         self.assertIn(
-            "needs: [android-macrobenchmark-baseline-profile, android-macrobenchmark]",
+            "needs: [baseline-profile-merge, android-macrobenchmark]",
             report_block,
         )
 
@@ -2356,7 +2366,7 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
                 self.assertNotEqual(
                     token.split("#", 1)[0],
                     android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS,
-                    "BaselineProfileGenerator must run in Phase 1, not Phase 2 class_filter",
+                    "BaselineProfileGenerator must run in Phase 1, not macrobenchmark shards",
                 )
                 if "#" in token:
                     cls, method = token.split("#", 1)
@@ -2388,13 +2398,13 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertEqual(missing, set(), f"Macrobenchmark @Test method(s) missing from shards: {sorted(missing)}")
         self.assertEqual(extra, set(), f"Unexpected macrobenchmark target(s) in shards: {sorted(extra)}")
 
-        # Every *WithBaselineProfile macrobenchmark requires the Phase 1 generated profile.
+        # Keep the three *WithBaselineProfile macrobenchmarks grouped in their dedicated shard.
         for cls, method in expected_tests:
             if "BaselineProfile" in method:
                 self.assertIn(
                     (cls, method),
-                    covered_by_shard["baseline-profile"],
-                    f"{cls}#{method} must run in the baseline-profile shard",
+                    covered_by_shard["baseline-profile-benchmarks"],
+                    f"{cls}#{method} must run in the baseline-profile-benchmarks shard",
                 )
 
     def test_microbenchmark_shards_cover_all_classes_without_omissions_or_duplicates(self) -> None:
@@ -3136,3 +3146,91 @@ class MicrobenchmarkPrebuiltApkTests(unittest.TestCase):
             check=True,
             timeout=120,
         )
+
+
+class SplitBaselineProfileRunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-bp-split-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        lock_tmp = tempfile.TemporaryDirectory(prefix="agentsterm-bp-locks-")
+        self.addCleanup(lock_tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"AGENTSTERM_LOCK_DIR": lock_tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_profile_gen_only_respects_class_filter_and_skip_profile_stage(self) -> None:
+        app_apk = self.tmp / "app-benchmarkProfile.apk"
+        test_apk = self.tmp / "macrobenchmark-benchmarkProfile.apk"
+        app_apk.write_bytes(b"apk")
+        test_apk.write_bytes(b"apk")
+        selected = f"{android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS}#generateNewTabSheetBaselineProfile"
+        staged_dir = self.tmp / "staged"
+        staged_dir.mkdir()
+        sentinel = staged_dir / "keep-me.txt"
+        sentinel.write_text("keep", encoding="utf-8")
+
+        def fake_prebuilt(**kwargs: object) -> Tuple[int, None]:
+            self.assertEqual(kwargs["class_filter"], selected)
+            out_dir = kwargs["additional_output_subdir"]
+            assert isinstance(out_dir, Path)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "BaselineProfileGenerator_generateNewTabSheetBaselineProfile-baseline-prof.txt").write_text(
+                "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V\n",
+                encoding="utf-8",
+            )
+            return 0, None
+
+        with mock.patch.object(
+            android_macrobenchmark, "_run_prebuilt_phase", side_effect=fake_prebuilt
+        ), mock.patch.object(android_macrobenchmark, "_uninstall_target_package"):
+            rc = android_macrobenchmark.run_android_macrobenchmark(
+                profile_gen_only=True,
+                skip_profile_stage=True,
+                app_apk=app_apk,
+                test_apk=test_apk,
+                class_filter=selected,
+                staged_profile_dir=staged_dir,
+                repo_root=self.tmp,
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertTrue(sentinel.is_file(), "--skip-profile-stage must not wipe staged_profile_dir")
+
+    def test_stage_profiles_from_merges_and_validates_split_shard_outputs(self) -> None:
+        raw_root = self.tmp / "raw"
+        startup_dir = raw_root / "baseline-profile-raw-startup"
+        journey_dir = raw_root / "baseline-profile-raw-journey"
+        startup_dir.mkdir(parents=True)
+        journey_dir.mkdir(parents=True)
+
+        startup_lines = [
+            "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V",
+            *[f"HSPLcom/appevol/agentsterm/StartupHelper{i};->init()V" for i in range(15)],
+        ]
+        journey_lines = [
+            "PLcom/appevol/agentsterm/MainActivity;->onResume()V",
+            *[f"HPLcom/appevol/agentsterm/ChatItem{i};->bind()V" for i in range(110)],
+        ]
+        (startup_dir / "BaselineProfileGenerator_generateStartupProfile-startup-prof.txt").write_text(
+            "\n".join(startup_lines) + "\n",
+            encoding="utf-8",
+        )
+        (
+            journey_dir / "BaselineProfileGenerator_generateChatScrollAndTabSwitchBaselineProfile-baseline-prof.txt"
+        ).write_text(
+            "\n".join(journey_lines) + "\n",
+            encoding="utf-8",
+        )
+
+        staged_dir = self.tmp / "merged"
+        rc = android_macrobenchmark.run_android_macrobenchmark(
+            stage_profiles_from=raw_root,
+            staged_profile_dir=staged_dir,
+            repo_root=self.tmp,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue((staged_dir / baseline_profile.BASELINE_PROFILE_FILENAME).is_file())
+        self.assertTrue((staged_dir / baseline_profile.STARTUP_PROFILE_FILENAME).is_file())
+        baseline_text = (staged_dir / baseline_profile.BASELINE_PROFILE_FILENAME).read_text(encoding="utf-8")
+        self.assertIn("StartupHelper0", baseline_text)
+        self.assertIn("ChatItem0", baseline_text)

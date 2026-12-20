@@ -1026,6 +1026,36 @@ class BuildAndroidTest(unittest.TestCase):
         self.assertEqual(len(fail_invocations), 1)
         self.assertEqual(fail_invocations[0]["args"], list(build_android.GRADLE_LINT_AND_HEALTH_TASKS))
 
+    def test_build_android_lint_main_retries_transient_http_429(self) -> None:
+        state_file = self.tmp / "gradle_429_count.txt"
+        _write_executable(
+            self.fake_bin / "gradle",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env python3
+                import pathlib, sys
+                state = pathlib.Path({str(state_file)!r})
+                count = int(state.read_text()) + 1 if state.exists() else 1
+                state.write_text(str(count))
+                if count == 1:
+                    sys.stderr.write("Could not GET resource: Received status code 429 from server: Too Many Requests\\n")
+                    sys.exit(1)
+                sys.exit(0)
+                """
+            ),
+        )
+        with mock.patch("infra.gradle_retry.time.sleep") as sleep_mock:
+            rc, _out, err = _run_in_process(
+                build_android.build_android_lint_main,
+                [],
+                cwd=self.work,
+                env=self._base_env(),
+            )
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(int(state_file.read_text(encoding="utf-8")), 3)  # 429, retry ok, microbenchmark health ok
+        sleep_mock.assert_called_once()
+        self.assertIn("HTTP 429", err)
+
     def test_build_official_release_apk_passes_baseline_profile_and_verifies_apk(self) -> None:
         profile_dir = self.work / "baseline-profile"
         profile_dir.mkdir()

@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from infra import gradle_retry
 from infra.release import verify_apk as v
 from infra.runners import android_release_e2e as r
 
@@ -296,3 +297,134 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         self.assertEqual(env["RELEASE_E2E_APK_PATH"], str(custom_app.resolve()))
         self.assertEqual(env["RELEASE_E2E_MAPPING_PATH"], str(custom_mapping.resolve()))
         self.assertEqual(env["RELEASE_E2E_DAEMON_BINARY"], str(custom_daemon.resolve()))
+
+    def test_gradle_retry_classifies_http_429_and_bounds_backoff(self) -> None:
+        self.assertTrue(
+            gradle_retry.is_transient_gradle_http_429("> Received status code 429 from server: Too Many Requests")
+        )
+        self.assertTrue(gradle_retry.is_transient_gradle_http_429("HTTP/1.1 429 Too Many Requests"))
+        self.assertTrue(gradle_retry.is_transient_gradle_http_429("Could not GET resource: HTTP 429"))
+        self.assertFalse(gradle_retry.is_transient_gradle_http_429("Foo.kt:429: error: unresolved reference"))
+        self.assertFalse(gradle_retry.is_transient_gradle_http_429("BUILD FAILED in 12s (exit 429)"))
+        self.assertFalse(gradle_retry.is_transient_gradle_http_429("artifact-429-1.0.jar checksum mismatch"))
+
+        self.assertEqual(
+            gradle_retry.compute_backoff_seconds(
+                1, base_delay=10.0, max_delay=60.0, jitter_ratio=0.25, rng=lambda: 0.0
+            ),
+            10.0,
+        )
+        self.assertEqual(
+            gradle_retry.compute_backoff_seconds(
+                2, base_delay=10.0, max_delay=60.0, jitter_ratio=0.25, rng=lambda: 1.0
+            ),
+            25.0,
+        )
+        self.assertEqual(
+            gradle_retry.compute_backoff_seconds(
+                10, base_delay=10.0, max_delay=60.0, jitter_ratio=0.25, rng=lambda: 1.0
+            ),
+            60.0,
+        )
+
+    def test_run_gradle_with_429_retry_retries_transient_429_only(self) -> None:
+        sleeps: list[float] = []
+        responses = iter(
+            [
+                (1, "> Received status code 429 from server: Too Many Requests"),
+                (1, "HTTP 429"),
+                (0, "BUILD SUCCESSFUL"),
+            ]
+        )
+
+        def fake_runner(_cmd: object, **_kwargs: object) -> tuple[int, str]:
+            return next(responses)
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code, output = gradle_retry.run_gradle_with_429_retry(
+                ["gradle", ":app:assembleReleaseE2e"],
+                max_attempts=3,
+                base_delay=5.0,
+                max_delay=30.0,
+                jitter_ratio=0.2,
+                runner=fake_runner,
+                sleep_fn=sleeps.append,
+                rng=lambda: 0.5,
+            )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "BUILD SUCCESSFUL")
+        self.assertEqual(sleeps, [5.5, 11.0])
+        self.assertIn("attempt 1/3", stderr.getvalue())
+        self.assertIn("attempt 2/3", stderr.getvalue())
+
+        # Non-429 failure fails fast without retrying or sleeping.
+        non_429_sleeps: list[float] = []
+        non_429_calls = 0
+
+        def fail_compile(_cmd: object, **_kwargs: object) -> tuple[int, str]:
+            nonlocal non_429_calls
+            non_429_calls += 1
+            return 1, "e: file:///Foo.kt:429:1 Unresolved reference"
+
+        code2, _ = gradle_retry.run_gradle_with_429_retry(
+            ["gradle", ":app:assembleReleaseE2e"],
+            max_attempts=3,
+            runner=fail_compile,
+            sleep_fn=non_429_sleeps.append,
+        )
+        self.assertEqual(code2, 1)
+        self.assertEqual(non_429_calls, 1)
+        self.assertEqual(non_429_sleeps, [])
+
+        with self.assertRaises(ValueError):
+            gradle_retry.run_gradle_with_429_retry(["gradle"], max_attempts=0, runner=fail_compile)
+
+    def test_run_gradle_with_429_retry_stops_when_attempts_exhausted(self) -> None:
+        sleeps: list[float] = []
+        calls = 0
+
+        def always_429(_cmd: object, **_kwargs: object) -> tuple[int, str]:
+            nonlocal calls
+            calls += 1
+            return 1, "Received status code 429 from server: Too Many Requests"
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = gradle_retry.run_gradle_with_429_retry(
+                ["gradle", ":app:assembleReleaseE2e"],
+                max_attempts=2,
+                base_delay=4.0,
+                max_delay=10.0,
+                jitter_ratio=0.0,
+                runner=always_429,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, 2)
+        self.assertEqual(sleeps, [4.0])
+
+    def test_run_android_release_e2e_build_only_retries_on_http_429(self) -> None:
+        attempts = 0
+
+        def fake_stream(_cmd: list[str], **_kwargs: object) -> tuple[int, str]:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return 1, "> Received status code 429 from server: Too Many Requests"
+            for rel in (r.DEFAULT_APP_APK, r.DEFAULT_HELPER_APK):
+                path = self.tmp / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"ok")
+            self._write_valid_mapping(self.tmp / r.DEFAULT_MAPPING_FILE)
+            return 0, "BUILD SUCCESSFUL"
+
+        with mock.patch.object(r, "stream_command", side_effect=fake_stream) as stream_mock, mock.patch(
+            "infra.gradle_retry.time.sleep"
+        ) as sleep_mock, contextlib.redirect_stderr(io.StringIO()):
+            code = r.run_android_release_e2e(build_only=True, repo_root=self.tmp)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stream_mock.call_count, 2)
+        sleep_mock.assert_called_once()
