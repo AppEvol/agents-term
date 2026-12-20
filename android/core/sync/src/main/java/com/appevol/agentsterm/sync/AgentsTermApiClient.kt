@@ -1170,7 +1170,12 @@ open class AgentsTermApiClient(
                 try {
                     executeRawJson(gzipReq, logPayload = false)
                 } catch (err: HttpStatusException) {
-                    if (err.statusCode != HTTP_UNSUPPORTED_MEDIA_TYPE) throw err
+                    if (
+                        err.statusCode != HTTP_UNSUPPORTED_MEDIA_TYPE &&
+                            err.statusCode != HTTP_BAD_REQUEST
+                    ) {
+                        throw err
+                    }
                     val plainReq =
                         Request.Builder()
                             .url(url)

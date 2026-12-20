@@ -21,6 +21,7 @@ internal const val HTTP_POOL_MAX_IDLE_CONNECTIONS = 5
 internal const val HTTP_POOL_KEEP_ALIVE_SECONDS = 45L
 internal const val DEFAULT_WS_PING_INTERVAL_MS = 25_000L
 internal const val STALE_SOCKET_MAX_ATTEMPTS = 2
+internal const val HTTP_BAD_REQUEST = 400
 internal const val HTTP_UNSUPPORTED_MEDIA_TYPE = 415
 private const val DEFAULT_PROGRESS_NOTIFY_INTERVAL_MS = 150L
 private const val NANOS_PER_MS = 1_000_000L

@@ -315,7 +315,7 @@ class HttpTransportHardeningTest {
     }
 
     @Test
-    fun uploadDebugDumpSendsGzipByDefaultAndFallsBackOn415() = runBlocking {
+    fun uploadDebugDumpSendsGzipByDefaultAndFallsBackOn415Or400() = runBlocking {
         val api = AgentsTermApiClient()
         val dumpReq = DebugDumpUploadRequest(note = "A".repeat(4_096))
 
@@ -359,6 +359,28 @@ class HttpTransportHardeningTest {
         val plainBody = attempt2.body.readUtf8()
         assertFalse(plainBody.isEmpty())
         assertTrue(plainBody.contains("A".repeat(4_096)))
+
+        // Case 3: Older daemon without gzip middleware returns 400 Invalid JSON -> fallback too.
+        server.enqueue(
+            MockResponse().setResponseCode(400).setBody("""{"error":"Invalid JSON body"}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(
+                    """{"ok":true,"dumpId":"d3","remoteDir":"/tmp/d3","files":["dump.json"]}""",
+                ),
+        )
+        val fallback400Resp = api.uploadDebugDump(config, dumpReq)
+        assertEquals("/tmp/d3", fallback400Resp.remoteDir)
+        val badReqAttempt1 = server.takeRequest(2, TimeUnit.SECONDS)!!
+        val badReqAttempt2 = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("gzip", badReqAttempt1.getHeader("Content-Encoding"))
+        assertNull(badReqAttempt2.getHeader("Content-Encoding"))
+        val plain400Body = badReqAttempt2.body.readUtf8()
+        assertFalse(plain400Body.isEmpty())
+        assertTrue(plain400Body.contains("A".repeat(4_096)))
     }
 
     @Test
