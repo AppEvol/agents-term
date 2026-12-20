@@ -463,6 +463,13 @@ fn reminder_conflicts_upcoming_and_oneshot_ack_completion() {
     assert_eq!(up["occurrences"].as_array().unwrap().len(), 3, "{up}");
 
     // Strict conflict check on create rejects overlapping reminder with 409 schedule_conflict.
+    let future_ts = jiff::Timestamp::now()
+        .checked_add(jiff::SignedDuration::from_secs(30 * 24 * 60 * 60))
+        .unwrap();
+    let future_date = jiff::tz::TimeZone::UTC
+        .to_datetime(future_ts)
+        .date()
+        .to_string();
     let (st, one_shot_existing) = daemon.api(
         "POST",
         "/api/reminders",
@@ -471,7 +478,7 @@ fn reminder_conflicts_upcoming_and_oneshot_ack_completion() {
             "durationMinutes": 60,
             "schedule": {
                 "timezone": "UTC",
-                "rules": [{ "type": "once", "date": "2026-12-20", "time": "10:00" }]
+                "rules": [{ "type": "once", "date": future_date, "time": "10:00" }]
             }
         })),
     );
@@ -490,7 +497,7 @@ fn reminder_conflicts_upcoming_and_oneshot_ack_completion() {
             "strictConflicts": true,
             "schedule": {
                 "timezone": "UTC",
-                "rules": [{ "type": "once", "date": "2026-12-20", "time": "10:30" }]
+                "rules": [{ "type": "once", "date": future_date, "time": "10:30" }]
             }
         })),
     );
