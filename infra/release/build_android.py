@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Dict, Mapping, Optional, Sequence
 
 from infra import REPO_ROOT
+from infra.gradle_retry import run_gradle_with_429_retry
 from infra.release import verify_apk
 from infra.release.version import format_app_version, read_app_major_minor
 
@@ -104,12 +105,12 @@ def build_android_lint_main(argv: Optional[Sequence[str]] = None) -> int:
     parser.parse_args(list(argv) if argv is not None else None)
 
     env = _stable_dev_env(os.environ)
-    lint_proc = subprocess.run(["gradle", *GRADLE_LINT_AND_HEALTH_TASKS], env=env, check=False)
-    if lint_proc.returncode != 0:
-        return lint_proc.returncode
+    lint_code, _ = run_gradle_with_429_retry(["gradle", *GRADLE_LINT_AND_HEALTH_TASKS], env=env)
+    if lint_code != 0:
+        return lint_code
 
-    micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=env, check=False)
-    return micro_health_proc.returncode
+    micro_health_code, _ = run_gradle_with_429_retry(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=env)
+    return micro_health_code
 
 
 def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
@@ -156,18 +157,18 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
     # defaults so main publish runs hit Gradle caches and populate PR-reusable cache entries.
     if args.skip_lint:
         pre_tasks = GRADLE_COMPOSE_REPORT_TASKS if publish_release == "true" else GRADLE_DEBUG_APK_WITH_REPORTS_TASKS
-        gradle_proc = subprocess.run(["gradle", *pre_tasks], env=stable_env, check=False)
-        if gradle_proc.returncode != 0:
-            return gradle_proc.returncode
+        gradle_code, _ = run_gradle_with_429_retry(["gradle", *pre_tasks], env=stable_env)
+        if gradle_code != 0:
+            return gradle_code
     else:
         first_tasks = (
             (*GRADLE_LINT_AND_HEALTH_TASKS[:-1], *GRADLE_COMPOSE_REPORT_TASKS)
             if publish_release == "true"
             else GRADLE_BUILD_AND_UNIT_TASKS
         )
-        gradle_proc = subprocess.run(["gradle", *first_tasks], env=stable_env, check=False)
-        if gradle_proc.returncode != 0:
-            return gradle_proc.returncode
+        gradle_code, _ = run_gradle_with_429_retry(["gradle", *first_tasks], env=stable_env)
+        if gradle_code != 0:
+            return gradle_code
 
     compose_proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "check_compose_stability.py"), "--root", str(Path.cwd())],
@@ -178,9 +179,12 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
         return compose_proc.returncode
 
     if not args.skip_lint:
-        micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=stable_env, check=False)
-        if micro_health_proc.returncode != 0:
-            return micro_health_proc.returncode
+        micro_health_code, _ = run_gradle_with_429_retry(
+            ["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS],
+            env=stable_env,
+        )
+        if micro_health_code != 0:
+            return micro_health_code
 
     # Reuse the composeCompilerReports mode and stable dev defaults so Compose modules stay
     # UP-TO-DATE instead of recompiling compileDebugKotlin a second time for unit tests.
@@ -195,8 +199,8 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
     if publish_release == "true":
         # Stamp per-run version/daemon release pin only on the final publishable debug APK so
         # all library modules stay UP-TO-DATE and unit/lint caches remain reusable across PRs.
-        apk_proc = subprocess.run(["gradle", *GRADLE_DEBUG_APK_TASKS], env=apk_env, check=False)
-        return apk_proc.returncode
+        apk_code, _ = run_gradle_with_429_retry(["gradle", *GRADLE_DEBUG_APK_TASKS], env=apk_env)
+        return apk_code
 
     return 0
 
@@ -267,7 +271,7 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
         env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
 
         print(f"Building official release APK AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
-        gradle_proc = subprocess.run(
+        gradle_code, _ = run_gradle_with_429_retry(
             [
                 "gradle",
                 ":app:assembleRelease",
@@ -275,10 +279,9 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
                 "--stacktrace",
             ],
             env=env,
-            check=False,
         )
-        if gradle_proc.returncode != 0:
-            return gradle_proc.returncode
+        if gradle_code != 0:
+            return gradle_code
 
         apk_path = "android/app/build/outputs/apk/release/app-release.apk"
         mapping_path = "android/app/build/outputs/mapping/release/mapping.txt"

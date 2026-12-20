@@ -31,7 +31,8 @@ ALL_GREEN_GATE_ENV: Dict[str, str] = {
     "RUST_DAEMON_CHECKS": "success",
     "RUST_DAEMON_VM_E2E": "success",
     "ANDROID_BUILD_AND_UNIT": "success",
-    "ANDROID_LINT_AND_HEALTH": "success",
+    "ANDROID_LINT": "success",
+    "ANDROID_DEPENDENCY_HEALTH": "success",
     "ANDROID_E2E_BUILD": "success",
     "ANDROID_E2E": "success",
     "ANDROID_E2E_REAL_VM": "success",
@@ -151,7 +152,8 @@ class CiGateTest(unittest.TestCase):
             RUN_ANDROID_E2E="false",
             RUN_ANDROID_BENCHMARKS="false",
             ANDROID_BUILD_AND_UNIT="skipped",
-            ANDROID_LINT_AND_HEALTH="skipped",
+            ANDROID_LINT="skipped",
+            ANDROID_DEPENDENCY_HEALTH="skipped",
             ANDROID_E2E_BUILD="skipped",
             ANDROID_E2E="skipped",
             ANDROID_E2E_REAL_VM="skipped",
@@ -181,7 +183,8 @@ class CiGateTest(unittest.TestCase):
 
         for var, job in (
             ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit"),
-            ("ANDROID_LINT_AND_HEALTH", "android-lint-and-health"),
+            ("ANDROID_LINT", "android-lint"),
+            ("ANDROID_DEPENDENCY_HEALTH", "android-dependency-health"),
             ("ANDROID_E2E_BUILD", "android-e2e-build"),
             ("ANDROID_E2E", "android-e2e"),
             ("ANDROID_E2E_REAL_VM", "android-e2e-real-vm"),
@@ -220,7 +223,8 @@ class CiGateTest(unittest.TestCase):
                 rc, stderr = self._run_gate(
                     RUN_ANDROID_BUILD="false",
                     ANDROID_BUILD_AND_UNIT="skipped",
-                    ANDROID_LINT_AND_HEALTH="skipped",
+                    ANDROID_LINT="skipped",
+                    ANDROID_DEPENDENCY_HEALTH="skipped",
                     **{var: "skipped"},
                 )
                 self.assertEqual(rc, 1)
@@ -1128,7 +1132,7 @@ class ChangeCheckTest(unittest.TestCase):
 
     def test_android_build_action_uploads_multi_module_lint_reports(self) -> None:
         ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        marker = "\n  android-lint-and-health:\n"
+        marker = "\n  android-lint:\n"
         self.assertIn(marker, ci_yml)
         after_marker = ci_yml.split(marker, 1)[1]
         job_lines = []

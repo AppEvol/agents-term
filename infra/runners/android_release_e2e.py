@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from infra.gradle_retry import run_gradle_with_429_retry
 from infra.process import acquire_file_lock, stream_command
 from infra.runners.android_microbenchmark import EMULATOR_LOCK_NAME, wait_for_device
 from infra.runners.android_perfetto import AndroidPerfettoRecorder, resolve_app_trace_dir
@@ -325,7 +326,12 @@ def run_android_release_e2e(
             extra_gradle_args=extra_gradle_args,
         )
         gradle_log.parent.mkdir(parents=True, exist_ok=True)
-        build_code, _ = stream_command(gradle_cmd, log_path=gradle_log, cwd=repo_root)
+        build_code, _ = run_gradle_with_429_retry(
+            gradle_cmd,
+            log_path=gradle_log,
+            cwd=repo_root,
+            runner=stream_command,
+        )
         if build_code != 0:
             print(f"ERROR: Gradle assembleReleaseE2e failed (exit {build_code})", file=sys.stderr)
             return build_code
@@ -365,7 +371,12 @@ def run_android_release_e2e(
                 extra_gradle_args=extra_gradle_args,
             )
             gradle_log.parent.mkdir(parents=True, exist_ok=True)
-            build_code, _ = stream_command(gradle_cmd, log_path=gradle_log, cwd=repo_root)
+            build_code, _ = run_gradle_with_429_retry(
+                gradle_cmd,
+                log_path=gradle_log,
+                cwd=repo_root,
+                runner=stream_command,
+            )
             if build_code != 0:
                 print(f"ERROR: Gradle assembleReleaseE2e failed (exit {build_code})", file=sys.stderr)
                 return build_code

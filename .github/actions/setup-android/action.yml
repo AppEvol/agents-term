@@ -16,6 +16,16 @@ inputs:
     description: Cache the Robolectric android-all jars (unit tests).
     required: false
     default: 'false'
+  cache-gradle-dependencies:
+    description: >-
+      Whether this caller writes the shared ~/.gradle/caches/modules-2/files-2.1
+      fallback cache on main ('true' or 'false'). All other callers (and all
+      PR/merge_group runs) restore it read-only so an evicted per-job
+      setup-gradle gradle-dependencies-v1 entry does not trigger a cold Maven
+      Central flood. When omitted, defaults to 'true' if cache-robolectric is
+      'true', else 'false'.
+    required: false
+    default: ''
   cache-ghostty-vt:
     description: Cache the libghostty-vt toolchain and static libraries (native build).
     required: false
@@ -47,6 +57,21 @@ runs:
             ;;
         esac
 
+    - name: Validate cache-gradle-dependencies input
+      if: inputs.cache-gradle-dependencies != ''
+      shell: bash
+      env:
+        CACHE_GRADLE_DEPENDENCIES: ${{ inputs.cache-gradle-dependencies }}
+      run: |
+        set -euo pipefail
+        case "$CACHE_GRADLE_DEPENDENCIES" in
+          true | false) ;;
+          *)
+            echo "ERROR: Invalid cache-gradle-dependencies '$CACHE_GRADLE_DEPENDENCIES' (expected 'true' or 'false')" >&2
+            exit 1
+            ;;
+        esac
+
     - name: Set up JDK 21
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
@@ -63,6 +88,34 @@ runs:
     - name: Install Android SDK components
       shell: bash
       run: scripts/install-android-sdk.sh
+
+    # Single shared Gradle dependency artifact cache saved only on main by the
+    # canonical caller (cache-robolectric == 'true', i.e. android-build-and-unit)
+    # and restored read-only with restore-keys fallback by all other Android jobs.
+    # Placed before setup-gradle so modules-2/files-2.1 is already warm if
+    # setup-gradle's exact-key gradle-dependencies-v1 entry was evicted, and so
+    # setup-gradle's LIFO post-step cleans stale files before actions/cache saves.
+    - name: Cache Gradle dependency modules (shared fallback)
+      if: >-
+        github.ref == 'refs/heads/main' &&
+        (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true'))
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/caches/modules-2/files-2.1
+        key: gradle-modules-v1-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
+        restore-keys: |
+          gradle-modules-v1-${{ runner.os }}-
+
+    - name: Restore Gradle dependency modules (read-only fallback)
+      if: >-
+        !(github.ref == 'refs/heads/main' &&
+          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true')))
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/caches/modules-2/files-2.1
+        key: gradle-modules-v1-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
+        restore-keys: |
+          gradle-modules-v1-${{ runner.os }}-
 
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3

@@ -1,10 +1,12 @@
 package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
@@ -14,6 +16,8 @@ private const val EXTRA_BENCHMARK_MODE = "mode"
 private const val MODE_STREAMING_REPLY = "streaming_reply"
 private const val STREAM_COMPLETE_TIMEOUT_MS = 30_000L
 private const val GESTURE_MARGIN_DIVISOR = 5
+private const val BASELINE_PROFILE_MAX_ITERATIONS = 2
+private const val BASELINE_PROFILE_STABLE_ITERATIONS = 1
 private const val BENCHMARK_HARNESS_DESCRIPTOR_PREFIX = "Lcom/appevol/agentsterm/benchmark/"
 
 private fun excludeBenchmarkHarnessRules(rule: String): Boolean =
@@ -24,10 +28,10 @@ private fun excludeBenchmarkHarnessRules(rule: String): Boolean =
  * `:app:benchmarkProfile` variant, covering cold startup, heavy Markdown chat scrolling, tab
  * switching (including PTY), New Tab sheet creation, and live streaming replies.
  *
- * CI runs this generator first, merges and validates the unobfuscated `baseline-prof.txt` and
- * `startup-prof.txt` outputs (with benchmark-only harness classes excluded), verifies them in the
- * R8-minified `:app:benchmark` macrobenchmarks, and feeds the artifact into official `:app:release`
- * builds.
+ * Each flow is a separate `@Test` method so CI can fan out profile generation across parallel
+ * emulator shards, merge and validate the unobfuscated `baseline-prof.txt` and `startup-prof.txt`
+ * outputs (with benchmark-only harness classes excluded), and feed the artifact into official
+ * `:app:release` builds and cached `:app:benchmark` macrobenchmark builds.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -35,38 +39,17 @@ class BaselineProfileGenerator {
 
     @Test
     fun generateStartupProfile() {
-        baselineProfileRule.collect(
-            packageName = TARGET_PACKAGE_NAME,
-            maxIterations = 2,
-            stableIterations = 1,
-            includeInStartupProfile = true,
-            filterPredicate = ::excludeBenchmarkHarnessRules,
-        ) {
+        collectProfile(includeInStartupProfile = true) {
             pressHome()
             startActivityAndWait()
         }
     }
 
     @Test
-    fun generateJourneyBaselineProfile() {
-        baselineProfileRule.collect(
-            packageName = TARGET_PACKAGE_NAME,
-            maxIterations = 2,
-            stableIterations = 1,
-            includeInStartupProfile = false,
-            filterPredicate = ::excludeBenchmarkHarnessRules,
-        ) {
-            // 1. Heavy chat scroll & tab switching path (including PTY tab).
-            pressHome()
-            startActivityAndWait(
-                Intent(BENCHMARK_ACTIVITY_ACTION).apply { setPackage(TARGET_PACKAGE_NAME) },
-            )
-            val list =
-                checkNotNull(
-                    device.wait(Until.findObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS),
-                ) {
-                    "Seeded chat_message_list did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-                }
+    fun generateChatScrollAndTabSwitchBaselineProfile() {
+        collectProfile(includeInStartupProfile = false) {
+            launchBenchmarkMode()
+            val list = requireChatMessageList()
             list.setGestureMargin(device.displayWidth / GESTURE_MARGIN_DIVISOR)
             repeat(2) {
                 list.fling(Direction.UP)
@@ -82,18 +65,22 @@ class BaselineProfileGenerator {
                     device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
                 }
             }
+        }
+    }
 
-            // 2. New Tab sheet open, async directory loading, tab creation, and animated dismissal.
+    @Test
+    fun generateNewTabSheetBaselineProfile() {
+        collectProfile(includeInStartupProfile = false) {
+            launchBenchmarkMode()
+            requireChatMessageList()
             openNewTabSheetAndCreateTabStep()
+        }
+    }
 
-            // 3. Streaming reply path.
-            pressHome()
-            startActivityAndWait(
-                Intent(BENCHMARK_ACTIVITY_ACTION).apply {
-                    setPackage(TARGET_PACKAGE_NAME)
-                    putExtra(EXTRA_BENCHMARK_MODE, MODE_STREAMING_REPLY)
-                },
-            )
+    @Test
+    fun generateStreamingReplyBaselineProfile() {
+        collectProfile(includeInStartupProfile = false) {
+            launchBenchmarkMode(mode = MODE_STREAMING_REPLY)
             val startButton =
                 checkNotNull(
                     device.wait(
@@ -115,4 +102,37 @@ class BaselineProfileGenerator {
             device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
         }
     }
+
+    private fun collectProfile(
+        includeInStartupProfile: Boolean,
+        profileBlock: MacrobenchmarkScope.() -> Unit,
+    ) {
+        baselineProfileRule.collect(
+            packageName = TARGET_PACKAGE_NAME,
+            maxIterations = BASELINE_PROFILE_MAX_ITERATIONS,
+            stableIterations = BASELINE_PROFILE_STABLE_ITERATIONS,
+            includeInStartupProfile = includeInStartupProfile,
+            filterPredicate = ::excludeBenchmarkHarnessRules,
+            profileBlock = profileBlock,
+        )
+    }
+
+    private fun MacrobenchmarkScope.launchBenchmarkMode(mode: String? = null) {
+        pressHome()
+        startActivityAndWait(
+            Intent(BENCHMARK_ACTIVITY_ACTION).apply {
+                setPackage(TARGET_PACKAGE_NAME)
+                if (mode != null) {
+                    putExtra(EXTRA_BENCHMARK_MODE, mode)
+                }
+            },
+        )
+    }
+
+    private fun MacrobenchmarkScope.requireChatMessageList(): UiObject2 =
+        checkNotNull(
+            device.wait(Until.findObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS),
+        ) {
+            "Seeded chat_message_list did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+        }
 }

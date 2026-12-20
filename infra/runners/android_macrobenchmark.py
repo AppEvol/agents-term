@@ -40,6 +40,7 @@ from infra.runners.android_microbenchmark import (
 from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
 from infra.runners.baseline_profile import (
     StagedBaselineProfiles,
+    find_generated_profile_files,
     stage_baseline_profiles,
 )
 from infra.runners.emulator_diagnostics import (
@@ -136,6 +137,7 @@ def build_baseline_profile_gradle_command(
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
     disable_utp_additional_test_output: bool = True,
+    class_filter: Optional[str] = None,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for generating unobfuscated profiles against `:app:benchmarkProfile`."""
@@ -145,7 +147,8 @@ def build_baseline_profile_gradle_command(
         cmd.append("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true")
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
-    cmd.append(f"{_RUNNER_CLASS_ARG_PREFIX}{BASELINE_PROFILE_TEST_CLASS}")
+    resolved_class = class_filter.strip() if class_filter and class_filter.strip() else BASELINE_PROFILE_TEST_CLASS
+    cmd.append(f"{_RUNNER_CLASS_ARG_PREFIX}{resolved_class}")
     cmd.extend(
         arg
         for arg in extra_gradle_args
@@ -923,6 +926,8 @@ def run_android_macrobenchmark(
     disable_utp_additional_test_output: bool = True,
     generate_baseline_profile: bool = True,
     profile_gen_only: bool = False,
+    skip_profile_stage: bool = False,
+    stage_profiles_from: Optional[Path] = None,
     keep_allure: bool = False,
     baseline_profile_dir: Optional[Path] = None,
     staged_profile_dir: Optional[Path] = None,
@@ -934,6 +939,33 @@ def run_android_macrobenchmark(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Acquire the VM-wide emulator lock, generate unobfuscated baseline profiles, and run macrobenchmarks."""
+    resolved_staged_dir = (
+        staged_profile_dir if staged_profile_dir is not None else (repo_root / STAGED_BASELINE_PROFILE_DIR)
+    )
+    if stage_profiles_from is not None:
+        if profile_gen_only or app_apk is not None or test_apk is not None or baseline_profile_dir is not None:
+            print(
+                "ERROR: --stage-profiles-from cannot be combined with emulator or APK flags",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            staged = stage_baseline_profiles(
+                stage_profiles_from,
+                resolved_staged_dir,
+                require_startup=True,
+            )
+        except ValueError as exc:
+            print(f"ERROR: Invalid generated Baseline Profile: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Staged unobfuscated Baseline Profile ({staged.baseline_rule_count} baseline rules, "
+            f"{staged.startup_rule_count} startup rules) -> {staged.output_dir}",
+        )
+        return 0
+    if skip_profile_stage and not profile_gen_only:
+        print("ERROR: --skip-profile-stage requires --profile-gen-only", file=sys.stderr)
+        return 2
     if (app_apk is None) != (test_apk is None):
         print("ERROR: --app-apk and --test-apk must be provided together", file=sys.stderr)
         return 2
@@ -962,12 +994,9 @@ def run_android_macrobenchmark(
         clean_diagnostics_dir(diagnostics_dir)
 
         should_generate_profile = generate_baseline_profile and baseline_profile_dir is None
-        resolved_staged_dir = (
-            staged_profile_dir if staged_profile_dir is not None else (repo_root / STAGED_BASELINE_PROFILE_DIR)
-        )
         _clean_all_outputs(
             repo_root,
-            staged_profile_dir=resolved_staged_dir if should_generate_profile else None,
+            staged_profile_dir=resolved_staged_dir if (should_generate_profile and not skip_profile_stage) else None,
             keep_allure=keep_allure,
         )
 
@@ -979,6 +1008,9 @@ def run_android_macrobenchmark(
         baseline: Optional[EmulatorBaseline] = None
         if should_generate_profile:
             profile_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "baseline-profile-gen"
+            resolved_profile_filter = (
+                class_filter.strip() if class_filter and class_filter.strip() else BASELINE_PROFILE_TEST_CLASS
+            )
             if use_prebuilt_apks:
                 assert app_apk is not None and test_apk is not None
                 profile_log_path = (
@@ -988,7 +1020,7 @@ def run_android_macrobenchmark(
                     app_apk=app_apk,
                     test_apk=test_apk,
                     suppress_errors=suppress_errors,
-                    class_filter=BASELINE_PROFILE_TEST_CLASS,
+                    class_filter=resolved_profile_filter,
                     not_class_filter=None,
                     log_path=profile_log_path,
                     junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
@@ -1004,6 +1036,7 @@ def run_android_macrobenchmark(
                 profile_cmd = build_baseline_profile_gradle_command(
                     suppress_errors=suppress_errors,
                     disable_utp_additional_test_output=disable_utp_additional_test_output,
+                    class_filter=resolved_profile_filter,
                     extra_gradle_args=extra_gradle_args,
                 )
                 code, baseline = _run_gradle_phase(
@@ -1022,6 +1055,33 @@ def run_android_macrobenchmark(
                 )
             if code != 0:
                 return code
+
+            if skip_profile_stage:
+                baseline_files, startup_files = find_generated_profile_files(profile_output_dir)
+                if not baseline_files and not startup_files:
+                    err_msg = (
+                        f"No non-empty *-baseline-prof.txt or *-startup-prof.txt files found under {profile_output_dir}"
+                    )
+                    print(f"ERROR: Invalid generated Baseline Profile shard output: {err_msg}", file=sys.stderr)
+                    capture_failure_diagnostics(
+                        diagnostics_dir=diagnostics_dir,
+                        suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                        label="missing-baseline-profile-shard-output",
+                        reason=err_msg,
+                        baseline=baseline,
+                        wait_timeout_seconds=15,
+                        device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        additional_output_dir=profile_output_dir,
+                        gradle_log=profile_log_path,
+                        junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                    )
+                    return 1
+                print(
+                    f"Collected raw Baseline Profile shard outputs ({len(baseline_files)} baseline file(s), "
+                    f"{len(startup_files)} startup file(s)) in {profile_output_dir}",
+                )
+                _uninstall_target_package()
+                return 0
 
             try:
                 staged: StagedBaselineProfiles = stage_baseline_profiles(
@@ -1165,6 +1225,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Run Phase 1 Baseline Profile generation and staging only, then exit.",
     )
     parser.add_argument(
+        "--skip-profile-stage",
+        action="store_true",
+        help="With --profile-gen-only, verify raw *-prof.txt outputs exist and exit without merging/staging.",
+    )
+    parser.add_argument(
+        "--stage-profiles-from",
+        type=Path,
+        default=None,
+        help="Merge, validate, and stage raw *-prof.txt files from this directory into --staged-profile-dir.",
+    )
+    parser.add_argument(
         "--keep-allure",
         action="store_true",
         help="Preserve existing allure-results/android-macrobenchmark files across split Phase 1 + Phase 2 runs.",
@@ -1212,6 +1283,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         disable_utp_additional_test_output=not args.use_utp_output_pull,
         generate_baseline_profile=not args.skip_profile_gen,
         profile_gen_only=args.profile_gen_only,
+        skip_profile_stage=args.skip_profile_stage,
+        stage_profiles_from=args.stage_profiles_from,
         keep_allure=args.keep_allure,
         baseline_profile_dir=args.baseline_profile_dir,
         staged_profile_dir=args.staged_profile_dir,

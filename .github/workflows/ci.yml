@@ -216,12 +216,12 @@ jobs:
           publish-release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
           debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
 
-  android-lint-and-health:
-    name: Android Lint & Dependency Health
+  android-lint:
+    name: Android Lint
     runs-on: ubuntu-latest
     needs: [change-check]
     if: needs.change-check.outputs.run_android_build == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -239,8 +239,11 @@ jobs:
           cache-ghostty-vt: 'true'
           ghostty-vt-cache-profile: android
 
-      - name: Run Android Lint and Gradle dependency hygiene checks
-        run: python3 -W error::ResourceWarning -m infra build-android-lint
+      - name: Run Android Lint
+        run: >-
+          python3 -W error::ResourceWarning -c
+          'import sys; from infra.gradle_retry import run_gradle_with_429_retry;
+          sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", "lintAllDebug"])[0])'
 
       - name: Upload Android Lint report
         if: always()
@@ -249,6 +252,35 @@ jobs:
           name: android-lint-report
           path: android/**/build/reports/lint-results-debug.*
           if-no-files-found: ignore
+
+  android-dependency-health:
+    name: Dependency Health
+    runs-on: ubuntu-latest
+    needs: [change-check]
+    if: needs.change-check.outputs.run_android_build == 'true'
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          ghostty-vt-cache-profile: android
+
+      - name: Run Gradle dependency hygiene checks
+        run: |
+          set -euo pipefail
+          python3 -W error::ResourceWarning -c 'import sys; from infra.gradle_retry import run_gradle_with_429_retry; sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", "buildHealthDebug", "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile"])[0])'
+          python3 -W error::ResourceWarning -c 'import sys; from infra.gradle_retry import run_gradle_with_429_retry; sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", ":microbenchmark:projectHealth"])[0])'
 
   android-e2e-build:
     name: Android E2E Build (x86_64)
@@ -555,7 +587,8 @@ jobs:
       - rust-daemon-checks
       - rust-daemon-vm-e2e
       - android-build-and-unit
-      - android-lint-and-health
+      - android-lint
+      - android-dependency-health
       - android-e2e-build
       - android-e2e
       - android-e2e-real-vm
@@ -585,7 +618,8 @@ jobs:
           RUST_DAEMON_CHECKS: ${{ needs.rust-daemon-checks.result }}
           RUST_DAEMON_VM_E2E: ${{ needs.rust-daemon-vm-e2e.result }}
           ANDROID_BUILD_AND_UNIT: ${{ needs.android-build-and-unit.result }}
-          ANDROID_LINT_AND_HEALTH: ${{ needs.android-lint-and-health.result }}
+          ANDROID_LINT: ${{ needs.android-lint.result }}
+          ANDROID_DEPENDENCY_HEALTH: ${{ needs.android-dependency-health.result }}
           ANDROID_E2E_BUILD: ${{ needs.android-e2e-build.result }}
           ANDROID_E2E: ${{ needs.android-e2e.result }}
           ANDROID_E2E_REAL_VM: ${{ needs.android-e2e-real-vm.result }}
@@ -631,7 +665,8 @@ jobs:
       - rust-daemon-checks
       - rust-daemon-vm-e2e
       - android-build-and-unit
-      - android-lint-and-health
+      - android-lint
+      - android-dependency-health
       - android-e2e-build
       - android-e2e
       - android-e2e-real-vm
