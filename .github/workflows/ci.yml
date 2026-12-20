@@ -195,7 +195,8 @@ jobs:
         with:
           suite-id: android-e2e
           allure-suite: android-e2e
-          script: python3 -m infra android-e2e
+          prebuild-script: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
+          script: python3 -m infra android-e2e -Pagentsterm.ghosttyVtAbis=x86_64
           with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
@@ -225,7 +226,8 @@ jobs:
         with:
           suite-id: release-apk-e2e
           allure-suite: release-apk-e2e
-          script: python3 -W error::ResourceWarning -m infra android-release-e2e
+          prebuild-script: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
+          script: python3 -W error::ResourceWarning -m infra android-release-e2e --skip-build
           with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
