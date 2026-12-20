@@ -18,9 +18,53 @@ internal enum class MathAnnotationPosition {
     Below,
 }
 
+internal enum class InlineMathStyle {
+    Bold,
+    Italic,
+    Superscript,
+    Subscript,
+}
+
+internal sealed interface InlineMathSpan {
+    data class Text(val text: String) : InlineMathSpan
+
+    data class Styled(
+        val style: InlineMathStyle,
+        val children: List<InlineMathSpan>,
+    ) : InlineMathSpan
+}
+
+internal fun coalesceInlineSpans(spans: List<InlineMathSpan>): List<InlineMathSpan> {
+    if (spans.size <= 1) return spans
+    val out = ArrayList<InlineMathSpan>(spans.size)
+    for (span in spans) {
+        val prev = out.lastOrNull()
+        if (prev is InlineMathSpan.Text && span is InlineMathSpan.Text) {
+            out[out.lastIndex] = InlineMathSpan.Text(prev.text + span.text)
+        } else if (span !is InlineMathSpan.Text || span.text.isNotEmpty()) {
+            out.add(span)
+        }
+    }
+    return out
+}
+
+internal fun inlineMathSpansPlainText(spans: List<InlineMathSpan>): String = buildString {
+    appendInlineMathSpansPlainText(spans, this)
+}
+
+private fun appendInlineMathSpansPlainText(spans: List<InlineMathSpan>, out: StringBuilder) {
+    for (span in spans) {
+        when (span) {
+            is InlineMathSpan.Text -> out.append(span.text)
+            is InlineMathSpan.Styled -> appendInlineMathSpansPlainText(span.children, out)
+        }
+    }
+}
+
 internal data class RenderedMath(
     val text: String,
     val requiredWidth: Int?,
+    val inlineSpans: List<InlineMathSpan>? = null,
 ) {
     val isSpatial: Boolean
         get() = requiredWidth != null
@@ -29,10 +73,20 @@ internal data class RenderedMath(
 internal class MathLayout(
     val rows: List<String>,
     val baseline: Int,
+    val spans: List<InlineMathSpan>? = null,
+    val allowsScript: Boolean = false,
 ) {
     fun width(): Int = rows.maxOfOrNull(::mathDisplayWidth) ?: 0
 
     fun single(): String? = if (rows.size == 1) rows[0] else null
+
+    fun effectiveSpans(): List<InlineMathSpan> {
+        spans?.let {
+            return it
+        }
+        val text = rows.joinToString("\n")
+        return if (text.isEmpty()) emptyList() else listOf(InlineMathSpan.Text(text))
+    }
 
     fun join(right: MathLayout): MathLayout? {
         val newBaseline = maxOf(baseline, right.baseline)
@@ -61,7 +115,13 @@ internal class MathLayout(
             }
             out.add(sb.toString())
         }
-        return MathLayout(rows = out, baseline = newBaseline)
+        val mergedSpans =
+            if (spans == null && right.spans == null) {
+                null
+            } else {
+                coalesceInlineSpans(effectiveSpans() + right.effectiveSpans())
+            }
+        return MathLayout(rows = out, baseline = newBaseline, spans = mergedSpans)
     }
 
     fun annotated(annotation: MathLayout, position: MathAnnotationPosition): MathLayout? {
@@ -90,7 +150,21 @@ internal class MathLayout(
     }
 
     companion object {
-        fun text(value: String): MathLayout = MathLayout(rows = listOf(value), baseline = 0)
+        fun text(value: String, allowsScript: Boolean = false): MathLayout =
+            MathLayout(rows = listOf(value), baseline = 0, allowsScript = allowsScript)
+
+        fun styled(
+            fallback: String,
+            style: InlineMathStyle,
+            children: List<InlineMathSpan>,
+        ): MathLayout {
+            if (children.isEmpty()) return text(fallback)
+            return MathLayout(
+                rows = listOf(fallback),
+                baseline = 0,
+                spans = listOf(InlineMathSpan.Styled(style, children)),
+            )
+        }
     }
 }
 
