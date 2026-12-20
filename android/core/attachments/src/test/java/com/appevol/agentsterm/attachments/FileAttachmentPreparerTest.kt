@@ -2,7 +2,9 @@ package com.appevol.agentsterm.attachments
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
+import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -102,5 +104,41 @@ class FileAttachmentPreparerTest {
                 )
             }
         assertTrue(tooLargeErr.message.orEmpty().contains("too large", ignoreCase = true))
+    }
+
+    @Test
+    fun prepareRotatesImageThumbnailAccordingToExifOrientation() {
+        val jpegFile = File.createTempFile("exif_file_", ".jpg")
+        try {
+            jpegFile.outputStream().use { out ->
+                Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+                    .apply { eraseColor(Color.BLUE) }
+                    .compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            ExifInterface(jpegFile.absolutePath).apply {
+                setAttribute(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_ROTATE_90.toString(),
+                )
+                saveAttributes()
+            }
+            val jpegBytes = jpegFile.readBytes()
+
+            val prepared =
+                FileAttachmentPreparer.prepare(
+                    bytes = jpegBytes,
+                    mimeType = "image/jpeg",
+                    fileName = "rotated.jpg",
+                    maxBytes = 1024L * 1024L,
+                )
+
+            val thumb = checkNotNull(prepared.thumbnail)
+            assertTrue(
+                "EXIF 90-degree JPEG thumbnail should be portrait (h > w)",
+                thumb.height > thumb.width,
+            )
+        } finally {
+            jpegFile.delete()
+        }
     }
 }

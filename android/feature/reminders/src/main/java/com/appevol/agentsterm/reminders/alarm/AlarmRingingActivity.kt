@@ -255,12 +255,25 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 }
 
-private const val SNOOZE_SHORT_MINUTES = 10
+private const val DEFAULT_SNOOZE_MINUTES = 10
 private const val SNOOZE_LONG_MINUTES = 30
+private const val MAX_SNOOZE_MINUTES = 24 * 60
 private const val MAX_ALARM_SNIPPET_CHARS = 240
 
+internal fun resolveSnoozeOptionsMinutes(configuredSnoozeMinutes: Int?): Pair<Int, Int?> {
+    val primary =
+        (configuredSnoozeMinutes ?: DEFAULT_SNOOZE_MINUTES).coerceIn(1, MAX_SNOOZE_MINUTES)
+    val secondary =
+        when {
+            primary < SNOOZE_LONG_MINUTES -> SNOOZE_LONG_MINUTES
+            primary < MAX_SNOOZE_MINUTES -> (primary * 2).coerceAtMost(MAX_SNOOZE_MINUTES)
+            else -> null
+        }
+    return primary to secondary
+}
+
 @Composable
-private fun AlarmRingingContent(
+internal fun AlarmRingingContent(
     nowMs: Long,
     note: ReminderNote?,
     thumbnail: Bitmap?,
@@ -370,6 +383,7 @@ private fun AlarmRingingContent(
             }
 
             AlarmActionButtons(
+                snoozeMinutes = note?.alert?.snoozeMinutes,
                 onDismiss = onDismiss,
                 onSnooze = onSnooze,
                 onDone = onDone,
@@ -381,11 +395,13 @@ private fun AlarmRingingContent(
 
 @Composable
 private fun AlarmActionButtons(
+    snoozeMinutes: Int?,
     onDismiss: () -> Unit,
     onSnooze: (Int) -> Unit,
     onDone: () -> Unit,
     onOpenNote: () -> Unit,
 ) {
+    val (primarySnooze, secondarySnooze) = resolveSnoozeOptionsMinutes(snoozeMinutes)
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -409,7 +425,7 @@ private fun AlarmActionButtons(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FilledTonalButton(
-                onClick = { onSnooze(SNOOZE_SHORT_MINUTES) },
+                onClick = { onSnooze(primarySnooze) },
                 modifier = Modifier.weight(1f).height(50.dp),
             ) {
                 Icon(
@@ -418,19 +434,21 @@ private fun AlarmActionButtons(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(text = "Snooze +${SNOOZE_SHORT_MINUTES}m")
+                Text(text = "Snooze +${primarySnooze}m")
             }
-            FilledTonalButton(
-                onClick = { onSnooze(SNOOZE_LONG_MINUTES) },
-                modifier = Modifier.weight(1f).height(50.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.Schedule,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(text = "Snooze +${SNOOZE_LONG_MINUTES}m")
+            if (secondarySnooze != null) {
+                FilledTonalButton(
+                    onClick = { onSnooze(secondarySnooze) },
+                    modifier = Modifier.weight(1f).height(50.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(text = "Snooze +${secondarySnooze}m")
+                }
             }
         }
 

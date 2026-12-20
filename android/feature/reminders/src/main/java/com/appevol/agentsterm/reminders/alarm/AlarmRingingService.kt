@@ -10,7 +10,9 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -35,7 +37,7 @@ import kotlinx.coroutines.launch
  * auto-silence timer that posts a "Missed alarm" notification.
  */
 class AlarmRingingService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -354,6 +356,15 @@ class AlarmRingingService : Service() {
 
         /** Stops the active ringing alarm service if it matches [noteId] (or any alarm if null). */
         fun stop(context: Context, noteId: String? = null) {
+            val appContext = context.applicationContext ?: context
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                stopOnMainThread(appContext, noteId)
+            } else {
+                Handler(Looper.getMainLooper()).post { stopOnMainThread(appContext, noteId) }
+            }
+        }
+
+        private fun stopOnMainThread(context: Context, noteId: String?) {
             val running = instance
             if (running != null) {
                 if (noteId == null || running.activeNoteId == noteId) {

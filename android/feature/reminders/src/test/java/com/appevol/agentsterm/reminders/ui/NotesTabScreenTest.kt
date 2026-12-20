@@ -1,10 +1,13 @@
 package com.appevol.agentsterm.reminders.ui
 
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AlertConfig
 import com.appevol.agentsterm.data.AlertType
 import com.appevol.agentsterm.data.NoteMediaItem
@@ -242,8 +246,15 @@ class NotesTabScreenTest {
 
         composeRule.onNodeWithTag("notes_offline_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("notes_permission_banner").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("notes_permission_dismiss")
+            .assertContentDescriptionEquals("Dismiss permissions banner")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithTag("notes_permission_fix_button").performClick()
         assertTrue(fixedPermissions)
+        composeRule.onNodeWithTag("notes_permission_dismiss").performClick()
+        composeRule.onNodeWithTag("notes_permission_banner").assertDoesNotExist()
 
         // Filter to Alarms shows only n_camp.
         composeRule.onNodeWithTag("notes_filter_alarms").performClick()
@@ -582,5 +593,40 @@ class NotesTabScreenTest {
         assertNotNull(once)
         assertEquals(expectedTomorrow, once?.date)
         assertEquals("09:00", once?.time)
+    }
+
+    @Test
+    fun noteImageThumbnailFallsBackToLoadBytesWhenCachedFileIsUnreadable() {
+        val unreadable = java.io.File.createTempFile("note_unreadable_", ".png")
+        unreadable.writeBytes(byteArrayOf(1, 2, 3))
+        unreadable.setReadable(false)
+        var loadCalled = false
+        val media =
+            NoteMediaItem(
+                id = "med_unreadable",
+                kind = NoteMediaKind.IMAGE,
+                name = "photo.png",
+                mimeType = "image/png",
+            )
+        try {
+            composeRule.setContent {
+                AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                    NoteImageThumbnail(
+                        noteId = "n_1",
+                        media = media,
+                        resolveFile = { unreadable },
+                        loadBytes = { _, _ ->
+                            loadCalled = true
+                            null
+                        },
+                    )
+                }
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) { loadCalled }
+            assertTrue(loadCalled)
+        } finally {
+            unreadable.setReadable(true)
+            unreadable.delete()
+        }
     }
 }

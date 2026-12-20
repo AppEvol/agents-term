@@ -405,4 +405,63 @@ class ReminderMirrorStoreTest {
             repo.close()
         }
     }
+
+    @Test
+    fun pruneWithoutArgsPreservesNewlyAttachedMediaAndLoadMediaFallsBackOnReadError() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dir = File(tempFolder.root, "race_mirror")
+        val mirror = ReminderMirrorStore(dir)
+        val created =
+            mirror.createLocalNote(
+                title = "With Photo",
+                body = "",
+                schedule = null,
+                alert = AlertConfig(),
+            )
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2)
+        val withPhoto =
+            checkNotNull(
+                mirror.addLocalImage(created.id, pngBytes, "image/png", filename = "shot.png"),
+            )
+        val mediaId = withPhoto.media.single().id
+        val orphan = mirror.saveMediaBytes("med_orphan", pngBytes, "png")
+        assertTrue(orphan.isFile)
+
+        // Lock-internal prune reads the latest notes.json so newly attached media survives.
+        mirror.pruneUnreferencedMedia()
+        assertNotNull(mirror.mediaFile(mediaId))
+        assertNull(mirror.mediaFile("med_orphan"))
+
+        // If the cached file becomes unreadable, loadMediaBytes falls back to downloading.
+        val api = FakeReminderApi()
+        api.mediaDownloads[created.id to mediaId] = "fallback-bytes".toByteArray()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings =
+                    MemorySettings(
+                        ConnectionConfig(host = "100.64.0.10", port = 7501, token = "tok"),
+                    ),
+                ioDispatcher = dispatcher,
+            )
+        val controller =
+            ReminderController(
+                repository = repo,
+                mirrorStore = mirror,
+                alarmScheduler = RecordingAlarmScheduler(),
+                scope = this,
+                ioDispatcher = dispatcher,
+            )
+        val mediaFile = checkNotNull(mirror.mediaFile(mediaId))
+        mediaFile.setReadable(false)
+        try {
+            val loaded = controller.loadMediaBytes(created.id, mediaId)
+            assertTrue(loaded.isSuccess)
+            assertEquals("fallback-bytes", loaded.getOrThrow().toString(Charsets.UTF_8))
+            assertEquals(1, api.downloadCount)
+        } finally {
+            mediaFile.setReadable(true)
+            repo.close()
+        }
+    }
 }

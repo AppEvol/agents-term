@@ -5,9 +5,12 @@ import android.util.LruCache
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Network response for `GET /api/tabs/{id}/image?path=...`. */
@@ -164,7 +167,16 @@ class VmInlineImageStore(
         val key = cacheKey(tabId, path)
         while (true) {
             val existing = inFlight[key]
-            if (existing != null) return existing.await()
+            if (existing != null) {
+                try {
+                    return existing.await()
+                } catch (_: CancellationException) {
+                    // Only propagate cancellation if this caller was cancelled; if the leader
+                    // caller was cancelled while leaving the viewport, retry and take over.
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
             val created = CompletableDeferred<BytesOutcome>()
             if (inFlight.putIfAbsent(key, created) != null) continue
             return runDedupedFetch(tabId, path, key, created)
@@ -176,15 +188,21 @@ class VmInlineImageStore(
         path: String,
         key: String,
         deferred: CompletableDeferred<BytesOutcome>,
-    ): BytesOutcome =
+    ): BytesOutcome {
+        var completed = false
         try {
             val outcome = fetchBytesInternal(tabId, path, key)
-            deferred.complete(outcome)
-            outcome
-        } finally {
-            if (!deferred.isCompleted) deferred.cancel()
+            completed = true
             inFlight.remove(key, deferred)
+            deferred.complete(outcome)
+            return outcome
+        } finally {
+            // Remove from inFlight before cancelling deferred so active waiters immediately
+            // take over with a fresh entry instead of observing the dying deferred.
+            inFlight.remove(key, deferred)
+            if (!completed && !deferred.isCompleted) deferred.cancel()
         }
+    }
 
     private suspend fun fetchBytesInternal(
         tabId: String,

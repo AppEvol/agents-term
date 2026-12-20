@@ -14,6 +14,7 @@
     <string name="notes_permissions_banner_title">Permissions needed for reliable alerts</string>
     <string name="notes_permissions_banner_missing">Missing: %1$s</string>
     <string name="notes_permissions_fix">Enable</string>
+    <string name="notes_permissions_dismiss">Dismiss permissions banner</string>
     <string name="notes_perm_notifications">Notifications</string>
     <string name="notes_perm_exact_alarms">Exact alarms</string>
     <string name="notes_perm_full_screen">Full-screen alarms</string>

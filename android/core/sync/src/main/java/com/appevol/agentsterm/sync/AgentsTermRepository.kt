@@ -782,7 +782,7 @@ class AgentsTermRepository(
         if (!config.isValid) {
             return Result.failure(IllegalStateException("Not connected to a VM"))
         }
-        return runCatching { api.getHostHealthDetails(config) }
+        return runCatchingCancellable { api.getHostHealthDetails(config) }
             .onSuccess { details -> store.updateHostHealth(details.health) }
     }
 
