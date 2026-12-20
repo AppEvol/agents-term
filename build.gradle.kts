@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.android.test) apply false
     alias(libs.plugins.androidx.benchmark) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.google.devtools.ksp) apply false
     alias(libs.plugins.dependency.analysis)
 }
@@ -145,6 +146,16 @@ project(":app").tasks.withType<Test>().configureEach {
     inputs
         .file(rootProject.file("scripts/daemon_build_hash.py"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    themeEncapsulationSourceDirs.forEach { (subName, dir) ->
+        inputs
+            .dir(dir)
+            .withPropertyName("themeEncapsulationSource_$subName")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}
+
+project(":core-testing").tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.file("contracts")).withPathSensitivity(PathSensitivity.RELATIVE)
     themeEncapsulationSourceDirs.forEach { (subName, dir) ->
         inputs
             .dir(dir)

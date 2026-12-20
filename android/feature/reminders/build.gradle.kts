@@ -29,6 +29,7 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(libs.moshi)
     implementation(libs.okio)
+    testImplementation(project(":core-testing"))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

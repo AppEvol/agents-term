@@ -98,6 +98,8 @@ import com.appevol.agentsterm.desktop.DesktopTile
 import com.appevol.agentsterm.desktop.desktopKeyMessage
 import com.appevol.agentsterm.desktop.desktopPointerMessage
 import com.appevol.agentsterm.desktop.parseDesktopTile
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Types
 import java.io.File
@@ -126,18 +128,9 @@ class WireContractTest {
         )
 
     private fun fixtureFile(name: String): File {
-        val configured = System.getProperty("agentsterm.contractsDir")?.takeIf { it.isNotBlank() }
-        val candidates =
-            listOfNotNull(
-                configured?.let { File(it, name) },
-                File("../../contracts/wire-v1", name),
-                File("../contracts/wire-v1", name),
-                File("contracts/wire-v1", name),
-            )
-        return candidates.firstOrNull { it.isFile }
-            ?: error(
-                "Missing wire contract fixture '$name' (checked: ${candidates.joinToString()})",
-            )
+        val file = TestIo.repoFile(RepoTestInput.CONTRACTS_WIRE_V1, name)
+        check(file.isFile) { "Missing wire contract fixture '$name' at ${file.path}" }
+        return file
     }
 
     private fun readFixture(name: String): String = fixtureFile(name).readText(Charsets.UTF_8)

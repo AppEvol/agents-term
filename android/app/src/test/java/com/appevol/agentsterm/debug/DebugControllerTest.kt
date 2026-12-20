@@ -24,11 +24,12 @@ import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.CachedAppUpdateState
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.testing.TestIo
+import com.appevol.agentsterm.testing.TestSandbox
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -388,14 +389,14 @@ class DebugControllerTest {
 
     @Test
     fun crashLogStoreDoesNotCreateDebugDirOnReadCheckOrClearAndSupportsRealCrashFile() {
-        val tempDir = Files.createTempDirectory("crash-log-store-test").toFile()
-        try {
+        TestSandbox.create("crash-log-store-test").use { sandbox ->
+            val tempDir = sandbox.root
             val baseContext = RuntimeEnvironment.getApplication()
             val isolatedContext =
                 object : ContextWrapper(baseContext) {
                     override fun getFilesDir(): File = tempDir
                 }
-            val debugDir = File(tempDir, "debug")
+            val debugDir = sandbox.file("debug")
             assertFalse(debugDir.exists())
 
             assertFalse(CrashLogStore.hasLastCrash(isolatedContext))
@@ -409,7 +410,7 @@ class DebugControllerTest {
 
             // Writing a real crash file can be detected, read, and cleared.
             assertTrue(debugDir.mkdirs())
-            val crashFile = File(debugDir, "last_crash.txt")
+            val crashFile = sandbox.file("debug/last_crash.txt")
             val crashContent = "Timestamp: 2026-01-01T00:00:00.000Z\nRuntimeException: boom"
             crashFile.writeText(crashContent, Charsets.UTF_8)
 
@@ -419,8 +420,6 @@ class DebugControllerTest {
             CrashLogStore.clearLastCrash(isolatedContext)
             assertFalse(CrashLogStore.hasLastCrash(isolatedContext))
             assertNull(CrashLogStore.readLastCrash(isolatedContext))
-        } finally {
-            tempDir.deleteRecursively()
         }
     }
 
@@ -692,7 +691,7 @@ private class RecordingDebugPlatform : DebugPlatform {
         onExportDebugBundleZip?.let {
             return it(payload)
         }
-        return File(System.getProperty("java.io.tmpdir"), "${payload.dumpId}.zip")
+        return TestIo.tempFile("${payload.dumpId}.zip")
     }
 
     override suspend fun collectLogcat(maxLines: Int): String? {

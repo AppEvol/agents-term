@@ -28,6 +28,8 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownInlineImageLoader
 import com.appevol.agentsterm.ui.markdown.MarkdownInlineImageLoader
 import com.appevol.agentsterm.ui.markdown.MarkdownInlineImageResult
@@ -37,7 +39,6 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.ByteArrayOutputStream
-import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,7 +73,11 @@ class ChatInlineImagesGoldenTest(private val scene: Scene, private val theme: Ap
     fun matchesGolden() {
         RuntimeEnvironment.setQualifiers("w${WIDTH_DP}dp-h${scene.windowHeightDp}dp-${DPI}dpi")
         RuntimeEnvironment.setFontScale(1f)
-        val golden = File(GOLDEN_DIR, "${scene}__${theme.name.lowercase()}.png")
+        val golden =
+            TestIo.repoFile(
+                RepoTestInput.APP_SNAPSHOTS,
+                "chat/${scene}__${theme.name.lowercase()}.png",
+            )
 
         val connectBitmap =
             drawGardenTeaMockup(
@@ -303,7 +308,6 @@ class ChatInlineImagesGoldenTest(private val scene: Scene, private val theme: Ap
 
     companion object {
         private const val ROOT_TAG = "inline-images-golden-root"
-        private const val GOLDEN_DIR = "src/test/snapshots/chat"
         private const val WIDTH_DP = 412
         private const val DPI = 320
 

@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.moshi)
     api(libs.okhttp)
     implementation(libs.okio)
+    testImplementation(project(":core-testing"))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

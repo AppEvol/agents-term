@@ -9,6 +9,8 @@ import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.data.ReminderSchedule
 import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.data.Weekday
+import com.appevol.agentsterm.testing.RepoTestInput
+import com.appevol.agentsterm.testing.TestIo
 import com.squareup.moshi.JsonReader
 import java.io.File
 import okio.Buffer
@@ -31,17 +33,8 @@ class ReminderScheduleContractTest {
         val expectedIsOneShot: Boolean,
     )
 
-    private fun locateGoldenFile(): File {
-        var dir = File(System.getProperty("user.dir") ?: ".").canonicalFile
-        repeat(8) {
-            val candidate = File(dir, "contracts/wire-v1/reminder_schedule_cases.json")
-            if (candidate.isFile) return candidate
-            dir = dir.parentFile ?: return@repeat
-        }
-        error(
-            "Could not locate contracts/wire-v1/reminder_schedule_cases.json from ${System.getProperty("user.dir")}",
-        )
-    }
+    private fun locateGoldenFile(): File =
+        TestIo.repoFile(RepoTestInput.CONTRACTS_WIRE_V1, "reminder_schedule_cases.json")
 
     private fun loadGoldenCases(): List<GoldenCase> {
         val raw = locateGoldenFile().readText(Charsets.UTF_8)

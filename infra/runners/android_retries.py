@@ -22,6 +22,7 @@ from infra.retry import record_attempt, retry_case
 Case = Tuple[str, str]
 BUILD = Path("android/app/build")
 PROJECT_DIR_RE = re.compile(r'project\(\s*"(:[^"]+)"\s*\)\.projectDir\s*=\s*file\(\s*"([^"]+)"\s*\)')
+KOTLIN_JVM_PLUGIN_RE = re.compile(r'(?:id\(\s*"org\.jetbrains\.kotlin\.jvm"\s*\)|libs\.plugins\.kotlin\.jvm)\b')
 
 
 @dataclass(frozen=True)
@@ -75,13 +76,29 @@ def _has_unit_tests(project_dir: Path) -> bool:
     return any(test_dir.rglob("*.kt")) or any(test_dir.rglob("*.java"))
 
 
-def _target_for(suite: Suite, module: str, project_dir: Path) -> ModuleTarget:
-    goldens = project_dir / "build/outputs/roborazzi" if suite.framework == "junit4" else None
+def _is_kotlin_jvm_module(project_dir: Path) -> bool:
+    build_file = project_dir / "build.gradle.kts"
+    if not build_file.is_file():
+        return False
+    return bool(KOTLIN_JVM_PLUGIN_RE.search(build_file.read_text(encoding="utf-8")))
+
+
+def _target_for(
+    suite: Suite,
+    module: str,
+    project_dir: Path,
+    *,
+    jvm_only: bool = False,
+) -> ModuleTarget:
+    task_name = "test" if jvm_only else suite.task_name
+    results_rel = "build/test-results/test" if jvm_only else suite.results_rel
+    report_rel = "build/reports/tests/test" if jvm_only else suite.report_rel
+    goldens = project_dir / "build/outputs/roborazzi" if suite.framework == "junit4" and not jvm_only else None
     return ModuleTarget(
         module=module,
-        task=f"{module}:{suite.task_name}",
-        results=project_dir / suite.results_rel,
-        report=project_dir / suite.report_rel,
+        task=f"{module}:{task_name}",
+        results=project_dir / results_rel,
+        report=project_dir / report_rel,
         goldens=goldens,
     )
 
@@ -96,8 +113,9 @@ def resolve_targets(tag: str, repo_root: Path = Path(".")) -> List[ModuleTarget]
         targets: List[ModuleTarget] = []
         for module, rel_dir in PROJECT_DIR_RE.findall(settings_file.read_text(encoding="utf-8")):
             project_dir = Path(rel_dir)
-            if _has_unit_tests(repo_root / project_dir):
-                targets.append(_target_for(suite, module, project_dir))
+            full_dir = repo_root / project_dir
+            if _has_unit_tests(full_dir):
+                targets.append(_target_for(suite, module, project_dir, jvm_only=_is_kotlin_jvm_module(full_dir)))
         if targets:
             return targets
     return [_target_for(suite, ":app", Path("android/app"))]

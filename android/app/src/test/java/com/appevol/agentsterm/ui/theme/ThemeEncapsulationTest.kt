@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import com.appevol.agentsterm.testing.TestIo
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -133,30 +134,7 @@ class ThemeEncapsulationTest {
         )
     }
 
-    private fun resolveMainSourceRoots(): List<File> {
-        val androidDir =
-            listOf(File(".."), File("android")).firstOrNull {
-                File(it, "app/src/main/java/com/appevol/agentsterm").isDirectory
-            }
-                ?: error(
-                    "Could not locate android/ directory from CWD=${File("").absolutePath}",
-                )
-        val roots =
-            androidDir
-                .walkTopDown()
-                .onEnter { dir -> dir.name != "build" && dir.name != ".gradle" }
-                .maxDepth(10)
-                .filter {
-                    it.isDirectory &&
-                        it.invariantSeparatorsPath.endsWith("src/main/java/com/appevol/agentsterm")
-                }
-                .sortedBy { it.invariantSeparatorsPath }
-                .toList()
-        check(roots.isNotEmpty()) {
-            "No main source roots found under ${androidDir.absolutePath}"
-        }
-        return roots
-    }
+    private fun resolveMainSourceRoots(): List<File> = TestIo.themeEncapsulationMainSourceRoots()
 
     private fun findViolations(relativePath: String, source: String): List<String> {
         val stripped = stripComments(source)

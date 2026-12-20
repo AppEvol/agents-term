@@ -14,9 +14,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.AlertConfig
 import com.appevol.agentsterm.data.AlertType
 import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -84,7 +84,7 @@ class AlarmRingingTest {
 
     @Test
     fun decodeScaledBitmapRotatesExifOrientedJpegsForFileAndBytes() {
-        val jpegFile = File(tempFolder.root, "alarm_rot.jpg")
+        val jpegFile = TestIo.childWithin(tempFolder.root, "alarm_rot.jpg")
         jpegFile.outputStream().use { out ->
             Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
                 .apply { eraseColor(Color.RED) }

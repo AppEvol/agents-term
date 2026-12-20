@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":core-trace"))
     implementation(project(":core-ui"))
     api(libs.kotlinx.coroutines.core)
+    testImplementation(project(":core-testing"))
     testImplementation(libs.androidx.activity.compose)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)

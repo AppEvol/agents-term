@@ -64,6 +64,7 @@ import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.AppRoute
 import com.appevol.agentsterm.ui.MainViewModel
@@ -706,7 +707,7 @@ private class RouteSurvivalDebugPlatform : DebugPlatform {
     override fun clearExportedDebugBundles() = Unit
 
     override suspend fun exportDebugBundleZip(payload: DebugDumpUploadRequest): File =
-        File(System.getProperty("java.io.tmpdir"), "${payload.dumpId}.zip")
+        TestIo.tempFile("${payload.dumpId}.zip")
 
     override suspend fun collectLogcat(maxLines: Int): String? = null
 

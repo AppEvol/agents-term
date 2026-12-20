@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.exifinterface.media.ExifInterface
+import com.appevol.agentsterm.testing.TestIo
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.IOException
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -185,7 +185,7 @@ class ImageAttachmentPreparerTest {
                 clockMs = { now },
                 download = { _, _ -> Result.success(png) },
             )
-        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+        val cacheFolder = TestIo.childWithin(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
 
         store.fullImage("tab_1", "att_a")
         now += 1_000L
@@ -196,12 +196,18 @@ class ImageAttachmentPreparerTest {
         now += 1_000L
         store.fullImage("tab_1", "att_c")
 
-        assertTrue("Recently accessed att_a should stay cached", File(cacheFolder, "att_a").isFile)
+        assertTrue(
+            "Recently accessed att_a should stay cached",
+            TestIo.childWithin(cacheFolder, "att_a").isFile,
+        )
         assertFalse(
             "Least recently used att_b should be evicted",
-            File(cacheFolder, "att_b").isFile,
+            TestIo.childWithin(cacheFolder, "att_b").isFile,
         )
-        assertTrue("Newly cached att_c should stay cached", File(cacheFolder, "att_c").isFile)
+        assertTrue(
+            "Newly cached att_c should stay cached",
+            TestIo.childWithin(cacheFolder, "att_c").isFile,
+        )
         val totalSize = cacheFolder.listFiles()?.sumOf { it.length() } ?: 0L
         assertTrue("Disk cache must remain within byte cap", totalSize <= png.size.toLong() * 2)
     }
@@ -223,7 +229,7 @@ class ImageAttachmentPreparerTest {
                     Result.success(png)
                 },
             )
-        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+        val cacheFolder = TestIo.childWithin(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
 
         assertNotNull(store.fullImage("tab_1", "att_old"))
         assertNotNull(store.fullImage("tab_1", "att_prune"))
@@ -235,13 +241,13 @@ class ImageAttachmentPreparerTest {
         assertEquals(3, downloads)
         assertFalse(
             "Expired sibling file should be pruned on write",
-            File(cacheFolder, "att_prune").isFile,
+            TestIo.childWithin(cacheFolder, "att_prune").isFile,
         )
 
         // Advance again and verify explicit pruneDiskCache removes aged files.
         now += 10_000L
         store.pruneDiskCache()
-        assertFalse(File(cacheFolder, "att_old").isFile)
+        assertFalse(TestIo.childWithin(cacheFolder, "att_old").isFile)
     }
 
     @Test
@@ -255,13 +261,13 @@ class ImageAttachmentPreparerTest {
                 download = { _, _ -> Result.success(png) },
             )
         assertNotNull(store.fullImage("tab_1", "att_big"))
-        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+        val cacheFolder = TestIo.childWithin(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
         assertTrue(cacheFolder.listFiles().isNullOrEmpty())
     }
 
     @Test
     fun imageStoreDecodesExifRotatedJpegUpright() = runBlocking {
-        val jpegFile = File(tempFolder.root, "exif_90.jpg")
+        val jpegFile = TestIo.childWithin(tempFolder.root, "exif_90.jpg")
         jpegFile.outputStream().use { it.write(encoded(200, 100, Bitmap.CompressFormat.JPEG)) }
         ExifInterface(jpegFile.absolutePath).apply {
             setAttribute(

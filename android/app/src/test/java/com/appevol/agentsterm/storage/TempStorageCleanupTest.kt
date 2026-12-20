@@ -9,6 +9,7 @@ import com.appevol.agentsterm.debug.ScreenRecordingService
 import com.appevol.agentsterm.debug.ScreenRecordingState
 import com.appevol.agentsterm.debug.clearExportedDebugBundles
 import com.appevol.agentsterm.debug.exportDebugBundleZip
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.chat.exportInlineImageCacheFile
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -33,14 +34,14 @@ class TempStorageCleanupTest {
         context = ApplicationProvider.getApplicationContext()
         ScreenRecordingService.state.value = ScreenRecordingState.Idle
         ScreenRecordingService.recordingsDir(context).deleteRecursively()
-        File(context.filesDir, DEBUG_DUMPS_DIR).deleteRecursively()
+        TestIo.childWithin(context.filesDir, DEBUG_DUMPS_DIR).deleteRecursively()
     }
 
     @After
     fun tearDown() {
         ScreenRecordingService.state.value = ScreenRecordingState.Idle
         ScreenRecordingService.recordingsDir(context).deleteRecursively()
-        File(context.filesDir, DEBUG_DUMPS_DIR).deleteRecursively()
+        TestIo.childWithin(context.filesDir, DEBUG_DUMPS_DIR).deleteRecursively()
     }
 
     private fun sampleRecording(file: File, finished: Boolean): ScreenRecording =
@@ -59,8 +60,10 @@ class TempStorageCleanupTest {
     @Test
     fun stopAndDiscardDeletesFinishedRecordingAndOrphanMp4s() {
         val dir = ScreenRecordingService.recordingsDir(context).apply { mkdirs() }
-        val finishedFile = File(dir, "rec12345.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val orphanFile = File(dir, "stale.mp4").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val finishedFile =
+            TestIo.childWithin(dir, "rec12345.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val orphanFile =
+            TestIo.childWithin(dir, "stale.mp4").apply { writeBytes(byteArrayOf(4, 5, 6)) }
         ScreenRecordingService.state.value =
             ScreenRecordingState.Active(sampleRecording(finishedFile, finished = true))
 
@@ -74,7 +77,8 @@ class TempStorageCleanupTest {
     @Test
     fun cleanupStaleRecordingsDeletesFinishedFilesButPreservesActiveRecording() {
         val dir = ScreenRecordingService.recordingsDir(context).apply { mkdirs() }
-        val activeFile = File(dir, "live.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val activeFile =
+            TestIo.childWithin(dir, "live.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         ScreenRecordingService.state.value =
             ScreenRecordingState.Active(sampleRecording(activeFile, finished = false))
 
@@ -82,7 +86,8 @@ class TempStorageCleanupTest {
         assertTrue("Active recording must not be deleted", activeFile.exists())
 
         // Once no recording is actively running, startup cleanup removes stale files.
-        val staleFile = File(dir, "leftover.mp4").apply { writeBytes(byteArrayOf(9, 9)) }
+        val staleFile =
+            TestIo.childWithin(dir, "leftover.mp4").apply { writeBytes(byteArrayOf(9, 9)) }
         ScreenRecordingService.state.value =
             ScreenRecordingState.Active(sampleRecording(activeFile, finished = true))
         ScreenRecordingService.cleanupStaleRecordings(context)
@@ -120,19 +125,19 @@ class TempStorageCleanupTest {
     @Test
     fun exportInlineImageCacheFilePrunesStaleFilesAndSanitizesName() {
         val dir =
-            File(context.cacheDir, "shared_attachments").apply {
+            TestIo.childWithin(context.cacheDir, "shared_attachments").apply {
                 deleteRecursively()
                 mkdirs()
             }
         val nowMs = 10_000_000_000L
         val twoDaysAgoMs = nowMs - 2L * 24 * 60 * 60 * 1000
         val staleFile =
-            File(dir, "old.png").apply {
+            TestIo.childWithin(dir, "old.png").apply {
                 writeBytes(byteArrayOf(1))
                 setLastModified(twoDaysAgoMs)
             }
         val freshFile =
-            File(dir, "recent.png").apply {
+            TestIo.childWithin(dir, "recent.png").apply {
                 writeBytes(byteArrayOf(2))
                 setLastModified(nowMs - 60_000L)
             }

@@ -1,12 +1,13 @@
 package com.appevol.agentsterm.connect
 
+import com.appevol.agentsterm.testing.TestIo
+import com.appevol.agentsterm.testing.TestSandbox
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,6 +26,7 @@ import org.junit.Test
  * skip-download, atomic upgrade, and failure propagation.
  */
 class BootstrapScriptE2ETest {
+    private lateinit var sandbox: TestSandbox
     private lateinit var tmp: File
     private lateinit var home: File
     private lateinit var releaseDir: File
@@ -44,28 +46,20 @@ class BootstrapScriptE2ETest {
         vararg cmd: String,
         timeoutSec: Long = 60,
     ): Run {
-        val pb = ProcessBuilder(*cmd).directory(dir).redirectErrorStream(true)
-        pb.environment().apply {
-            keys.filter { it.startsWith("AGENTSTERM_") }.forEach { remove(it) }
-            putAll(env)
-        }
-        val proc = pb.start()
-        val out = StringBuilder()
-        val reader = Thread {
-            proc.inputStream.bufferedReader().forEachLine { out.appendLine(it) }
-        }
-            .apply { start() }
-        check(proc.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-            "timed out: ${cmd.joinToString(" ")}\n$out"
-        }
-        reader.join(5_000)
-        return Run(proc.exitValue(), out.toString())
+        val result =
+            sandbox.runTool(
+                tool = cmd.first(),
+                args = cmd.drop(1).toTypedArray(),
+                cwd = dir,
+                env = env,
+                removeEnvPrefixes = listOf("AGENTSTERM_"),
+                timeoutSeconds = timeoutSec,
+            )
+        check(!result.timedOut) { "timed out: ${cmd.joinToString(" ")}\n${result.output}" }
+        return Run(result.exitCode, result.output)
     }
 
-    private fun hasTool(name: String): Boolean {
-        val code = runCatching { ProcessBuilder("sh", "-c", "command -v $name").start().waitFor() }
-        return code.getOrDefault(-1) == 0
-    }
+    private fun hasTool(name: String): Boolean = TestIo.hasTool(name)
 
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -73,8 +67,8 @@ class BootstrapScriptE2ETest {
     }
 
     private fun signChecksumFile(shaFile: File, sigFile: File) {
-        val payload = File(tmp, "sign-payload.bin")
-        val sigBin = File(tmp, "sign-out.bin")
+        val payload = sandbox.file("sign-payload.bin")
+        val sigBin = sandbox.file("sign-out.bin")
         payload.writeBytes(
             "agentsterm-release-sha256-v1\n".toByteArray(Charsets.UTF_8) + shaFile.readBytes(),
         )
@@ -122,10 +116,10 @@ class BootstrapScriptE2ETest {
         """
                 .trimIndent() + "\n"
         val bytes = script.toByteArray(Charsets.UTF_8)
-        File(releaseDir, assetName).writeBytes(bytes)
+        sandbox.file("release/$assetName").writeBytes(bytes)
         val sum = if (badChecksum) "0".repeat(64) else sha256Hex(bytes)
-        val shaFile = File(releaseDir, "$assetName.sha256")
-        val sigFile = File(releaseDir, "$assetName.sha256.sig")
+        val shaFile = sandbox.file("release/$assetName.sha256")
+        val sigFile = sandbox.file("release/$assetName.sha256.sig")
         shaFile.writeText("$sum  $assetName\n")
         when {
             omitSignature -> sigFile.delete()
@@ -145,7 +139,9 @@ class BootstrapScriptE2ETest {
         assumeTrue("needs sha256sum or shasum", hasTool("sha256sum") || hasTool("shasum"))
         assumeTrue("needs openssl", hasTool("openssl"))
 
-        val archOut = exec(File("."), emptyMap(), "uname", "-m").output.trim()
+        sandbox = TestSandbox.create("agentsterm-bootstrap-")
+        tmp = sandbox.root
+        val archOut = exec(tmp, emptyMap(), "uname", "-m").output.trim()
         val arch =
             when (archOut) {
                 "x86_64",
@@ -161,10 +157,8 @@ class BootstrapScriptE2ETest {
             }
         assetName = "agentsterm-daemon-linux-$arch"
 
-        tmp = kotlin.io.path.createTempDirectory("agentsterm-bootstrap-").toFile()
-        home = File(tmp, "home").apply { mkdirs() }
-
-        signingPrivKey = File(tmp, "test-signing.pem")
+        home = sandbox.dir("home")
+        signingPrivKey = sandbox.file("test-signing.pem")
         val genRes =
             exec(
                 tmp,
@@ -189,7 +183,8 @@ class BootstrapScriptE2ETest {
         // Seed standard Ubuntu/Debian ~/.profile (which references unset $BASH_VERSION under dash)
         // plus a missing sourced file (like a stale `. "$HOME/.cargo/env"`), verifying POSIX
         // `command .` before `set -eu` never aborts bootstrap with exit 2.
-        File(home, ".profile")
+        sandbox
+            .file("home/.profile")
             .writeText(
                 """
                 if [ -n "${'$'}BASH_VERSION" ]; then
@@ -201,15 +196,15 @@ class BootstrapScriptE2ETest {
                 """
                     .trimIndent() + "\n",
             )
-        releaseDir = File(tmp, "release").apply { mkdirs() }
+        releaseDir = sandbox.dir("release")
         port = ServerSocket(0).use { it.localPort }
 
         server =
             HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
                 createContext("/") { ex ->
                     val name = ex.requestURI.path.trimStart('/')
-                    val file = File(releaseDir, name)
-                    if (!file.isFile) {
+                    val file = runCatching { sandbox.file("release/$name") }.getOrNull()
+                    if (file == null || !file.isFile) {
                         ex.sendResponseHeaders(404, -1)
                         ex.close()
                         return@createContext
@@ -229,7 +224,7 @@ class BootstrapScriptE2ETest {
     @After
     fun tearDown() {
         if (::server.isInitialized) server.stop(0)
-        if (::tmp.isInitialized) tmp.deleteRecursively()
+        if (::sandbox.isInitialized) sandbox.close()
     }
 
     private fun bootstrap(
@@ -284,29 +279,38 @@ class BootstrapScriptE2ETest {
         val wrongHash = "b".repeat(40)
         publishBinary("good", buildHash = goodHash)
         assertEquals(0, bootstrap(expectedBuildHash = goodHash).exit)
-        val installedBefore = File(home, ".agents-term/bin/agentsterm-daemon").readText()
+        val installedBefore = sandbox.file("home/.agents-term/bin/agentsterm-daemon").readText()
 
         // 1. Checksum mismatch rejected without overwriting.
         publishBinary("corrupt", badChecksum = true, buildHash = goodHash)
         val mismatch = bootstrap(expectedBuildHash = goodHash)
         assertNotEquals("checksum mismatch must fail", 0, mismatch.exit)
         assertTrue(mismatch.output.contains("SHA-256 mismatch"))
-        assertEquals(installedBefore, File(home, ".agents-term/bin/agentsterm-daemon").readText())
+        assertEquals(
+            installedBefore,
+            sandbox.file("home/.agents-term/bin/agentsterm-daemon").readText(),
+        )
 
         // 2. Forged and missing Ed25519 signatures rejected without overwriting.
         publishBinary("forged", badSignature = true, buildHash = goodHash)
         val forged = bootstrap(expectedBuildHash = goodHash)
         assertEquals("forged signature must fail with exit 3", 3, forged.exit)
         assertTrue(forged.output.contains("Ed25519 signature verification failed"))
-        assertEquals(installedBefore, File(home, ".agents-term/bin/agentsterm-daemon").readText())
+        assertEquals(
+            installedBefore,
+            sandbox.file("home/.agents-term/bin/agentsterm-daemon").readText(),
+        )
 
         publishBinary("unsigned", omitSignature = true, buildHash = goodHash)
         val unsigned = bootstrap(expectedBuildHash = goodHash)
         assertEquals("missing signature must fail with exit 3", 3, unsigned.exit)
-        assertEquals(installedBefore, File(home, ".agents-term/bin/agentsterm-daemon").readText())
+        assertEquals(
+            installedBefore,
+            sandbox.file("home/.agents-term/bin/agentsterm-daemon").readText(),
+        )
 
         // 3. Signed binary with wrong embedded build hash rejected BEFORE execution!
-        val sentinel = File(tmp, "pwned")
+        val sentinel = sandbox.file("pwned")
         publishBinary("wronghash", buildHash = wrongHash, sentinelPath = sentinel.path)
         val wrongHashRun = bootstrap(expectedBuildHash = goodHash)
         assertEquals("expected build hash mismatch must fail with exit 3", 3, wrongHashRun.exit)
@@ -315,7 +319,10 @@ class BootstrapScriptE2ETest {
             "downloaded binary must NEVER be executed on build hash mismatch",
             sentinel.exists(),
         )
-        assertEquals(installedBefore, File(home, ".agents-term/bin/agentsterm-daemon").readText())
+        assertEquals(
+            installedBefore,
+            sandbox.file("home/.agents-term/bin/agentsterm-daemon").readText(),
+        )
 
         // 4. Runtime HTTP override rejected when allowInsecureHttpForTests = false and env flag
         // unset.

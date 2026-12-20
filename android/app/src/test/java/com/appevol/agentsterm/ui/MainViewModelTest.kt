@@ -73,6 +73,7 @@ import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
@@ -1482,7 +1483,7 @@ internal class FakeDebugPlatform : DebugPlatform {
     override fun clearExportedDebugBundles() = Unit
 
     override suspend fun exportDebugBundleZip(payload: DebugDumpUploadRequest): File =
-        File(System.getProperty("java.io.tmpdir"), "${payload.dumpId}.zip")
+        TestIo.tempFile("${payload.dumpId}.zip")
 
     override suspend fun collectLogcat(maxLines: Int): String? = null
 

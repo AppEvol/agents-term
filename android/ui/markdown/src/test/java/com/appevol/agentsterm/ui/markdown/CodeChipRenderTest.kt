@@ -15,10 +15,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -87,11 +86,12 @@ class CodeChipRenderTest {
                 bounds.width.toInt().coerceAtMost(full.width - offset[0]),
                 bounds.height.toInt().coerceAtMost(full.height - offset[1]),
             )
-        // Set MARKDOWN_RENDER_DUMP=/some/dir to save the rendering for a visual check.
-        System.getenv("MARKDOWN_RENDER_DUMP")?.let { dir ->
-            FileOutputStream(File(dir, "markdown-${if (darkTheme) "dark" else "light"}.png")).use {
-                cropped.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
+        // Set MARKDOWN_RENDER_DUMP=/tmp/some-dir to save the rendering for a visual check.
+        TestIo.writeOptionalDumpPng(
+            envVar = "MARKDOWN_RENDER_DUMP",
+            fileName = "markdown-${if (darkTheme) "dark" else "light"}.png",
+        ) {
+            cropped.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         return Rendered(cropped, background, codeBackground)
     }
