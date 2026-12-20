@@ -2,7 +2,6 @@ package com.appevol.agentsterm.updates
 
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.sync.HTTP_NOT_FOUND
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit

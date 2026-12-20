@@ -995,6 +995,11 @@ class AgentsTermRepositoryReconnectTest {
                     query: String?,
                     limit: Int?,
                 ): FsListResponse = throw CancellationException("caller cancelled")
+
+                override suspend fun getHostHealthDetails(
+                    config: ConnectionConfig,
+                ): com.appevol.agentsterm.data.HostHealthDetailsResponse =
+                    throw CancellationException("caller cancelled")
             }
         val repo =
             AgentsTermRepository(
@@ -1022,6 +1027,14 @@ class AgentsTermRepositoryReconnectTest {
             listCancelled = true
         }
         assertTrue("listDirectories must propagate CancellationException", listCancelled)
+
+        var healthCancelled = false
+        try {
+            repo.fetchHostHealthDetails()
+        } catch (_: CancellationException) {
+            healthCancelled = true
+        }
+        assertTrue("fetchHostHealthDetails must propagate CancellationException", healthCancelled)
     }
 
     @Test

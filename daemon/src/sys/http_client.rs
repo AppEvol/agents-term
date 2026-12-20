@@ -1,6 +1,7 @@
 //! Minimal zero-dependency blocking HTTP/1.1 client for talking to the local/tailnet daemon
 //! from `install`, `ensure-running`, and `app` (`agents_term_app_cli`) subcommands.
 
+use crate::sys::config::format_host_port;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -303,11 +304,7 @@ pub(crate) fn format_http_request_head(
     body_len: Option<usize>,
 ) -> Result<String, HttpClientError> {
     validate_request_parts(method, host, path, token)?;
-    let host_port = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+    let host_port = format_host_port(host, port);
     let mut req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nAccept: application/json\r\nConnection: close\r\n"
     );
@@ -322,32 +319,21 @@ pub(crate) fn format_http_request_head(
     Ok(req)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn http_request_with_limit(
-    method: &str,
-    host: &str,
-    port: u16,
-    path: &str,
-    token: Option<&str>,
-    body: Option<&[u8]>,
+pub(crate) fn connect_tcp(
+    host_port: &str,
     timeout: Duration,
-    max_body_bytes: usize,
-) -> Result<HttpResponse, HttpClientError> {
-    let req = format_http_request_head(method, host, port, path, token, body.map(|b| b.len()))?;
-    let host_port = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+) -> Result<TcpStream, HttpClientError> {
     let addrs: Vec<_> = host_port
         .to_socket_addrs()
         .map_err(|source| HttpClientError::Resolve {
-            host_port: host_port.clone(),
+            host_port: host_port.to_string(),
             source,
         })?
         .collect();
     if addrs.is_empty() {
-        return Err(HttpClientError::NoAddress { host_port });
+        return Err(HttpClientError::NoAddress {
+            host_port: host_port.to_string(),
+        });
     }
 
     let mut last_err = None;
@@ -361,11 +347,11 @@ fn http_request_with_limit(
             Err(err) => last_err = Some(err),
         }
     }
-    let mut stream = match connected {
+    let stream = match connected {
         Some(s) => s,
         None => {
             return Err(HttpClientError::Connect {
-                host_port,
+                host_port: host_port.to_string(),
                 source: last_err.unwrap_or_else(|| {
                     std::io::Error::new(std::io::ErrorKind::NotConnected, "connect failed")
                 }),
@@ -375,6 +361,23 @@ fn http_request_with_limit(
 
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
+    Ok(stream)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn http_request_with_limit(
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    max_body_bytes: usize,
+) -> Result<HttpResponse, HttpClientError> {
+    let req = format_http_request_head(method, host, port, path, token, body.map(|b| b.len()))?;
+    let host_port = format_host_port(host, port);
+    let mut stream = connect_tcp(&host_port, timeout)?;
 
     stream
         .write_all(req.as_bytes())

@@ -105,21 +105,20 @@ pub(crate) fn format_ui_diff(command: &str, resp: &Value) -> String {
     let mut out = String::with_capacity(512);
     write_action_summary(&mut out, command, result);
 
-    let Some(diff) = result.get("uiDiff") else {
+    if let Some(diff) = result.get("uiDiff") {
+        let before_len = out.len();
+        write_diff_header_changes(&mut out, diff);
+        write_diff_windows(&mut out, diff, "windowsAdded", '+');
+        write_diff_windows(&mut out, diff, "windowsRemoved", '-');
+        write_diff_mutated(&mut out, diff);
+        write_diff_node_list(&mut out, diff, "added", '+');
+        write_diff_node_list(&mut out, diff, "removed", '-');
+
+        if out.len() == before_len {
+            out.push_str("\n(no UI changes)");
+        }
+    } else {
         out.push_str("\n(no uiDiff in response)");
-        return out;
-    };
-
-    let before_len = out.len();
-    write_diff_header_changes(&mut out, diff);
-    write_diff_windows(&mut out, diff, "windowsAdded", '+');
-    write_diff_windows(&mut out, diff, "windowsRemoved", '-');
-    write_diff_mutated(&mut out, diff);
-    write_diff_node_list(&mut out, diff, "added", '+');
-    write_diff_node_list(&mut out, diff, "removed", '-');
-
-    if out.len() == before_len {
-        out.push_str("\n(no UI changes)");
     }
     if let Some(path) = resp.get("screenshot").and_then(Value::as_str) {
         let _ = write!(out, "\n# screenshot: {path}");

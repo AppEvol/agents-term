@@ -513,6 +513,8 @@ class MainViewModel(
             repo.deleteTab(tabId).onSuccess { archived ->
                 ptySessions.remove(tabId)
                 chatFeedStore.removeTab(tabId)
+                attachments.clear(tabId)
+                editAttachments.clear(tabId)
                 skills.clear(tabId)
                 clearReplyTarget(tabId)
                 chatFeedStore.syncNow()
@@ -555,6 +557,8 @@ class MainViewModel(
                 repo.deleteTab(tabId).onSuccess { closedTab ->
                     ptySessions.remove(tabId)
                     chatFeedStore.removeTab(tabId)
+                    attachments.clear(tabId)
+                    editAttachments.clear(tabId)
                     skills.clear(tabId)
                     clearReplyTarget(tabId)
                     if (closedTab != null) {

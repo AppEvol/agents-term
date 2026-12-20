@@ -752,14 +752,20 @@ internal fun ChatComposer(
         }
     }
 
-    LaunchedEffect(state.isWorking) {
-        if (!state.isWorking) {
+    LaunchedEffect(state.tabId, state.isWorking, state.isConnected) {
+        if (!state.isWorking || !state.isConnected) {
             isHolding = false
             showHoldHint = false
             holdProgress.snapTo(0f)
         }
     }
+    LaunchedEffect(state.tabId) {
+        isHolding = false
+        showHoldHint = false
+        holdProgress.snapTo(0f)
+    }
 
+    val currentTabId by rememberUpdatedState(state.tabId)
     val currentDraft by rememberUpdatedState(draft)
     val currentAttachments by rememberUpdatedState(attachments)
     val currentIsConnected by rememberUpdatedState(state.isConnected)
@@ -1215,14 +1221,21 @@ internal fun ChatComposer(
                                                     }
                                                 }
                                             }
-                                            .pointerInput(state.isWorking, state.isConnected) {
+                                            .pointerInput(
+                                                state.tabId,
+                                                state.isWorking,
+                                                state.isConnected,
+                                            ) {
                                                 if (!state.isConnected) return@pointerInput
                                                 awaitEachGesture {
                                                     val down =
                                                         awaitFirstDown(requireUnconsumed = false)
                                                     if (!state.isWorking) {
                                                         val up = waitForUpOrCancellation()
-                                                        if (up != null) {
+                                                        if (
+                                                            up != null &&
+                                                                currentTabId == state.tabId
+                                                        ) {
                                                             handlePrimaryTap()
                                                         }
                                                         return@awaitEachGesture
@@ -1245,35 +1258,41 @@ internal fun ChatComposer(
                                                     }
                                                     val slop = viewConfiguration.touchSlop
                                                     val releasedBeforeTimeout =
-                                                        withTimeoutOrNull(holdMs) {
-                                                            while (true) {
-                                                                val event = awaitPointerEvent()
-                                                                val change =
-                                                                    event.changes.firstOrNull {
-                                                                        it.id == down.id
+                                                        try {
+                                                            withTimeoutOrNull(holdMs) {
+                                                                while (true) {
+                                                                    val event = awaitPointerEvent()
+                                                                    val change =
+                                                                        event.changes.firstOrNull {
+                                                                            it.id == down.id
+                                                                        }
+                                                                    if (
+                                                                        change == null ||
+                                                                            !change.pressed
+                                                                    ) {
+                                                                        return@withTimeoutOrNull true
                                                                     }
-                                                                if (
-                                                                    change == null ||
-                                                                        !change.pressed
-                                                                ) {
-                                                                    return@withTimeoutOrNull true
-                                                                }
-                                                                if (
-                                                                    isOutsideTouchBounds(
-                                                                        change.position,
-                                                                        size.width,
-                                                                        size.height,
-                                                                        slop,
-                                                                    )
-                                                                ) {
-                                                                    return@withTimeoutOrNull false
+                                                                    if (
+                                                                        isOutsideTouchBounds(
+                                                                            change.position,
+                                                                            size.width,
+                                                                            size.height,
+                                                                            slop,
+                                                                        )
+                                                                    ) {
+                                                                        return@withTimeoutOrNull false
+                                                                    }
                                                                 }
                                                             }
+                                                        } finally {
+                                                            progressJob.cancel()
+                                                            isHolding = false
+                                                            scope.launch { holdProgress.snapTo(0f) }
                                                         }
-                                                    progressJob.cancel()
-                                                    isHolding = false
-                                                    scope.launch { holdProgress.snapTo(0f) }
 
+                                                    if (currentTabId != state.tabId) {
+                                                        return@awaitEachGesture
+                                                    }
                                                     when (releasedBeforeTimeout) {
                                                         null -> {
                                                             haptic.performHapticFeedback(

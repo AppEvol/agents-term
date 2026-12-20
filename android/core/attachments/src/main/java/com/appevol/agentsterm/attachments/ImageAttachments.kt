@@ -256,7 +256,9 @@ class AttachmentImageStore(
 
     private suspend fun load(tabId: String, attachmentId: String, maxEdge: Int): Bitmap? {
         val bytes = bytesFor(tabId, attachmentId) ?: return null
-        return withContext(ioDispatcher) { ImageAttachmentPreparer.decodeSampled(bytes, maxEdge) }
+        return withContext(ioDispatcher) {
+            ImageAttachmentPreparer.decodeUprightSampled(bytes, maxEdge)
+        }
     }
 
     suspend fun pruneDiskCache() {

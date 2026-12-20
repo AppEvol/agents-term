@@ -1,3 +1,4 @@
+pub(crate) mod cli_client;
 pub(crate) mod config;
 pub(crate) mod failpoint;
 pub(crate) mod http_client;

@@ -17,11 +17,14 @@ import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString
@@ -804,5 +807,85 @@ class TabHistorySyncAndRecoveryTest {
         repo.deleteTab("tab_1")
         runCurrent()
         assertNull(repo.toolCallDetails.value[key])
+    }
+
+    @Test
+    fun toolCallDetailsCacheIgnoresStaleCompletionAfterForceReloadOrClearTab() = runTest {
+        val gate1 = CompletableDeferred<ToolCallItem>()
+        val gate2 = CompletableDeferred<ToolCallItem>()
+        val gate3 = CompletableDeferred<ToolCallItem>()
+        var callCount = 0
+        val api =
+            object : AgentsTermApiClient() {
+                override suspend fun getToolCallDetails(
+                    config: ConnectionConfig,
+                    tabId: String,
+                    messageId: String,
+                    toolCallId: String,
+                ): ToolCallItem {
+                    val idx = ++callCount
+                    // Simulate the HTTP call returning right after cancellation checks pass.
+                    return withContext(NonCancellable) {
+                        when (idx) {
+                            1 -> gate1.await()
+                            2 -> gate2.await()
+                            else -> gate3.await()
+                        }
+                    }
+                }
+            }
+        val cache =
+            ToolCallDetailsCache(
+                scope = this,
+                api = api,
+                configProvider = { testConfig },
+                debugRecorder = null,
+            )
+        val key = ToolCallDetailKey("tab_1", "m1", "tc_1")
+
+        // Force-reload while call 1 is in flight; call 2 finishes first, then stale call 1.
+        cache.load("tab_1", "m1", "tc_1", expectedStatus = ToolCallStatus.RUNNING)
+        runCurrent()
+        cache.load("tab_1", "m1", "tc_1", expectedStatus = ToolCallStatus.DONE, force = true)
+        runCurrent()
+        gate2.complete(
+            ToolCallItem(
+                id = "tc_1",
+                name = "bash",
+                inputSummary = "ls",
+                output = "fresh output",
+                status = ToolCallStatus.DONE,
+            ),
+        )
+        runCurrent()
+        gate1.complete(
+            ToolCallItem(
+                id = "tc_1",
+                name = "bash",
+                inputSummary = "ls",
+                output = "stale output",
+                status = ToolCallStatus.RUNNING,
+            ),
+        )
+        runCurrent()
+        val loaded = cache.details.value[key] as ToolCallDetailState.Loaded
+        assertEquals("fresh output", loaded.output)
+        assertEquals(ToolCallStatus.DONE, loaded.status)
+
+        // Start call 3, clear the tab, then let stale call 3 return.
+        cache.load("tab_1", "m1", "tc_1", expectedStatus = ToolCallStatus.DONE, force = true)
+        runCurrent()
+        cache.clearTab("tab_1")
+        gate3.complete(
+            ToolCallItem(
+                id = "tc_1",
+                name = "bash",
+                inputSummary = "ls",
+                output = "after clear",
+                status = ToolCallStatus.DONE,
+            ),
+        )
+        runCurrent()
+        assertNull(cache.details.value[key])
     }
 }

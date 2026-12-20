@@ -65,17 +65,18 @@ impl AgentRunner {
             }
             for (tab_id, msg_id, _, is_shell) in signalled {
                 // Persist explicit restart interruption reason before daemon exits (#61).
-                let mut msgs = self.store.get_messages(&tab_id);
-                if let Some(m) = msgs.iter_mut().find(|m| m.id == msg_id) {
+                let _ = self.store.update_message_if(&tab_id, &msg_id, |m| {
                     if m.status == MessageStatus::Streaming
                         || (m.status == MessageStatus::Interrupted && m.error.is_none())
                     {
                         m.status = MessageStatus::Interrupted;
                         m.error = Some(RESTART_INTERRUPTED_REASON.to_string());
                         m.updated_at = now_ms();
-                        self.store.replace_message(&tab_id, m.clone());
+                        Some(())
+                    } else {
+                        None
                     }
-                }
+                });
                 let _ = self.store.update_tab(
                     &tab_id,
                     TabPatch {

@@ -77,7 +77,7 @@ object FileAttachmentPreparer {
         val thumbnail =
             if (effectiveMime.lowercase() in PREVIEWABLE_IMAGE_MIME_TYPES) {
                 runCatching {
-                    ImageAttachmentPreparer.decodeSampled(
+                    ImageAttachmentPreparer.decodeUprightSampled(
                         bytes,
                         ImageAttachmentPreparer.THUMBNAIL_EDGE_PX,
                     )

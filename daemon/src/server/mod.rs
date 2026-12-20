@@ -677,7 +677,7 @@ pub async fn run_daemon(
     });
     let app = build_router(state.clone());
 
-    let bind_addr = format!("{host}:{port}");
+    let bind_addr = crate::sys::config::format_host_port(&host, port);
     let addr: SocketAddr = bind_addr
         .parse()
         .map_err(|e| format!("Invalid bind address {bind_addr}: {e}"))?;
@@ -689,9 +689,9 @@ pub async fn run_daemon(
     confirm_daemon_healthy();
 
     let commit = daemon_commit();
-    let short_commit: String = commit.chars().take(12).collect();
+    let short_commit = crate::sys::util::short_hash(&commit);
     log_info(&format!(
-        "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{host}:{port} (auth=bearer)",
+        "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{bind_addr} (auth=bearer)",
         std::process::id()
     ));
     // Tools read the line above as the first line of output, so this one comes after it.

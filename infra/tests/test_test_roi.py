@@ -556,6 +556,104 @@ class TestRoiStateMachineTest(unittest.TestCase):
         self.assertEqual(report["summary"]["merge_queue_catches"], 0)
         self.assertEqual(report["summary"]["rerun_flakes"], 1)
 
+    def test_pr_rerun_on_second_failing_commit_downgrades_to_rerun_flake(self) -> None:
+        state = empty_state()
+        fail_def = [
+            {
+                "history_id": "t1",
+                "full_name": "A#b",
+                "name": "b",
+                "suite": "Android Unit Tests",
+                "sub_suite": "A",
+                "status": "failed",
+                "retry_count": 5,
+                "duration_ms": 100,
+                "message": "transient",
+            }
+        ]
+        pr_a_fail = _make_outcomes(
+            run_id=210,
+            recorded_at="2026-12-01T10:00:00Z",
+            event="pull_request",
+            pr_number=361,
+            head_sha="sha_a",
+            tests=[["t1", "Android Unit Tests", "A#b", "f", 100]],
+            failures=fail_def,
+        )
+        pr_b_fail = _make_outcomes(
+            run_id=211,
+            recorded_at="2026-12-01T10:10:00Z",
+            event="pull_request",
+            pr_number=361,
+            head_sha="sha_b",
+            tests=[["t1", "Android Unit Tests", "A#b", "f", 100]],
+            failures=fail_def,
+        )
+        pr_b_rerun_pass = _make_outcomes(
+            run_id=211,
+            run_attempt=2,
+            recorded_at="2026-12-01T10:20:00Z",
+            event="pull_request",
+            pr_number=361,
+            head_sha="sha_b",
+            tests=[["t1", "Android Unit Tests", "A#b", "p", 100]],
+        )
+        ingest_outcomes(state, [pr_a_fail, pr_b_fail, pr_b_rerun_pass])
+        report = build_roi_report(state)
+        self.assertEqual(report["summary"]["confirmed_pr_catches"], 0)
+        self.assertEqual(report["summary"]["rerun_flakes"], 1)
+
+    def test_merge_group_rerun_on_second_failing_merge_sha_downgrades_to_rerun_flake(self) -> None:
+        state = empty_state()
+        fail_def = [
+            {
+                "history_id": "t1",
+                "full_name": "A#b",
+                "name": "b",
+                "suite": "Android Unit Tests",
+                "sub_suite": "A",
+                "status": "failed",
+                "retry_count": 5,
+                "duration_ms": 100,
+                "message": "transient",
+            }
+        ]
+        mq_1 = _make_outcomes(
+            run_id=220,
+            recorded_at="2026-12-01T11:00:00Z",
+            event="merge_group",
+            pr_number=362,
+            head_sha="head_1",
+            merge_sha="merge_1",
+            tests=[["t1", "Android Unit Tests", "A#b", "f", 100]],
+            failures=fail_def,
+        )
+        mq_2 = _make_outcomes(
+            run_id=221,
+            recorded_at="2026-12-01T11:10:00Z",
+            event="merge_group",
+            pr_number=362,
+            head_sha="head_2",
+            merge_sha="merge_2",
+            tests=[["t1", "Android Unit Tests", "A#b", "f", 100]],
+            failures=fail_def,
+        )
+        mq_2_rerun_pass = _make_outcomes(
+            run_id=221,
+            run_attempt=2,
+            recorded_at="2026-12-01T11:20:00Z",
+            event="merge_group",
+            pr_number=362,
+            head_sha="head_2_other",
+            merge_sha="merge_2",
+            tests=[["t1", "Android Unit Tests", "A#b", "p", 100]],
+        )
+        ingest_outcomes(state, [mq_1, mq_2, mq_2_rerun_pass])
+        report = build_roi_report(state)
+        self.assertEqual(report["summary"]["merge_queue_catches"], 0)
+        self.assertEqual(report["summary"]["rerun_flakes"], 1)
+        self.assertEqual(state["catch_events"][0]["last_failing_sha"], "merge_2")
+
 
 class SyncTestRoiCliTest(unittest.TestCase):
     def setUp(self) -> None:

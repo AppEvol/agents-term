@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use crate::protocol::{NoteMediaItem, NoteMediaKind, ReminderNote};
+use crate::sys::util::{escape_xml_attr, truncate_chars_with_ellipsis};
 
 /// Maximum total character budget for the entire `<attached_notes>...</attached_notes>` block.
 pub const MAX_ATTACHED_NOTES_PROMPT_CHARS: usize = 8_000;
@@ -18,42 +19,6 @@ const BLOCK_OPEN: &str = "<attached_notes>\n\
 The following persistent notes are attached to and write-locked by this tab. \
 To edit one, run `agentsterm-daemon reminder update <id>`.\n";
 const BLOCK_CLOSE: &str = "</attached_notes>";
-
-fn escape_xml_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut chars = text.chars();
-    let mut out = String::new();
-    for _ in 0..max_chars {
-        match chars.next() {
-            Some(ch) => out.push(ch),
-            None => return out,
-        }
-    }
-    if chars.next().is_some() {
-        out.pop();
-        let mut res = out.trim_end().to_string();
-        res.push('…');
-        res
-    } else {
-        out
-    }
-}
 
 fn format_media_summary(media: &[NoteMediaItem]) -> String {
     media

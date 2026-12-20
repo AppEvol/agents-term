@@ -111,9 +111,13 @@ impl TabMutationDedup {
         self.entries.insert(id, outcome);
     }
 
-    pub(super) fn rebuild(msgs: &[ChatMessage], queued: &[QueuedMessage]) -> Self {
+    pub(super) fn rebuild<T: std::borrow::Borrow<ChatMessage>>(
+        msgs: &[T],
+        queued: &[QueuedMessage],
+    ) -> Self {
         let mut dedup = Self::default();
-        for (idx, msg) in msgs.iter().enumerate() {
+        for (idx, item) in msgs.iter().enumerate() {
+            let msg = item.borrow();
             if msg.role != MessageRole::User {
                 continue;
             }
@@ -129,6 +133,7 @@ impl TabMutationDedup {
             }
             if let Some(assistant) = msgs[idx + 1..]
                 .iter()
+                .map(std::borrow::Borrow::borrow)
                 .take_while(|m| m.role != MessageRole::User)
                 .find(|m| m.role == MessageRole::Assistant)
             {
@@ -425,12 +430,10 @@ impl TabMessageState {
         self.messages.truncate(pos);
         self.message_seqs.truncate(pos);
         self.msg_index_by_id.clear();
-        let mut surviving: Vec<ChatMessage> = Vec::with_capacity(self.messages.len());
         for (idx, msg) in self.messages.iter().enumerate() {
             self.msg_index_by_id.insert(msg.id.clone(), idx);
-            surviving.push((**msg).clone());
         }
-        self.mutation_dedup = TabMutationDedup::rebuild(&surviving, &[]);
+        self.mutation_dedup = TabMutationDedup::rebuild(&self.messages, &[]);
         self.truncated_at_seq = seq;
         if let Some(dirty) = self.dirty.as_mut() {
             dirty
@@ -473,25 +476,6 @@ impl TabMessageState {
         }
         self.messages.push(Arc::new(msg));
         self.message_seqs.push(seq);
-    }
-
-    pub(super) fn replace_or_push(&mut self, updated: ChatMessage, seq: u64) {
-        let len = self.messages.len();
-        if self.message_seqs.len() < len {
-            self.message_seqs.resize(len, 0);
-        }
-        let id = updated.id.clone();
-        let updated = Arc::new(updated);
-        if let Some(pos) = self.find_msg_pos(&id) {
-            self.messages[pos] = updated;
-            self.message_seqs[pos] = seq;
-            self.msg_index_by_id.insert(id, pos);
-        } else {
-            let idx = self.messages.len();
-            self.messages.push(updated);
-            self.message_seqs.push(seq);
-            self.msg_index_by_id.insert(id, idx);
-        }
     }
 
     pub(super) fn get_messages_page(

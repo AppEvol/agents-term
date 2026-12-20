@@ -5,6 +5,7 @@ import android.graphics.Color
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -156,5 +157,33 @@ class VmInlineImageStoreTest {
         now += 2_000L
         store.pruneDiskCache()
         assertEquals(0, folder.listFiles().orEmpty().size)
+    }
+
+    @Test
+    fun activeWaiterTakesOverWhenLeaderCallerIsCancelled() = runBlocking {
+        val png = solidPng(32, 20, Color.MAGENTA)
+        val fetches = AtomicInteger(0)
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val store =
+            VmInlineImageStore(cacheDir = tempFolder.root) { _, _, _ ->
+                val attempt = fetches.incrementAndGet()
+                if (attempt == 1) {
+                    firstStarted.complete(Unit)
+                    releaseFirst.await()
+                }
+                VmInlineImageFetchResult.Ok(png, "image/png", "\"e1\"")
+            }
+
+        val leader = async { store.loadPreview("tab_1", "/tmp/race.png") }
+        firstStarted.await()
+        val waiter = async { store.loadPreview("tab_1", "/tmp/race.png") }
+        // Yield briefly so the waiter suspends on the shared in-flight deferred.
+        delay(20)
+        leader.cancel()
+        val waiterResult = waiter.await()
+        assertTrue(waiterResult is VmInlineImageOutcome.Loaded)
+        assertEquals(32, (waiterResult as VmInlineImageOutcome.Loaded).bitmap.width)
+        assertEquals(2, fetches.get())
     }
 }

@@ -211,6 +211,15 @@ pub fn is_valid_host(host: &str) -> bool {
     })
 }
 
+/// Formats a host and port as a `host:port` authority string, bracketing bare IPv6 literals.
+pub fn format_host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 pub fn tab_dir(tab_id: &str) -> Option<PathBuf> {
     tab_dir_under(&tabs_root(), tab_id)
 }
@@ -1337,5 +1346,17 @@ mod tests {
         ] {
             assert!(!is_safe_media_id(bad), "expected unsafe media id: {bad:?}");
         }
+    }
+
+    #[test]
+    fn format_host_port_brackets_bare_ipv6_literals() {
+        assert_eq!(format_host_port("127.0.0.1", 7501), "127.0.0.1:7501");
+        assert_eq!(format_host_port("localhost", 7501), "localhost:7501");
+        assert_eq!(format_host_port("::1", 7501), "[::1]:7501");
+        assert_eq!(format_host_port("[::1]", 7501), "[::1]:7501");
+        assert_eq!(format_host_port("fd7a::1", 7501), "[fd7a::1]:7501");
+        let parsed: std::net::SocketAddr = format_host_port("::1", 7501).parse().unwrap();
+        assert_eq!(parsed.port(), 7501);
+        assert!(parsed.is_ipv6());
     }
 }

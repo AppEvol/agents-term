@@ -31,6 +31,7 @@ import com.appevol.agentsterm.data.HostHealthDetailsResponse
 import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_SAVED_VM_HOSTS
+import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
@@ -570,15 +571,25 @@ class MainViewModelTest {
         )
         advanceUntilIdle()
 
-        // Seed PTY session & skill on both finished tabs.
+        // Seed PTY session, skills, and composer/edit attachments on both finished tabs.
         val skillId = SkillRegistry.all.first().id
+        val seedAttachment =
+            MessageAttachment(
+                id = "att_seed",
+                mimeType = "image/png",
+                bytes = 128L,
+                name = "shot.png",
+            )
         vm.skills.toggle(pinnedFinished.id, skillId)
         vm.skills.toggle(unpinnedFinished.id, skillId)
+        vm.attachments.seedReady(pinnedFinished.id, listOf(seedAttachment))
+        vm.attachments.seedReady(unpinnedFinished.id, listOf(seedAttachment))
+        vm.editAttachments.seedReady(unpinnedFinished.id, listOf(seedAttachment))
         vm.ptySessions.getOrCreate(unpinnedFinished.id, config, TerminalThemePalette.Dark)
         assertEquals(1, vm.ptySessions.sessionCount)
 
         // 1. closeFinishedTabs skips pinned finished tab, closes unpinned finished tab, cleans up
-        // PTY + skills.
+        // PTY, skills, and pending composer/edit attachments.
         var archivedCallback: List<TabRecord>? = null
         vm.closeFinishedTabs { archivedCallback = it }
         advanceUntilIdle()
@@ -587,6 +598,9 @@ class MainViewModelTest {
         assertEquals(listOf(unpinnedFinished.id), archivedCallback?.map { it.id })
         assertEquals(0, vm.ptySessions.sessionCount)
         assertTrue(vm.skills.activeSkills(unpinnedFinished.id).isEmpty())
+        assertTrue(vm.attachments.pendingByTab.value[unpinnedFinished.id].isNullOrEmpty())
+        assertTrue(vm.editAttachments.pendingByTab.value[unpinnedFinished.id].isNullOrEmpty())
+        assertEquals(1, vm.attachments.pendingByTab.value[pinnedFinished.id]?.size)
         assertEquals(listOf(skillId), vm.skills.activeSkills(pinnedFinished.id).map { it.id })
 
         // 2. closedTabsController.revive deduplicates concurrent calls and clears revivingTabId on
@@ -704,11 +718,24 @@ class MainViewModelTest {
         assertEquals(initialEntryA, vm.chatFeedStore.existingEntryOrNull(tabA.id))
         assertEquals(initialFeedA.snapshot.items, vm.activeChatFeed.value.snapshot.items)
 
-        // Deleting Tab B prunes its cached entry immediately.
+        // Deleting Tab B prunes its cached entry and pending composer/edit attachments immediately.
+        val tabBAttachment =
+            MessageAttachment(
+                id = "att_tab_b",
+                mimeType = "image/png",
+                bytes = 64L,
+                name = "b.png",
+            )
+        vm.attachments.seedReady(tabB.id, listOf(tabBAttachment))
+        vm.editAttachments.seedReady(tabB.id, listOf(tabBAttachment))
+        vm.attachments.seedReady(tabA.id, listOf(tabBAttachment))
         assertNotNull(vm.chatFeedStore.existingEntryOrNull(tabB.id))
         vm.deleteTab(tabB.id)
         advanceUntilIdle()
         assertNull(vm.chatFeedStore.existingEntryOrNull(tabB.id))
+        assertTrue(vm.attachments.pendingByTab.value[tabB.id].isNullOrEmpty())
+        assertTrue(vm.editAttachments.pendingByTab.value[tabB.id].isNullOrEmpty())
+        assertEquals(1, vm.attachments.pendingByTab.value[tabA.id]?.size)
         assertNotNull(vm.chatFeedStore.existingEntryOrNull(tabA.id))
 
         // ViewModel.onCleared() closes ChatFeedStore and clears all cached tabs.

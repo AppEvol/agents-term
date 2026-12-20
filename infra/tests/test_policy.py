@@ -690,6 +690,7 @@ class ChangeCheckTest(unittest.TestCase):
             "scripts/install-android-sdk.sh",
             "scripts/run-tla-checks.sh",
             "scripts/daemon_build_hash.py",
+            "scripts/release_signing.py",
             "specs/tla/TabHistorySyncTrace.tla",
             "specs/tla/TabHistorySyncTrace.cfg",
             "specs/tla/OptimisticSendQueueTrace.tla",
@@ -855,6 +856,7 @@ class ChangeCheckTest(unittest.TestCase):
             ("infra/runners/rust_fuzz.py", "true", "true", "true", "true"),
             ("e2e/docker-vm/test_e2e.py", "false", "false", "true", "false"),
             ("scripts/daemon_build_hash.py", "false", "false", "true", "false"),
+            ("scripts/release_signing.py", "false", "false", "true", "true"),
             ("infra/retry.py", "true", "true", "true", "true"),
             ("infra/cli.py", "true", "true", "true", "true"),
             ("infra/github.py", "true", "true", "true", "true"),
@@ -952,6 +954,13 @@ class ChangeCheckTest(unittest.TestCase):
             hasher.update(rel_contents[rel].encode("utf-8"))
             hasher.update(b"\0")
         self.assertEqual(proc.stdout.strip(), hasher.hexdigest()[:40])
+
+    def test_android_build_action_uploads_multi_module_lint_reports(self) -> None:
+        action_yml = (REPO_ROOT / ".github" / "actions" / "android-build-and-unit" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("path: android/**/build/reports/lint-results-debug.*", action_yml)
+        self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", action_yml)
 
 
 if __name__ == "__main__":

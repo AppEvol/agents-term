@@ -216,7 +216,8 @@ class ReminderController(
     suspend fun loadMediaBytes(noteId: String, mediaId: String): Result<ByteArray> {
         val cached =
             withContext(ioDispatcher) {
-                mirrorStore.mediaFile(mediaId)?.takeIf { it.isFile }?.readBytes()
+                runCatching { mirrorStore.mediaFile(mediaId)?.takeIf { it.isFile }?.readBytes() }
+                    .getOrNull()
             }
         if (cached != null) return Result.success(cached)
         return repository.downloadReminderMedia(noteId, mediaId).onSuccess { bytes ->
@@ -318,8 +319,7 @@ class ReminderController(
                 }
             }
 
-            val allNotes = mirrorStore.loadNotes()
-            mirrorStore.pruneUnreferencedMedia(allNotes)
+            mirrorStore.pruneUnreferencedMedia()
             publishMirrorNotes()
             flushOutbox(activeLockedIds)
         }
@@ -333,7 +333,7 @@ class ReminderController(
             } else {
                 absorbAndAckUnlockedHostNote(hostNote)
             }
-            mirrorStore.pruneUnreferencedMedia(mirrorStore.loadNotes())
+            mirrorStore.pruneUnreferencedMedia()
             publishMirrorNotes()
         }
     }

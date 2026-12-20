@@ -1,6 +1,5 @@
 package com.appevol.agentsterm.reminders.ui
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -82,6 +81,7 @@ import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.feature.reminders.R
 import com.appevol.agentsterm.reminders.ReminderScheduleEngine
 import com.appevol.agentsterm.reminders.alarm.ReminderPermissionStatus
+import com.appevol.agentsterm.reminders.alarm.ReminderTriggerReceiver
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -557,11 +557,11 @@ private fun NotesPermissionBanner(
             )
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(28.dp).testTag("notes_permission_dismiss"),
+                modifier = Modifier.size(48.dp).testTag("notes_permission_dismiss"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.notes_permissions_dismiss),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp),
                 )
@@ -1273,8 +1273,8 @@ internal fun NoteImageThumbnail(
             value =
                 withContext(Dispatchers.IO) {
                     val bytes =
-                        resolveFile(media.id)?.takeIf { it.isFile }?.readBytes()
-                            ?: loadBytes?.invoke(noteId, media.id)
+                        runCatching { resolveFile(media.id)?.takeIf { it.isFile }?.readBytes() }
+                            .getOrNull() ?: loadBytes?.invoke(noteId, media.id)
                     bytes?.let { decodeThumbnailBitmap(it) }
                 }
         }
@@ -1447,16 +1447,6 @@ internal fun formatTriggerTimestamp(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(epochMs))
 
 private fun decodeThumbnailBitmap(bytes: ByteArray): ImageBitmap? = runCatching {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sampleSize = 1
-    while (
-        bounds.outWidth / sampleSize > THUMB_MAX_DIM_PX ||
-            bounds.outHeight / sampleSize > THUMB_MAX_DIM_PX
-    ) {
-        sampleSize *= 2
-    }
-    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    ReminderTriggerReceiver.decodeScaledBitmap(bytes, THUMB_MAX_DIM_PX)?.asImageBitmap()
 }
     .getOrNull()

@@ -74,6 +74,7 @@ import kotlinx.coroutines.withContext
 val LocalVmInlineImages = staticCompositionLocalOf<VmInlineImageStore?> { null }
 
 private const val INLINE_SHARED_FOLDER = "shared_attachments"
+private const val INLINE_SHARED_MAX_AGE_MS = 24L * 60 * 60 * 1000
 private const val INLINE_FILE_PROVIDER_SUFFIX = ".debugfileprovider"
 private const val INLINE_MAX_ZOOM = 5f
 private const val INLINE_DOUBLE_TAP_ZOOM = 2.5f
@@ -260,19 +261,25 @@ internal fun VmInlineImageViewerDialog(
                                 Toast.makeText(context, unavailableToast, Toast.LENGTH_SHORT).show()
                                 return@launch
                             }
-                            val ok =
+                            val exportedFile =
                                 withContext(Dispatchers.IO) {
                                     runCatching {
-                                            exportAndShareInlineImage(
-                                                context = context,
-                                                path = target.path,
-                                                bytes = cached.bytes,
-                                                mimeType = cached.mimeType,
-                                                chooserTitle = shareChooserTitle,
-                                            )
-                                        }
-                                        .getOrDefault(false)
+                                        exportInlineImageCacheFile(
+                                            context = context,
+                                            path = target.path,
+                                            bytes = cached.bytes,
+                                        )
+                                    }
+                                        .getOrNull()
                                 }
+                            val ok =
+                                exportedFile != null &&
+                                    shareInlineImageFile(
+                                        context = context,
+                                        file = exportedFile,
+                                        mimeType = cached.mimeType,
+                                        chooserTitle = shareChooserTitle,
+                                    )
                             if (!ok) {
                                 Toast.makeText(context, unavailableToast, Toast.LENGTH_SHORT).show()
                             }
@@ -422,19 +429,30 @@ private fun ZoomableInlineImage(
     )
 }
 
-private fun exportAndShareInlineImage(
+internal fun exportInlineImageCacheFile(
     context: Context,
     path: String,
     bytes: ByteArray,
-    mimeType: String,
-    chooserTitle: String,
-): Boolean {
+    nowMs: Long = System.currentTimeMillis(),
+): File {
     val dir = File(context.cacheDir, INLINE_SHARED_FOLDER).apply { mkdirs() }
+    dir.listFiles()?.forEach { old ->
+        if (nowMs - old.lastModified() > INLINE_SHARED_MAX_AGE_MS) old.delete()
+    }
     val rawName = inlineViewerFileName(path)
     val safeName =
         rawName.replace(INLINE_UNSAFE_FILENAME, "_").trimStart('.').ifEmpty { "image.png" }
     val file = File(dir, "inline_$safeName")
     file.writeBytes(bytes)
+    return file
+}
+
+private fun shareInlineImageFile(
+    context: Context,
+    file: File,
+    mimeType: String,
+    chooserTitle: String,
+): Boolean {
     val uri =
         FileProvider.getUriForFile(context, context.packageName + INLINE_FILE_PROVIDER_SUFFIX, file)
     val shareIntent =

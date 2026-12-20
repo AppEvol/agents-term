@@ -7,6 +7,7 @@ import com.appevol.agentsterm.data.SavedVmHost
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,11 +43,17 @@ class VmSwitcherController(
     private val _pendingSavedVm = MutableStateFlow<SavedVmHost?>(null)
     val pendingSavedVm: StateFlow<SavedVmHost?> = _pendingSavedVm.asStateFlow()
 
+    private var switchJob: Job? = null
+    private var switchGeneration = 0L
+
     fun refresh() {
         _savedVmHosts.value = settings.loadSavedVmHosts()
     }
 
     fun clearError() {
+        switchGeneration += 1L
+        switchJob?.cancel()
+        switchJob = null
         _switchState.value = VmSwitchUiState()
     }
 
@@ -101,14 +108,18 @@ class VmSwitcherController(
             return
         }
         val targetConfig = vm.toConnectionConfig()
+        val generation = switchGeneration + 1L
+        switchGeneration = generation
+        switchJob?.cancel()
         _switchState.value = VmSwitchUiState(switchingHostKey = vm.key)
-        scope.launch {
+        switchJob = scope.launch {
             val result =
                 repo.testAndConnect(
                     config = targetConfig,
                     preserveCurrentOnFailure = true,
                     onBeforePersist = { onBeforePersistNewVm(targetConfig) },
                 )
+            if (switchGeneration != generation) return@launch
             if (result.isSuccess) {
                 syncSshProfileFromSavedVm(vm)
                 refresh()

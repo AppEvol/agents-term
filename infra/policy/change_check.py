@@ -39,8 +39,8 @@ DAEMON_ANNEAL_RE = re.compile(
     r"^(specs/anneal/|scripts/run-anneal-checks\.sh$|rust-toolchain\.toml$|"
     r"\.github/actions/(setup-rust|setup-anneal)/|\.github/workflows/_daemon\.yml$)"
 )
-DAEMON_E2E_HARNESS_RE = re.compile(r"^(e2e/docker-vm/|scripts/daemon_build_hash\.py$)")
-INSTALLER_TESTS_RE = re.compile(r"^daemon/installer/")
+DAEMON_E2E_HARNESS_RE = re.compile(r"^(e2e/docker-vm/|scripts/(daemon_build_hash|release_signing)\.py$)")
+INSTALLER_TESTS_RE = re.compile(r"^(daemon/installer/|scripts/release_signing\.py$)")
 COMMON_INFRA_RE = re.compile(r"^infra/([^/]+\.py$|(runners|reporting|policy)/)")
 DOC_PATH_RE = re.compile(r"^(docs/|[^/]+\.md$)")
 EMBEDDED_DOC_RE = re.compile(r"^docs/(live-debugging|agents_debugging_tips)\.md$")
@@ -48,7 +48,7 @@ EMBEDDED_DOC_RE = re.compile(r"^docs/(live-debugging|agents_debugging_tips)\.md$
 # Scripts, TLA+ trace specs, and infra tests directly exercised by Android build/unit/E2E/benchmark jobs.
 ANDROID_SCRIPT_RE = re.compile(
     r"^scripts/(build-libghostty-vt\.sh|check_compose_stability\.py|ensure-debug-keystore\.sh|"
-    r"install-android-sdk\.sh|run-tla-checks\.sh|daemon_build_hash\.py)$"
+    r"install-android-sdk\.sh|run-tla-checks\.sh|daemon_build_hash\.py|release_signing\.py)$"
 )
 ANDROID_TLA_TRACE_RE = re.compile(r"^specs/tla/(TabHistorySyncTrace|OptimisticSendQueueTrace)\.(tla|cfg)$")
 ANDROID_INFRA_TEST_RE = re.compile(

@@ -7,6 +7,7 @@ pub(crate) mod verify;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -164,14 +165,6 @@ pub struct StagedBinary {
     pub build_hash: String,
     #[allow(dead_code)]
     pub sha256: String,
-}
-
-pub(super) struct TempDirGuard(pub(super) PathBuf);
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 #[cfg(test)]

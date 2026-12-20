@@ -127,7 +127,9 @@ restartable skippable fun com.appevol.agentsterm.ui.chat.Row(
             src.write_text(
                 "package com.appevol.agentsterm.data\n"
                 "data class GoodModel(val id: String)\n"
-                "data class MutableModel(var count: Int)\n",
+                "data class MutableModel(var count: Int)\n"
+                'data class UrlAndMutable(val url: String = "https://example.com", var count: Int = 0)\n'
+                'data class ImmutableWithKeywordInString(val note: String = "var fake = 1")\n',
                 encoding="utf-8",
             )
             cfg = self._write_fixture(
@@ -136,6 +138,8 @@ restartable skippable fun com.appevol.agentsterm.ui.chat.Row(
                 stability_conf_text=(
                     "com.appevol.agentsterm.data.GoodModel\n"
                     "com.appevol.agentsterm.data.MutableModel\n"
+                    "com.appevol.agentsterm.data.UrlAndMutable\n"
+                    "com.appevol.agentsterm.data.ImmutableWithKeywordInString\n"
                     "com.appevol.agentsterm.data.MissingModel\n"
                     "com.appevol.agentsterm.data.*\n"
                 ),
@@ -143,9 +147,11 @@ restartable skippable fun com.appevol.agentsterm.ui.chat.Row(
             errors, _ = checker.check_compose_stability(root, cfg)
             joined = "\n".join(errors)
             self.assertIn("MutableModel", joined)
+            self.assertIn("UrlAndMutable", joined)
             self.assertIn("MissingModel", joined)
             self.assertIn("wildcard entry", joined)
             self.assertNotIn("GoodModel", joined)
+            self.assertNotIn("ImmutableWithKeywordInString", joined)
 
     def test_aggregates_multiple_report_paths(self) -> None:
         report_a = """\

@@ -8,11 +8,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
 import com.appevol.agentsterm.data.AckReminderRequest
 import com.appevol.agentsterm.data.AlertType
 import com.appevol.agentsterm.data.NoteMediaKind
@@ -20,6 +22,7 @@ import com.appevol.agentsterm.data.NoteStatus
 import com.appevol.agentsterm.data.ReminderAckAction
 import com.appevol.agentsterm.data.ReminderNote
 import com.appevol.agentsterm.reminders.ReminderMirrorStore
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Objects
 
@@ -309,18 +312,65 @@ class ReminderTriggerReceiver : BroadcastReceiver() {
             if (!file.isFile || file.length() <= 0L) return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
-            val rawWidth = bounds.outWidth
-            val rawHeight = bounds.outHeight
-            if (rawWidth <= 0 || rawHeight <= 0) return null
+            val sampleSize =
+                computeSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx) ?: return null
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return null
+            val rotation = runCatching {
+                exifRotationDegrees(ExifInterface(file.absolutePath))
+            }
+                .getOrDefault(0)
+            return rotateBitmap(decoded, rotation)
+        }
 
+        internal fun decodeScaledBitmap(bytes: ByteArray, maxDimensionPx: Int): Bitmap? {
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val sampleSize =
+                computeSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx) ?: return null
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded =
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+            val rotation = runCatching {
+                exifRotationDegrees(ExifInterface(ByteArrayInputStream(bytes)))
+            }
+                .getOrDefault(0)
+            return rotateBitmap(decoded, rotation)
+        }
+
+        private fun computeSampleSize(
+            rawWidth: Int,
+            rawHeight: Int,
+            maxDimensionPx: Int,
+        ): Int? {
+            if (rawWidth <= 0 || rawHeight <= 0) return null
             var sampleSize = 1
             while (
                 rawWidth / sampleSize > maxDimensionPx || rawHeight / sampleSize > maxDimensionPx
             ) {
                 sampleSize *= 2
             }
-            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            return BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+            return sampleSize
+        }
+
+        private fun exifRotationDegrees(exif: ExifInterface): Int =
+            when (
+                exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            ) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+
+        private fun rotateBitmap(bitmap: Bitmap, degrees: Int): Bitmap {
+            if (degrees == 0) return bitmap
+            val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         }
     }
 }

@@ -198,6 +198,73 @@ class ChatQueueUiTest {
     }
 
     @Test
+    fun holdToInterruptResetsOnDisconnectMidHold() {
+        val forced = mutableListOf<String?>()
+        var isConnected by mutableStateOf(true)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab,
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = isConnected,
+                    actions = ChatWorkspaceActions(onForceInterrupt = { forced.add(it) }),
+                )
+            }
+        }
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("send_button").performTouchInput { down(center) }
+            composeRule.mainClock.advanceTimeBy(150L)
+            composeRule.onNodeWithText("Keep holding to interrupt…").assertIsDisplayed()
+            composeRule.runOnIdle { isConnected = false }
+            repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+            composeRule.onAllNodesWithText("Keep holding to interrupt…").assertCountEquals(0)
+            composeRule.mainClock.advanceTimeBy(600L)
+            composeRule.onNodeWithTag("send_button").performTouchInput { up() }
+            assertTrue("Disconnect mid-hold must not interrupt", forced.isEmpty())
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun holdToInterruptResetsOnTabSwitchMidHold() {
+        val forced = mutableListOf<String?>()
+        var currentTab by mutableStateOf(workingTab)
+        val otherWorkingTab = workingTab.copy(id = "tab_2", title = "Antigravity · daemon")
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = currentTab,
+                    messages = emptyList(),
+                    isLoading = false,
+                    isConnected = true,
+                    actions = ChatWorkspaceActions(onForceInterrupt = { forced.add(it) }),
+                )
+            }
+        }
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("send_button").performTouchInput { down(center) }
+            composeRule.mainClock.advanceTimeBy(150L)
+            composeRule.onNodeWithText("Keep holding to interrupt…").assertIsDisplayed()
+            composeRule.runOnIdle { currentTab = otherWorkingTab }
+            repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+            composeRule.onAllNodesWithText("Keep holding to interrupt…").assertCountEquals(0)
+            composeRule.mainClock.advanceTimeBy(600L)
+            composeRule.onNodeWithTag("send_button").performTouchInput { up() }
+            assertTrue("Tab switch mid-hold must not interrupt the new tab", forced.isEmpty())
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun workingAnimationsAppearOnlyWhileActiveAndStreaming() {
         var streamingMsg by
             mutableStateOf(

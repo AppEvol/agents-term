@@ -96,9 +96,11 @@ pub fn run_main() -> ExitCode {
                 // Previews are rendered by the phone app, so they go through the app command channel.
                 let mut forwarded = vec!["artifact-preview".to_string()];
                 forwarded.extend_from_slice(&artifact_args[1..]);
-                return ExitCode::from(
-                    app::run_app_cli("agentsterm-daemon artifact", &forwarded) as u8
-                );
+                return ExitCode::from(app::run_app_cli_with_alias(
+                    "agentsterm-daemon artifact",
+                    &forwarded,
+                    Some(("artifact-preview", "preview")),
+                ) as u8);
             }
             return ExitCode::from(crate::content::artifacts::run_artifact_cli(
                 "agentsterm-daemon artifact",

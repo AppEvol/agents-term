@@ -372,13 +372,6 @@ impl TurnSink {
         self.inspect_message(false, |msg| !msg.text.is_empty())
     }
 
-    /// Returns `true` when any thinking text has been accumulated.
-    pub(crate) fn has_thinking(&self) -> bool {
-        self.inspect_message(false, |msg| {
-            msg.thinking.as_deref().is_some_and(|s| !s.is_empty())
-        })
-    }
-
     /// Returns the block separator for appending `needle` to `message.thinking` if `needle` is not
     /// already contained in the accumulated thinking text, or `None` if already present.
     pub(crate) fn thinking_separator_if_missing(&self, needle: &str) -> Option<&'static str> {

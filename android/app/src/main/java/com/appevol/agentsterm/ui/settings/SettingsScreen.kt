@@ -755,23 +755,26 @@ fun SettingsScreen(
                                     if (isExportingZip) return@ThemedOutlinedButton
                                     scope.launch {
                                         isExportingZip = true
-                                        val shot =
-                                            if (debugSettings.includeScreenshot) {
-                                                cachedWorkspaceScreenshot?.takeIf {
-                                                    it.isNotBlank()
-                                                }
-                                                    ?: captureWindowScreenshotBase64(
-                                                        context.findActivityOrNull(),
-                                                    )
-                                            } else {
-                                                null
-                                            }
                                         val res =
-                                            onExportOfflineZip(
-                                                bugNote.trim().ifBlank { null },
-                                                shot,
-                                            )
-                                        isExportingZip = false
+                                            try {
+                                                val shot =
+                                                    if (debugSettings.includeScreenshot) {
+                                                        cachedWorkspaceScreenshot?.takeIf {
+                                                            it.isNotBlank()
+                                                        }
+                                                            ?: captureWindowScreenshotBase64(
+                                                                context.findActivityOrNull(),
+                                                            )
+                                                    } else {
+                                                        null
+                                                    }
+                                                onExportOfflineZip(
+                                                    bugNote.trim().ifBlank { null },
+                                                    shot,
+                                                )
+                                            } finally {
+                                                isExportingZip = false
+                                            }
                                         res.onSuccess { file ->
                                                 runCatching { shareDebugBundleFile(context, file) }
                                                     .onFailure { err ->

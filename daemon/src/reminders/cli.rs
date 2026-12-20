@@ -7,26 +7,16 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::io::{self, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::io::{self, Write};
+use std::path::Path;
 
-use crate::sys::config::{config_path, home_dir};
-use crate::sys::http_client::{
-    http_request, parse_http_response, validate_request_parts, MAX_RESPONSE_BODY_BYTES,
+use crate::sys::cli_client::{
+    emit_json, expand_tilde, load_cli_connection, parse_cli_port, CliConn, CliConnError,
 };
 use crate::sys::util::percent_encode;
 
 const EXIT_USAGE: i32 = 1;
 const EXIT_DAEMON: i32 = 2;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
-
-struct CliConn {
-    host: String,
-    port: u16,
-    token: String,
-}
 
 #[derive(Debug)]
 struct CliError {
@@ -43,217 +33,23 @@ impl CliError {
             code: None,
         }
     }
-
-    fn daemon(msg: impl Into<String>, code: Option<String>) -> Self {
-        Self {
-            exit_code: EXIT_DAEMON,
-            message: msg.into(),
-            code,
-        }
-    }
 }
 
-impl CliConn {
-    fn base_url(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("http://[{}]:{}", self.host, self.port)
-        } else {
-            format!("http://{}:{}", self.host, self.port)
+impl From<CliConnError> for CliError {
+    fn from(err: CliConnError) -> Self {
+        match err {
+            CliConnError::Usage(message) => Self {
+                exit_code: EXIT_USAGE,
+                message,
+                code: None,
+            },
+            CliConnError::Daemon { message, code } => Self {
+                exit_code: EXIT_DAEMON,
+                message,
+                code,
+            },
         }
     }
-
-    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, CliError> {
-        let body_bytes = body.map(|v| v.to_string().into_bytes());
-        let resp = http_request(
-            method,
-            &self.host,
-            self.port,
-            path,
-            Some(&self.token),
-            body_bytes.as_deref(),
-            HTTP_TIMEOUT,
-        )
-        .map_err(|e| {
-            CliError::daemon(
-                format!("Cannot reach daemon at {}: {e}", self.base_url()),
-                None,
-            )
-        })?;
-        parse_json_response(resp.status, &resp.body)
-    }
-
-    fn post_raw_bytes(
-        &self,
-        path: &str,
-        bytes: &[u8],
-        extra_headers: &[(&str, &str)],
-    ) -> Result<Value, CliError> {
-        validate_request_parts("POST", &self.host, path, Some(&self.token))
-            .map_err(|e| CliError::usage(format!("Invalid request: {e}")))?;
-
-        let host_port = if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        };
-        let mut head = format!(
-            "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n",
-            bytes.len()
-        );
-        if !self.token.is_empty() {
-            head.push_str(&format!("Authorization: Bearer {}\r\n", self.token));
-        }
-        for (name, val) in extra_headers {
-            if !val.bytes().any(|b| b < 0x20 || b == 0x7f) {
-                head.push_str(&format!("{name}: {val}\r\n"));
-            }
-        }
-        head.push_str("\r\n");
-
-        let addrs: Vec<_> = host_port
-            .to_socket_addrs()
-            .map_err(|e| CliError::daemon(format!("Cannot resolve {host_port}: {e}"), None))?
-            .collect();
-        let mut stream = None;
-        let mut last_err = None;
-        for addr in addrs {
-            match TcpStream::connect_timeout(&addr, HTTP_TIMEOUT) {
-                Ok(s) => {
-                    stream = Some(s);
-                    break;
-                }
-                Err(e) => last_err = Some(e),
-            }
-        }
-        let mut stream = stream.ok_or_else(|| {
-            let detail = last_err
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| "no addresses".to_string());
-            CliError::daemon(
-                format!("Cannot reach daemon at {}: {detail}", self.base_url()),
-                None,
-            )
-        })?;
-        let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-        stream
-            .write_all(head.as_bytes())
-            .and_then(|()| stream.write_all(bytes))
-            .and_then(|()| stream.flush())
-            .map_err(|e| CliError::daemon(format!("Failed sending upload: {e}"), None))?;
-
-        let mut reader = BufReader::new(stream);
-        let resp = parse_http_response(&mut reader, MAX_RESPONSE_BODY_BYTES)
-            .map_err(|e| CliError::daemon(format!("Failed reading daemon response: {e}"), None))?;
-        parse_json_response(resp.status, &resp.body)
-    }
-}
-
-fn parse_json_response(status: u16, body: &[u8]) -> Result<Value, CliError> {
-    if (200..300).contains(&status) {
-        if body.is_empty() {
-            return Ok(json!({}));
-        }
-        return serde_json::from_slice(body)
-            .map_err(|_| CliError::daemon("Daemon returned non-JSON response", None));
-    }
-    let payload: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
-    let message = payload
-        .get("error")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("HTTP {status} from daemon"));
-    let code = payload
-        .get("code")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    Err(CliError::daemon(message, code))
-}
-
-fn expand_tilde(raw: &str) -> PathBuf {
-    if raw == "~" {
-        return home_dir();
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return home_dir().join(rest);
-    }
-    PathBuf::from(raw)
-}
-
-/// Read-only daemon connection loader (never writes to `$AGENTSTERM_HOME`).
-fn load_cli_connection(
-    host_arg: Option<String>,
-    port_arg: Option<u16>,
-    token_arg: Option<String>,
-    config_arg: Option<String>,
-) -> Result<CliConn, CliError> {
-    let mut cfg_host: Option<String> = None;
-    let mut cfg_port: Option<u16> = None;
-    let mut cfg_token: Option<String> = None;
-
-    let (path, explicit) = match config_arg {
-        Some(p) => (expand_tilde(&p), true),
-        None => (config_path(), false),
-    };
-
-    if explicit || path.exists() {
-        let raw = fs::read_to_string(&path).map_err(|e| {
-            CliError::usage(format!("Cannot read daemon config {}: {e}", path.display()))
-        })?;
-        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
-            CliError::usage(format!("Cannot read daemon config {}: {e}", path.display()))
-        })?;
-        let obj = parsed.as_object().ok_or_else(|| {
-            CliError::usage(format!(
-                "Cannot read daemon config {}: expected JSON object",
-                path.display()
-            ))
-        })?;
-        cfg_host = obj
-            .get("host")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        cfg_port = obj
-            .get("port")
-            .and_then(Value::as_u64)
-            .and_then(|p| u16::try_from(p).ok());
-        cfg_token = obj.get("token").and_then(Value::as_str).map(str::to_string);
-    }
-
-    let mut host = host_arg
-        .filter(|s| !s.is_empty())
-        .or_else(|| env::var("AGENTS_TERM_HOST").ok().filter(|s| !s.is_empty()))
-        .or_else(|| env::var("AGENTSTERM_HOST").ok().filter(|s| !s.is_empty()))
-        .or(cfg_host)
-        .unwrap_or_else(|| "127.0.0.1".to_string());
-    if host == "0.0.0.0" || host == "::" || host == "[::]" {
-        host = "127.0.0.1".to_string();
-    }
-
-    let port = if let Some(p) = port_arg {
-        p
-    } else if let Ok(raw) =
-        env::var("AGENTS_TERM_PORT").or_else(|_| env::var("AGENT_TERMINAL_PORT"))
-    {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            cfg_port.unwrap_or(7501)
-        } else {
-            trimmed
-                .parse::<u16>()
-                .map_err(|_| CliError::usage(format!("Invalid daemon port env value: {trimmed}")))?
-        }
-    } else {
-        cfg_port.unwrap_or(7501)
-    };
-
-    let token = match token_arg {
-        Some(t) => t,
-        None => env::var("AGENTS_TERM_TOKEN").unwrap_or_else(|_| cfg_token.unwrap_or_default()),
-    };
-
-    Ok(CliConn { host, port, token })
 }
 
 #[derive(Default)]
@@ -382,10 +178,7 @@ fn parse_flag(
         "--host" => out.host = Some(flag_val(args, i, flag, inline)?),
         "--port" => {
             let v = flag_val(args, i, flag, inline)?;
-            out.port = Some(
-                v.parse::<u16>()
-                    .map_err(|_| CliError::usage(format!("Invalid --port: {v}")))?,
-            );
+            out.port = Some(parse_cli_port("--port", &v).map_err(CliError::usage)?);
         }
         "--token" => out.token = Some(flag_val(args, i, flag, inline)?),
         "--config" => out.config = Some(flag_val(args, i, flag, inline)?),
@@ -547,17 +340,6 @@ fn build_alert_value(parsed: &ParsedArgs) -> Result<Option<Value>, CliError> {
     Ok(Some(Value::Object(obj)))
 }
 
-fn emit_json(val: &Value, pretty: bool) {
-    let mut stdout = io::stdout().lock();
-    let s = if pretty {
-        serde_json::to_string_pretty(val).unwrap_or_default()
-    } else {
-        serde_json::to_string(val).unwrap_or_default()
-    };
-    let _ = writeln!(stdout, "{s}");
-    let _ = stdout.flush();
-}
-
 fn emit_err(err: &CliError, json_mode: bool) {
     let mut stderr = io::stderr().lock();
     if json_mode {
@@ -693,6 +475,29 @@ Global options:\n\
     )
 }
 
+fn filter_reminders_by_extra_tags(resp: &mut Value, extra_tags: &[String]) {
+    let required: Vec<String> = extra_tags
+        .iter()
+        .map(|t| t.trim().to_ascii_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if required.is_empty() {
+        return;
+    }
+    if let Some(list) = resp.get_mut("reminders").and_then(Value::as_array_mut) {
+        list.retain(|note| {
+            let tags = note.get("tags").and_then(Value::as_array);
+            required.iter().all(|req| {
+                tags.is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .any(|t| t.trim().eq_ignore_ascii_case(req))
+                })
+            })
+        });
+    }
+}
+
 fn cmd_list_or_search(
     conn: &CliConn,
     parsed: &ParsedArgs,
@@ -719,7 +524,10 @@ fn cmd_list_or_search(
     } else {
         format!("/api/reminders?{}", qs.join("&"))
     };
-    let resp = conn.request("GET", &path, None)?;
+    let mut resp = conn.request("GET", &path, None)?;
+    if parsed.tag_filters.len() > 1 {
+        filter_reminders_by_extra_tags(&mut resp, &parsed.tag_filters[1..]);
+    }
     if parsed.json_out {
         emit_json(&resp, parsed.pretty);
     } else if let Some(list) = resp["reminders"].as_array() {
@@ -1132,7 +940,9 @@ pub fn run_reminder_cli(prog: &str, args: &[String]) -> i32 {
         parsed.port,
         parsed.token.clone(),
         parsed.config.clone(),
-    ) {
+    )
+    .map_err(CliError::from)
+    {
         Ok(c) => c,
         Err(err) => {
             emit_err(&err, parsed.json_out);
@@ -1172,5 +982,30 @@ pub fn run_reminder_cli(prog: &str, args: &[String]) -> i32 {
             emit_err(&err, parsed.json_out);
             err.exit_code
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_reminders_by_extra_tags_applies_case_insensitive_and_filter() {
+        let mut resp = json!({
+            "reminders": [
+                { "id": "n1", "tags": ["work", "Urgent"] },
+                { "id": "n2", "tags": ["work"] },
+                { "id": "n3", "tags": ["WORK", "urgent", "home"] },
+                { "id": "n4" }
+            ]
+        });
+        filter_reminders_by_extra_tags(&mut resp, &[" urgent ".to_string(), "HOME".to_string()]);
+        let ids: Vec<&str> = resp["reminders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["n3"]);
     }
 }

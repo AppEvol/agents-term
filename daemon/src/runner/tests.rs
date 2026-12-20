@@ -2367,3 +2367,95 @@ fn effective_system_prompt_appends_background_task_guardrail_only_for_agy() {
     assert!(effective_system_prompt(&agy_tab).contains(AGY_BACKGROUND_TASK_INSTRUCTION));
     assert!(!effective_system_prompt(&claude_tab).contains(AGY_BACKGROUND_TASK_INSTRUCTION));
 }
+
+#[tokio::test]
+async fn shutdown_active_turns_updates_streaming_and_skips_complete_without_bumping_seq() {
+    let env = ScratchRunner::new();
+    let tab_streaming = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let tab_done = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+
+    let streaming_msg = AgentRunner::new_message(
+        &tab_streaming.id,
+        MessageRole::Assistant,
+        "partial",
+        MessageStatus::Streaming,
+        1,
+    );
+    let streaming_id = streaming_msg.id.clone();
+    env.store.add_message(&tab_streaming.id, streaming_msg);
+    env.runner.turns.insert(
+        tab_streaming.id.clone(),
+        Arc::new(Mutex::new(ActiveTurn::new(
+            streaming_id.clone(),
+            "claude".to_string(),
+        ))),
+    );
+
+    let done_msg = AgentRunner::new_message(
+        &tab_done.id,
+        MessageRole::Assistant,
+        "finished",
+        MessageStatus::Complete,
+        1,
+    );
+    let done_id = done_msg.id.clone();
+    env.store.add_message(&tab_done.id, done_msg);
+    let seq_before = env.store.get_tab(&tab_done.id).unwrap().seq;
+    env.runner.turns.insert(
+        tab_done.id.clone(),
+        Arc::new(Mutex::new(ActiveTurn::new(
+            done_id.clone(),
+            "claude".to_string(),
+        ))),
+    );
+
+    env.runner.shutdown_active_turns("unit_test").await;
+
+    let saved_streaming = env
+        .store
+        .get_message(&tab_streaming.id, &streaming_id)
+        .unwrap();
+    assert_eq!(saved_streaming.status, MessageStatus::Interrupted);
+    assert_eq!(
+        saved_streaming.error.as_deref(),
+        Some(crate::store::RESTART_INTERRUPTED_REASON)
+    );
+
+    let saved_done = env.store.get_message(&tab_done.id, &done_id).unwrap();
+    assert_eq!(saved_done.status, MessageStatus::Complete);
+    assert!(saved_done.error.is_none());
+    assert_eq!(env.store.get_tab(&tab_done.id).unwrap().seq, seq_before);
+}
+
+#[tokio::test]
+async fn shell_pool_remove_if_same_reports_match_and_preserves_replacement() {
+    let tmp = TempDirGuard::new("agentsterm-shell-pool-remove");
+    let pool = super::shell::ShellSessionPool::default();
+    let entry_a = pool
+        .get_or_spawn("tab-a", tmp.to_str().unwrap())
+        .await
+        .unwrap();
+    let entry_b = super::shell::ShellSessionEntry {
+        pid: entry_a.pid,
+        session_dir: entry_a.session_dir.clone(),
+        shell: Arc::new(tokio::sync::Mutex::new(
+            crate::pty::shell::PersistentShell::spawn_async(
+                "tab-b".to_string(),
+                tmp.to_str().unwrap().to_string(),
+            )
+            .await
+            .unwrap(),
+        )),
+    };
+    assert!(!pool.remove_if_same("tab-a", &entry_b));
+    assert!(pool.remove_if_same("tab-a", &entry_a));
+    assert!(!pool.remove_if_same("tab-a", &entry_a));
+    entry_a.shell.lock().await.kill_and_cleanup_async().await;
+    entry_b.shell.lock().await.kill_and_cleanup_async().await;
+}

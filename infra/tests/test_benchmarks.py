@@ -2362,3 +2362,41 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         extra = covered_set - expected_classes
         self.assertEqual(missing, set(), f"Microbenchmark class(es) missing from shards: {sorted(missing)}")
         self.assertEqual(extra, set(), f"Unknown microbenchmark class(es) in shards: {sorted(extra)}")
+
+    def test_fetch_remote_text_enforces_scheme_and_byte_cap(self) -> None:
+        import http.server
+        import threading
+
+        body = b"x" * 200
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/big":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/chunked":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                del format, args
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            self.assertIsNone(benchmarks._fetch_remote_text("file:///etc/passwd", max_bytes=1024))
+            self.assertIsNone(benchmarks._fetch_remote_text(f"{base}/big", max_bytes=64))
+            self.assertIsNone(benchmarks._fetch_remote_text(f"{base}/chunked", max_bytes=64))
+            self.assertEqual(benchmarks._fetch_remote_text(f"{base}/chunked", max_bytes=1024), body.decode("utf-8"))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)

@@ -4,10 +4,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::harnesses::turn::{
-    cumulative_delta, is_user_stopped_tool_output, session_ref_value, toml_basic_string,
-    truncate_chars, union_interval_ms, validate_model_name, validate_session_id, value_as_u64,
-    GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest,
-    TurnSink, MAX_TOOL_OUTPUT,
+    cumulative_delta, is_user_stopped_tool_output, prepend_separator, session_ref_value,
+    toml_basic_string, truncate_chars, union_interval_ms, validate_model_name, validate_session_id,
+    value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser,
+    TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats};
 use crate::sys::util::{
@@ -175,13 +175,13 @@ impl TurnParser for CodexTurn {
                 }
                 if item_type == "reasoning" && completed {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
-                        let prefix = if sink.has_thinking() { "\n" } else { "" };
-                        sink.emit_delta(None, Some(format!("{prefix}{t}")), false);
+                        let prefix = sink.thinking_block_separator();
+                        sink.emit_delta(None, Some(prepend_separator(prefix, t)), false);
                     }
                 } else if item_type == "agent_message" && completed {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
-                        let prefix = if sink.has_text() { "\n\n" } else { "" };
-                        sink.emit_delta(Some(format!("{prefix}{t}")), None, false);
+                        let prefix = sink.text_block_separator();
+                        sink.emit_delta(Some(prepend_separator(prefix, t)), None, false);
                     }
                 } else if item_type == "command_execution" {
                     let cmd = item
@@ -200,7 +200,7 @@ impl TurnParser for CodexTurn {
                         .and_then(Value::as_str)
                         .map(|s| truncate_chars(s, MAX_TOOL_OUTPUT));
                     let dur = if completed {
-                        self.tool_starts.get(&item_id).map(|s| now_ms() - s)
+                        self.tool_starts.remove(&item_id).map(|s| now_ms() - s)
                     } else {
                         None
                     };
@@ -243,6 +243,15 @@ impl TurnParser for CodexTurn {
             if let Some(err_msg) = obj.get("message").and_then(Value::as_str) {
                 sink.set_error(err_msg.to_string());
             }
+        } else if ev_type == "turn.failed" {
+            let err_msg = obj
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Codex turn failed");
+            sink.set_error(err_msg.to_string());
         }
     }
 
@@ -656,5 +665,90 @@ mod tests {
         assert_eq!(usage.cached_input_tokens, None);
         let baseline = outcome.session_usage.expect("baseline");
         assert_eq!(baseline.cached_input_tokens, Some(12_000));
+    }
+
+    #[test]
+    fn turn_failed_sets_or_replaces_error_message() {
+        let env = TestTurnEnv::new("codex");
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::Default,
+            false,
+        ));
+        turn.parser.handle_line(
+            r#"{"type":"turn.failed","error":{"message":"Rate limit exceeded"}}"#,
+            &env.sink,
+        );
+        assert_eq!(
+            env.sink.snapshot_message().error.as_deref(),
+            Some("Rate limit exceeded")
+        );
+
+        turn.parser.handle_line(
+            r#"{"type":"error","message":"Reconnecting... 1/5"}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"type":"turn.failed","error":{"message":"Auth expired"}}"#,
+            &env.sink,
+        );
+        assert_eq!(
+            env.sink.snapshot_message().error.as_deref(),
+            Some("Auth expired")
+        );
+
+        turn.parser
+            .handle_line(r#"{"type":"turn.failed","error":{}}"#, &env.sink);
+        assert_eq!(
+            env.sink.snapshot_message().error.as_deref(),
+            Some("Codex turn failed")
+        );
+    }
+
+    #[test]
+    fn block_separators_avoid_extra_newlines_and_completed_commands_clear_tool_starts() {
+        let env = TestTurnEnv::new("codex");
+        let mut parser = CodexTurn {
+            session_ref: None,
+            is_resume: false,
+            prior_session_usage: None,
+            raw_usage: None,
+            started_at: 1000,
+            turn_started_at: None,
+            turn_completed_at: None,
+            tool_starts: HashMap::new(),
+            active_tool_starts: HashMap::new(),
+            tool_intervals: Vec::new(),
+        };
+        parser.handle_line(
+            r#"{"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"think 1\n"}}"#,
+            &env.sink,
+        );
+        parser.handle_line(
+            r#"{"type":"item.completed","item":{"id":"r2","type":"reasoning","text":"think 2"}}"#,
+            &env.sink,
+        );
+        parser.handle_line(
+            r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"first\n\n"}}"#,
+            &env.sink,
+        );
+        parser.handle_line(
+            r#"{"type":"item.completed","item":{"id":"m2","type":"agent_message","text":"second"}}"#,
+            &env.sink,
+        );
+        parser.handle_line(
+            r#"{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"echo hi"}}"#,
+            &env.sink,
+        );
+        assert!(parser.tool_starts.contains_key("c1"));
+        parser.handle_line(
+            r#"{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"echo hi","exit_code":0,"aggregated_output":"hi"}}"#,
+            &env.sink,
+        );
+        assert!(!parser.tool_starts.contains_key("c1"));
+
+        let msg = env.sink.snapshot_message();
+        assert_eq!(msg.thinking.as_deref(), Some("think 1\n\nthink 2"));
+        assert_eq!(msg.text, "first\n\nsecond");
     }
 }

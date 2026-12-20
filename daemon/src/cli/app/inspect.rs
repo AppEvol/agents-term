@@ -55,12 +55,15 @@ pub(super) fn cmd_logs(
     let parsed = ParsedArgs::parse(spec, sub_args)?;
     parsed.expect_no_positionals(spec.name)?;
 
-    let limit = parsed.opt_i64("--limit")?.unwrap_or(100);
+    let limit = parsed.opt_positive_i64("--limit")?.unwrap_or(100);
     let categories: Vec<String> = parsed.values("--category").to_vec();
     let since = parsed.opt_i64("--since")?;
     let grep = parsed.value("--grep").map(str::to_string);
     let follow = parsed.flag("--follow");
-    let interval = parsed.opt_non_negative_f64("--interval")?.unwrap_or(2.0);
+    let interval = parsed
+        .opt_duration_s("--interval", false)?
+        .unwrap_or(2.0)
+        .max(0.05);
 
     let build_args = |since_ts: Option<i64>| -> Value {
         let mut m = Map::new();
@@ -105,7 +108,7 @@ pub(super) fn cmd_logcat(
     let parsed = ParsedArgs::parse(spec, sub_args)?;
     parsed.expect_no_positionals(spec.name)?;
 
-    let lines = parsed.opt_i64("--lines")?.unwrap_or(400);
+    let lines = parsed.opt_positive_i64("--lines")?.unwrap_or(400);
     let raw = parsed.flag("--raw");
     let resp = ctx
         .client

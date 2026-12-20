@@ -217,7 +217,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return retry_results(failures, output, isolated_python, failure_code=1)
     if args.subcommand != "cargo":
         sys.exit("Expected unittest or cargo suite")
-    cmd = args.command[1:]
+    cmd = args.command[1:] if args.command and args.command[0] == "--" else list(args.command)
     feature_flags = _parse_cargo_feature_flags(cmd)
     if feature_flags is None:
         sys.exit("Expected cargo test [feature flags] --no-fail-fast -- --show-output")

@@ -303,8 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""), help="Workflow run id.")
     parser.add_argument(
         "--attempt",
-        type=int,
-        default=int(os.environ.get("GITHUB_RUN_ATTEMPT") or 0),
+        default=os.environ.get("GITHUB_RUN_ATTEMPT", ""),
         help="Run attempt (defaults to $GITHUB_RUN_ATTEMPT, then the run's latest attempt).",
     )
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR, help="Where to write timing.json and summary.md.")
@@ -321,9 +320,23 @@ def main(argv: Optional[Sequence[str]] = None, *, run_cmd: CommandRunner = _defa
     if not args.run_id:
         print("ERROR: --run-id or GITHUB_RUN_ID is required.", file=sys.stderr)
         return 2
+    raw_attempt = str(args.attempt or "").strip()
+    if not raw_attempt:
+        attempt_override = 0
+    else:
+        try:
+            attempt_override = int(raw_attempt)
+        except ValueError:
+            attempt_override = -1
+        if attempt_override < 0:
+            print(
+                f"ERROR: --attempt / GITHUB_RUN_ATTEMPT must be a non-negative integer (got {raw_attempt!r}).",
+                file=sys.stderr,
+            )
+            return 2
     try:
         run = fetch_run(args.repo, args.run_id, run_cmd)
-        attempt = args.attempt or int(run.get("run_attempt") or 1)
+        attempt = attempt_override or int(run.get("run_attempt") or 1)
         jobs = fetch_jobs(args.repo, args.run_id, attempt, run_cmd)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -336,7 +349,9 @@ def main(argv: Optional[Sequence[str]] = None, *, run_cmd: CommandRunner = _defa
     (out_dir / "timing.json").write_text(json.dumps(timing, indent=2) + "\n", encoding="utf-8")
     (out_dir / "summary.md").write_text(markdown + "\n", encoding="utf-8")
     if args.step_summary:
-        with open(args.step_summary, "a", encoding="utf-8") as handle:
+        summary_path = Path(args.step_summary)
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        with summary_path.open("a", encoding="utf-8") as handle:
             handle.write(markdown + "\n")
     print(f"Wrote {out_dir / 'timing.json'} and {out_dir / 'summary.md'}")
     return 0

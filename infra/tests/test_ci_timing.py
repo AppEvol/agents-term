@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from unittest import mock
@@ -220,6 +223,40 @@ class CiTimingTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("--run-id", proc.stdout)
+
+    @mock.patch.dict(
+        "os.environ", {"GITHUB_RUN_ATTEMPT": "not-a-number", "GITHUB_RUN_ID": "", "GITHUB_STEP_SUMMARY": ""}
+    )
+    def test_invalid_run_attempt_env_does_not_crash_parser_and_returns_exit_2(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code = main(["--repo", "o/r", "--run-id", "42"], run_cmd=FakeGh(RUN, JOBS))
+        self.assertEqual(code, 2)
+        self.assertIn("GITHUB_RUN_ATTEMPT", stderr.getvalue())
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "infra", "ci-timing", "--help"],
+            cwd=REPO_ROOT,
+            env={**os.environ, "GITHUB_RUN_ATTEMPT": "not-a-number"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+    @mock.patch.dict("os.environ", {"GITHUB_RUN_ATTEMPT": "", "GITHUB_RUN_ID": "", "GITHUB_STEP_SUMMARY": ""})
+    def test_main_creates_missing_parent_dir_for_step_summary(self) -> None:
+        gh = FakeGh(RUN, JOBS)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            nested_summary = Path(tmp) / "nested" / "dir" / "summary.md"
+            code = main(
+                ["--repo", "o/r", "--run-id", "42", "--output-dir", str(out), "--step-summary", str(nested_summary)],
+                run_cmd=gh,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(nested_summary.is_file())
+            self.assertTrue(nested_summary.read_text(encoding="utf-8").startswith("## CI timing"))
 
 
 if __name__ == "__main__":

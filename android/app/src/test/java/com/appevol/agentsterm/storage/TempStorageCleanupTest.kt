@@ -9,6 +9,7 @@ import com.appevol.agentsterm.debug.ScreenRecordingService
 import com.appevol.agentsterm.debug.ScreenRecordingState
 import com.appevol.agentsterm.debug.clearExportedDebugBundles
 import com.appevol.agentsterm.debug.exportDebugBundleZip
+import com.appevol.agentsterm.ui.chat.exportInlineImageCacheFile
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -114,5 +115,40 @@ class TempStorageCleanupTest {
         assertFalse(zip1.exists())
         assertFalse(zip2.exists())
         assertEquals(0, clearExportedDebugBundles(context))
+    }
+
+    @Test
+    fun exportInlineImageCacheFilePrunesStaleFilesAndSanitizesName() {
+        val dir =
+            File(context.cacheDir, "shared_attachments").apply {
+                deleteRecursively()
+                mkdirs()
+            }
+        val nowMs = 10_000_000_000L
+        val twoDaysAgoMs = nowMs - 2L * 24 * 60 * 60 * 1000
+        val staleFile =
+            File(dir, "old.png").apply {
+                writeBytes(byteArrayOf(1))
+                setLastModified(twoDaysAgoMs)
+            }
+        val freshFile =
+            File(dir, "recent.png").apply {
+                writeBytes(byteArrayOf(2))
+                setLastModified(nowMs - 60_000L)
+            }
+
+        val exported =
+            exportInlineImageCacheFile(
+                context = context,
+                path = "/tmp/my chart (1).png#v2",
+                bytes = byteArrayOf(7, 8, 9),
+                nowMs = nowMs,
+            )
+
+        assertFalse("Stale inline share file should be pruned", staleFile.exists())
+        assertTrue("Fresh inline share file should be kept", freshFile.exists())
+        assertEquals("inline_my_chart__1_.png", exported.name)
+        assertTrue(exported.readBytes().contentEquals(byteArrayOf(7, 8, 9)))
+        dir.deleteRecursively()
     }
 }

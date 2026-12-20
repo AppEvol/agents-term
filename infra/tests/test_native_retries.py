@@ -156,6 +156,40 @@ class NativeRetryTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("Isolated retry", proc.stdout)
 
+    def test_cargo_accepts_command_without_double_dash_and_rejects_empty_command(self) -> None:
+        cargo = self.root / "cargo"
+        cargo.write_text(
+            textwrap.dedent(
+                f"""\
+                #!{sys.executable}
+                import sys
+                assert sys.argv[1:] == ["test", "--no-fail-fast", "--", "--show-output"], sys.argv[1:]
+                print("     Running unittests src/lib.rs (target/debug/unit)")
+                print("running 1 test\\ntest ok_case ... ok")
+                print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+                """
+            ),
+            encoding="utf-8",
+        )
+        cargo.chmod(0o755)
+        proc = self.run_suite(
+            "cargo",
+            "--output",
+            str(self.out),
+            "cargo",
+            "test",
+            "--no-fail-fast",
+            "--",
+            "--show-output",
+            env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+        empty_out = self.root / "empty-results"
+        empty_proc = self.run_suite("cargo", "--output", str(empty_out))
+        self.assertNotEqual(empty_proc.returncode, 0)
+        self.assertIn("Expected cargo test", empty_proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

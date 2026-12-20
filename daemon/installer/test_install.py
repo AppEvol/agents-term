@@ -301,6 +301,103 @@ class InstallScriptTest(unittest.TestCase):
         self.assertEqual(chmod_res.returncode, 3)
         self.assertIn("Failed to set mode 0700", chmod_res.stderr)
 
+    def test_cleans_up_stage_binary_when_final_rename_fails(self) -> None:
+        self.publish_fake_binary("stage-fail")
+        real_mv = shutil.which("mv")
+        self.assertIsNotNone(real_mv)
+        fake_bin = self.tmp / "fake-mv-bin"
+        fake_bin.mkdir()
+        fake_mv = fake_bin / "mv"
+        fake_mv.write_text(
+            f'#!/usr/bin/env sh\nif [ "$1" = "-f" ]; then\n  exit 1\nfi\nexec "{real_mv}" "$@"\n',
+            encoding="utf-8",
+        )
+        fake_mv.chmod(0o755)
+        stage_home = self.tmp / "stage-fail-home"
+        res = self.run_install(
+            env_override={
+                "AGENTSTERM_HOME": str(stage_home),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+            }
+        )
+        self.assertNotEqual(res.returncode, 0)
+        bin_dir = stage_home / "bin"
+        leftovers = list(bin_dir.glob(".agentsterm-daemon.tmp.*"))
+        self.assertEqual(leftovers, [], f"staging binary leaked: {leftovers}")
+
+    def test_wget_fallback_enforces_https_only_when_supported(self) -> None:
+        # Build a minimal PATH directory without curl so install.sh selects wget.
+        no_curl_bin = self.tmp / "no-curl-bin"
+        no_curl_bin.mkdir()
+        for tool in (
+            "sh",
+            "uname",
+            "id",
+            "mkdir",
+            "chmod",
+            "stat",
+            "ls",
+            "awk",
+            "mktemp",
+            "rm",
+            "grep",
+            "tr",
+            "cat",
+        ):
+            found = shutil.which(tool)
+            if found:
+                (no_curl_bin / tool).symlink_to(found)
+        wget_log = self.tmp / "wget.args"
+        fake_wget = no_curl_bin / "wget"
+        fake_wget.write_text(
+            "#!/usr/bin/env sh\n"
+            'if [ "${1:-}" = "--help" ]; then\n'
+            '  echo "  --https-only  go to HTTPS links only"\n'
+            "  exit 0\n"
+            "fi\n"
+            f'printf "%s\\n" "$*" > "{wget_log}"\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        fake_wget.chmod(0o755)
+
+        https_res = self.run_install(
+            env_override={
+                "AGENTSTERM_RELEASE_BASE_URL": "https://example.invalid/releases",
+                "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE": None,
+                "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY": None,
+                "PATH": str(no_curl_bin),
+            }
+        )
+        self.assertEqual(https_res.returncode, 3)
+        self.assertTrue(wget_log.is_file(), "expected fake wget to be invoked")
+        self.assertIn("--https-only", wget_log.read_text(encoding="utf-8"))
+
+        # BusyBox-style wget without --https-only emits a warning and still runs.
+        wget_log.unlink()
+        fake_wget.write_text(
+            "#!/usr/bin/env sh\n"
+            'if [ "${1:-}" = "--help" ]; then\n'
+            '  echo "BusyBox wget"\n'
+            "  exit 1\n"
+            "fi\n"
+            f'printf "%s\\n" "$*" > "{wget_log}"\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        fake_wget.chmod(0o755)
+        bb_res = self.run_install(
+            env_override={
+                "AGENTSTERM_RELEASE_BASE_URL": "https://example.invalid/releases",
+                "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE": None,
+                "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY": None,
+                "PATH": str(no_curl_bin),
+            }
+        )
+        self.assertEqual(bb_res.returncode, 3)
+        self.assertIn("does not support --https-only", bb_res.stderr)
+        self.assertNotIn("--https-only", wget_log.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

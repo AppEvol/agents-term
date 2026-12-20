@@ -7,8 +7,6 @@ import json
 import os
 import shutil
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -23,6 +21,9 @@ from infra.reporting.benchmarks_page import (
     write_macrobenchmarks_page,
 )
 from infra.reporting.history import filter_valid_jsonl_lines
+from infra.reporting.http_fetch import fetch_text
+
+MAX_REMOTE_BENCHMARK_BYTES = 32 * 1024 * 1024
 
 SCHEMA_VERSION = 1
 DEFAULT_INPUT_DIR = "android/benchmarks/micro/build/outputs/connected_android_test_additional_output"
@@ -537,12 +538,13 @@ def build_macro_history_entry(report: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _fetch_remote_text(url: str, *, timeout: int = 15) -> Optional[str]:
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+def _fetch_remote_text(
+    url: str,
+    *,
+    timeout: int = 15,
+    max_bytes: int = MAX_REMOTE_BENCHMARK_BYTES,
+) -> Optional[str]:
+    return fetch_text(url, max_bytes=max_bytes, timeout=timeout, label="benchmark data")
 
 
 def fetch_remote_baseline(pages_url: str, *, filename: str = "benchmarks.json") -> Optional[Dict[str, Any]]:

@@ -329,19 +329,29 @@ class ReminderMirrorStore(private val rootDir: File) {
         }
     }
 
+    /**
+     * Deletes media files not referenced by any note currently persisted in `notes.json`, reading
+     * the authoritative note list under [lock] to avoid racing with concurrent local attachments.
+     */
+    fun pruneUnreferencedMedia() {
+        synchronized(lock) { pruneUnreferencedMediaLocked(loadNotesLocked()) }
+    }
+
     fun pruneUnreferencedMedia(activeNotes: List<ReminderNote>) {
+        synchronized(lock) { pruneUnreferencedMediaLocked(activeNotes) }
+    }
+
+    private fun pruneUnreferencedMediaLocked(activeNotes: List<ReminderNote>) {
         val referenced = HashSet<String>()
         for (note in activeNotes) {
             for (item in note.media) referenced.add(item.id)
         }
-        synchronized(lock) {
-            val dir = mediaDir
-            if (!dir.isDirectory) return
-            dir.listFiles()?.forEach { f ->
-                if (f.isFile) {
-                    val baseId = f.name.substringBefore('.')
-                    if (baseId !in referenced) f.delete()
-                }
+        val dir = mediaDir
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val baseId = f.name.substringBefore('.')
+                if (baseId !in referenced) f.delete()
             }
         }
     }

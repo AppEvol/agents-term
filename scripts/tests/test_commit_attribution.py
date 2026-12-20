@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Dict, Optional
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check_commit_attribution.py"
@@ -174,6 +175,29 @@ class CommitAttributionGitIntegrationTest(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("AI attribution check failed", proc.stderr)
+
+    def test_check_rev_range_handles_non_utf8_commit_bytes_under_c_locale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_sha = self._init_repo(root)
+            (root / "file.txt").write_text("latin1\n", encoding="utf-8")
+            self._git(root, "add", "file.txt")
+            tree_sha = self._git(root, "write-tree").stdout.strip()
+            raw_msg = b"Fix encoding for Jos\xe9\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+            commit_proc = subprocess.run(
+                ["git", "commit-tree", tree_sha, "-p", base_sha],
+                cwd=root,
+                input=raw_msg,
+                capture_output=True,
+                check=True,
+            )
+            commit_sha = commit_proc.stdout.decode("ascii").strip()
+            self._git(root, "update-ref", "HEAD", commit_sha)
+
+            with mock.patch.dict(os.environ, {"LC_ALL": "C"}):
+                violations = checker.check_rev_range(f"{base_sha}..HEAD", cwd=root)
+            self.assertEqual(len(violations), 1)
+            self.assertIn("Co-Authored-By", violations[0])
 
 
 if __name__ == "__main__":

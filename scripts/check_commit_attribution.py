@@ -140,7 +140,15 @@ def check_rev_range(rev_range: str, *, max_count: Optional[int] = None, cwd: Opt
     if max_count is not None:
         cmd.extend(["-n", str(max_count)])
     cmd.append(rev_range)
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
     violations: List[str] = []
     for record in proc.stdout.split("\x1e"):
         record = record.lstrip("\n")

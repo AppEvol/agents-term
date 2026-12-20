@@ -3,6 +3,7 @@ package com.appevol.agentsterm.attachments
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -256,5 +257,30 @@ class ImageAttachmentPreparerTest {
         assertNotNull(store.fullImage("tab_1", "att_big"))
         val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
         assertTrue(cacheFolder.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun imageStoreDecodesExifRotatedJpegUpright() = runBlocking {
+        val jpegFile = File(tempFolder.root, "exif_90.jpg")
+        jpegFile.outputStream().use { it.write(encoded(200, 100, Bitmap.CompressFormat.JPEG)) }
+        ExifInterface(jpegFile.absolutePath).apply {
+            setAttribute(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_ROTATE_90.toString(),
+            )
+            saveAttributes()
+        }
+        val rotatedBytes = jpegFile.readBytes()
+        val store =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { _, _ -> Result.success(rotatedBytes) },
+            )
+
+        val thumb = checkNotNull(store.thumbnail("tab_1", "att_rot"))
+        val full = checkNotNull(store.fullImage("tab_1", "att_rot"))
+        assertTrue("Thumbnail should be rotated upright", thumb.height > thumb.width)
+        assertTrue("Full image should be rotated upright", full.height > full.width)
     }
 }

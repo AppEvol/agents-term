@@ -202,9 +202,6 @@ fun TabSidebarBody(
             searchExpanded = false
         }
     }
-    LaunchedEffect(searchExpanded) {
-        if (searchExpanded) searchFocusRequester.requestFocus()
-    }
     val trimmedQuery = searchQuery.trim()
     val isSearching = trimmedQuery.isNotEmpty()
     val availableAgents = state.serverInfo?.agents.orEmpty()
@@ -524,6 +521,7 @@ fun TabSidebarBody(
                                 onRevive = { onReviveClosedTab(tab.id) },
                                 cardTestTag = "drawer_closed_tab_${tab.id}",
                                 reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
+                                availableAgents = availableAgents,
                             )
                         }
                     }
@@ -667,6 +665,15 @@ fun TabSidebarBody(
         }
 
         AnimatedVisibility(visible = showSearchBar) {
+            LaunchedEffect(searchExpanded) {
+                if (searchExpanded) {
+                    try {
+                        searchFocusRequester.requestFocus()
+                    } catch (_: IllegalStateException) {
+                        // Focus target may not be attached yet during enter animation or in tests.
+                    }
+                }
+            }
             Column {
                 Spacer(Modifier.height(8.dp))
                 DrawerTabSearchField(

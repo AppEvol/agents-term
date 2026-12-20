@@ -7,6 +7,7 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,37 +78,42 @@ internal class ToolCallDetailsCache(
             inFlightJobs.remove(key)?.cancel()
             entries[key] = ToolCallDetailState.Loading
             publishLocked()
-            val job = scope.launch {
-                val result = runCatching {
-                    api.getToolCallDetails(cfg, tabId, messageId, toolCallId)
-                }
-                    .onFailure { err -> if (err is CancellationException) throw err }
-                synchronized(lock) {
-                    inFlightJobs.remove(key)
-                    result
-                        .onSuccess { tc ->
-                            entries[key] =
-                                ToolCallDetailState.Loaded(
-                                    inputJson = tc.inputJson,
-                                    output = tc.output,
-                                    status = tc.status,
+            var jobRef: Job? = null
+            val job =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    val result = runCatching {
+                        api.getToolCallDetails(cfg, tabId, messageId, toolCallId)
+                    }
+                        .onFailure { err -> if (err is CancellationException) throw err }
+                    synchronized(lock) {
+                        if (inFlightJobs[key] !== jobRef) return@synchronized
+                        inFlightJobs.remove(key)
+                        result
+                            .onSuccess { tc ->
+                                entries[key] =
+                                    ToolCallDetailState.Loaded(
+                                        inputJson = tc.inputJson,
+                                        output = tc.output,
+                                        status = tc.status,
+                                    )
+                                evictOverflowLocked()
+                            }
+                            .onFailure { err ->
+                                val msg = err.message ?: "Failed to load tool details"
+                                debugRecorder?.record(
+                                    "error",
+                                    "load_tool_details_failed",
+                                    "Failed to load tool $toolCallId for tab $tabId: $msg",
                                 )
-                            evictOverflowLocked()
-                        }
-                        .onFailure { err ->
-                            val msg = err.message ?: "Failed to load tool details"
-                            debugRecorder?.record(
-                                "error",
-                                "load_tool_details_failed",
-                                "Failed to load tool $toolCallId for tab $tabId: $msg",
-                            )
-                            entries[key] = ToolCallDetailState.Error(msg)
-                            evictOverflowLocked()
-                        }
-                    publishLocked()
+                                entries[key] = ToolCallDetailState.Error(msg)
+                                evictOverflowLocked()
+                            }
+                        publishLocked()
+                    }
                 }
-            }
+            jobRef = job
             inFlightJobs[key] = job
+            job.start()
         }
     }
 
