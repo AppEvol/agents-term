@@ -6,19 +6,23 @@ on:
       run_rust_daemon_fuzz:
         description: Whether to run Rust daemon libFuzzer + ASan targets
         type: boolean
-        required: true
+        required: false
+        default: false
       run_rust_daemon_anneal:
         description: Whether to run Anneal formal verification proofs for the Rust daemon
         type: boolean
-        required: true
+        required: false
+        default: false
       run_daemon_vm_e2e:
         description: Whether to run the multi-distro Linux VM E2E matrix
         type: boolean
-        required: true
+        required: false
+        default: false
       run_installer_tests:
         description: Whether to run the POSIX daemon installer unit tests
         type: boolean
-        required: true
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -76,14 +80,10 @@ jobs:
         run: scripts/run-anneal-checks.sh
 
   installer-tests:
-    name: Installer Tests (Python ${{ matrix.python }})
+    name: Installer Tests (Python 3.11 & 3.13)
     runs-on: ubuntu-latest
     if: inputs.run_installer_tests
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.13']
 
     steps:
       - name: Checkout repository
@@ -91,55 +91,87 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python }}
+      - name: Set up Python 3.11
         uses: ./.github/actions/setup-python
         with:
-          python-version: ${{ matrix.python }}
+          python-version: '3.11'
 
-      - name: Test the POSIX installer for the Rust VM daemon
-        env:
-          PYTHON_VERSION: ${{ matrix.python }}
+      - name: Test the POSIX installer (Python 3.11)
         run: >-
           python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir daemon/installer
-          --output allure-results/installer
+          --output allure-results/installer-py-3.11
           --parent-suite "Daemon Installer Tests"
-          --suite "Python ${PYTHON_VERSION}"
-          --variant "py${PYTHON_VERSION}"
-          --param "python=${PYTHON_VERSION}"
+          --suite "Python 3.11"
+          --variant "py3.11"
+          --param "python=3.11"
           --tag installer
 
-      - name: Upload Allure results (installer tests)
+      - name: Set up Python 3.13
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: '3.13'
+
+      - name: Test the POSIX installer (Python 3.13)
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries unittest
+          --start-dir daemon/installer
+          --output allure-results/installer-py-3.13
+          --parent-suite "Daemon Installer Tests"
+          --suite "Python 3.13"
+          --variant "py3.13"
+          --param "python=3.13"
+          --tag installer
+
+      - name: Upload Allure results (installer Python 3.11)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: allure-results-installer-py-${{ matrix.python }}
-          path: allure-results/installer/
+          name: allure-results-installer-py-3.11
+          path: allure-results/installer-py-3.11/
+          if-no-files-found: ignore
+
+      - name: Upload Allure results (installer Python 3.13)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allure-results-installer-py-3.13
+          path: allure-results/installer-py-3.13/
           if-no-files-found: ignore
 
   linux-vm-e2e:
-    name: Linux VM E2E (${{ matrix.vm.label }})
+    name: Linux VM E2E (${{ matrix.bucket.label }})
     runs-on: ubuntu-latest
     if: inputs.run_daemon_vm_e2e
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        vm:
-          - target: vm-ubuntu-2404
-            label: Ubuntu 24.04 LTS (zero-dep, curl, cron)
-          - target: vm-ubuntu-2204
-            label: Ubuntu 22.04 LTS (zero-dep, curl, cron)
-          - target: vm-debian-12
-            label: Debian 12 Bookworm (zero-dep, wget-only)
-          - target: vm-almalinux-9
-            label: AlmaLinux 9 / RHEL 9 (curl, cronie)
-          - target: vm-fedora-41
-            label: Fedora 41 (zero-dep, no cron)
-          - target: vm-amazonlinux-2023
-            label: Amazon Linux 2023 / EC2 (no cron)
-          - target: vm-alpine-321
-            label: Alpine 3.21 (musl, BusyBox ash, wget-only)
+        bucket:
+          - id: ubuntu-lts
+            label: Ubuntu 24.04 & 22.04 LTS
+            target_1: vm-ubuntu-2404
+            label_1: Ubuntu 24.04 LTS (zero-dep, curl, cron)
+            target_2: vm-ubuntu-2204
+            label_2: Ubuntu 22.04 LTS (zero-dep, curl, cron)
+            target_3: ''
+            label_3: ''
+          - id: debian-alpine
+            label: Debian 12 & Alpine 3.21
+            target_1: vm-debian-12
+            label_1: Debian 12 Bookworm (zero-dep, wget-only)
+            target_2: vm-alpine-321
+            label_2: Alpine 3.21 (musl, BusyBox ash, wget-only)
+            target_3: ''
+            label_3: ''
+          - id: rpm-distros
+            label: AlmaLinux 9, Fedora 41 & Amazon Linux 2023
+            target_1: vm-almalinux-9
+            label_1: AlmaLinux 9 / RHEL 9 (curl, cronie)
+            target_2: vm-fedora-41
+            label_2: Fedora 41 (zero-dep, no cron)
+            target_3: vm-amazonlinux-2023
+            label_3: Amazon Linux 2023 / EC2 (no cron)
 
     steps:
       - name: Checkout repository
@@ -161,37 +193,103 @@ jobs:
           chmod 755 daemon/target/x86_64-unknown-linux-musl/release/agentsterm-daemon
 
       - name: Set up Python
+        id: prep
         uses: ./.github/actions/setup-python
 
-      - name: Run headless Rust VM daemon E2E suite on ${{ matrix.vm.target }}
+      - name: Run headless Rust VM daemon E2E suite on ${{ matrix.bucket.target_1 }}
         env:
-          E2E_VM_TARGET: ${{ matrix.vm.target }}
-          VM_LABEL: ${{ matrix.vm.label }}
-          # The VM keeps its daemon recording Perfetto traces into this folder.
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ matrix.vm.target }}
+          E2E_VM_TARGET: ${{ matrix.bucket.target_1 }}
+          VM_LABEL: ${{ matrix.bucket.label_1 }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces-1/${{ matrix.bucket.target_1 }}
         run: >-
           python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir e2e/docker-vm
-          --output allure-results/docker-vm
+          --output "allure-results/docker-vm-${E2E_VM_TARGET}"
           --parent-suite "Linux VM E2E"
           --suite "${VM_LABEL}"
           --variant "${E2E_VM_TARGET}"
           --param "vm_target=${E2E_VM_TARGET}"
           --tag docker-vm-e2e
 
-      - name: Upload daemon Perfetto traces (Linux VM E2E)
+      - name: Run headless Rust VM daemon E2E suite on ${{ matrix.bucket.target_2 }}
+        if: always() && !cancelled() && steps.prep.outcome == 'success' && matrix.bucket.target_2 != ''
+        env:
+          E2E_VM_TARGET: ${{ matrix.bucket.target_2 }}
+          VM_LABEL: ${{ matrix.bucket.label_2 }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces-2/${{ matrix.bucket.target_2 }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries unittest
+          --start-dir e2e/docker-vm
+          --output "allure-results/docker-vm-${E2E_VM_TARGET}"
+          --parent-suite "Linux VM E2E"
+          --suite "${VM_LABEL}"
+          --variant "${E2E_VM_TARGET}"
+          --param "vm_target=${E2E_VM_TARGET}"
+          --tag docker-vm-e2e
+
+      - name: Run headless Rust VM daemon E2E suite on ${{ matrix.bucket.target_3 }}
+        if: always() && !cancelled() && steps.prep.outcome == 'success' && matrix.bucket.target_3 != ''
+        env:
+          E2E_VM_TARGET: ${{ matrix.bucket.target_3 }}
+          VM_LABEL: ${{ matrix.bucket.label_3 }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces-3/${{ matrix.bucket.target_3 }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries unittest
+          --start-dir e2e/docker-vm
+          --output "allure-results/docker-vm-${E2E_VM_TARGET}"
+          --parent-suite "Linux VM E2E"
+          --suite "${VM_LABEL}"
+          --variant "${E2E_VM_TARGET}"
+          --param "vm_target=${E2E_VM_TARGET}"
+          --tag docker-vm-e2e
+
+      - name: Upload daemon Perfetto traces (${{ matrix.bucket.target_1 }})
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daemon-traces-docker-vm-${{ matrix.vm.target }}
-          path: daemon-traces/
+          name: daemon-traces-docker-vm-${{ matrix.bucket.target_1 }}
+          path: daemon-traces-1/
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload Allure results (Linux VM E2E)
+      - name: Upload daemon Perfetto traces (${{ matrix.bucket.target_2 }})
+        if: always() && matrix.bucket.target_2 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-traces-docker-vm-${{ matrix.bucket.target_2 }}
+          path: daemon-traces-2/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload daemon Perfetto traces (${{ matrix.bucket.target_3 }})
+        if: always() && matrix.bucket.target_3 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-traces-docker-vm-${{ matrix.bucket.target_3 }}
+          path: daemon-traces-3/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Allure results (${{ matrix.bucket.target_1 }})
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: allure-results-docker-vm-${{ matrix.vm.target }}
-          path: allure-results/docker-vm/
+          name: allure-results-docker-vm-${{ matrix.bucket.target_1 }}
+          path: allure-results/docker-vm-${{ matrix.bucket.target_1 }}/
+          if-no-files-found: ignore
+
+      - name: Upload Allure results (${{ matrix.bucket.target_2 }})
+        if: always() && matrix.bucket.target_2 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allure-results-docker-vm-${{ matrix.bucket.target_2 }}
+          path: allure-results/docker-vm-${{ matrix.bucket.target_2 }}/
+          if-no-files-found: ignore
+
+      - name: Upload Allure results (${{ matrix.bucket.target_3 }})
+        if: always() && matrix.bucket.target_3 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: allure-results-docker-vm-${{ matrix.bucket.target_3 }}
+          path: allure-results/docker-vm-${{ matrix.bucket.target_3 }}/
           if-no-files-found: ignore

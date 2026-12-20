@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 from infra.github import wait_artifact_main
 from infra.policy.change_check import main as change_check_main
 from infra.policy.ci_gate import main as ci_gate_main
-from infra.release.build_android import build_android_unit_main, build_release_apk_main
+from infra.release.build_android import build_android_lint_main, build_android_unit_main, build_release_apk_main
 from infra.release.build_daemon import main as build_daemon_main
 from infra.release.cleanup import main as cleanup_releases_main
 from infra.release.publish import main as publish_releases_main
@@ -275,7 +275,8 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
     "is-official-release": ("Check whether VERSION designates an official release build", is_official_release_main),
     "set-build-version-env": ("Export APP_VERSION_CODE and APP_VERSION_NAME to GITHUB_ENV", set_build_version_env_main),
     "build-daemon": ("Build static Linux musl Rust daemon binaries and verify build hash", build_daemon_main),
-    "build-android-unit": ("Run Android Lint, unit tests, and build debug/benchmark APKs", build_android_unit_main),
+    "build-android-lint": ("Run Android Lint and Gradle dependency hygiene checks", build_android_lint_main),
+    "build-android-unit": ("Run Compose stability, unit tests, and build debug APK", build_android_unit_main),
     "build-release-apk": ("Build, sign, and verify the official Android release APK", build_release_apk_main),
     "verify-release-apk": ("Verify an official signed Android release APK", verify_release_apk_main),
     "publish-releases": ("Publish versioned GitHub Release and update rolling aliases", publish_releases_main),

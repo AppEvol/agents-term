@@ -100,12 +100,19 @@ def _remove_dir_if_exists(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _clean_all_outputs(repo_root: Path, *, staged_profile_dir: Optional[Path]) -> None:
-    for rel in (
+def _clean_all_outputs(
+    repo_root: Path,
+    *,
+    staged_profile_dir: Optional[Path],
+    keep_allure: bool = False,
+) -> None:
+    targets: List[Path] = [
         MACROBENCHMARK_JUNIT_DIR,
         MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-        MACROBENCHMARK_ALLURE_DIR,
-    ):
+    ]
+    if not keep_allure:
+        targets.append(MACROBENCHMARK_ALLURE_DIR)
+    for rel in targets:
         _remove_dir_if_exists(repo_root / rel)
     if staged_profile_dir is not None:
         _remove_dir_if_exists(staged_profile_dir)
@@ -594,6 +601,8 @@ def _run_prebuilt_phase(
     allure_dir: Path,
     diagnostics_dir: Path,
     repo_root: Path,
+    phase_name: str = "macrobenchmark",
+    pull_suffixes: Sequence[str] = BENCHMARK_OUTPUT_SUFFIXES,
     stream_instrument_fn: Optional[Callable[..., Tuple[int, str, InstrumentationParseResult]]] = None,
     install_fn: Optional[Callable[..., None]] = None,
     sleep_fn: Callable[[float], None] = time.sleep,
@@ -714,7 +723,7 @@ def _run_prebuilt_phase(
         initial_pull = pull_benchmark_outputs(
             MACROBENCHMARK_DEVICE_MEDIA_DIRS,
             original_dir,
-            suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+            suffixes=pull_suffixes,
             wait_fn=wait_for_device,
         )
         if initial_pull.pulled:
@@ -802,7 +811,7 @@ def _run_prebuilt_phase(
                     pull_result = pull_benchmark_outputs(
                         MACROBENCHMARK_DEVICE_MEDIA_DIRS,
                         _case_output_dir,
-                        suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+                        suffixes=pull_suffixes,
                         wait_fn=wait_for_device,
                     )
                     if pull_result.failed:
@@ -871,23 +880,23 @@ def _run_prebuilt_phase(
     pull_result = pull_benchmark_outputs(
         MACROBENCHMARK_DEVICE_MEDIA_DIRS,
         additional_output_subdir,
-        suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+        suffixes=pull_suffixes,
         wait_fn=wait_for_device,
     )
     if pull_result.pulled:
-        print(f"Pulled {len(pull_result.pulled)} macrobenchmark output file(s) via adb pull.")
+        print(f"Pulled {len(pull_result.pulled)} {phase_name} output file(s) via adb pull.")
     code = 0
     if pull_result.failed:
         for remote_path, detail in pull_result.failed:
             print(
-                f"ERROR: Failed to pull macrobenchmark output {remote_path}: {detail}",
+                f"ERROR: Failed to pull {phase_name} output {remote_path}: {detail}",
                 file=sys.stderr,
             )
         capture_failure_diagnostics(
             diagnostics_dir=diagnostics_dir,
             suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
-            label="macrobenchmark-adb-pull-failure",
-            reason=f"Failed to pull {len(pull_result.failed)} macrobenchmark output file(s) via adb pull",
+            label=f"{phase_name}-adb-pull-failure",
+            reason=f"Failed to pull {len(pull_result.failed)} {phase_name} output file(s) via adb pull",
             baseline=baseline,
             wait_timeout_seconds=15,
             device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
@@ -913,6 +922,8 @@ def run_android_macrobenchmark(
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
     disable_utp_additional_test_output: bool = True,
     generate_baseline_profile: bool = True,
+    profile_gen_only: bool = False,
+    keep_allure: bool = False,
     baseline_profile_dir: Optional[Path] = None,
     staged_profile_dir: Optional[Path] = None,
     app_apk: Optional[Path] = None,
@@ -926,9 +937,18 @@ def run_android_macrobenchmark(
     if (app_apk is None) != (test_apk is None):
         print("ERROR: --app-apk and --test-apk must be provided together", file=sys.stderr)
         return 2
+    if profile_gen_only and (not generate_baseline_profile or baseline_profile_dir is not None):
+        print(
+            "ERROR: --profile-gen-only cannot be combined with --skip-profile-gen or --baseline-profile-dir",
+            file=sys.stderr,
+        )
+        return 2
     use_prebuilt_apks = app_apk is not None and test_apk is not None
-    if use_prebuilt_apks and generate_baseline_profile and baseline_profile_dir is None:
-        print("ERROR: --app-apk/--test-apk require --skip-profile-gen (or --baseline-profile-dir)", file=sys.stderr)
+    if use_prebuilt_apks and not profile_gen_only and generate_baseline_profile and baseline_profile_dir is None:
+        print(
+            "ERROR: --app-apk/--test-apk require --skip-profile-gen, --baseline-profile-dir, or --profile-gen-only",
+            file=sys.stderr,
+        )
         return 2
     if use_prebuilt_apks:
         assert app_apk is not None and test_apk is not None
@@ -948,6 +968,7 @@ def run_android_macrobenchmark(
         _clean_all_outputs(
             repo_root,
             staged_profile_dir=resolved_staged_dir if should_generate_profile else None,
+            keep_allure=keep_allure,
         )
 
         allure_dir = repo_root / MACROBENCHMARK_ALLURE_DIR
@@ -958,25 +979,47 @@ def run_android_macrobenchmark(
         baseline: Optional[EmulatorBaseline] = None
         if should_generate_profile:
             profile_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "baseline-profile-gen"
-            profile_cmd = build_baseline_profile_gradle_command(
-                suppress_errors=suppress_errors,
-                disable_utp_additional_test_output=disable_utp_additional_test_output,
-                extra_gradle_args=extra_gradle_args,
-            )
-            code, baseline = _run_gradle_phase(
-                phase_name="baseline-profile-gen",
-                task_name=BASELINE_PROFILE_TASK,
-                cmd=profile_cmd,
-                log_path=profile_log_path,
-                junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
-                additional_output_subdir=profile_output_dir,
-                allure_dir=allure_dir,
-                diagnostics_dir=diagnostics_dir,
-                disable_utp_additional_test_output=disable_utp_additional_test_output,
-                pull_suffixes=BENCHMARK_PROFILE_SUFFIXES,
-                repo_root=repo_root,
-                sleep_fn=sleep_fn,
-            )
+            if use_prebuilt_apks:
+                assert app_apk is not None and test_apk is not None
+                profile_log_path = (
+                    repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/baseline-profile-am-instrument.log"
+                )
+                code, baseline = _run_prebuilt_phase(
+                    app_apk=app_apk,
+                    test_apk=test_apk,
+                    suppress_errors=suppress_errors,
+                    class_filter=BASELINE_PROFILE_TEST_CLASS,
+                    not_class_filter=None,
+                    log_path=profile_log_path,
+                    junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
+                    additional_output_subdir=profile_output_dir,
+                    allure_dir=allure_dir,
+                    diagnostics_dir=diagnostics_dir,
+                    repo_root=repo_root,
+                    phase_name="baseline-profile-gen",
+                    pull_suffixes=BENCHMARK_PROFILE_SUFFIXES,
+                    sleep_fn=sleep_fn,
+                )
+            else:
+                profile_cmd = build_baseline_profile_gradle_command(
+                    suppress_errors=suppress_errors,
+                    disable_utp_additional_test_output=disable_utp_additional_test_output,
+                    extra_gradle_args=extra_gradle_args,
+                )
+                code, baseline = _run_gradle_phase(
+                    phase_name="baseline-profile-gen",
+                    task_name=BASELINE_PROFILE_TASK,
+                    cmd=profile_cmd,
+                    log_path=profile_log_path,
+                    junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
+                    additional_output_subdir=profile_output_dir,
+                    allure_dir=allure_dir,
+                    diagnostics_dir=diagnostics_dir,
+                    disable_utp_additional_test_output=disable_utp_additional_test_output,
+                    pull_suffixes=BENCHMARK_PROFILE_SUFFIXES,
+                    repo_root=repo_root,
+                    sleep_fn=sleep_fn,
+                )
             if code != 0:
                 return code
 
@@ -1008,6 +1051,8 @@ def run_android_macrobenchmark(
             )
             active_profile_dir = staged.output_dir.resolve()
             _uninstall_target_package()
+            if profile_gen_only:
+                return 0
 
         benchmark_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
         if use_prebuilt_apks:
@@ -1115,6 +1160,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Skip Phase 1 unobfuscated Baseline Profile generation against :app:benchmarkProfile.",
     )
     parser.add_argument(
+        "--profile-gen-only",
+        action="store_true",
+        help="Run Phase 1 Baseline Profile generation and staging only, then exit.",
+    )
+    parser.add_argument(
+        "--keep-allure",
+        action="store_true",
+        help="Preserve existing allure-results/android-macrobenchmark files across split Phase 1 + Phase 2 runs.",
+    )
+    parser.add_argument(
         "--baseline-profile-dir",
         type=Path,
         default=None,
@@ -1156,6 +1211,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         suppress_errors=suppress_errors,
         disable_utp_additional_test_output=not args.use_utp_output_pull,
         generate_baseline_profile=not args.skip_profile_gen,
+        profile_gen_only=args.profile_gen_only,
+        keep_allure=args.keep_allure,
         baseline_profile_dir=args.baseline_profile_dir,
         staged_profile_dir=args.staged_profile_dir,
         app_apk=args.app_apk,

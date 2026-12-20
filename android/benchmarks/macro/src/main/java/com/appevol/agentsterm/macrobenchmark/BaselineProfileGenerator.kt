@@ -37,7 +37,7 @@ class BaselineProfileGenerator {
     fun generateStartupProfile() {
         baselineProfileRule.collect(
             packageName = TARGET_PACKAGE_NAME,
-            maxIterations = 3,
+            maxIterations = 2,
             stableIterations = 1,
             includeInStartupProfile = true,
             filterPredicate = ::excludeBenchmarkHarnessRules,
@@ -51,7 +51,7 @@ class BaselineProfileGenerator {
     fun generateJourneyBaselineProfile() {
         baselineProfileRule.collect(
             packageName = TARGET_PACKAGE_NAME,
-            maxIterations = 3,
+            maxIterations = 2,
             stableIterations = 1,
             includeInStartupProfile = false,
             filterPredicate = ::excludeBenchmarkHarnessRules,

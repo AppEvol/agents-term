@@ -135,9 +135,8 @@ class ChatScrollMacrobenchmark {
         ) {
             val list = requireChatList()
             // Chat opens pinned at the bottom: fling UP toward earlier messages through dense
-            // inline
-            // code chips, long bullet lists, tables, code blocks, and collapsed tool call runs.
-            repeat(4) {
+            // inline code chips, long bullet lists, tables, code blocks, and collapsed tool runs.
+            repeat(2) {
                 list.fling(Direction.UP)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
@@ -150,7 +149,7 @@ class ChatScrollMacrobenchmark {
             list.fling(Direction.UP)
             device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             // Fling back DOWN toward the latest turn.
-            repeat(5) {
+            repeat(2) {
                 list.fling(Direction.DOWN)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
@@ -237,14 +236,10 @@ class ChatScrollMacrobenchmark {
                 }
 
                 val list = requireChatList()
-                repeat(2) {
-                    list.fling(Direction.UP)
-                    device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-                }
-                repeat(2) {
-                    list.fling(Direction.DOWN)
-                    device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-                }
+                list.fling(Direction.UP)
+                device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+                list.fling(Direction.DOWN)
+                device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
         }
 

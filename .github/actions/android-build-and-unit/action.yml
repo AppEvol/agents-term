@@ -1,7 +1,8 @@
 name: Android build and unit tests
 description: >-
-  Set up Python and Android build tools, run Android Lint, JVM unit tests, and
-  APK assembly, then upload the debug APK and test/lint/golden/Allure artifacts.
+  Set up Python and Android build tools, run Compose stability checks, JVM unit
+  tests, and debug APK assembly, then upload the debug APK and
+  test/golden/Allure artifacts.
 
 inputs:
   publish-release:
@@ -33,14 +34,14 @@ runs:
         path: ~/.cache/agentsterm-tla
         key: tla-tools-${{ runner.os }}-${{ hashFiles('scripts/run-tla-checks.sh') }}
 
-    - name: Run Android Lint, unit tests and build debug & test APKs
+    - name: Run Compose stability, unit tests and build debug APK
       shell: bash
       env:
         APP_VERSION_CODE: ${{ github.run_number }}
         GITHUB_SHA_FULL: ${{ github.sha }}
         PUBLISH_RELEASE: ${{ inputs.publish-release }}
         GITHUB_REPOSITORY: ${{ github.repository }}
-      run: python3 -W error::ResourceWarning -m infra build-android-unit
+      run: python3 -W error::ResourceWarning -m infra build-android-unit --skip-lint
 
     - name: Upload debug APK
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -48,14 +49,6 @@ runs:
         name: app-debug-apk
         path: android/app/build/outputs/apk/debug/app-debug.apk
         if-no-files-found: error
-
-    - name: Upload Android Lint report
-      if: always()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: android-lint-report
-        path: android/**/build/reports/lint-results-debug.*
-        if-no-files-found: ignore
 
     - name: Upload unit test report
       if: always()

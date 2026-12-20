@@ -127,29 +127,73 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Rust VM daemon checks, tests, and static musl build
+      - name: Run Rust VM daemon unit and integration tests
         uses: ./.github/actions/rust-daemon-build-and-test
         with:
-          binary-changed: ${{ needs.change-check.outputs.binary_changed }}
+          binary-changed: 'false'
 
-  rust-daemon-suites:
-    name: Rust VM Daemon
-    needs: [change-check, rust-daemon-build-and-test]
+  rust-daemon-musl-build:
+    name: Rust VM Daemon Static Musl Build
+    runs-on: ubuntu-latest
+    needs: [change-check]
     if: >-
-      always() &&
-      !cancelled() &&
-      needs.change-check.result == 'success' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
-      (needs.change-check.outputs.run_rust_daemon_fuzz == 'true' ||
-       needs.change-check.outputs.run_rust_daemon_anneal == 'true' ||
-       needs.change-check.outputs.run_daemon_vm_e2e == 'true' ||
-       needs.change-check.outputs.run_installer_tests == 'true')
+      needs.change-check.outputs.run_rust_daemon_build == 'true' &&
+      needs.change-check.outputs.binary_changed == 'true'
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up Rust toolchain and Cargo musl cache
+        uses: ./.github/actions/setup-rust
+        with:
+          key-prefix: cargo-musl
+
+      - name: Build static musl release binaries (x86_64 and aarch64)
+        run: python3 -W error::ResourceWarning -m infra build-daemon
+
+      - name: Upload static Rust daemon binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daemon-binaries
+          path: dist-daemon/
+          if-no-files-found: error
+
+  rust-daemon-checks:
+    name: Rust VM Daemon Checks
+    needs: [change-check]
+    if: >-
+      needs.change-check.outputs.run_rust_daemon_fuzz == 'true' ||
+      needs.change-check.outputs.run_rust_daemon_anneal == 'true' ||
+      needs.change-check.outputs.run_installer_tests == 'true'
     uses: ./.github/workflows/_daemon.yml
     with:
       run_rust_daemon_fuzz: ${{ needs.change-check.outputs.run_rust_daemon_fuzz == 'true' }}
       run_rust_daemon_anneal: ${{ needs.change-check.outputs.run_rust_daemon_anneal == 'true' }}
-      run_daemon_vm_e2e: ${{ needs.change-check.outputs.run_daemon_vm_e2e == 'true' }}
+      run_daemon_vm_e2e: false
       run_installer_tests: ${{ needs.change-check.outputs.run_installer_tests == 'true' }}
+
+  rust-daemon-vm-e2e:
+    name: Rust VM Daemon E2E
+    needs: [change-check, rust-daemon-musl-build]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.change-check.result == 'success' &&
+      (needs.rust-daemon-musl-build.result == 'success' || needs.rust-daemon-musl-build.result == 'skipped') &&
+      needs.change-check.outputs.run_daemon_vm_e2e == 'true'
+    uses: ./.github/workflows/_daemon.yml
+    with:
+      run_rust_daemon_fuzz: false
+      run_rust_daemon_anneal: false
+      run_daemon_vm_e2e: true
+      run_installer_tests: false
 
   android-build-and-unit:
     name: Build APK & Unit Tests
@@ -157,7 +201,7 @@ jobs:
     needs: [change-check]
     if: needs.change-check.outputs.run_android_build == 'true'
     # Cold libghostty-vt cache rebuilds (whenever scripts/build-libghostty-vt.sh
-    # changes) compile 4 Zig static targets (~18 min) before lint + unit tests.
+    # changes) compile 4 Zig static targets (~18 min) before unit tests.
     timeout-minutes: 35
 
     steps:
@@ -166,23 +210,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Android Lint, unit tests and build debug & test APKs
+      - name: Run Compose stability, unit tests and build debug APK
         uses: ./.github/actions/android-build-and-unit
         with:
           publish-release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
           debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
 
-  android-e2e:
-    name: End-to-End Android Instrumented Tests
+  android-lint-and-health:
+    name: Android Lint & Dependency Health
     runs-on: ubuntu-latest
-    needs: [change-check, rust-daemon-build-and-test]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.change-check.result == 'success' &&
-      needs.change-check.outputs.run_android_e2e == 'true' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
-    timeout-minutes: 30
+    needs: [change-check]
+    if: needs.change-check.outputs.run_android_build == 'true'
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -190,30 +229,190 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Android E2E suite
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          ghostty-vt-cache-profile: android
+
+      - name: Run Android Lint and Gradle dependency hygiene checks
+        run: python3 -W error::ResourceWarning -m infra build-android-lint
+
+      - name: Upload Android Lint report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint-report
+          path: android/**/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
+  android-e2e-build:
+    name: Android E2E Build (x86_64)
+    runs-on: ubuntu-latest
+    needs: [change-check]
+    if: needs.change-check.outputs.run_android_e2e == 'true'
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          ghostty-vt-cache-profile: android
+
+      - name: Assemble debug app and androidTest APKs once (x86_64 only)
+        run: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
+
+      - name: Stage prebuilt Android E2E APKs
+        run: |
+          set -euo pipefail
+          mkdir -p android-e2e-apks
+          cp android/app/build/outputs/apk/debug/app-debug.apk android-e2e-apks/app-debug.apk
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk android-e2e-apks/app-debug-androidTest.apk
+
+      - name: Upload prebuilt Android E2E APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-e2e-apks
+          path: android-e2e-apks/
+          retention-days: 1
+          if-no-files-found: error
+
+  android-e2e:
+    name: End-to-End Android Instrumented Tests
+    runs-on: ubuntu-latest
+    needs: [change-check, android-e2e-build]
+    if: needs.change-check.outputs.run_android_e2e == 'true'
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Android E2E suite (Compose & mock daemon)
         uses: ./.github/actions/android-emulator-suite
         with:
           suite-id: android-e2e
           allure-suite: android-e2e
-          prebuild-script: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
-          script: python3 -m infra android-e2e -Pagentsterm.ghosttyVtAbis=x86_64
-          with-docker-vm: 'true'
-          debug-keystore: 'true'
-          cache-ghostty-vt: 'true'
+          skip-android-setup: 'true'
+          download-artifact-name: android-e2e-apks
+          download-artifact-path: android-e2e-apks
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-e2e
+            --app-apk android-e2e-apks/app-debug.apk
+            --test-apk android-e2e-apks/app-debug-androidTest.apk
+            --not-class-filter com.appevol.agentsterm.RealVmDockerE2ETest
           extra-report-artifact-name: android-e2e-test-report
           extra-report-path: android/app/build/ci-test-attempts/android-e2e/
 
-  release-apk-e2e:
-    name: Release APK E2E (R8-Minified, Non-Debuggable)
+  android-e2e-real-vm:
+    name: Android Real-VM E2E (Docker VM)
     runs-on: ubuntu-latest
-    needs: [change-check, rust-daemon-build-and-test]
+    needs: [change-check, android-e2e-build, rust-daemon-musl-build]
     if: >-
       always() &&
       !cancelled() &&
       needs.change-check.result == 'success' &&
+      needs.android-e2e-build.result == 'success' &&
       needs.change-check.outputs.run_android_e2e == 'true' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
-    timeout-minutes: 30
+      (needs.rust-daemon-musl-build.result == 'success' || needs.rust-daemon-musl-build.result == 'skipped')
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Android E2E suite (Real Docker VM)
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: android-e2e-real-vm
+          daemon-trace-suite-id: android-e2e
+          allure-suite: android-e2e
+          shard-id: real-vm
+          skip-android-setup: 'true'
+          download-artifact-name: android-e2e-apks
+          download-artifact-path: android-e2e-apks
+          with-docker-vm: 'true'
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-e2e
+            --app-apk android-e2e-apks/app-debug.apk
+            --test-apk android-e2e-apks/app-debug-androidTest.apk
+            --class-filter com.appevol.agentsterm.RealVmDockerE2ETest
+            --trace-filename android-e2e-real-vm.pftrace
+          extra-report-artifact-name: android-e2e-real-vm-test-report
+          extra-report-path: android/app/build/ci-test-attempts/android-e2e/
+
+  release-apk-e2e-build:
+    name: Release APK E2E Build (R8-Minified)
+    runs-on: ubuntu-latest
+    needs: [change-check]
+    if: needs.change-check.outputs.run_android_e2e == 'true'
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          ghostty-vt-cache-profile: android
+
+      - name: Assemble R8-minified releaseE2e APKs and verify R8 mapping
+        run: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
+
+      - name: Stage prebuilt releaseE2e APKs and R8 mapping
+        run: |
+          set -euo pipefail
+          mkdir -p release-e2e-apks
+          cp android/app/build/outputs/apk/releaseE2e/app-releaseE2e.apk release-e2e-apks/app-releaseE2e.apk
+          cp android/app/build/outputs/mapping/releaseE2e/mapping.txt release-e2e-apks/mapping.txt
+          cp android/release-e2e/build/outputs/apk/releaseE2e/release-e2e-releaseE2e.apk release-e2e-apks/release-e2e-releaseE2e.apk
+
+      - name: Upload prebuilt releaseE2e APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-e2e-apks
+          path: release-e2e-apks/
+          retention-days: 1
+          if-no-files-found: error
+
+  release-apk-e2e:
+    name: Release APK E2E (R8-Minified, Non-Debuggable)
+    runs-on: ubuntu-latest
+    needs: [change-check, release-apk-e2e-build, rust-daemon-musl-build]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.change-check.result == 'success' &&
+      needs.release-apk-e2e-build.result == 'success' &&
+      needs.change-check.outputs.run_android_e2e == 'true' &&
+      (needs.rust-daemon-musl-build.result == 'success' || needs.rust-daemon-musl-build.result == 'skipped')
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -226,11 +425,16 @@ jobs:
         with:
           suite-id: release-apk-e2e
           allure-suite: release-apk-e2e
-          prebuild-script: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
-          script: python3 -W error::ResourceWarning -m infra android-release-e2e --skip-build
+          skip-android-setup: 'true'
+          download-artifact-name: release-e2e-apks
+          download-artifact-path: release-e2e-apks
           with-docker-vm: 'true'
-          debug-keystore: 'true'
-          cache-ghostty-vt: 'true'
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-release-e2e
+            --skip-build
+            --app-apk release-e2e-apks/app-releaseE2e.apk
+            --mapping-file release-e2e-apks/mapping.txt
+            --helper-apk release-e2e-apks/release-e2e-releaseE2e.apk
 
   android-benchmarks:
     name: Android Benchmarks
@@ -248,9 +452,11 @@ jobs:
       - verification-and-tooling
       - change-check
       - rust-daemon-build-and-test
-      - rust-daemon-suites
+      - rust-daemon-checks
+      - rust-daemon-vm-e2e
       - android-build-and-unit
       - android-e2e
+      - android-e2e-real-vm
       - release-apk-e2e
       - android-benchmarks
     if: always() && !cancelled()
@@ -345,12 +551,17 @@ jobs:
       - verification-and-tooling
       - change-check
       - rust-daemon-build-and-test
-      - rust-daemon-suites
+      - rust-daemon-musl-build
+      - rust-daemon-checks
+      - rust-daemon-vm-e2e
       - android-build-and-unit
+      - android-lint-and-health
+      - android-e2e-build
       - android-e2e
+      - android-e2e-real-vm
+      - release-apk-e2e-build
       - release-apk-e2e
       - android-benchmarks
-      - allure-report
     if: always()
     timeout-minutes: 5
 
@@ -368,13 +579,19 @@ jobs:
           STATIC_CHECKS: ${{ needs.static-checks.result }}
           VERIFICATION_AND_TOOLING: ${{ needs.verification-and-tooling.result }}
           CHANGE_CHECK: ${{ needs.change-check.result }}
+          BINARY_CHANGED: ${{ needs.change-check.outputs.binary_changed }}
           RUST_DAEMON_BUILD: ${{ needs.rust-daemon-build-and-test.result }}
-          RUST_DAEMON_SUITES: ${{ needs.rust-daemon-suites.result }}
+          RUST_DAEMON_MUSL_BUILD: ${{ needs.rust-daemon-musl-build.result }}
+          RUST_DAEMON_CHECKS: ${{ needs.rust-daemon-checks.result }}
+          RUST_DAEMON_VM_E2E: ${{ needs.rust-daemon-vm-e2e.result }}
           ANDROID_BUILD_AND_UNIT: ${{ needs.android-build-and-unit.result }}
+          ANDROID_LINT_AND_HEALTH: ${{ needs.android-lint-and-health.result }}
+          ANDROID_E2E_BUILD: ${{ needs.android-e2e-build.result }}
           ANDROID_E2E: ${{ needs.android-e2e.result }}
+          ANDROID_E2E_REAL_VM: ${{ needs.android-e2e-real-vm.result }}
+          RELEASE_APK_E2E_BUILD: ${{ needs.release-apk-e2e-build.result }}
           RELEASE_APK_E2E: ${{ needs.release-apk-e2e.result }}
           ANDROID_BENCHMARKS: ${{ needs.android-benchmarks.result }}
-          ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.change-check.outputs.run_android_build }}
           RUN_ANDROID_E2E: ${{ needs.change-check.outputs.run_android_e2e }}
           RUN_ANDROID_BENCHMARKS: ${{ needs.change-check.outputs.run_android_benchmarks }}
@@ -410,9 +627,15 @@ jobs:
       - verification-and-tooling
       - change-check
       - rust-daemon-build-and-test
-      - rust-daemon-suites
+      - rust-daemon-musl-build
+      - rust-daemon-checks
+      - rust-daemon-vm-e2e
       - android-build-and-unit
+      - android-lint-and-health
+      - android-e2e-build
       - android-e2e
+      - android-e2e-real-vm
+      - release-apk-e2e-build
       - release-apk-e2e
       - android-benchmarks
       - allure-report

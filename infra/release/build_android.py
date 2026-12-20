@@ -26,11 +26,37 @@ SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official 
 # Exclude :microbenchmark here because its only source set is release androidTest, which requires
 # analyzing the release variant. CI runs :microbenchmark:projectHealth separately without ignoring
 # release so :app and the library modules avoid compiling release/benchmark/releaseE2e redundantly.
+GRADLE_LINT_AND_HEALTH_TASKS = (
+    "lintAllDebug",
+    "buildHealthDebug",
+    "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
+    "--stacktrace",
+)
+
 GRADLE_BUILD_AND_UNIT_TASKS = (
     "lintAllDebug",
     ":app:assembleDebug",
     "buildHealthDebug",
     "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
+    "-Pagentsterm.composeCompilerReports=true",
+    "--stacktrace",
+)
+
+GRADLE_COMPOSE_REPORT_TASKS = (
+    ":app:compileDebugKotlin",
+    ":ui-markdown:compileDebugKotlin",
+    ":feature-terminal:compileDebugKotlin",
+    "-Pagentsterm.composeCompilerReports=true",
+    "--stacktrace",
+)
+
+GRADLE_DEBUG_APK_TASKS = (
+    ":app:assembleDebug",
+    "--stacktrace",
+)
+
+GRADLE_DEBUG_APK_WITH_REPORTS_TASKS = (
+    ":app:assembleDebug",
     "-Pagentsterm.composeCompilerReports=true",
     "--stacktrace",
 )
@@ -59,36 +85,65 @@ def _with_repo_pythonpath(env: Dict[str, str]) -> Dict[str, str]:
     return updated
 
 
-def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
-    """Build the Android debug APK, run lint, and execute JVM unit tests with retries."""
-    parser = argparse.ArgumentParser(
-        description="Compute APK version/daemon pin env, run Android lint + debug assembly, and run JVM unit tests."
-    )
+def _stable_dev_env(env: Mapping[str, str]) -> Dict[str, str]:
+    """Return a copy of ``env`` with per-run version/daemon pin overrides stripped for cache stability."""
+    stable = dict(env)
+    for key in (
+        "APP_VERSION_CODE",
+        "APP_VERSION_NAME",
+        "AGENTSTERM_DAEMON_RELEASE_BASE_URL",
+        "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG",
+    ):
+        stable.pop(key, None)
+    return stable
+
+
+def build_android_lint_main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run Android Lint and Gradle dependency hygiene checks with stable dev BuildConfig defaults."""
+    parser = argparse.ArgumentParser(description="Run Android Lint (lintAllDebug) and Gradle dependency health checks.")
     parser.parse_args(list(argv) if argv is not None else None)
 
-    env = dict(os.environ)
-    try:
-        major_minor = read_app_major_minor(env=env)
-        publish_release = env.get("PUBLISH_RELEASE") or "false"
+    env = _stable_dev_env(os.environ)
+    lint_proc = subprocess.run(["gradle", *GRADLE_LINT_AND_HEALTH_TASKS], env=env, check=False)
+    if lint_proc.returncode != 0:
+        return lint_proc.returncode
 
+    micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=env, check=False)
+    return micro_health_proc.returncode
+
+
+def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
+    """Build the Android debug APK, run Compose stability + JVM unit tests (and optionally lint)."""
+    parser = argparse.ArgumentParser(
+        description="Compute APK version/daemon pin env, run Android unit tests, Compose stability, and debug assembly."
+    )
+    parser.add_argument(
+        "--skip-lint",
+        action="store_true",
+        help="Skip lintAllDebug and buildHealth checks (when run in a parallel CI job).",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    raw_env = dict(os.environ)
+    try:
+        major_minor = read_app_major_minor(env=raw_env)
+        publish_release = raw_env.get("PUBLISH_RELEASE") or "false"
+
+        stable_env = _stable_dev_env(raw_env)
+        apk_env = dict(stable_env)
         if publish_release == "true":
-            version_code = _require_env(env, "APP_VERSION_CODE")
-            sha_full = _require_env(env, "GITHUB_SHA_FULL")
-            github_repo = _require_env(env, "GITHUB_REPOSITORY", "when PUBLISH_RELEASE=true")
+            version_code = _require_env(raw_env, "APP_VERSION_CODE")
+            sha_full = _require_env(raw_env, "GITHUB_SHA_FULL")
+            github_repo = _require_env(raw_env, "GITHUB_REPOSITORY", "when PUBLISH_RELEASE=true")
             app_version_name = format_app_version(major_minor, version_code, sha_full)
             release_tag = f"v{app_version_name}"
             base_url = f"https://github.com/{github_repo}/releases/download/{release_tag}"
-            env["APP_VERSION_CODE"] = version_code
-            env["APP_VERSION_NAME"] = app_version_name
-            env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = base_url
-            env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
+            apk_env["APP_VERSION_CODE"] = version_code
+            apk_env["APP_VERSION_NAME"] = app_version_name
+            apk_env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = base_url
+            apk_env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
             print(f"Building release APK pinned to daemon release {base_url}", flush=True)
         else:
-            # Keep non-publishing PR/merge_group builds on Gradle's stable dev defaults
-            # (versionCode=1, versionName=<major>.<minor> from VERSION) so changing run numbers
-            # and commit SHAs do not invalidate Gradle configuration and build caches.
-            env.pop("APP_VERSION_CODE", None)
-            env.pop("APP_VERSION_NAME", None)
             version_code = "1"
             app_version_name = major_minor
     except (ValueError, OSError) as exc:
@@ -96,30 +151,54 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     print(f"Building AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
-    gradle_proc = subprocess.run(["gradle", *GRADLE_BUILD_AND_UNIT_TASKS], env=env, check=False)
-    if gradle_proc.returncode != 0:
-        return gradle_proc.returncode
+
+    # Always run unit tests, lint (when enabled), and Compose stability under stable dev BuildConfig
+    # defaults so main publish runs hit Gradle caches and populate PR-reusable cache entries.
+    if args.skip_lint:
+        pre_tasks = GRADLE_COMPOSE_REPORT_TASKS if publish_release == "true" else GRADLE_DEBUG_APK_WITH_REPORTS_TASKS
+        gradle_proc = subprocess.run(["gradle", *pre_tasks], env=stable_env, check=False)
+        if gradle_proc.returncode != 0:
+            return gradle_proc.returncode
+    else:
+        first_tasks = (
+            (*GRADLE_LINT_AND_HEALTH_TASKS[:-1], *GRADLE_COMPOSE_REPORT_TASKS)
+            if publish_release == "true"
+            else GRADLE_BUILD_AND_UNIT_TASKS
+        )
+        gradle_proc = subprocess.run(["gradle", *first_tasks], env=stable_env, check=False)
+        if gradle_proc.returncode != 0:
+            return gradle_proc.returncode
 
     compose_proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "check_compose_stability.py"), "--root", str(Path.cwd())],
-        env=_with_repo_pythonpath(env),
+        env=_with_repo_pythonpath(stable_env),
         check=False,
     )
     if compose_proc.returncode != 0:
         return compose_proc.returncode
 
-    micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=env, check=False)
-    if micro_health_proc.returncode != 0:
-        return micro_health_proc.returncode
+    if not args.skip_lint:
+        micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=stable_env, check=False)
+        if micro_health_proc.returncode != 0:
+            return micro_health_proc.returncode
 
-    # Reuse the composeCompilerReports mode from GRADLE_BUILD_AND_UNIT_TASKS so Compose modules
-    # stay UP-TO-DATE instead of recompiling compileDebugKotlin a second time for unit tests.
+    # Reuse the composeCompilerReports mode and stable dev defaults so Compose modules stay
+    # UP-TO-DATE instead of recompiling compileDebugKotlin a second time for unit tests.
     unit_proc = subprocess.run(
         [sys.executable, "-m", "infra", "android-retries", "android-unit", *GRADLE_UNIT_TEST_ARGS],
-        env=_with_repo_pythonpath(env),
+        env=_with_repo_pythonpath(stable_env),
         check=False,
     )
-    return unit_proc.returncode
+    if unit_proc.returncode != 0:
+        return unit_proc.returncode
+
+    if publish_release == "true":
+        # Stamp per-run version/daemon release pin only on the final publishable debug APK so
+        # all library modules stay UP-TO-DATE and unit/lint caches remain reusable across PRs.
+        apk_proc = subprocess.run(["gradle", *GRADLE_DEBUG_APK_TASKS], env=apk_env, check=False)
+        return apk_proc.returncode
+
+    return 0
 
 
 def _write_private_keystore(keystore_path: Path, encoded_base64: str) -> None:

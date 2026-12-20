@@ -46,7 +46,7 @@ MAX_INDEX_JSON_BYTES = 4 * 1024 * 1024
 _ZIP_MAGIC = b"PK\x03\x04"
 _GZIP_MAGIC = b"\x1f\x8b"
 _ITER_TRACE_RE = re.compile(r"^(?P<base>.+?)_iter(?P<iter>\d+)(?:_.*)?$")
-_SHARDED_APP_SUITES: Tuple[str, ...] = ("macrobenchmark", "microbenchmark")
+_SHARDED_APP_SUITES: Tuple[str, ...] = ("android-e2e", "macrobenchmark", "microbenchmark")
 
 Fetcher = Callable[[str], Optional[bytes]]
 
