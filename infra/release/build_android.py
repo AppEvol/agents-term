@@ -23,13 +23,24 @@ from infra.release.version import format_app_version, read_app_major_minor
 
 SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official Release Builds' in docs/development.md"
 
+# Exclude :microbenchmark here because its only source set is release androidTest, which requires
+# analyzing the release variant. CI runs :microbenchmark:projectHealth separately without ignoring
+# release so :app and the library modules avoid compiling release/benchmark/releaseE2e redundantly.
 GRADLE_BUILD_AND_UNIT_TASKS = (
     "lintAllDebug",
     ":app:assembleDebug",
-    "buildHealth",
+    "buildHealthDebug",
+    "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
     "-Pagentsterm.composeCompilerReports=true",
     "--stacktrace",
 )
+
+GRADLE_MICROBENCHMARK_HEALTH_TASKS = (
+    ":microbenchmark:projectHealth",
+    "--stacktrace",
+)
+
+GRADLE_UNIT_TEST_ARGS = ("-Pagentsterm.composeCompilerReports=true",)
 
 
 def _require_env(env: Mapping[str, str], name: str, hint: Optional[str] = None) -> str:
@@ -97,8 +108,14 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
     if compose_proc.returncode != 0:
         return compose_proc.returncode
 
+    micro_health_proc = subprocess.run(["gradle", *GRADLE_MICROBENCHMARK_HEALTH_TASKS], env=env, check=False)
+    if micro_health_proc.returncode != 0:
+        return micro_health_proc.returncode
+
+    # Reuse the composeCompilerReports mode from GRADLE_BUILD_AND_UNIT_TASKS so Compose modules
+    # stay UP-TO-DATE instead of recompiling compileDebugKotlin a second time for unit tests.
     unit_proc = subprocess.run(
-        [sys.executable, "-m", "infra", "android-retries", "android-unit"],
+        [sys.executable, "-m", "infra", "android-retries", "android-unit", *GRADLE_UNIT_TEST_ARGS],
         env=_with_repo_pythonpath(env),
         check=False,
     )

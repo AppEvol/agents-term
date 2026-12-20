@@ -426,6 +426,7 @@ print("BUILD SUCCESSFUL in 1s")
             self.assertIn(["shell", "wm", "dismiss-keyguard"], adb_calls)
             gradle_args = json.loads(gradle_log.read_text(encoding="utf-8"))
             self.assertIn(":app:connectedDebugAndroidTest", gradle_args)
+            self.assertIn("--rerun", gradle_args)
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmSshPort=2222", gradle_args)
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591", gradle_args)
 
@@ -558,11 +559,13 @@ sys.exit(1)
             self.assertIn(":core-data:testDebugUnitTest", calls[0])
             self.assertIn(":core-markdown:testDebugUnitTest", calls[0])
             self.assertNotIn(":microbenchmark:testDebugUnitTest", calls[0])
+            self.assertNotIn("--rerun", calls[0])
 
             retry_calls = calls[1:]
             for call in retry_calls:
                 self.assertNotIn("--continue", call)
                 self.assertNotIn(":core-markdown:testDebugUnitTest", call)
+                self.assertIn("--rerun", call)
 
             reports = [
                 json.loads(p.read_text(encoding="utf-8"))

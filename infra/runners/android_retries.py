@@ -254,12 +254,17 @@ def run_gradle(
 ) -> Tuple[Dict[Case, str], Dict[Case, ModuleTarget]]:
     suite = SUITES[tag]
     resolved_targets = list(targets) if targets is not None else resolve_targets(tag)
-    # --rerun forces only the requested test task(s), including consecutive identical filters.
+    # Force --rerun on isolated retries (attempt > 0 / selected case) and instrumented emulator
+    # runs. On attempt 0 of android-unit, omit --rerun so Gradle's build cache can restore
+    # TEST-*.xml for unchanged modules even after _clean_outputs removes prior outputs.
+    force_rerun = bool(attempt) or selected is not None or tag != "android-unit"
     command: List[str] = ["gradle", "--console=plain", "--stacktrace"]
     if len(resolved_targets) > 1:
         command.append("--continue")
     for target in resolved_targets:
-        command.extend([target.task, "--rerun"])
+        command.append(target.task)
+        if force_rerun:
+            command.append("--rerun")
     command.extend(args)
     if selected:
         if len(resolved_targets) != 1:

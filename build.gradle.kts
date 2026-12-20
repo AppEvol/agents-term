@@ -1,3 +1,6 @@
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.testing.Test
+
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 plugins {
     alias(libs.plugins.android.application) apply false
@@ -89,5 +92,63 @@ tasks.register("lintAllDebug") {
     subprojects.forEach { sub ->
         sub.plugins.withId("com.android.application") { dependsOn("${sub.path}:lintDebug") }
         sub.plugins.withId("com.android.library") { dependsOn("${sub.path}:lintDebug") }
+    }
+}
+
+// Runs dependency-analysis projectHealth across every subproject except :microbenchmark
+// (whose only source set is release androidTest, requiring release variant analysis).
+// Pair with
+// -Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile
+// so :app and the library modules do not recompile release/benchmark/releaseE2e variants.
+tasks.register("buildHealthDebug") {
+    group = "verification"
+    description =
+        "Runs dependency-analysis projectHealth across all modules except :microbenchmark."
+    subprojects.forEach { sub ->
+        if (sub.path != ":microbenchmark") {
+            sub.plugins.withId("com.autonomousapps.dependency-analysis") {
+                dependsOn("${sub.path}:projectHealth")
+            }
+        }
+    }
+}
+
+// Declare non-Kotlin external inputs read by JVM unit tests so Gradle build-cache hits on
+// testDebugUnitTest never mask changes to TLA+ specs, host JNI libraries, or build-hash scripts.
+val ghosttyHostLibFile =
+    project(":feature-terminal").layout.buildDirectory.file("ghostty-vt/host/libghostty_vt_jni.so")
+
+project(":core-sync").tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.file("specs/tla")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(rootProject.file("scripts/run-tla-checks.sh"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+project(":feature-terminal").tasks.withType<Test>().configureEach {
+    inputs.file(ghosttyHostLibFile).withPathSensitivity(PathSensitivity.NAME_ONLY)
+}
+
+// ThemeEncapsulationTest scans raw .kt sources under every module's
+// src/main/java/com/appevol/agentsterm
+// (including :macrobenchmark and :release-e2e, which are not on :app's runtime classpath).
+val themeEncapsulationSourceDirs = subprojects.mapNotNull { sub ->
+    sub.file("src/main/java/com/appevol/agentsterm")
+        .takeIf { it.isDirectory }
+        ?.let { dir ->
+            sub.name.replace('-', '_') to dir
+        }
+}
+
+project(":app").tasks.withType<Test>().configureEach {
+    inputs.file(ghosttyHostLibFile).withPathSensitivity(PathSensitivity.NAME_ONLY)
+    inputs
+        .file(rootProject.file("scripts/daemon_build_hash.py"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    themeEncapsulationSourceDirs.forEach { (subName, dir) ->
+        inputs
+            .dir(dir)
+            .withPropertyName("themeEncapsulationSource_$subName")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     }
 }
