@@ -57,13 +57,15 @@ private val MATH_SERIF_BOLD: Typeface = Typeface.create(Typeface.SERIF, Typeface
  *
  * All coordinates are in pixels: [ascent] extends upward from the baseline (`y - ascent`) and
  * [descent] extends downward (`y + descent`). [visualAscent] tracks the tight ink top above the
- * baseline so accents sit cleanly over lowercase vs uppercase letters.
+ * baseline so accents sit cleanly over lowercase vs uppercase letters. [visualDescent] tracks the
+ * tight ink bottom below the baseline so stacked lower/upper limits hug the operator glyph.
  */
 internal sealed class MathBox(
     val width: Float,
     val ascent: Float,
     val descent: Float,
     val visualAscent: Float = ascent,
+    val visualDescent: Float = descent,
 ) {
     val height: Float
         get() = ascent + descent
@@ -84,7 +86,15 @@ internal sealed class MathBox(
         ascent: Float,
         descent: Float,
         visualAscent: Float,
-    ) : MathBox(width = width, ascent = ascent, descent = descent, visualAscent = visualAscent) {
+        visualDescent: Float,
+    ) :
+        MathBox(
+            width = width,
+            ascent = ascent,
+            descent = descent,
+            visualAscent = visualAscent,
+            visualDescent = visualDescent,
+        ) {
         override fun draw(canvas: Canvas, x: Float, baselineY: Float, paints: MathDrawPaints) {
             if (text.isEmpty()) return
             val paint = paints.textPaint
@@ -174,7 +184,15 @@ internal sealed class MathBox(
         ascent: Float,
         descent: Float,
         visualAscent: Float = ascent,
-    ) : MathBox(width = width, ascent = ascent, descent = descent, visualAscent = visualAscent) {
+        visualDescent: Float = descent,
+    ) :
+        MathBox(
+            width = width,
+            ascent = ascent,
+            descent = descent,
+            visualAscent = visualAscent,
+            visualDescent = visualDescent,
+        ) {
         override fun draw(canvas: Canvas, x: Float, baselineY: Float, paints: MathDrawPaints) {
             for (i in children.indices) {
                 val child = children[i]

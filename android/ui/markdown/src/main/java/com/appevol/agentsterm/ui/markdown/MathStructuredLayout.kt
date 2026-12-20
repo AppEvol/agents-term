@@ -124,11 +124,15 @@ private fun buildDotsAccentBox(count: Int, width: Float, fontSize: Float, stroke
     return MathBox.FilledPath(path, width, ascent = r * 2f, descent = 0f)
 }
 
+private const val DELIM_OUTER_PAD_RATIO = 0.12f
+private const val MATRIX_OUTER_PAD_RATIO = 0.16f
+
 internal fun MathLayoutEngine.layoutDelimited(
     left: MathDelimiterKind,
     right: MathDelimiterKind,
     body: MathBox,
     level: Int,
+    outerPadRatio: Float = DELIM_OUTER_PAD_RATIO,
 ): MathBox {
     val fontSize = fontSizeFor(level)
     val axis = axisHeight(fontSize)
@@ -145,10 +149,12 @@ internal fun MathLayoutEngine.layoutDelimited(
     val leftWidth = delimiterWidth(left, delimHeight, fontSize)
     val rightWidth = delimiterWidth(right, delimHeight, fontSize)
     val innerPad = fontSize * 0.10f
+    val outerPad = fontSize * outerPadRatio
 
     val children = ArrayList<MathBox.Placed>(3)
     var x = 0f
     if (left != MathDelimiterKind.None) {
+        x += outerPad
         val leftPath = buildDelimiterPath(left, isLeft = true, leftWidth, topY, bottomY, stroke)
         children.add(
             MathBox.Placed(
@@ -177,7 +183,7 @@ internal fun MathLayoutEngine.layoutDelimited(
                 dy = 0f,
             ),
         )
-        x += rightWidth + fontSize * 0.06f
+        x += rightWidth + outerPad
     }
 
     return MathBox.Container(
@@ -265,7 +271,13 @@ internal fun MathLayoutEngine.layoutMatrix(node: MathNode.Matrix, level: Int): M
             ascent = -startTopY,
             descent = startTopY + totalH,
         )
-    return layoutDelimited(node.left, node.right, gridBox, level)
+    return layoutDelimited(
+        node.left,
+        node.right,
+        gridBox,
+        level,
+        outerPadRatio = MATRIX_OUTER_PAD_RATIO,
+    )
 }
 
 internal fun MathLayoutEngine.layoutAligned(node: MathNode.Aligned, level: Int): MathBox {
