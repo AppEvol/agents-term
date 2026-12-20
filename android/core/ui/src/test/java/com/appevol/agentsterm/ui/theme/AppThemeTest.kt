@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
@@ -310,6 +311,108 @@ class AppThemeTest {
     }
 
     @Test
+    fun halftoneJellyfishDarkThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        var showsBackdrop = false
+        var isDark = false
+        var lightStatusIcons = false
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.HALFTONE_JELLYFISH_DARK) {
+                palette = AppTheme.terminalPalette
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+                isDark = AppTheme.isDark
+                lightStatusIcons = AppTheme.lightStatusBarIcons
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.HalftoneJellyfishDark, palette)
+            assertTrue(showsBackdrop)
+            assertTrue(isDark)
+            assertTrue(lightStatusIcons)
+        }
+        assertEquals(
+            AppThemeId.HALFTONE_JELLYFISH_DARK,
+            AppThemeId.fromStorageKey("halftone_jellyfish_dark"),
+        )
+        assertHalftoneJellyfishContrast(HalftoneJellyfishDarkTheme, expectedIsDark = true)
+    }
+
+    @Test
+    fun halftoneJellyfishLightThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        var showsBackdrop = false
+        var isDark = true
+        var lightStatusIcons = true
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.HALFTONE_JELLYFISH_LIGHT) {
+                palette = AppTheme.terminalPalette
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+                isDark = AppTheme.isDark
+                lightStatusIcons = AppTheme.lightStatusBarIcons
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.HalftoneJellyfishLight, palette)
+            assertTrue(showsBackdrop)
+            assertEquals(false, isDark)
+            assertEquals(false, lightStatusIcons)
+        }
+        assertEquals(
+            AppThemeId.HALFTONE_JELLYFISH_LIGHT,
+            AppThemeId.fromStorageKey("halftone_jellyfish_light"),
+        )
+        assertHalftoneJellyfishContrast(HalftoneJellyfishLightTheme, expectedIsDark = false)
+    }
+
+    private fun assertHalftoneJellyfishContrast(spec: AppThemeSpec, expectedIsDark: Boolean) {
+        val scheme = spec.colorScheme
+        val chrome = spec.chrome
+        val backdrop = chrome.backdrop as Backdrop.HalftoneJellyfish
+        val texture = backdrop.texture
+        assertEquals(expectedIsDark, texture.isDark)
+        assertTrue(chrome.panesShowBackdrop)
+        assertTrue(chrome.titleBar.halftone != null)
+        assertTrue(chrome.panelHeader.halftone != null)
+
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+                texture.elevatedSurface,
+            )
+        val statuses = with(spec.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 4.5f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 4.5f)
+        assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
+        assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
+        assertTrue(contrast(texture.selectedChipContent, texture.selectedChipBg) >= 4.5f)
+        assertEquals(1f, texture.heroBackground.alpha)
+        assertTrue(contrast(texture.heroTitle, texture.heroBackground) >= 7f)
+        assertTrue(contrast(texture.heroSubtitle, texture.heroBackground) >= 4.5f)
+        assertTrue(
+            contrast(
+                texture.heroBadgeText,
+                texture.heroBadgeBg.compositeOver(texture.heroBackground),
+            ) >= 4.5f,
+        )
+    }
+
+    @Test
     fun retroDesktopThemeMaintainsReadableContrastAndTerminalPalette() {
         var palette: TerminalThemePalette? = null
         composeRule.setContent {
@@ -491,6 +594,8 @@ class AppThemeTest {
                 AppThemeId.CYBERPUNK,
                 AppThemeId.CHRISTMAS,
                 AppThemeId.GARDEN_TEA,
+                AppThemeId.HALFTONE_JELLYFISH_DARK,
+                AppThemeId.HALFTONE_JELLYFISH_LIGHT,
             )) {
             theme = id
             checked = false

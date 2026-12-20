@@ -482,3 +482,146 @@ internal val GardenTeaHeroScone = Color(0xFFD9A66A)
 internal val GardenTeaHeroSconeCrust = Color(0xFFB67E42)
 internal val GardenTeaHeroJam = Color(0xFFA83E4C)
 internal val GardenTeaHeroChinaTrim = Color(0xFF9EA89A)
+
+// Halftone Jellyfish Dark & Light: adapted from artem-kaseka/halftone-nature-theme (MIT License).
+// Dark ("Abyssal Indigo & Wisteria"): deep indigo abyss with luminous wisteria accents.
+internal val HalftoneJellyfishDarkBg = Color(0xFF08071B)
+internal val HalftoneJellyfishDarkSurface = Color(0xFF0B0924)
+internal val HalftoneJellyfishDarkSurfaceLowest = Color(0xFF050413)
+internal val HalftoneJellyfishDarkSurfaceLow = Color(0xFF0D0B28)
+internal val HalftoneJellyfishDarkSurfaceContainer = Color(0xFF110E30)
+internal val HalftoneJellyfishDarkSurfaceContainerHigh = Color(0xFF181442)
+internal val HalftoneJellyfishDarkSurfaceContainerHighest = Color(0xFF211B54)
+internal val HalftoneJellyfishDarkInk = Color(0xFFF0ECFF)
+internal val HalftoneJellyfishDarkInkMuted = Color(0xFFB3A6DC)
+internal val HalftoneJellyfishDarkInkFaint = Color(0xFF8D80BA)
+
+internal val HalftoneJellyfishDarkPrimary = Color(0xFFC6B2F5)
+internal val HalftoneJellyfishDarkOnPrimary = Color(0xFF0D0624)
+internal val HalftoneJellyfishDarkPrimaryContainer = Color(0xFF271B5C)
+internal val HalftoneJellyfishDarkOnPrimaryContainer = Color(0xFFEDE6FF)
+internal val HalftoneJellyfishDarkSecondary = Color(0xFFB99EFF)
+internal val HalftoneJellyfishDarkOnSecondary = Color(0xFF140933)
+internal val HalftoneJellyfishDarkSecondaryContainer = Color(0xFF322063)
+internal val HalftoneJellyfishDarkOnSecondaryContainer = Color(0xFFECE4FF)
+internal val HalftoneJellyfishDarkTertiary = Color(0xFF5EEAD4)
+internal val HalftoneJellyfishDarkOnTertiary = Color(0xFF042420)
+internal val HalftoneJellyfishDarkOutline = Color(0xFF5B4C96)
+internal val HalftoneJellyfishDarkOutlineVariant = Color(0xFF2D235C)
+internal val HalftoneJellyfishDarkInverseSurface = Color(0xFFECE6FF)
+internal val HalftoneJellyfishDarkInverseOnSurface = Color(0xFF0D0624)
+
+internal val HalftoneJellyfishDarkActionStart = Color(0xFF5B2FD6)
+internal val HalftoneJellyfishDarkActionEnd = Color(0xFF4320B5)
+internal val HalftoneJellyfishDarkActionBorder = Color(0xFFB99EFF)
+
+internal val HalftoneJellyfishDarkInfo = Color(0xFF7DD3FC)
+internal val HalftoneJellyfishDarkSuccess = Color(0xFF5EEAD4)
+internal val HalftoneJellyfishDarkWarning = Color(0xFFF6CF78)
+internal val HalftoneJellyfishDarkOnWarning = Color(0xFF0D0624)
+internal val HalftoneJellyfishDarkDanger = Color(0xFFFFA3B0)
+internal val HalftoneJellyfishDarkOnDanger = Color(0xFF2C050D)
+internal val HalftoneJellyfishDarkAccent = Color(0xFFF0ABFC)
+
+internal val HalftoneJellyfishDarkBarTop = Color(0xFF0C0926)
+internal val HalftoneJellyfishDarkBarBottom = Color(0xFF070618)
+internal val HalftoneJellyfishDarkHeaderTop = Color(0xFF120E36)
+internal val HalftoneJellyfishDarkHeaderBottom = Color(0xFF0B0822)
+internal val HalftoneJellyfishDarkBorder = Color(0x467C4CE8)
+internal val HalftoneJellyfishDarkBorderStrong = Color(0x6BB99EFF)
+internal val HalftoneJellyfishDarkGlow = Color(0x487C4CE8)
+internal val HalftoneJellyfishDarkSelectedChipBg = Color(0xFF2A1D66)
+internal val HalftoneJellyfishDarkSelectedChipContent = Color(0xFFEDE6FF)
+internal val HalftoneJellyfishDarkHeroBadgeBg = Color(0xFF241857)
+internal val HalftoneJellyfishDarkHeroBadgeText = Color(0xFFEDE6FF)
+internal val HalftoneJellyfishDarkHeroSubtitle = Color(0xFFC2B6EC)
+internal val HalftoneJellyfishDarkNumeralOnDark = Color(0xFFDFD4FF)
+internal val HalftoneJellyfishDarkNumeralOnLight = Color(0xFF0D0624)
+
+// Low intensity (#1A1448 abyssal indigo) to high intensity (#C8B5F5 luminous wisteria).
+internal val HalftoneJellyfishDarkTileRamp =
+    listOf(
+        Color(0xFF1A1448),
+        Color(0xFF211857),
+        Color(0xFF281C67),
+        Color(0xFF2F2176),
+        Color(0xFF3C288B),
+        Color(0xFF4D32A4),
+        Color(0xFF5F3CBE),
+        Color(0xFF7045D7),
+        Color(0xFF8254E9),
+        Color(0xFF946DEC),
+        Color(0xFFA585EF),
+        Color(0xFFB79EF2),
+        Color(0xFFC8B5F5),
+    )
+
+// Light ("Porcelain White & Deep Violet"): crisp white porcelain with deep ultraviolet ink.
+internal val HalftoneJellyfishLightBg = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightSurface = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightSurfaceLowest = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightSurfaceLow = Color(0xFFFAF8FF)
+internal val HalftoneJellyfishLightSurfaceContainer = Color(0xFFF5F1FD)
+internal val HalftoneJellyfishLightSurfaceContainerHigh = Color(0xFFEFEAFC)
+internal val HalftoneJellyfishLightSurfaceContainerHighest = Color(0xFFE5DCFA)
+internal val HalftoneJellyfishLightInk = Color(0xFF170C36)
+internal val HalftoneJellyfishLightInkMuted = Color(0xFF4F426E)
+internal val HalftoneJellyfishLightInkFaint = Color(0xFF665787)
+
+internal val HalftoneJellyfishLightPrimary = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightOnPrimary = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightPrimaryContainer = Color(0xFFE8DFFC)
+internal val HalftoneJellyfishLightOnPrimaryContainer = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightSecondary = Color(0xFF491FB0)
+internal val HalftoneJellyfishLightOnSecondary = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightSecondaryContainer = Color(0xFFEFEAFC)
+internal val HalftoneJellyfishLightOnSecondaryContainer = Color(0xFF2E126E)
+internal val HalftoneJellyfishLightTertiary = Color(0xFF0E6248)
+internal val HalftoneJellyfishLightOnTertiary = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightOutline = Color(0xFF8C78B8)
+internal val HalftoneJellyfishLightOutlineVariant = Color(0xFFD6C8F2)
+internal val HalftoneJellyfishLightInverseSurface = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightInverseOnSurface = Color(0xFFFFFFFF)
+
+internal val HalftoneJellyfishLightActionStart = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightActionEnd = Color(0xFF491FB0)
+internal val HalftoneJellyfishLightActionBorder = Color(0xFF7C4CE8)
+
+internal val HalftoneJellyfishLightInfo = Color(0xFF0A5D7A)
+internal val HalftoneJellyfishLightSuccess = Color(0xFF0E6248)
+internal val HalftoneJellyfishLightWarning = Color(0xFF984B06)
+internal val HalftoneJellyfishLightOnWarning = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightDanger = Color(0xFFB22B24)
+internal val HalftoneJellyfishLightAccent = Color(0xFF8A1D70)
+
+internal val HalftoneJellyfishLightBarTop = Color(0xFFF8F6FE)
+internal val HalftoneJellyfishLightBarBottom = Color(0xFFF1ECFD)
+internal val HalftoneJellyfishLightHeaderTop = Color(0xFFF4EFFD)
+internal val HalftoneJellyfishLightHeaderBottom = Color(0xFFEBE4FC)
+internal val HalftoneJellyfishLightBorder = Color(0x7AC4AFF5)
+internal val HalftoneJellyfishLightBorderStrong = Color(0x6B491FB0)
+internal val HalftoneJellyfishLightGlow = Color(0x287C4CE8)
+internal val HalftoneJellyfishLightSelectedChipBg = Color(0xFFE5DCFA)
+internal val HalftoneJellyfishLightSelectedChipContent = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightHeroBadgeBg = Color(0xFFEFEAFC)
+internal val HalftoneJellyfishLightHeroBadgeText = Color(0xFF240B5C)
+internal val HalftoneJellyfishLightNumeralOnDark = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightNumeralOnLight = Color(0xFF421B9E)
+
+// Low intensity (#EFEAFC pale lavender) to high intensity (#240B5C deep ultraviolet).
+internal val HalftoneJellyfishLightTileRamp =
+    listOf(
+        Color(0xFFEFEAFC),
+        Color(0xFFE5DCFA),
+        Color(0xFFD8CBF8),
+        Color(0xFFC6B2F5),
+        Color(0xFFB49AF2),
+        Color(0xFFA281EF),
+        Color(0xFF9169EC),
+        Color(0xFF7F50E9),
+        Color(0xFF6C3ED6),
+        Color(0xFF592DC2),
+        Color(0xFF471EAC),
+        Color(0xFF341382),
+        Color(0xFF240B5C),
+    )

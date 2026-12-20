@@ -32,6 +32,12 @@ enum class AppThemeId(val storageKey: String) {
     /** Sunlit English garden afternoon tea: porcelain cream, sage green, dusty rose and gilt. */
     GARDEN_TEA("garden_tea"),
 
+    /** Abyssal indigo and wisteria halftone jellyfish with glowing square tiles. */
+    HALFTONE_JELLYFISH_DARK("halftone_jellyfish_dark"),
+
+    /** Porcelain white and deep violet halftone jellyfish with crisp square tiles. */
+    HALFTONE_JELLYFISH_LIGHT("halftone_jellyfish_light"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

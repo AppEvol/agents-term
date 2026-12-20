@@ -734,5 +734,59 @@ data class TerminalThemePalette(
                         0x332012,
                     ),
             )
+
+        /** Abyssal indigo and wisteria dark terminal inspired by halftone-nature-theme (MIT). */
+        val HalftoneJellyfishDark =
+            TerminalThemePalette(
+                foregroundRgb = 0xF0ECFF,
+                backgroundRgb = 0x08071B,
+                cursorRgb = 0xC6B2F5,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x241B52,
+                        0xFFA3B0,
+                        0x5EEAD4,
+                        0xF6CF78,
+                        0x93C5FD,
+                        0xB99EFF,
+                        0x7DD3FC,
+                        0xC9BDF2,
+                        0x8D80BA,
+                        0xFB9FD4,
+                        0x7CE8B8,
+                        0xFBD38D,
+                        0x9BB8FF,
+                        0xF0ABFC,
+                        0x94EDD0,
+                        0xF0ECFF,
+                    ),
+            )
+
+        /** Porcelain white and deep violet terminal inspired by halftone-nature-theme (MIT). */
+        val HalftoneJellyfishLight =
+            TerminalThemePalette(
+                foregroundRgb = 0x170C36,
+                backgroundRgb = 0xFFFFFF,
+                cursorRgb = 0x491FB0,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x170C36,
+                        0xB22B24,
+                        0x0E6248,
+                        0x984B06,
+                        0x1B4FD8,
+                        0x491FB0,
+                        0x0A5D7A,
+                        0x564973,
+                        0x665787,
+                        0xA8195E,
+                        0x0E5A44,
+                        0x854308,
+                        0x3D1F9C,
+                        0x8A1D70,
+                        0x1B5B4F,
+                        0x240B5C,
+                    ),
+            )
     }
 }

@@ -102,6 +102,7 @@ fun ThemedAlertDialog(
                 when (backdrop) {
                     is Backdrop.CodeRain -> themedCorner(6.dp)
                     is Backdrop.CyberCircuit -> themedCorner(12.dp)
+                    is Backdrop.HalftoneJellyfish -> themedCorner(16.dp)
                     else -> themedCorner(20.dp)
                 }
             val containerColor =
@@ -110,6 +111,7 @@ fun ThemedAlertDialog(
                     is Backdrop.Botanical -> GardenTeaPorcelain
                     is Backdrop.Snowfall -> ChristmasSurfaceContainer
                     is Backdrop.CodeRain -> Hacking90sSurfaceContainer
+                    is Backdrop.HalftoneJellyfish -> backdrop.texture.elevatedSurface
                     Backdrop.Plain,
                     is Backdrop.Paper,
                     is Backdrop.Gearwork ->
@@ -118,7 +120,8 @@ fun ThemedAlertDialog(
             val border =
                 when (backdrop) {
                     is Backdrop.CyberCircuit,
-                    is Backdrop.Botanical -> null
+                    is Backdrop.Botanical,
+                    is Backdrop.HalftoneJellyfish -> null
                     is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.45f))
                     is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
                     Backdrop.Plain,
@@ -134,6 +137,12 @@ fun ThemedAlertDialog(
                     is Backdrop.CyberCircuit ->
                         Modifier.cyberpunkHudFrame(cut = 12.dp, showTicks = false)
                     is Backdrop.Botanical -> Modifier.porcelainFrame(20.dp)
+                    is Backdrop.HalftoneJellyfish ->
+                        Modifier.halftoneCardFrame(
+                            cornerRadius = themedCornerRadius(16.dp),
+                            texture = backdrop.texture,
+                            strong = true,
+                        )
                     else -> Modifier
                 }
             FramedAlertDialog(
@@ -367,15 +376,26 @@ fun ThemedFloatingPanel(
                 shadowElevation = 4.dp,
                 content = content,
             )
-        PanelStyle.Material ->
+        PanelStyle.Material -> {
+            val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
             Surface(
-                modifier = modifier,
+                modifier =
+                    if (halftone != null) {
+                        modifier.halftoneCardFrame(
+                            cornerRadius = themedCornerRadius(cornerRadius),
+                            texture = halftone,
+                            strong = true,
+                        )
+                    } else {
+                        modifier
+                    },
                 shape = shape,
                 color = popupSurfaceColor(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = popupBorderStroke(),
+                border = if (halftone != null) null else popupBorderStroke(),
                 shadowElevation = 8.dp,
                 content = content,
             )
+        }
     }
 }

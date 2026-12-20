@@ -329,6 +329,77 @@ private val GardenTeaColors =
         onError = GardenTeaOnRosewood,
     )
 
+// Abyssal indigo and wisteria inspired by artem-kaseka/halftone-nature-theme (MIT).
+private val HalftoneJellyfishDarkColors =
+    darkColorScheme(
+        primary = HalftoneJellyfishDarkPrimary,
+        onPrimary = HalftoneJellyfishDarkOnPrimary,
+        primaryContainer = HalftoneJellyfishDarkPrimaryContainer,
+        onPrimaryContainer = HalftoneJellyfishDarkOnPrimaryContainer,
+        inversePrimary = HalftoneJellyfishDarkActionStart,
+        secondary = HalftoneJellyfishDarkSecondary,
+        onSecondary = HalftoneJellyfishDarkOnSecondary,
+        secondaryContainer = HalftoneJellyfishDarkSecondaryContainer,
+        onSecondaryContainer = HalftoneJellyfishDarkOnSecondaryContainer,
+        tertiary = HalftoneJellyfishDarkTertiary,
+        onTertiary = HalftoneJellyfishDarkOnTertiary,
+        background = HalftoneJellyfishDarkBg,
+        onBackground = HalftoneJellyfishDarkInk,
+        surface = HalftoneJellyfishDarkSurface,
+        onSurface = HalftoneJellyfishDarkInk,
+        surfaceVariant = HalftoneJellyfishDarkSurfaceContainerHigh,
+        onSurfaceVariant = HalftoneJellyfishDarkInkMuted,
+        inverseSurface = HalftoneJellyfishDarkInverseSurface,
+        inverseOnSurface = HalftoneJellyfishDarkInverseOnSurface,
+        surfaceBright = HalftoneJellyfishDarkSurfaceContainerHighest,
+        surfaceDim = HalftoneJellyfishDarkBg,
+        surfaceContainerLowest = HalftoneJellyfishDarkSurfaceLowest,
+        surfaceContainerLow = HalftoneJellyfishDarkSurfaceLow,
+        surfaceContainer = HalftoneJellyfishDarkSurfaceContainer,
+        surfaceContainerHigh = HalftoneJellyfishDarkSurfaceContainerHigh,
+        surfaceContainerHighest = HalftoneJellyfishDarkSurfaceContainerHighest,
+        outline = HalftoneJellyfishDarkOutline,
+        outlineVariant = HalftoneJellyfishDarkOutlineVariant,
+        error = HalftoneJellyfishDarkDanger,
+        onError = HalftoneJellyfishDarkOnDanger,
+    )
+
+// Porcelain white and deep violet inspired by artem-kaseka/halftone-nature-theme (MIT).
+private val HalftoneJellyfishLightColors =
+    lightColorScheme(
+        primary = HalftoneJellyfishLightPrimary,
+        onPrimary = HalftoneJellyfishLightOnPrimary,
+        primaryContainer = HalftoneJellyfishLightPrimaryContainer,
+        onPrimaryContainer = HalftoneJellyfishLightOnPrimaryContainer,
+        inversePrimary = HalftoneJellyfishLightSecondary,
+        secondary = HalftoneJellyfishLightSecondary,
+        onSecondary = HalftoneJellyfishLightOnSecondary,
+        secondaryContainer = HalftoneJellyfishLightSecondaryContainer,
+        onSecondaryContainer = HalftoneJellyfishLightOnSecondaryContainer,
+        tertiary = HalftoneJellyfishLightTertiary,
+        onTertiary = HalftoneJellyfishLightOnTertiary,
+        background = HalftoneJellyfishLightBg,
+        onBackground = HalftoneJellyfishLightInk,
+        surface = HalftoneJellyfishLightSurface,
+        onSurface = HalftoneJellyfishLightInk,
+        surfaceVariant = HalftoneJellyfishLightSurfaceContainerHigh,
+        onSurfaceVariant = HalftoneJellyfishLightInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = HalftoneJellyfishLightInverseSurface,
+        inverseOnSurface = HalftoneJellyfishLightInverseOnSurface,
+        surfaceBright = HalftoneJellyfishLightSurfaceLowest,
+        surfaceDim = HalftoneJellyfishLightSurfaceContainerHighest,
+        surfaceContainerLowest = HalftoneJellyfishLightSurfaceLowest,
+        surfaceContainerLow = HalftoneJellyfishLightSurfaceLow,
+        surfaceContainer = HalftoneJellyfishLightSurfaceContainer,
+        surfaceContainerHigh = HalftoneJellyfishLightSurfaceContainerHigh,
+        surfaceContainerHighest = HalftoneJellyfishLightSurfaceContainerHighest,
+        outline = HalftoneJellyfishLightOutline,
+        outlineVariant = HalftoneJellyfishLightOutlineVariant,
+        error = HalftoneJellyfishLightDanger,
+        onError = HalftoneJellyfishLightOnPrimary,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -430,6 +501,28 @@ private val GardenTeaSemantic =
         idle = GardenTeaInkFaint,
     )
 
+private val HalftoneJellyfishDarkSemantic =
+    SemanticColors(
+        info = HalftoneJellyfishDarkInfo,
+        success = HalftoneJellyfishDarkSuccess,
+        warning = HalftoneJellyfishDarkWarning,
+        onWarning = HalftoneJellyfishDarkOnWarning,
+        danger = HalftoneJellyfishDarkDanger,
+        accent = HalftoneJellyfishDarkAccent,
+        idle = HalftoneJellyfishDarkInkFaint,
+    )
+
+private val HalftoneJellyfishLightSemantic =
+    SemanticColors(
+        info = HalftoneJellyfishLightInfo,
+        success = HalftoneJellyfishLightSuccess,
+        warning = HalftoneJellyfishLightWarning,
+        onWarning = HalftoneJellyfishLightOnWarning,
+        danger = HalftoneJellyfishLightDanger,
+        accent = HalftoneJellyfishLightAccent,
+        idle = HalftoneJellyfishLightInkFaint,
+    )
+
 private val GardenTeaTitleBarSemantic =
     SemanticColors(
         info = GardenTeaBarInfo,
@@ -504,6 +597,18 @@ private val ComicShapes =
         medium = RoundedCornerShape(ComicMaxCorner),
         large = RoundedCornerShape(ComicMaxCorner),
         extraLarge = RoundedCornerShape(ComicMaxCorner),
+    )
+
+private val HalftoneMaxCorner = 12.dp
+
+// Slightly squared modern corners matching the square-tile halftone grid.
+private val HalftoneShapes =
+    Shapes(
+        extraSmall = RoundedCornerShape(4.dp),
+        small = RoundedCornerShape(6.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(10.dp),
+        extraLarge = RoundedCornerShape(HalftoneMaxCorner),
     )
 
 /** Chrome for themes without a distinct title bar: bars are plain surfaces of the color scheme. */
@@ -1048,6 +1153,182 @@ internal val GardenTeaTheme =
         terminalPalette = TerminalThemePalette.GardenTea,
     )
 
+private val HalftoneJellyfishDarkFlatChrome =
+    flatChrome(HalftoneJellyfishDarkColors, HalftoneJellyfishDarkSemantic, isDark = true)
+
+private const val HALFTONE_DARK_NUMERAL_FLIP = 62
+private const val HALFTONE_LIGHT_NUMERAL_FLIP = 45
+
+internal val HalftoneJellyfishDarkTheme =
+    AppThemeSpec(
+        id = AppThemeId.HALFTONE_JELLYFISH_DARK,
+        isDark = true,
+        colorScheme = HalftoneJellyfishDarkColors,
+        colors = HalftoneJellyfishDarkSemantic,
+        chrome =
+            HalftoneJellyfishDarkFlatChrome.copy(
+                titleBar =
+                    HalftoneJellyfishDarkFlatChrome.titleBar.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(HalftoneJellyfishDarkBarTop, HalftoneJellyfishDarkBarBottom),
+                            ),
+                        halftone =
+                            HalftoneTrim(
+                                accent = HalftoneJellyfishDarkPrimary,
+                                secondary = HalftoneJellyfishDarkSecondary,
+                                divider = HalftoneJellyfishDarkBorderStrong,
+                            ),
+                    ),
+                panelHeader =
+                    HalftoneJellyfishDarkFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(
+                                    HalftoneJellyfishDarkHeaderTop,
+                                    HalftoneJellyfishDarkHeaderBottom,
+                                ),
+                            ),
+                        halftone =
+                            HalftoneTrim(
+                                accent = HalftoneJellyfishDarkPrimary,
+                                secondary = HalftoneJellyfishDarkSecondary,
+                                divider = HalftoneJellyfishDarkBorder,
+                                subtle = true,
+                            ),
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(
+                                    HalftoneJellyfishDarkActionStart,
+                                    HalftoneJellyfishDarkActionEnd,
+                                ),
+                            ),
+                        content = Color.White,
+                        fill = HalftoneJellyfishDarkActionStart,
+                        border = HalftoneJellyfishDarkActionBorder.copy(alpha = 0.7f),
+                    ),
+                maxCorner = HalftoneMaxCorner,
+                lightStatusBarIcons = true,
+                backdrop =
+                    Backdrop.HalftoneJellyfish(
+                        HalftoneJellyfishTexture(
+                            isDark = true,
+                            tileRamp = HalftoneJellyfishDarkTileRamp,
+                            numeralOnDarkTile = HalftoneJellyfishDarkNumeralOnDark,
+                            numeralOnLightTile = HalftoneJellyfishDarkNumeralOnLight,
+                            numeralFlipAt = HALFTONE_DARK_NUMERAL_FLIP,
+                            glow = HalftoneJellyfishDarkGlow,
+                            border = HalftoneJellyfishDarkBorder,
+                            borderStrong = HalftoneJellyfishDarkBorderStrong,
+                            elevatedSurface = HalftoneJellyfishDarkSurfaceContainer,
+                            selectedChipBg = HalftoneJellyfishDarkSelectedChipBg,
+                            selectedChipContent = HalftoneJellyfishDarkSelectedChipContent,
+                            heroBackground = HalftoneJellyfishDarkBg,
+                            heroBadgeBg = HalftoneJellyfishDarkHeroBadgeBg,
+                            heroBadgeText = HalftoneJellyfishDarkHeroBadgeText,
+                            heroTitle = HalftoneJellyfishDarkInk,
+                            heroSubtitle = HalftoneJellyfishDarkHeroSubtitle,
+                        ),
+                    ),
+            ),
+        typography = AgentsTermTypography,
+        shapes = HalftoneShapes,
+        terminalPalette = TerminalThemePalette.HalftoneJellyfishDark,
+    )
+
+private val HalftoneJellyfishLightFlatChrome =
+    flatChrome(HalftoneJellyfishLightColors, HalftoneJellyfishLightSemantic, isDark = false)
+
+internal val HalftoneJellyfishLightTheme =
+    AppThemeSpec(
+        id = AppThemeId.HALFTONE_JELLYFISH_LIGHT,
+        isDark = false,
+        colorScheme = HalftoneJellyfishLightColors,
+        colors = HalftoneJellyfishLightSemantic,
+        chrome =
+            HalftoneJellyfishLightFlatChrome.copy(
+                titleBar =
+                    HalftoneJellyfishLightFlatChrome.titleBar.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(
+                                    HalftoneJellyfishLightBarTop,
+                                    HalftoneJellyfishLightBarBottom,
+                                ),
+                            ),
+                        content = HalftoneJellyfishLightPrimary,
+                        mutedContent = HalftoneJellyfishLightInkMuted,
+                        halftone =
+                            HalftoneTrim(
+                                accent = HalftoneJellyfishLightSecondary,
+                                secondary = HalftoneJellyfishLightPrimary,
+                                divider = HalftoneJellyfishLightBorderStrong,
+                            ),
+                    ),
+                panelHeader =
+                    HalftoneJellyfishLightFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(
+                                    HalftoneJellyfishLightHeaderTop,
+                                    HalftoneJellyfishLightHeaderBottom,
+                                ),
+                            ),
+                        content = HalftoneJellyfishLightInk,
+                        mutedContent = HalftoneJellyfishLightInkMuted,
+                        halftone =
+                            HalftoneTrim(
+                                accent = HalftoneJellyfishLightSecondary,
+                                secondary = HalftoneJellyfishLightPrimary,
+                                divider = HalftoneJellyfishLightBorder,
+                                subtle = true,
+                            ),
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(
+                                    HalftoneJellyfishLightActionStart,
+                                    HalftoneJellyfishLightActionEnd,
+                                ),
+                            ),
+                        content = Color.White,
+                        fill = HalftoneJellyfishLightActionStart,
+                        border = HalftoneJellyfishLightActionBorder.copy(alpha = 0.55f),
+                    ),
+                maxCorner = HalftoneMaxCorner,
+                lightStatusBarIcons = false,
+                backdrop =
+                    Backdrop.HalftoneJellyfish(
+                        HalftoneJellyfishTexture(
+                            isDark = false,
+                            tileRamp = HalftoneJellyfishLightTileRamp,
+                            numeralOnDarkTile = HalftoneJellyfishLightNumeralOnDark,
+                            numeralOnLightTile = HalftoneJellyfishLightNumeralOnLight,
+                            numeralFlipAt = HALFTONE_LIGHT_NUMERAL_FLIP,
+                            glow = HalftoneJellyfishLightGlow,
+                            border = HalftoneJellyfishLightBorder,
+                            borderStrong = HalftoneJellyfishLightBorderStrong,
+                            elevatedSurface = HalftoneJellyfishLightSurfaceLow,
+                            selectedChipBg = HalftoneJellyfishLightSelectedChipBg,
+                            selectedChipContent = HalftoneJellyfishLightSelectedChipContent,
+                            heroBackground = HalftoneJellyfishLightBg,
+                            heroBadgeBg = HalftoneJellyfishLightHeroBadgeBg,
+                            heroBadgeText = HalftoneJellyfishLightHeroBadgeText,
+                            heroTitle = HalftoneJellyfishLightInk,
+                            heroSubtitle = HalftoneJellyfishLightInkMuted,
+                        ),
+                    ),
+            ),
+        typography = AgentsTermTypography,
+        shapes = HalftoneShapes,
+        terminalPalette = TerminalThemePalette.HalftoneJellyfishLight,
+    )
+
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
@@ -1060,5 +1341,7 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.CYBERPUNK -> CyberpunkTheme
         AppThemeId.CHRISTMAS -> ChristmasTheme
         AppThemeId.GARDEN_TEA -> GardenTeaTheme
+        AppThemeId.HALFTONE_JELLYFISH_DARK -> HalftoneJellyfishDarkTheme
+        AppThemeId.HALFTONE_JELLYFISH_LIGHT -> HalftoneJellyfishLightTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

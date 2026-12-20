@@ -69,6 +69,7 @@ fun Modifier.screenBackdrop(): Modifier {
         is Backdrop.CyberCircuit -> cyberpunkBackdrop(background, backdrop.texture)
         is Backdrop.Snowfall -> snowfallBackdrop(background, backdrop.texture)
         is Backdrop.Botanical -> botanicalBackdrop(background, backdrop.texture)
+        is Backdrop.HalftoneJellyfish -> halftoneJellyfishBackdrop(background, backdrop.texture)
     }
 }
 
