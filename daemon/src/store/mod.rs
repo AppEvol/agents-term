@@ -696,7 +696,8 @@ impl StateStore {
                     )
                 }
                 None => {
-                    let dedup = TabMutationDedup::rebuild(&[], &tab.queued_messages);
+                    let dedup =
+                        TabMutationDedup::rebuild(&[] as &[ChatMessage], &tab.queued_messages);
                     TabMessageSlot::from_loaded(
                         is_open,
                         Vec::new(),
@@ -795,7 +796,7 @@ impl StateStore {
     }
 
     pub fn list_tabs(&self) -> TabsResponse {
-        let (mut result, pruned) = {
+        let (result, pruned) = {
             let mut idx = lock_or_recover(&self.index);
             let pruned = prune_closed_tabs_locked(&mut idx, now_ms());
             if !pruned.removed_ids.is_empty() {
@@ -816,8 +817,6 @@ impl StateStore {
                 pruned.changed,
             )
         };
-        // Avoid unused mut warning while keeping hydration clear.
-        let _ = &mut result;
         if pruned {
             self.schedule_save();
         }
@@ -1421,6 +1420,38 @@ impl StateStore {
         Some((updated, popped))
     }
 
+    pub fn active_tab_id(&self) -> Option<String> {
+        lock_or_recover(&self.index).active_tab_id.clone()
+    }
+
+    /// Removes a newly created tab that failed to finish initializing without recording it in
+    /// `closed_tabs`, restoring `restore_active_tab_id` if it is still open.
+    pub fn discard_tab(&self, tab_id: &str, restore_active_tab_id: Option<&str>) {
+        let removed = {
+            let mut idx = lock_or_recover(&self.index);
+            let Some(pos) = idx.tabs.iter().position(|t| t.id == tab_id) else {
+                return;
+            };
+            let tab = idx.tabs.remove(pos);
+            for q in tab.queued_messages {
+                idx.queued_skill_instructions.remove(&q.id);
+            }
+            if idx.active_tab_id.as_deref() == Some(tab_id) {
+                let restored = restore_active_tab_id
+                    .filter(|id| idx.tabs.iter().any(|t| t.id == *id))
+                    .map(str::to_string)
+                    .or_else(|| idx.tabs.last().map(|t| t.id.clone()));
+                idx.set_active_tab_id(restored);
+            }
+            self.messages.remove_tabs(&[tab_id.to_string()]);
+            idx.mark_index_dirty();
+            true
+        };
+        if removed {
+            self.schedule_save();
+        }
+    }
+
     pub fn delete_tab(&self, tab_id: &str) -> Option<(ClosedTabSummary, Vec<String>)> {
         let archived = {
             let mut idx = lock_or_recover(&self.index);
@@ -1841,31 +1872,6 @@ impl StateStore {
         Some(seq)
     }
 
-    pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) -> Option<u64> {
-        let (seq, should_wake) = {
-            let mut idx = lock_or_recover(&self.index);
-            if !idx.tabs.iter().any(|t| t.id == tab_id) {
-                return None;
-            }
-            let slot = self.messages.get_or_insert_open(tab_id);
-            let mut state = lock_or_recover(&slot.state);
-            let seq = slot.bump_seq_locked(&state);
-            let msg_id = updated.id.clone();
-            state.replace_or_push(updated, seq);
-            sync_tab_message_meta(&mut idx.tabs, tab_id, &state.messages);
-            if let Some(tab) = idx.tabs.iter_mut().find(|t| t.id == tab_id) {
-                tab.seq = seq;
-            }
-            let wake = state.mark_msg_dirty(msg_id, SAVE_DEBOUNCE);
-            slot.set_dirty_hint(true);
-            (seq, wake)
-        };
-        if should_wake {
-            self.schedule_save();
-        }
-        Some(seq)
-    }
-
     /// Inspects a stored message in-place under only the target tab's `TabMessageSlot` lock,
     /// avoiding a full `ChatMessage` clone or `WorkspaceIndex` lock.
     pub fn inspect_message<R>(
@@ -1926,6 +1932,19 @@ impl StateStore {
         message_id: &str,
         f: impl FnOnce(&mut ChatMessage) -> R,
     ) -> Option<(ChatMessage, u64, R)> {
+        self.update_message_if(tab_id, message_id, |msg| Some(f(msg)))
+    }
+
+    /// Mutates a persisted message in place only when `f` returns `Some(R)`.
+    ///
+    /// Returns `None` without bumping `seq` or marking the tab dirty when the tab/message is
+    /// missing, closed, or `f` returns `None`.
+    pub fn update_message_if<R>(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut ChatMessage) -> Option<R>,
+    ) -> Option<(ChatMessage, u64, R)> {
         let slot = self.messages.get(tab_id)?;
         let (updated, seq, extra, should_wake) = {
             let mut state = lock_or_recover(&slot.state);
@@ -1933,12 +1952,12 @@ impl StateStore {
                 return None;
             }
             let pos = state.find_msg_pos(message_id)?;
-            let seq = slot.bump_seq_locked(&state);
             let (cloned, extra) = {
                 let msg = Arc::make_mut(&mut state.messages[pos]);
-                let extra = f(msg);
+                let extra = f(msg)?;
                 (msg.clone(), extra)
             };
+            let seq = slot.bump_seq_locked(&state);
             let len = state.messages.len();
             if state.message_seqs.len() < len {
                 state.message_seqs.resize(len, 0);

@@ -360,7 +360,7 @@ fn list_debug_dumps() -> DebugDumpsListResponse {
     if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == "latest" {
+            if name == "latest" || name.starts_with('.') {
                 continue;
             }
             let Ok(ft) = entry.file_type() else { continue };
@@ -384,7 +384,7 @@ fn list_debug_dumps() -> DebugDumpsListResponse {
         }
     }
     dumps.sort_by(|a, b| b.dir_name.cmp(&a.dir_name));
-    dumps.truncate(25);
+    dumps.truncate(MAX_DEBUG_DUMPS);
     DebugDumpsListResponse {
         root: root.to_string_lossy().into_owned(),
         dumps,

@@ -31,10 +31,11 @@ use super::verify::{
     validate_build_hash, validate_version_tag, verify_sha256_signature, TEST_SIGNING_PUBKEY_ENV,
 };
 use super::{
-    LastUpdateError, PendingUpdate, PrevMeta, RestartPlan, StagedBinary, TempDirGuard,
-    COMMAND_CAPTURE_MAX_BYTES, DEFAULT_ROLLBACK_WATCH_TIMEOUT_SECS, DOWNLOAD_MAX_TIMEOUT,
-    VERIFY_BINARY_TIMEOUT, WGET_IO_TIMEOUT_SECS,
+    LastUpdateError, PendingUpdate, PrevMeta, RestartPlan, StagedBinary, COMMAND_CAPTURE_MAX_BYTES,
+    DEFAULT_ROLLBACK_WATCH_TIMEOUT_SECS, DOWNLOAD_MAX_TIMEOUT, VERIFY_BINARY_TIMEOUT,
+    WGET_IO_TIMEOUT_SECS,
 };
+use crate::sys::util::TempDirGuard;
 
 pub fn is_self_update_supported() -> bool {
     !env_is_one("AGENTSTERM_DISABLE_SELF_UPDATE")

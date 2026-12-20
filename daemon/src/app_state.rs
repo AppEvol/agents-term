@@ -367,16 +367,8 @@ impl AppStateBroker {
             .rev()
             .find(|c| c.hello.as_ref().map(|h| h.enabled).unwrap_or(false))
             .copied();
-        let control_client = clients
-            .iter()
-            .rev()
-            .find(|c| {
-                c.hello
-                    .as_ref()
-                    .map(|h| h.enabled && h.control_enabled)
-                    .unwrap_or(false)
-            })
-            .copied();
+        let control_client =
+            ready_client.filter(|c| c.hello.as_ref().map(|h| h.control_enabled).unwrap_or(false));
         let reason = if ready_client.is_some() {
             None
         } else if clients.is_empty() {
@@ -390,12 +382,10 @@ impl AppStateBroker {
             None
         } else if let Some(r) = reason {
             Some(r)
-        } else if clients.iter().any(|c| {
-            c.hello
-                .as_ref()
-                .map(|h| !h.control_commands.is_empty())
-                .unwrap_or(false)
-        }) {
+        } else if ready_client
+            .and_then(|c| c.hello.as_ref())
+            .is_some_and(|h| !h.control_commands.is_empty())
+        {
             Some("control_disabled")
         } else {
             Some("unsupported_app")
@@ -768,5 +758,29 @@ mod tests {
         let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "inspection_disabled");
         assert!(started.elapsed() < Duration::from_millis(4_000));
+    }
+
+    #[tokio::test]
+    async fn status_control_ready_tracks_active_ready_client() {
+        let broker = AppStateBroker::with_hello_grace(0);
+        let (tx1, _rx1) = mpsc::channel(32);
+        let id1 = broker.add_socket(tx1);
+        broker.handle_message(
+            id1,
+            r#"{"type":"app_hello","reporter":{"enabled":true,"controlEnabled":true,"controlCommands":["tap"]}}"#,
+        );
+        let (tx2, _rx2) = mpsc::channel(32);
+        let id2 = broker.add_socket(tx2);
+        broker.handle_message(
+            id2,
+            r#"{"type":"app_hello","reporter":{"enabled":true,"controlEnabled":false,"controlCommands":["tap"]}}"#,
+        );
+
+        let status = broker.status();
+        assert!(status.ready);
+        assert!(!status.control_ready);
+        assert_eq!(status.control_reason.as_deref(), Some("control_disabled"));
+        let err = broker.request("tap", json!({}), 1_000).await.unwrap_err();
+        assert_eq!(err.code, "control_disabled");
     }
 }

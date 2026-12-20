@@ -830,11 +830,20 @@ impl ReminderStore {
             let mut staged = inner.notes.clone();
             let removed = staged.remove(pos);
             let mut staged_deletes = inner.pending_deletes.clone();
-            if record_pending_delete && !staged_deletes.iter().any(|d| d == id) {
+            let added_pending_delete =
+                record_pending_delete && !staged_deletes.iter().any(|d| d == id);
+            if added_pending_delete {
                 staged_deletes.push(id.to_string());
-                persist_pending_deletes(&self.pending_deletes_path, &staged_deletes)?;
             }
             persist_notes(&self.notes_path, &staged)?;
+            if added_pending_delete {
+                if let Err(err) =
+                    persist_pending_deletes(&self.pending_deletes_path, &staged_deletes)
+                {
+                    let _ = persist_notes(&self.notes_path, &inner.notes);
+                    return Err(err);
+                }
+            }
             inner.notes = staged;
             inner.pending_deletes = staged_deletes;
             removed
@@ -1937,5 +1946,49 @@ mod tests {
         assert!(media::read_media_in(store.media_dir(), &html).is_some());
         store.delete(&note.id, None).unwrap();
         assert!(media::read_media_in(store.media_dir(), &html).is_none());
+    }
+
+    #[test]
+    fn delete_persists_notes_before_pending_deletes_and_rolls_back_on_failure() {
+        let _guard = failpoint::env_lock();
+        let tmp = crate::sys::util::TempDirGuard::new("agentsterm-rem-store-del-order");
+        let dir = tmp.join("reminders");
+        let store = ReminderStore::load_in(dir.clone(), &HashSet::new());
+        let (note, _) = store.create(create_req("Keep On Failure"), None).unwrap();
+        store
+            .checkout_notes_for_tab("tab-agent", &[], std::slice::from_ref(&note.id))
+            .unwrap();
+        let notes_path = dir.join("notes.jsonl");
+        let deletes_path = dir.join("pending_deletes.json");
+
+        // Failure writing notes.jsonl must not record a tombstone in pending_deletes.json.
+        let res = {
+            let _fp = failpoint::arm(
+                "atomic_write.before_rename",
+                &notes_path,
+                failpoint::FailAction::Errno(libc::EIO),
+            );
+            store.delete(&note.id, Some("tab-agent"))
+        };
+        assert!(matches!(res, Err(ReminderStoreError::Io(_))));
+        assert!(store.pending_deleted_ids().is_empty());
+        assert!(!deletes_path.exists());
+        assert!(store.get(&note.id).is_some());
+
+        // Failure writing pending_deletes.json must roll back notes.jsonl so disk matches memory.
+        let res = {
+            let _fp = failpoint::arm(
+                "atomic_write.before_rename",
+                &deletes_path,
+                failpoint::FailAction::Errno(libc::EIO),
+            );
+            store.delete(&note.id, Some("tab-agent"))
+        };
+        assert!(matches!(res, Err(ReminderStoreError::Io(_))));
+        assert!(store.pending_deleted_ids().is_empty());
+        assert!(store.get(&note.id).is_some());
+        let reloaded = ReminderStore::load_in(dir, &HashSet::new());
+        assert!(reloaded.get(&note.id).is_some());
+        assert!(reloaded.pending_deleted_ids().is_empty());
     }
 }

@@ -21,7 +21,7 @@ impl StateStore {
     /// Appends one or more unique persistent note IDs to an open non-shell tab's `attached_note_ids`.
     /// Returns `None` if the tab does not exist or is a shell tab.
     pub fn attach_notes_to_tab(&self, tab_id: &str, note_ids: &[String]) -> Option<TabRecord> {
-        let mut updated = {
+        let (mut updated, changed) = {
             let mut idx = lock_or_recover(&self.index);
             let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             if tab.is_shell() {
@@ -39,19 +39,21 @@ impl StateStore {
                 tab.updated_at = now_ms();
                 let cloned = tab.clone();
                 idx.mark_index_dirty();
-                cloned
+                (cloned, true)
             } else {
-                tab.clone()
+                (tab.clone(), false)
             }
         };
         self.messages.hydrate_tab_seq(&mut updated);
-        self.schedule_save();
+        if changed {
+            self.schedule_save();
+        }
         Some(updated)
     }
 
     /// Removes a single persistent note ID from an open tab's `attached_note_ids`.
     pub fn detach_note_from_tab(&self, tab_id: &str, note_id: &str) -> Option<TabRecord> {
-        let mut updated = {
+        let (mut updated, changed) = {
             let mut idx = lock_or_recover(&self.index);
             let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
             let before = tab.attached_note_ids.len();
@@ -60,13 +62,15 @@ impl StateStore {
                 tab.updated_at = now_ms();
                 let cloned = tab.clone();
                 idx.mark_index_dirty();
-                cloned
+                (cloned, true)
             } else {
-                tab.clone()
+                (tab.clone(), false)
             }
         };
         self.messages.hydrate_tab_seq(&mut updated);
-        self.schedule_save();
+        if changed {
+            self.schedule_save();
+        }
         Some(updated)
     }
 }

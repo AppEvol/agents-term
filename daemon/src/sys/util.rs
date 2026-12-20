@@ -63,12 +63,10 @@ impl<T> MutexExt<T> for Mutex<T> {
     }
 }
 
-/// RAII guard for a scratch directory under `std::env::temp_dir()` in unit tests.
+/// RAII guard for a scratch directory, removing it automatically on drop (including on panics).
 ///
-/// Removes the directory automatically on drop (including on assertion panics). When stored in a
-/// test struct alongside a `StateStore` or `AgentRunner`, declare this field **last** so the store
-/// joins its writer thread before the directory is removed.
-#[cfg(test)]
+/// When stored in a test struct alongside a `StateStore` or `AgentRunner`, declare this field
+/// **last** so the store joins its writer thread before the directory is removed.
 pub(crate) struct TempDirGuard(pub(crate) std::path::PathBuf);
 
 #[cfg(test)]
@@ -97,7 +95,6 @@ impl TempDirGuard {
     }
 }
 
-#[cfg(test)]
 impl std::ops::Deref for TempDirGuard {
     type Target = std::path::Path;
 
@@ -106,21 +103,18 @@ impl std::ops::Deref for TempDirGuard {
     }
 }
 
-#[cfg(test)]
 impl AsRef<std::path::Path> for TempDirGuard {
     fn as_ref(&self) -> &std::path::Path {
         &self.0
     }
 }
 
-#[cfg(test)]
 impl AsRef<std::ffi::OsStr> for TempDirGuard {
     fn as_ref(&self) -> &std::ffi::OsStr {
         self.0.as_os_str()
     }
 }
 
-#[cfg(test)]
 impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -207,6 +201,52 @@ pub fn rand_hex(n_bytes: usize) -> String {
     let mut buf = vec![0u8; n_bytes];
     fill_random_bytes(&mut buf);
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Returns at most the first 12 Unicode scalar values of `s` without panicking on UTF-8 boundaries.
+pub fn short_hash(s: &str) -> &str {
+    match s.char_indices().nth(12) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+/// Escapes special characters for double-quoted XML-style prompt attributes.
+pub fn escape_xml_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Truncates `text` to at most `max_chars` Unicode scalar values, appending `…` if truncated.
+pub fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut chars = text.chars();
+    let mut out = String::new();
+    for _ in 0..max_chars {
+        match chars.next() {
+            Some(ch) => out.push(ch),
+            None => return out,
+        }
+    }
+    if chars.next().is_some() {
+        out.pop();
+        let mut res = out.trim_end().to_string();
+        res.push('…');
+        res
+    } else {
+        out
+    }
 }
 
 /// Percent-encodes `input` per RFC 3986, leaving unreserved bytes (`A-Za-z0-9-_.~`) untouched
@@ -1316,5 +1356,23 @@ mod tests {
         assert_eq!(percent_encode("中文"), "%E4%B8%AD%E6%96%87");
         assert_eq!(percent_encode("🚀"), "%F0%9F%9A%80");
         assert_eq!(percent_encode("::1"), "%3A%3A1");
+    }
+
+    #[test]
+    fn short_hash_and_text_helpers_respect_utf8_boundaries() {
+        assert_eq!(short_hash("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_hash("abc"), "abc");
+        let accented = "é".repeat(15);
+        assert_eq!(short_hash(&accented), "é".repeat(12).as_str());
+        let emoji = "🚀".repeat(5);
+        assert_eq!(short_hash(&emoji), emoji.as_str());
+
+        assert_eq!(
+            escape_xml_attr(r#"a&b<"c">"#),
+            "a&amp;b&lt;&quot;c&quot;&gt;"
+        );
+        assert_eq!(truncate_chars_with_ellipsis("hello world", 0), "");
+        assert_eq!(truncate_chars_with_ellipsis("hello", 5), "hello");
+        assert_eq!(truncate_chars_with_ellipsis("hello world", 7), "hello…");
     }
 }

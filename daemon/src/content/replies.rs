@@ -7,6 +7,7 @@
 
 use crate::content::attachments::attachments_label;
 use crate::protocol::{ChatMessage, MessageReplyRef, MessageRole, PinnedMessageSummary};
+use crate::sys::util::{escape_xml_attr, truncate_chars_with_ellipsis};
 
 /// Maximum characters stored in a compact preview (`MessageReplyRef.preview` /
 /// `PinnedMessageSummary.preview`).
@@ -36,29 +37,6 @@ pub fn normalize_reply_to_message_id(raw: Option<&str>) -> Result<Option<String>
         return Err("replyToMessageId contains invalid characters");
     }
     Ok(Some(trimmed.to_string()))
-}
-
-fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let mut chars = text.chars();
-    let mut out = String::new();
-    for _ in 0..max_chars {
-        match chars.next() {
-            Some(ch) => out.push(ch),
-            None => return out,
-        }
-    }
-    if chars.next().is_some() {
-        out.pop();
-        let trimmed = out.trim_end();
-        let mut res = trimmed.to_string();
-        res.push('…');
-        res
-    } else {
-        out
-    }
 }
 
 /// Builds a compact single-line preview for a chat message (for reply cards and pinned banners).
@@ -136,20 +114,6 @@ pub fn message_reply_excerpt(msg: &ChatMessage) -> String {
     } else {
         truncate_chars_with_ellipsis(raw, MAX_REPLY_PROMPT_CHARS)
     }
-}
-
-fn escape_xml_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fn role_label(role: MessageRole) -> &'static str {

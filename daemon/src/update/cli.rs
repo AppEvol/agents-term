@@ -59,7 +59,7 @@ pub(super) fn run_rollback_watch(
                     clear_pending_update();
                     log_info(&format!(
                         "rollback-watch confirmed target build {} is healthy on {probe_host}:{port}",
-                        &target_hash[..target_hash.len().min(12)]
+                        crate::sys::util::short_hash(&target_hash)
                     ));
                     return 0;
                 }
@@ -77,8 +77,8 @@ pub(super) fn run_rollback_watch(
                 }
                 last_err = format!(
                     "daemon reported build {}, expected {}",
-                    &got[..got.len().min(12)],
-                    &target_hash[..target_hash.len().min(12)]
+                    crate::sys::util::short_hash(got),
+                    crate::sys::util::short_hash(&target_hash)
                 );
             }
             Err(err) => {
@@ -88,7 +88,7 @@ pub(super) fn run_rollback_watch(
         thread::sleep(Duration::from_millis(300));
     }
 
-    let short_target = &target_hash[..target_hash.len().min(12)];
+    let short_target = crate::sys::util::short_hash(&target_hash);
     let reason = format!(
         "Updated daemon ({short_target}) failed to become healthy within {timeout_secs}s ({last_err}); automatically rolled back to previous build."
     );
@@ -144,68 +144,149 @@ pub(super) fn run_rollback_watch(
     1
 }
 
+struct UpdateCliArgs {
+    version: Option<String>,
+    expected_hash: Option<String>,
+    stage_only: bool,
+    force: bool,
+    host: Option<String>,
+    port_override: Option<u16>,
+    help: bool,
+}
+
+fn next_required_cli_value<'a>(
+    args: &'a [String],
+    i: &mut usize,
+    flag: &str,
+) -> Result<&'a str, String> {
+    if *i + 1 >= args.len() {
+        return Err(format!("{flag} requires a value"));
+    }
+    *i += 1;
+    Ok(args[*i].as_str())
+}
+
+fn parse_update_cli_args(args: &[String]) -> Result<UpdateCliArgs, String> {
+    let mut out = UpdateCliArgs {
+        version: None,
+        expected_hash: None,
+        stage_only: false,
+        force: false,
+        host: None,
+        port_override: None,
+        help: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-h" || arg == "--help" {
+            out.help = true;
+            return Ok(out);
+        } else if arg == "--expected-hash" {
+            out.expected_hash =
+                Some(next_required_cli_value(args, &mut i, "--expected-hash")?.to_string());
+        } else if let Some(v) = arg.strip_prefix("--expected-hash=") {
+            out.expected_hash = Some(v.to_string());
+        } else if arg == "--stage-only" {
+            out.stage_only = true;
+        } else if arg == "--force" {
+            out.force = true;
+        } else if arg == "--host" {
+            out.host = Some(next_required_cli_value(args, &mut i, "--host")?.to_string());
+        } else if let Some(v) = arg.strip_prefix("--host=") {
+            out.host = Some(v.to_string());
+        } else if arg == "--port" {
+            let v = next_required_cli_value(args, &mut i, "--port")?;
+            match v.parse::<u16>() {
+                Ok(p) if p >= 1 => out.port_override = Some(p),
+                _ => return Err(format!("Invalid --port value '{v}'")),
+            }
+        } else if let Some(v) = arg.strip_prefix("--port=") {
+            match v.parse::<u16>() {
+                Ok(p) if p >= 1 => out.port_override = Some(p),
+                _ => return Err(format!("Invalid --port value '{v}'")),
+            }
+        } else if !arg.starts_with('-') && out.version.is_none() {
+            out.version = Some(arg.clone());
+        } else {
+            return Err(format!("Unknown argument for update: {arg}"));
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+struct RollbackCliArgs {
+    host: Option<String>,
+    port_override: Option<u16>,
+    help: bool,
+}
+
+fn parse_rollback_cli_args(args: &[String]) -> Result<RollbackCliArgs, String> {
+    let mut out = RollbackCliArgs {
+        host: None,
+        port_override: None,
+        help: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-h" || arg == "--help" {
+            out.help = true;
+            return Ok(out);
+        } else if arg == "--host" {
+            out.host = Some(next_required_cli_value(args, &mut i, "--host")?.to_string());
+        } else if let Some(v) = arg.strip_prefix("--host=") {
+            out.host = Some(v.to_string());
+        } else if arg == "--port" {
+            let v = next_required_cli_value(args, &mut i, "--port")?;
+            match v.parse::<u16>() {
+                Ok(p) if p >= 1 => out.port_override = Some(p),
+                _ => return Err(format!("Invalid --port value '{v}'")),
+            }
+        } else if let Some(v) = arg.strip_prefix("--port=") {
+            match v.parse::<u16>() {
+                Ok(p) if p >= 1 => out.port_override = Some(p),
+                _ => return Err(format!("Invalid --port value '{v}'")),
+            }
+        } else {
+            return Err(format!("Unknown argument for rollback: {arg}"));
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
 /// CLI entrypoint for `agentsterm-daemon update <version> [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]`.
-#[allow(clippy::too_many_lines)] // Self-update CLI argument parsing and daemon/local staging orchestration.
+#[allow(clippy::too_many_lines)] // Self-update CLI staging, backup, swap, and auto-rollback orchestration.
 pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
     if !is_self_update_supported() {
         eprintln!("ERROR: Self-update is disabled via AGENTSTERM_DISABLE_SELF_UPDATE=1");
         return 1;
     }
 
-    let mut version: Option<String> = None;
-    let mut expected_hash: Option<String> = None;
-    let mut stage_only = false;
-    let mut force = false;
-    let mut host: Option<String> = None;
-    let mut port_override: Option<u16> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "-h" || arg == "--help" {
-            println!(
-                "usage: agentsterm-daemon update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]"
-            );
-            return 0;
-        } else if arg == "--expected-hash" && i + 1 < args.len() {
-            i += 1;
-            expected_hash = Some(args[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--expected-hash=") {
-            expected_hash = Some(v.to_string());
-        } else if arg == "--stage-only" {
-            stage_only = true;
-        } else if arg == "--force" {
-            force = true;
-        } else if arg == "--host" && i + 1 < args.len() {
-            i += 1;
-            host = Some(args[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--host=") {
-            host = Some(v.to_string());
-        } else if arg == "--port" && i + 1 < args.len() {
-            i += 1;
-            match args[i].parse::<u16>() {
-                Ok(p) if p >= 1 => port_override = Some(p),
-                _ => {
-                    eprintln!("ERROR: Invalid --port value '{}'", args[i]);
-                    return 2;
-                }
-            }
-        } else if let Some(v) = arg.strip_prefix("--port=") {
-            match v.parse::<u16>() {
-                Ok(p) if p >= 1 => port_override = Some(p),
-                _ => {
-                    eprintln!("ERROR: Invalid --port value '{v}'");
-                    return 2;
-                }
-            }
-        } else if !arg.starts_with('-') && version.is_none() {
-            version = Some(arg.clone());
-        } else {
-            eprintln!("ERROR: Unknown argument for update: {arg}");
+    let parsed = match parse_update_cli_args(args) {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("ERROR: {err}");
             return 2;
         }
-        i += 1;
+    };
+    if parsed.help {
+        println!(
+            "usage: agentsterm-daemon update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]"
+        );
+        return 0;
     }
+    let UpdateCliArgs {
+        version,
+        expected_hash,
+        stage_only,
+        force,
+        host,
+        port_override,
+        help: _,
+    } = parsed;
 
     let target_version = version.unwrap_or_else(|| "latest".to_string());
     if let Err(err) = validate_version_tag(&target_version) {
@@ -301,7 +382,7 @@ pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
 
     let err_msg = format!(
         "CLI update to build {} failed during install; attempting automatic rollback",
-        &staged.build_hash[..staged.build_hash.len().min(12)]
+        crate::sys::util::short_hash(&staged.build_hash)
     );
     eprintln!("ERROR: {err_msg}");
     record_last_error(&err_msg, Some(&staged.build_hash));
@@ -324,43 +405,22 @@ pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
 /// CLI entrypoint for `agentsterm-daemon rollback [--host HOST] [--port PORT]`
 /// (and `~/.agents-term/bin/agentsterm-daemon.prev rollback`).
 pub fn run_rollback_cli(args: &[String], default_port: u16) -> i32 {
-    let mut host: Option<String> = None;
-    let mut port_override: Option<u16> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
-        if arg == "-h" || arg == "--help" {
-            println!("usage: agentsterm-daemon rollback [--host HOST] [--port PORT]");
-            return 0;
-        } else if arg == "--host" && i + 1 < args.len() {
-            i += 1;
-            host = Some(args[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--host=") {
-            host = Some(v.to_string());
-        } else if arg == "--port" && i + 1 < args.len() {
-            i += 1;
-            match args[i].parse::<u16>() {
-                Ok(p) if p >= 1 => port_override = Some(p),
-                _ => {
-                    eprintln!("ERROR: Invalid --port value '{}'", args[i]);
-                    return 2;
-                }
-            }
-        } else if let Some(v) = arg.strip_prefix("--port=") {
-            match v.parse::<u16>() {
-                Ok(p) if p >= 1 => port_override = Some(p),
-                _ => {
-                    eprintln!("ERROR: Invalid --port value '{v}'");
-                    return 2;
-                }
-            }
-        } else {
-            eprintln!("ERROR: Unknown argument for rollback: {arg}");
+    let parsed = match parse_rollback_cli_args(args) {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("ERROR: {err}");
             return 2;
         }
-        i += 1;
+    };
+    if parsed.help {
+        println!("usage: agentsterm-daemon rollback [--host HOST] [--port PORT]");
+        return 0;
     }
+    let RollbackCliArgs {
+        host,
+        port_override,
+        help: _,
+    } = parsed;
 
     let restored = match restore_prev_into_installed() {
         Ok(p) => p,
@@ -520,6 +580,35 @@ pub(super) fn run_install_child(
         Err(err) => {
             eprintln!("ERROR: Failed to execute {} install: {err}", bin.display());
             false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn missing_flag_values_report_requires_a_value_and_exit_2() {
+        for flag in ["--expected-hash", "--host", "--port"] {
+            let args = strs(&[flag]);
+            let err = parse_update_cli_args(&args)
+                .err()
+                .expect("expected parse error");
+            assert_eq!(err, format!("{flag} requires a value"));
+            assert_eq!(run_update_cli(&args, 7501), 2);
+        }
+        for flag in ["--host", "--port"] {
+            let args = strs(&[flag]);
+            let err = parse_rollback_cli_args(&args)
+                .err()
+                .expect("expected parse error");
+            assert_eq!(err, format!("{flag} requires a value"));
+            assert_eq!(run_rollback_cli(&args, 7501), 2);
         }
     }
 }

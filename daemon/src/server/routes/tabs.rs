@@ -114,6 +114,7 @@ pub(in crate::server) async fn post_tabs(
                 return resp;
             }
         }
+        let prev_active = st.store.active_tab_id();
         let mut tab = match st.store.create_tab_with_resolved_cwd(
             agent,
             req.title.as_deref(),
@@ -139,7 +140,7 @@ pub(in crate::server) async fn post_tabs(
                     notes
                 }
                 Err(err) => {
-                    let _ = st.store.delete_tab(&tab.id);
+                    st.store.discard_tab(&tab.id, prev_active.as_deref());
                     return reminder_error_response(err);
                 }
             }
@@ -649,33 +650,13 @@ mod tests {
     use crate::server::info::ServerInfoProbeCache;
     use crate::server::routes::post_tab_messages;
     use crate::server::TabArtifactsCache;
+    use crate::sys::util::TempDirGuard;
     use crate::update::UpdateManager;
     use axum::body::to_bytes;
     use axum::http::HeaderValue;
     use serde_json::json;
     use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
     use std::sync::Mutex;
-
-    struct TempDirGuard(PathBuf);
-
-    impl TempDirGuard {
-        fn new(prefix: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "{prefix}-{}-{}",
-                std::process::id(),
-                crate::sys::util::rand_hex(6)
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[tokio::test]
     async fn patch_tab_queue_item_updates_in_place_validates_and_broadcasts() {
@@ -865,5 +846,79 @@ mod tests {
             store.get_tab(&shell_tab.id).unwrap().queued_messages[0].text,
             "echo two"
         );
+    }
+
+    #[tokio::test]
+    async fn post_tabs_checkout_failure_discards_tab_without_ghost_closed_entry() {
+        let tmp = TempDirGuard::new("agentsterm-post-tabs-discard-test");
+        let store = StateStore::open_in(tmp.0.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7501,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: None,
+            store: store.clone(),
+            reminders: ReminderStore::load_in(tmp.0.clone(), &HashSet::new()),
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let initial = store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+
+        let resp = post_tabs(
+            State(state),
+            headers,
+            serde_json::to_vec(&json!({
+                "agent": "claude",
+                "attachedNotes": [{
+                    "id": "../bad-id",
+                    "title": "Invalid Note",
+                    "body": "",
+                    "status": "active",
+                    "pinned": false,
+                    "tags": [],
+                    "metadata": {},
+                    "occurrenceCount": 0,
+                    "createdAt": 1,
+                    "updatedAt": 1,
+                    "media": []
+                }]
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        let listed = store.list_tabs();
+        assert_eq!(listed.tabs.len(), 1);
+        assert_eq!(listed.tabs[0].id, initial.id);
+        assert_eq!(listed.active_tab_id.as_deref(), Some(initial.id.as_str()));
+        assert!(listed.closed_tabs.is_empty());
     }
 }

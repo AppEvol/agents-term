@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use crate::protocol::{MessageSkill, MessageSkillInput};
+use crate::sys::util::escape_xml_attr;
 
 pub const MAX_SKILLS_PER_MESSAGE: usize = 5;
 pub const MAX_SKILL_ID_LEN: usize = 64;
@@ -130,20 +131,6 @@ pub fn merge_queued_skills(
         }
     }
     merged
-}
-
-fn escape_xml_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// Appends an `<active_skills>` block to the agent CLI prompt when per-message skills are active.

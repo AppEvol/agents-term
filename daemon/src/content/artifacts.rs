@@ -19,11 +19,12 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 use crate::protocol::HtmlArtifact;
-use crate::sys::config::{
-    config_path, enriched_path, ensure_dir_0700, home_dir, resolve_binary, tab_artifacts_dir,
-    write_atomic_file,
+use crate::sys::cli_client::{
+    emit_json, expand_tilde, load_cli_connection, parse_cli_port, CliConn, CliConnError,
 };
-use crate::sys::http_client::http_request;
+use crate::sys::config::{
+    enriched_path, ensure_dir_0700, resolve_binary, tab_artifacts_dir, write_atomic_file,
+};
 use crate::sys::util::{now_ms, percent_encode, rand_hex};
 
 /// Maximum raw UTF-8 HTML payload size (2 MiB).
@@ -728,170 +729,20 @@ async fn publish_artifact_to_gist_with_timeout(
 // `agentsterm-daemon artifact` CLI subcommand
 // ---------------------------------------------------------------------------
 
-struct CliConn {
-    host: String,
-    port: u16,
-    token: String,
-}
-
-impl CliConn {
-    fn base_url(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("http://[{}]:{}", self.host, self.port)
-        } else {
-            format!("http://{}:{}", self.host, self.port)
-        }
-    }
-
-    fn request(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value, (i32, String)> {
-        let body_bytes = body.map(|v| v.to_string().into_bytes());
-        let resp = http_request(
-            method,
-            &self.host,
-            self.port,
-            path,
-            Some(&self.token),
-            body_bytes.as_deref(),
-            Duration::from_secs(15),
-        )
-        .map_err(|e| {
-            (
-                EXIT_DAEMON,
-                format!("Cannot reach daemon at {}: {e}", self.base_url()),
-            )
-        })?;
-
-        if resp.status >= 200 && resp.status < 300 {
-            if resp.body.is_empty() {
-                return Ok(json!({}));
-            }
-            return resp
-                .json()
-                .map_err(|_| (EXIT_DAEMON, "Daemon returned non-JSON response".to_string()));
-        }
-
-        let payload = resp.json().unwrap_or_else(|_| json!({}));
-        let message = payload
-            .get("error")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("HTTP {} from daemon", resp.status));
-        Err((EXIT_DAEMON, message))
+fn map_cli_conn_err(err: CliConnError) -> (i32, String) {
+    match err {
+        CliConnError::Usage(msg) => (EXIT_USAGE, msg),
+        CliConnError::Daemon { message, .. } => (EXIT_DAEMON, message),
     }
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
-    if raw == "~" {
-        return home_dir();
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return home_dir().join(rest);
-    }
-    PathBuf::from(raw)
-}
-
-/// Read-only daemon connection loader (never writes to `$AGENTSTERM_HOME`).
-fn load_cli_connection(
-    host_arg: Option<String>,
-    port_arg: Option<u16>,
-    token_arg: Option<String>,
-    config_arg: Option<String>,
-) -> Result<CliConn, (i32, String)> {
-    let mut cfg_host: Option<String> = None;
-    let mut cfg_port: Option<u16> = None;
-    let mut cfg_token: Option<String> = None;
-
-    let (path, explicit) = match config_arg {
-        Some(p) => (expand_tilde(&p), true),
-        None => (config_path(), false),
-    };
-
-    if explicit || path.exists() {
-        let raw = fs::read_to_string(&path).map_err(|e| {
-            (
-                EXIT_USAGE,
-                format!("Cannot read daemon config {}: {e}", path.display()),
-            )
-        })?;
-        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
-            (
-                EXIT_USAGE,
-                format!("Cannot read daemon config {}: {e}", path.display()),
-            )
-        })?;
-        let obj = parsed.as_object().ok_or_else(|| {
-            (
-                EXIT_USAGE,
-                format!(
-                    "Cannot read daemon config {}: expected JSON object",
-                    path.display()
-                ),
-            )
-        })?;
-        cfg_host = obj
-            .get("host")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        cfg_port = obj
-            .get("port")
-            .and_then(Value::as_u64)
-            .and_then(|p| u16::try_from(p).ok());
-        cfg_token = obj.get("token").and_then(Value::as_str).map(str::to_string);
-    }
-
-    let mut host = host_arg
-        .filter(|s| !s.is_empty())
-        .or_else(|| env::var("AGENTS_TERM_HOST").ok().filter(|s| !s.is_empty()))
-        .or_else(|| env::var("AGENTSTERM_HOST").ok().filter(|s| !s.is_empty()))
-        .or(cfg_host)
-        .unwrap_or_else(|| "127.0.0.1".to_string());
-    if host == "0.0.0.0" || host == "::" || host == "[::]" {
-        host = "127.0.0.1".to_string();
-    }
-
-    let port = if let Some(p) = port_arg {
-        p
-    } else if let Ok(raw) =
-        env::var("AGENTS_TERM_PORT").or_else(|_| env::var("AGENT_TERMINAL_PORT"))
-    {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            cfg_port.unwrap_or(7501)
-        } else {
-            trimmed.parse::<u16>().map_err(|_| {
-                (
-                    EXIT_USAGE,
-                    format!("Invalid daemon port env value: {trimmed}"),
-                )
-            })?
-        }
-    } else {
-        cfg_port.unwrap_or(7501)
-    };
-
-    let token = match token_arg {
-        Some(t) => t,
-        None => env::var("AGENTS_TERM_TOKEN").unwrap_or_else(|_| cfg_token.unwrap_or_default()),
-    };
-
-    Ok(CliConn { host, port, token })
-}
-
-fn emit_json(val: &Value, pretty: bool) {
-    let mut stdout = io::stdout().lock();
-    let s = if pretty {
-        serde_json::to_string_pretty(val).unwrap_or_default()
-    } else {
-        serde_json::to_string(val).unwrap_or_default()
-    };
-    let _ = writeln!(stdout, "{s}");
-    let _ = stdout.flush();
+fn cli_request(
+    conn: &CliConn,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, (i32, String)> {
+    conn.request(method, path, body).map_err(map_cli_conn_err)
 }
 
 fn emit_err(msg: &str) {
@@ -994,15 +845,9 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
                 host = Some(v.to_string());
             } else if arg == "--port" {
                 let raw = next_flag_val(args, &mut i, "--port")?;
-                port = Some(
-                    raw.parse::<u16>()
-                        .map_err(|_| (EXIT_USAGE, format!("Invalid --port: {raw}")))?,
-                );
+                port = Some(parse_cli_port("--port", &raw).map_err(|e| (EXIT_USAGE, e))?);
             } else if let Some(v) = arg.strip_prefix("--port=") {
-                port = Some(
-                    v.parse::<u16>()
-                        .map_err(|_| (EXIT_USAGE, format!("Invalid --port: {v}")))?,
-                );
+                port = Some(parse_cli_port("--port", v).map_err(|e| (EXIT_USAGE, e))?);
             } else if arg == "--token" {
                 token = Some(next_flag_val(args, &mut i, "--token")?);
             } else if let Some(v) = arg.strip_prefix("--token=") {
@@ -1050,7 +895,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         return EXIT_USAGE;
     };
 
-    let conn = match load_cli_connection(host, port, token, config) {
+    let conn = match load_cli_connection(host, port, token, config).map_err(map_cli_conn_err) {
         Ok(c) => c,
         Err((code, msg)) => {
             emit_err(&msg);
@@ -1083,7 +928,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
             }
 
             let path = format!("/api/tabs/{encoded_tab}/artifacts");
-            match conn.request("POST", &path, Some(&body)) {
+            match cli_request(&conn, "POST", &path, Some(&body)) {
                 Ok(mut resp) => {
                     if let Some(obj) = resp.as_object_mut() {
                         obj.insert("ok".into(), json!(true));
@@ -1128,7 +973,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
 
             let encoded_id = percent_encode(artifact_id);
             let path = format!("/api/tabs/{encoded_tab}/artifacts/{encoded_id}");
-            match conn.request("PUT", &path, Some(&body)) {
+            match cli_request(&conn, "PUT", &path, Some(&body)) {
                 Ok(mut resp) => {
                     if let Some(obj) = resp.as_object_mut() {
                         obj.insert("ok".into(), json!(true));
@@ -1144,7 +989,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         }
         "list" => {
             let path = format!("/api/tabs/{encoded_tab}/artifacts");
-            match conn.request("GET", &path, None) {
+            match cli_request(&conn, "GET", &path, None) {
                 Ok(mut resp) => {
                     if let Some(obj) = resp.as_object_mut() {
                         obj.insert("ok".into(), json!(true));
@@ -1169,7 +1014,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
             };
             let encoded_id = percent_encode(artifact_id);
             let path = format!("/api/tabs/{encoded_tab}/artifacts/{encoded_id}");
-            match conn.request("GET", &path, None) {
+            match cli_request(&conn, "GET", &path, None) {
                 Ok(mut resp) => {
                     if let Some(obj) = resp.as_object_mut() {
                         obj.insert("ok".into(), json!(true));

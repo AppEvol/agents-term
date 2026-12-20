@@ -68,13 +68,16 @@ impl ShellSessionPool {
         Ok(entry)
     }
 
-    pub(super) fn remove_if_same(&self, tab_id: &str, entry: &ShellSessionEntry) {
+    pub(super) fn remove_if_same(&self, tab_id: &str, entry: &ShellSessionEntry) -> bool {
         let mut map = self.sessions.lock_recovered();
         if map
             .get(tab_id)
             .is_some_and(|e| Arc::ptr_eq(&e.shell, &entry.shell))
         {
             map.remove(tab_id);
+            true
+        } else {
+            false
         }
     }
 
@@ -197,6 +200,16 @@ impl AgentRunner {
                     return;
                 }
             };
+            if !runner.turns.is_same_active(&tab_id, &active_arc) {
+                let _ = stdin_tx.send(StdinState::Closed);
+                if !runner.turns.is_running(&tab_id)
+                    && runner.shell_pool.remove_if_same(&tab_id, &entry)
+                {
+                    let mut shell = entry.shell.lock().await;
+                    shell.kill_and_cleanup_async().await;
+                }
+                return;
+            }
 
             {
                 let mut turn = active_arc.lock_recovered();

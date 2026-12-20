@@ -422,6 +422,26 @@ pub(in crate::server) async fn get_reminder(
     }
 }
 
+fn patch_needs_conflict_notes(
+    existing: Option<&ReminderNote>,
+    req: &UpdateReminderRequest,
+) -> bool {
+    let Some(note) = existing else {
+        return false;
+    };
+    let will_be_active = req.status.unwrap_or(note.status) == NoteStatus::Active;
+    let will_have_schedule = match &req.schedule {
+        crate::protocol::PatchOption::Absent => note.schedule.is_some(),
+        crate::protocol::PatchOption::Null => false,
+        crate::protocol::PatchOption::Value(_) => true,
+    };
+    let reactivated = req.status == Some(NoteStatus::Active) && note.status != NoteStatus::Active;
+    let schedule_relevant = reactivated
+        || !matches!(req.duration_minutes, crate::protocol::PatchOption::Absent)
+        || matches!(req.schedule, crate::protocol::PatchOption::Value(_));
+    will_be_active && will_have_schedule && req.check_conflicts.unwrap_or(schedule_relevant)
+}
+
 pub(in crate::server) async fn patch_reminder(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -441,7 +461,8 @@ pub(in crate::server) async fn patch_reminder(
     {
         req.actor_tab_id = header_trimmed(&headers, TAB_ID_HEADER);
     }
-    let external_notes = if req.check_conflicts != Some(false) {
+    let existing = st.reminders.get(&note_id);
+    let external_notes = if patch_needs_conflict_notes(existing.as_ref(), &req) {
         let (all, phone_offline) = resolve_all_notes(&st).await;
         (!phone_offline).then_some(all)
     } else {
@@ -801,9 +822,6 @@ pub(in crate::server) async fn put_reminder_media(
     if body.is_empty() {
         return error_status(StatusCode::BAD_REQUEST, "Media payload cannot be empty");
     }
-    if body.len() > MAX_NOTE_IMAGE_BYTES {
-        return media_error_response(MediaError::TooLarge, false);
-    }
     let Some(note) = st.reminders.get(&note_id) else {
         return error_status(StatusCode::NOT_FOUND, "Reminder note not found");
     };
@@ -811,6 +829,14 @@ pub(in crate::server) async fn put_reminder_media(
         return error_status(StatusCode::NOT_FOUND, "Reminder media not found");
     };
     let is_html = item.kind == NoteMediaKind::HtmlArtifact;
+    let limit = if is_html {
+        MAX_NOTE_HTML_BYTES
+    } else {
+        MAX_NOTE_IMAGE_BYTES
+    };
+    if body.len() > limit {
+        return media_error_response(MediaError::TooLarge, is_html);
+    }
     let media_dir = st.reminders.media_dir().to_path_buf();
     let payload = body.to_vec();
     let staged = tokio::task::spawn_blocking(move || stage_media_in(&media_dir, &item, &payload))
@@ -905,4 +931,223 @@ pub(in crate::server) async fn delete_tab_note(
     };
 
     json_status(StatusCode::OK, TabNotesMutationResponse { tab, reminders })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_state::AppStateBroker;
+    use crate::desktop::DesktopManager;
+    use crate::protocol::{PatchOption, ReminderSchedule, ScheduleRule};
+    use crate::pty::PtyManager;
+    use crate::runner::AgentRunner;
+    use crate::server::health::HostHealthMonitor;
+    use crate::server::info::ServerInfoProbeCache;
+    use crate::server::TabArtifactsCache;
+    use crate::store::StateStore;
+    use crate::sys::util::TempDirGuard;
+    use crate::update::UpdateManager;
+    use axum::body::to_bytes;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    fn sample_schedule() -> ReminderSchedule {
+        ReminderSchedule {
+            timezone: "UTC".to_string(),
+            rules: vec![ScheduleRule::Daily {
+                interval: 1,
+                times: vec!["09:00".to_string()],
+            }],
+            start_date: None,
+            end_date: None,
+            max_occurrences: None,
+            exclude_dates: Vec::new(),
+        }
+    }
+
+    fn base_patch() -> UpdateReminderRequest {
+        UpdateReminderRequest {
+            title: None,
+            body: None,
+            status: None,
+            pinned: None,
+            tags: None,
+            location: PatchOption::Absent,
+            duration_minutes: PatchOption::Absent,
+            metadata: None,
+            schedule: PatchOption::Absent,
+            alert: None,
+            actor_tab_id: None,
+            check_conflicts: None,
+            strict_conflicts: None,
+            buffer_minutes: None,
+        }
+    }
+
+    fn test_state(tmp: &std::path::Path) -> Arc<AppState> {
+        let store = StateStore::open_in(tmp.to_path_buf());
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7501,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: None,
+            store,
+            reminders: ReminderStore::load_in(tmp.join("reminders"), &HashSet::new()),
+            app_state: AppStateBroker::new(),
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        })
+    }
+
+    #[test]
+    fn patch_needs_conflict_notes_skips_non_schedule_edits() {
+        let tmp = TempDirGuard::new("agentsterm-patch-conflicts");
+        let reminders = ReminderStore::load_in(tmp.join("reminders"), &HashSet::new());
+        let (scheduled, _) = reminders
+            .create(
+                CreateReminderRequest {
+                    title: "Standup".to_string(),
+                    body: None,
+                    tags: None,
+                    pinned: None,
+                    location: None,
+                    duration_minutes: Some(30),
+                    metadata: None,
+                    schedule: Some(sample_schedule()),
+                    alert: None,
+                    source_tab_id: None,
+                    source_message_id: None,
+                    check_conflicts: Some(false),
+                    strict_conflicts: None,
+                    buffer_minutes: None,
+                },
+                None,
+            )
+            .unwrap();
+
+        let mut title_only = base_patch();
+        title_only.title = Some("Renamed".to_string());
+        assert!(!patch_needs_conflict_notes(Some(&scheduled), &title_only));
+        assert!(!patch_needs_conflict_notes(None, &title_only));
+
+        let mut force_on = title_only.clone();
+        force_on.check_conflicts = Some(true);
+        assert!(patch_needs_conflict_notes(Some(&scheduled), &force_on));
+
+        let mut sched_edit = base_patch();
+        sched_edit.schedule = PatchOption::Value(sample_schedule());
+        assert!(patch_needs_conflict_notes(Some(&scheduled), &sched_edit));
+
+        let mut sched_off = sched_edit.clone();
+        sched_off.check_conflicts = Some(false);
+        assert!(!patch_needs_conflict_notes(Some(&scheduled), &sched_off));
+
+        let mut dur_edit = base_patch();
+        dur_edit.duration_minutes = PatchOption::Value(45);
+        assert!(patch_needs_conflict_notes(Some(&scheduled), &dur_edit));
+
+        let mut completed = scheduled;
+        completed.status = NoteStatus::Completed;
+        let mut reactivate = base_patch();
+        reactivate.status = Some(NoteStatus::Active);
+        assert!(patch_needs_conflict_notes(Some(&completed), &reactivate));
+    }
+
+    #[tokio::test]
+    async fn put_reminder_media_reports_html_and_image_size_limits() {
+        let tmp = TempDirGuard::new("agentsterm-put-media-limit");
+        let state = test_state(tmp.as_path());
+        let (note, _) = state
+            .reminders
+            .create(
+                CreateReminderRequest {
+                    title: "Media note".to_string(),
+                    body: None,
+                    tags: None,
+                    pinned: None,
+                    location: None,
+                    duration_minutes: None,
+                    metadata: None,
+                    schedule: None,
+                    alert: None,
+                    source_tab_id: None,
+                    source_message_id: None,
+                    check_conflicts: None,
+                    strict_conflicts: None,
+                    buffer_minutes: None,
+                },
+                None,
+            )
+            .unwrap();
+        let html_item = save_html_in(
+            state.reminders.media_dir(),
+            b"<html><body>ok</body></html>",
+            Some("Report"),
+        )
+        .unwrap();
+        let img_item = save_image_in(
+            state.reminders.media_dir(),
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRtest",
+            Some("pic.png"),
+        )
+        .unwrap();
+        state
+            .reminders
+            .attach_media_item(&note.id, None, html_item.clone())
+            .unwrap();
+        state
+            .reminders
+            .attach_media_item(&note.id, None, img_item.clone())
+            .unwrap();
+
+        for size in [MAX_NOTE_HTML_BYTES + 1, MAX_NOTE_IMAGE_BYTES + 1] {
+            let resp = put_reminder_media(
+                State(state.clone()),
+                AxumPath((note.id.clone(), html_item.id.clone())),
+                vec![b'a'; size].into(),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            let body = String::from_utf8(
+                to_bytes(resp.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap();
+            assert!(body.contains("2 MB"), "expected 2 MB limit in {body}");
+        }
+
+        let resp = put_reminder_media(
+            State(state),
+            AxumPath((note.id, img_item.id)),
+            vec![0u8; MAX_NOTE_IMAGE_BYTES + 1].into(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let body = String::from_utf8(
+            to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("8 MB"), "expected 8 MB limit in {body}");
+    }
 }

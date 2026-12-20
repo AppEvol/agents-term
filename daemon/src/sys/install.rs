@@ -911,7 +911,7 @@ pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> 
     if already_current {
         log_step(&format!(
             "Daemon v{SERVER_VERSION} ({}) already running on {host}:{port}; skipping restart to preserve live turns",
-            &expected_commit[..expected_commit.len().min(12)]
+            crate::sys::util::short_hash(&expected_commit)
         ));
         if systemd_ready {
             mode = format!("systemd --user ({UNIT_NAME}, unchanged)");
@@ -1036,7 +1036,7 @@ pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> 
                         .unwrap_or("unknown");
                     log_step(&format!(
                         "Daemon v{ver} (commit {}) healthy on {host}:{port} (hostname {host_name})",
-                        &commit[..commit.len().min(12)]
+                        crate::sys::util::short_hash(commit)
                     ));
                     break;
                 }
@@ -1046,8 +1046,8 @@ pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> 
                     .unwrap_or("unknown");
                 last_err = format!(
                     "daemon reports commit {}, expected {}",
-                    &got[..got.len().min(12)],
-                    &expected_commit[..expected_commit.len().min(12)]
+                    crate::sys::util::short_hash(got),
+                    crate::sys::util::short_hash(&expected_commit)
                 );
             }
             Err(err) => {
@@ -1099,7 +1099,7 @@ pub fn run_ensure_running(host_arg: Option<String>, port: u16) -> i32 {
         if probe_info(&host, port, &cfg.token).is_ok() {
             return 0;
         }
-        if TcpListener::bind(format!("{host}:{port}")).is_ok() {
+        if TcpListener::bind(crate::sys::config::format_host_port(&host, port)).is_ok() {
             break;
         }
         if Instant::now() >= deadline {
