@@ -570,4 +570,39 @@ class MarkdownParserTest {
         }
         assertEquals(MarkdownParser.parse(doc), streaming.update(doc, isStreaming = false))
     }
+
+    @Test
+    fun deeplyNestedDetailsStopRecursingAtDepthCap() {
+        val depth = 500
+        val md = buildString {
+            repeat(depth) { append("<details>\n<summary>L").append(it).append("</summary>\n") }
+            append("leaf\n")
+            repeat(depth) { append("</details>\n") }
+        }
+        val parsed = parse(md)
+        var current: MdBlock = parsed.single()
+        var detailsCount = 0
+        while (current is MdBlock.Details) {
+            detailsCount++
+            current = current.blocks.single()
+        }
+        assertEquals(16, detailsCount)
+        assertTrue(current is Paragraph)
+        val leafText = ((current as Paragraph).content.single() as Text).text
+        assertTrue(leafText.startsWith("<details>"))
+        assertTrue(leafText.contains("leaf"))
+
+        // Also ensure deeply nested <details> inside a footnote (where state starts null) stays
+        // bounded without overflowing the stack.
+        val footnoteMd =
+            "ref[^f]\n\n[^f]: " +
+                buildString {
+                    repeat(depth) { append("<details>\n  ") }
+                    append("deep\n  ")
+                    repeat(depth) { append("</details>\n  ") }
+                }
+        val footnoteBlocks = parse(footnoteMd)
+        val footnotes = footnoteBlocks.last() as MdBlock.Footnotes
+        assertTrue(footnotes.items.single().blocks.isNotEmpty())
+    }
 }

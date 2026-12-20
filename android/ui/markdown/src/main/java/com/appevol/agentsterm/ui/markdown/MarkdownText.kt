@@ -555,7 +555,7 @@ private fun MarkdownDetails(
             Row(
                 modifier =
                     Modifier.fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { expanded = !expanded }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,

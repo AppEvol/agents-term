@@ -211,7 +211,7 @@ object MarkdownParser {
         )
     }
 
-    private class ConversionState {
+    private class ConversionState(var detailsDepth: Int = 0) {
         var hasLinkReferenceDefinition: Boolean = false
         val footnoteDefs: LinkedHashMap<String, String> = LinkedHashMap()
     }
@@ -353,13 +353,25 @@ object MarkdownParser {
     private fun parseBlockQuote(node: BlockQuote, state: ConversionState?): MdBlock.Quote =
         parseQuoteOrAlert(blocks(node, state))
 
-    private fun parseDetailsBlock(node: DetailsBlock, state: ConversionState?): MdBlock.Details =
-        buildDetailsBlock(
-            node = node,
-            parseBody = { body -> blocks(plainParser.parse(body), state) },
-            parseInlineSegment = { segment -> parseInlineParagraph(segment) },
-            isBreak = ::isHtmlBreak,
-        )
+    private fun parseDetailsBlock(node: DetailsBlock, state: ConversionState?): MdBlock {
+        val currentDepth = state?.detailsDepth ?: 0
+        if (currentDepth >= MAX_DETAILS_DEPTH) {
+            return rawDetailsParagraph(node)
+        }
+        val childState = state ?: ConversionState()
+        val prevDepth = childState.detailsDepth
+        childState.detailsDepth = currentDepth + 1
+        return try {
+            buildDetailsBlock(
+                node = node,
+                parseBody = { body -> blocks(plainParser.parse(body), childState) },
+                parseInlineSegment = { segment -> parseInlineParagraph(segment) },
+                isBreak = ::isHtmlBreak,
+            )
+        } finally {
+            childState.detailsDepth = prevDepth
+        }
+    }
 
     private fun parseInlineParagraph(segment: String): List<MdInline>? {
         val first = plainParser.parse(segment).firstChild
@@ -756,6 +768,7 @@ object MarkdownParser {
 }
 
 private const val DETAILS_MIN_FENCE_LEN = 3
+private const val MAX_DETAILS_DEPTH = 16
 private const val SUMMARY_MIN_HTML_BREAK_LEN = 4
 private const val MAX_ENTITY_LENGTH = 10
 private const val SUMMARY_CLOSE_TAG = "</summary>"
@@ -829,6 +842,16 @@ private fun matchAlertMarker(content: List<MdInline>): AlertMatch? {
         else -> return null
     }
     return AlertMatch(kind = kind, remainingInlines = remaining)
+}
+
+private fun rawDetailsParagraph(node: DetailsBlock): MdBlock.Paragraph {
+    val sb = StringBuilder()
+    sb.append(if (node.open) "<details open>" else "<details>")
+    for (line in node.bodyLines) {
+        sb.append('\n').append(line)
+    }
+    sb.append("\n</details>")
+    return MdBlock.Paragraph(listOf(MdInline.Text(sb.toString())))
 }
 
 private fun buildDetailsBlock(
