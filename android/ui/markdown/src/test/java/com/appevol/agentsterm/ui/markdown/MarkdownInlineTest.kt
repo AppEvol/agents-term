@@ -17,6 +17,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
@@ -529,6 +530,100 @@ class MarkdownInlineTest {
             node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
             assertEquals("Expected marker $marker to fit on 1 line", 1, results.single().lineCount)
         }
+    }
+
+    @Test
+    fun italicToUprightSpaceGetsLetterSpacingWithoutLayoutChars() {
+        fun spaceLetterSpacingIndices(s: AnnotatedString): List<Int> =
+            s.spanStyles
+                .filter {
+                    it.item.letterSpacing != TextUnit.Unspecified &&
+                        it.item.letterSpacing.value > 0f &&
+                        it.end == it.start + 1 &&
+                        s.text[it.start] == ' '
+                }
+                .map { it.start }
+
+        val details =
+            MarkdownParser.parse(
+                    "<details><summary>Collapsed <strong>HTML</strong> <em>summary</em> with " +
+                        "<code>&lt;details&gt;</code></summary>\n\nBody\n</details>",
+                )
+                .single() as MdBlock.Details
+        val summary = buildInlineText(details.summary, style)
+        assertEquals("Collapsed HTML summary with <details>", summary.visible())
+        val summarySpaceIdx = summary.text.indexOf("summary with") + "summary".length
+        assertEquals(listOf(summarySpaceIdx), spaceLetterSpacingIndices(summary))
+
+        val boldItalic = parse("***bold italic*** and next")
+        assertEquals("bold italic and next", boldItalic.text)
+        assertEquals(listOf("bold italic".length), spaceLetterSpacingIndices(boldItalic))
+
+        val italicLink = parse("[*italic*](https://example.com) next")
+        assertEquals("italic next", italicLink.text)
+        assertEquals(listOf("italic".length), spaceLetterSpacingIndices(italicLink))
+        assertEquals(
+            listOf(Link("italic", "https://example.com")),
+            links(italicLink),
+        )
+
+        // Trailing space inside an HTML italic tag before upright text also gets widened.
+        val trailingSpaceDetails =
+            MarkdownParser.parse(
+                    "<details><summary><em>summary </em>with</summary>\n\nBody\n</details>",
+                )
+                .single() as MdBlock.Details
+        val trailingSpace = buildInlineText(trailingSpaceDetails.summary, style)
+        assertEquals("summary with", trailingSpace.text)
+        assertEquals(listOf("summary".length), spaceLetterSpacingIndices(trailingSpace))
+
+        // Negative cases: parallel italics, baseline punctuation, line break, and italic code chip.
+        assertTrue(spaceLetterSpacingIndices(parse("*one* *two*")).isEmpty())
+        assertTrue(spaceLetterSpacingIndices(parse("*italic*, next")).isEmpty())
+        assertTrue(spaceLetterSpacingIndices(parse("*italic*. Next")).isEmpty())
+        assertTrue(spaceLetterSpacingIndices(parse("*italic*\nnext")).isEmpty())
+        assertTrue(spaceLetterSpacingIndices(parse("*`code`* next")).isEmpty())
+    }
+
+    @Test
+    fun italicBeforeTallUprightPunctuationGetsRemovableLayoutPad() {
+        val punct = parse("(*half*) and *really*! and *ok*?")
+        assertEquals("(half) and really! and ok?", punct.visible())
+        assertEquals(
+            "(half) and really! and ok?",
+            extractLayoutFreeTextWithMap(punct.text)?.cleanText,
+        )
+        assertEquals(3, punct.text.count { it == '\u2060' })
+
+        // Baseline punctuation and mid-word emphasis stay free of layout padding.
+        assertEquals("italic, and italic.", parse("*italic*, and *italic*.").text)
+        assertEquals("unfriggingbelievable", parse("un*frigging*believable").text)
+    }
+
+    @Test
+    fun italicBoundarySpaceMeasuresWiderThanPlainSpaceInGardenTea() {
+        compose.setContent {
+            AgentsTermTheme(theme = AppThemeId.GARDEN_TEA) {
+                MarkdownText(markdown = "Plain summary with *summary* with upright")
+            }
+        }
+        compose.waitForIdle()
+        val node = compose.onNodeWithText("Plain summary", substring = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        assertTrue(
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results) ==
+                true,
+        )
+        val layout = results.single()
+        val text = layout.layoutInput.text.text
+        val plainSpaceIdx = text.indexOf("Plain summary with") + "Plain summary".length
+        val italicSpaceIdx = text.lastIndexOf("summary with") + "summary".length
+        val plainSpaceWidth = layout.getBoundingBox(plainSpaceIdx).width
+        val italicSpaceWidth = layout.getBoundingBox(italicSpaceIdx).width
+        assertTrue(
+            "Expected post-italic space ($italicSpaceWidth px) to exceed plain space ($plainSpaceWidth px)",
+            italicSpaceWidth > plainSpaceWidth * 1.4f,
+        )
     }
 
     private class CountingInlineList(private val delegate: List<MdInline>) :

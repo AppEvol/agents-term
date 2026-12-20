@@ -66,6 +66,27 @@ private const val CHIP_PAD_END = "$NO_BREAK$CHIP_PAD"
 private const val CHIP_PAD_EM = 0.15f
 private const val SCRIPT_EM = 0.72f
 
+/**
+ * Extra advance added to an upright space immediately following an italic span to compensate for
+ * synthetic oblique overhang (`textSkewX = -0.25f`, ~0.14–0.18em at x-height/cap-height), which
+ * otherwise collapses narrow spaces such as Plus Jakarta Sans's 0.17em space into `summarywith`.
+ */
+private const val ITALIC_SPACE_CORRECTION_EM = 0.14f
+
+/**
+ * Monospace NBSP pad (`0.60 * 0.20 = 0.12em`) inserted before upright tall punctuation directly
+ * following an italic glyph (such as `(*half*)` or `*really*!`) so the slanted top-right does not
+ * collide with the upright punctuation. Stripped by [withoutLayoutOnlyChars].
+ */
+private const val ITALIC_PUNCT_PAD_EM = 0.20f
+
+private const val ITALIC_TALL_FOLLOWING_PUNCT = ")]}!?:;/\"'\u201D\u2019\u00BB\u203A"
+
+private val ITALIC_SPACE_CORRECTION_STYLE = SpanStyle(letterSpacing = ITALIC_SPACE_CORRECTION_EM.em)
+
+private val ITALIC_PUNCT_PAD_STYLE =
+    SpanStyle(fontFamily = MarkdownMonoFont, fontSize = ITALIC_PUNCT_PAD_EM.em)
+
 /** Zero-width space: an invisible place where a line may break. */
 private const val BREAK_HINT = '​'
 
@@ -545,16 +566,32 @@ private fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextSt
     pop()
 }
 
+private class ItalicSpan(val start: Int, val end: Int)
+
+private class InlineBuildState {
+    var hasCode: Boolean = false
+    var italicDepth: Int = 0
+    var pendingItalicPunctPad: Boolean = false
+    var italicSpans: ArrayList<ItalicSpan>? = null
+
+    fun recordItalicSpan(start: Int, end: Int) {
+        val list = italicSpans ?: ArrayList<ItalicSpan>(2).also { italicSpans = it }
+        list.add(ItalicSpan(start, end))
+    }
+}
+
 private fun AnnotatedString.Builder.appendLink(
     link: MdInline.Link,
     style: InlineTextStyle,
     linkHandler: MarkdownLinkHandler?,
-): Boolean {
+    state: InlineBuildState,
+) {
     val target = link.target
     val web = isWebUrl(target)
     val filePath = if (web) null else vmPathFromLink(target)
     if (!web && filePath == null) {
-        return appendInlines(link.children, style, linkHandler)
+        appendInlines(link.children, style, linkHandler, state)
+        return
     }
     val styles =
         TextLinkStyles(
@@ -586,9 +623,7 @@ private fun AnnotatedString.Builder.appendLink(
                     linkHandler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
             )
         }
-    var hasCode = false
-    withLink(annotation) { hasCode = appendInlines(link.children, style, linkHandler) }
-    return hasCode
+    withLink(annotation) { appendInlines(link.children, style, linkHandler, state) }
 }
 
 private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle =
@@ -606,85 +641,204 @@ private fun AnnotatedString.Builder.appendInline(
     inline: MdInline,
     style: InlineTextStyle,
     linkHandler: MarkdownLinkHandler?,
-): Boolean =
+    state: InlineBuildState,
+) {
     when (inline) {
-        is MdInline.Text -> {
-            append(inline.text)
-            false
-        }
+        is MdInline.Text -> appendTextInline(inline.text, state)
 
         is MdInline.Code -> {
-            if (inline.code.isEmpty()) {
-                false
-            } else {
+            if (inline.code.isNotEmpty()) {
+                state.pendingItalicPunctPad = false
                 appendCode(inline.code, style)
-                true
+                state.hasCode = true
             }
         }
 
-        is MdInline.Styled -> {
-            var styledHasCode = false
-            withStyle(emphasisSpanStyle(inline.emphasis)) {
-                styledHasCode = appendInlines(inline.children, style, linkHandler)
-            }
-            styledHasCode
-        }
+        is MdInline.Styled -> appendStyledInline(inline, style, linkHandler, state)
 
         is MdInline.Link ->
             if (inline.target.isEmpty()) {
-                appendInlines(inline.children, style, linkHandler)
+                appendInlines(inline.children, style, linkHandler, state)
             } else {
-                appendLink(inline, style, linkHandler)
+                appendLink(inline, style, linkHandler, state)
             }
 
-        is MdInline.Image -> {
-            val label = inline.alt.ifBlank { inline.target }
-            if (inline.target.isEmpty()) {
-                append(label)
-                false
-            } else {
-                appendLink(
-                    link = MdInline.Link(inline.target, listOf(MdInline.Text(label))),
-                    style = style,
-                    linkHandler = linkHandler,
-                )
-            }
-        }
+        is MdInline.Image -> appendImageInline(inline, style, linkHandler, state)
 
-        is MdInline.FootnoteRef -> {
-            withStyle(
-                SpanStyle(
-                    baselineShift = BaselineShift.Superscript,
-                    fontSize = SCRIPT_EM.em,
-                    color = style.linkColor,
-                    fontWeight = FontWeight.Medium,
-                ),
-            ) {
-                append('[')
-                append(inline.index.toString())
-                append(']')
-            }
-            false
-        }
+        is MdInline.FootnoteRef -> appendFootnoteRefInline(inline, style, state)
 
         MdInline.LineBreak -> {
+            state.pendingItalicPunctPad = false
             append('\n')
-            false
         }
     }
+}
+
+private fun AnnotatedString.Builder.appendTextInline(text: String, state: InlineBuildState) {
+    if (text.isEmpty()) return
+    if (state.pendingItalicPunctPad) {
+        state.pendingItalicPunctPad = false
+        if (state.italicDepth == 0 && text[0] in ITALIC_TALL_FOLLOWING_PUNCT) {
+            withStyle(ITALIC_PUNCT_PAD_STYLE) { append(CHIP_PAD_END) }
+        }
+    }
+    append(text)
+}
+
+private fun AnnotatedString.Builder.appendStyledInline(
+    inline: MdInline.Styled,
+    style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler?,
+    state: InlineBuildState,
+) {
+    if (inline.emphasis != MdEmphasis.Italic) {
+        withStyle(emphasisSpanStyle(inline.emphasis)) {
+            appendInlines(inline.children, style, linkHandler, state)
+        }
+        return
+    }
+    state.pendingItalicPunctPad = false
+    val isOutermost = state.italicDepth == 0
+    val start = length
+    state.italicDepth++
+    try {
+        withStyle(emphasisSpanStyle(inline.emphasis)) {
+            appendInlines(inline.children, style, linkHandler, state)
+        }
+    } finally {
+        state.italicDepth--
+    }
+    if (isOutermost && length > start) {
+        state.recordItalicSpan(start, length)
+        state.pendingItalicPunctPad = endsWithVisibleItalicGlyph(inline.children)
+    }
+}
+
+private fun AnnotatedString.Builder.appendImageInline(
+    inline: MdInline.Image,
+    style: InlineTextStyle,
+    linkHandler: MarkdownLinkHandler?,
+    state: InlineBuildState,
+) {
+    val label = inline.alt.ifBlank { inline.target }
+    if (inline.target.isEmpty()) {
+        if (label.isNotEmpty()) {
+            state.pendingItalicPunctPad = false
+            append(label)
+        }
+    } else {
+        appendLink(
+            link = MdInline.Link(inline.target, listOf(MdInline.Text(label))),
+            style = style,
+            linkHandler = linkHandler,
+            state = state,
+        )
+    }
+}
+
+private fun AnnotatedString.Builder.appendFootnoteRefInline(
+    inline: MdInline.FootnoteRef,
+    style: InlineTextStyle,
+    state: InlineBuildState,
+) {
+    if (state.pendingItalicPunctPad) {
+        state.pendingItalicPunctPad = false
+        if (state.italicDepth == 0) {
+            withStyle(ITALIC_PUNCT_PAD_STYLE) { append(CHIP_PAD_END) }
+        }
+    }
+    withStyle(
+        SpanStyle(
+            baselineShift = BaselineShift.Superscript,
+            fontSize = SCRIPT_EM.em,
+            color = style.linkColor,
+            fontWeight = FontWeight.Medium,
+        ),
+    ) {
+        append('[')
+        append(inline.index.toString())
+        append(']')
+    }
+}
+
+private fun endsWithVisibleItalicGlyph(children: List<MdInline>): Boolean {
+    for (i in children.lastIndex downTo 0) {
+        trailingVisibleItalicGlyph(children[i])?.let {
+            return it
+        }
+    }
+    return false
+}
+
+private fun trailingVisibleItalicGlyph(inline: MdInline): Boolean? =
+    when (inline) {
+        is MdInline.Text -> inline.text.lastOrNull()?.let(::isVisibleItalicGlyph)
+        is MdInline.Styled ->
+            if (inline.children.isEmpty()) null else endsWithVisibleItalicGlyph(inline.children)
+        is MdInline.Link ->
+            if (inline.children.isEmpty()) null else endsWithVisibleItalicGlyph(inline.children)
+        is MdInline.Image ->
+            inline.alt.ifBlank { inline.target }.lastOrNull()?.let { !it.isWhitespace() }
+        is MdInline.Code,
+        is MdInline.FootnoteRef,
+        MdInline.LineBreak -> false
+    }
+
+private fun isVisibleItalicGlyph(ch: Char): Boolean =
+    !ch.isWhitespace() && ch != CHIP_PAD && ch != NO_BREAK
 
 private fun AnnotatedString.Builder.appendInlines(
     content: List<MdInline>,
     style: InlineTextStyle,
     linkHandler: MarkdownLinkHandler?,
-): Boolean {
-    var hasCode = false
+    state: InlineBuildState,
+) {
     for (inline in content) {
-        if (appendInline(inline, style, linkHandler)) {
-            hasCode = true
+        appendInline(inline, style, linkHandler, state)
+    }
+}
+
+private fun applyItalicSpaceCorrection(
+    built: AnnotatedString,
+    italicSpans: List<ItalicSpan>,
+): AnnotatedString {
+    val text = built.text
+    val len = text.length
+    var builder: AnnotatedString.Builder? = null
+    for (i in italicSpans.indices) {
+        val span = italicSpans[i]
+        val end = span.end
+        if (end <= span.start || end >= len) continue
+        val nextItalicStart = if (i + 1 < italicSpans.size) italicSpans[i + 1].start else -1
+        val spaceIndex = findItalicBoundarySpaceIndex(text, span.start, end, nextItalicStart)
+        if (spaceIndex >= 0) {
+            val b = builder ?: AnnotatedString.Builder(built).also { builder = it }
+            b.addStyle(ITALIC_SPACE_CORRECTION_STYLE, spaceIndex, spaceIndex + 1)
         }
     }
-    return hasCode
+    return builder?.toAnnotatedString() ?: built
+}
+
+private fun findItalicBoundarySpaceIndex(
+    text: String,
+    start: Int,
+    end: Int,
+    nextItalicStart: Int,
+): Int {
+    val len = text.length
+    val lastChar = text[end - 1]
+    if (lastChar == CHIP_PAD || lastChar == '\n') return -1
+    if (lastChar == ' ') {
+        val hasGlyphBefore =
+            end - 1 > start && !text[end - 2].isWhitespace() && text[end - 2] != CHIP_PAD
+        val nextIsUprightVisible = !text[end].isWhitespace() && end != nextItalicStart
+        return if (hasGlyphBefore && nextIsUprightVisible) end - 1 else -1
+    }
+    if (lastChar.isWhitespace()) return -1
+    if (text[end] != ' ') return -1
+    val afterSpace = end + 1
+    if (afterSpace >= len || text[afterSpace] == '\n' || afterSpace == nextItalicStart) return -1
+    return end
 }
 
 fun buildInlineText(
@@ -699,11 +853,11 @@ internal fun buildInlineTextWithMeta(
     linkHandler: MarkdownLinkHandler? = null,
 ): BuiltInlineText =
     appTrace(AppTrace.MARKDOWN_INLINE_BUILD) {
-        var hasCode = false
-        val text = buildAnnotatedString {
-            hasCode = appendInlines(content, style, linkHandler)
-        }
-        BuiltInlineText(text = text, hasCode = hasCode)
+        val state = InlineBuildState()
+        val rawText = buildAnnotatedString { appendInlines(content, style, linkHandler, state) }
+        val spans = state.italicSpans
+        val text = if (spans == null) rawText else applyItalicSpaceCorrection(rawText, spans)
+        BuiltInlineText(text = text, hasCode = state.hasCode)
     }
 
 /** What the user should get when copying [text]: the message without padding and break hints. */
