@@ -306,9 +306,11 @@ fun VirtualizedCodeBlockChunk(
         }
 
     val syntaxPalette = rememberCodeSyntaxPalette()
+    val highlightCache = LocalMarkdownRenderCache.current?.codeHighlightCache
     val syntaxHighlighted =
-        remember(spec.text, spec.language, syntaxPalette) {
-            highlightCode(spec.text, spec.language, syntaxPalette)
+        remember(spec.text, spec.language, syntaxPalette, highlightCache) {
+            highlightCache?.getOrHighlight(spec.text, spec.language, syntaxPalette)
+                ?: highlightCode(spec.text, spec.language, syntaxPalette)
         }
     val diffBands = syntaxHighlighted.diffBands
     var chunkLayout by remember { mutableStateOf<TextLayoutResult?>(null) }

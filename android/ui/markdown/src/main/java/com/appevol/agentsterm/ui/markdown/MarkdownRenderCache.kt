@@ -8,10 +8,11 @@ import androidx.compose.runtime.compositionLocalOf
 /**
  * Cohesive per-tab holder for UI-derived Markdown render caches and link routing.
  *
- * Grouping [linkRouter], [inlineTextCache], [tableColumnWidthCache], and [horizontalScrollStore]
- * under one lifecycle-owned object ensures tab switches and Chat ↔ PTY transitions preserve built
- * inline spans, code chips, table column widths, and horizontal scroll offsets while tab eviction
- * and disposal release all cached state deterministically without process-global leaks.
+ * Grouping [linkRouter], [inlineTextCache], [tableColumnWidthCache], [horizontalScrollStore],
+ * [mathLayoutCache], and [codeHighlightCache] under one lifecycle-owned object ensures tab switches
+ * and Chat ↔ PTY transitions preserve built inline spans, code chips, table column widths,
+ * horizontal scroll offsets, math layouts, and syntax-highlighted code spans while tab eviction and
+ * disposal release all cached state deterministically without process-global leaks.
  */
 @Stable
 class MarkdownRenderCache(
@@ -21,6 +22,7 @@ class MarkdownRenderCache(
     val horizontalScrollStore: SharedHorizontalScrollStore = SharedHorizontalScrollStore(),
 ) {
     internal val mathLayoutCache: MathLayoutCache = MathLayoutCache()
+    internal val codeHighlightCache: CodeHighlightCache = CodeHighlightCache()
 
     fun clear() {
         linkRouter.clear()
@@ -28,6 +30,7 @@ class MarkdownRenderCache(
         tableColumnWidthCache.clear()
         horizontalScrollStore.clear()
         mathLayoutCache.clear()
+        codeHighlightCache.clear()
     }
 }
 
