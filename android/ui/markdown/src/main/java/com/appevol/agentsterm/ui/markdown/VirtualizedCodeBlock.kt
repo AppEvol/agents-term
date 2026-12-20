@@ -22,13 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
@@ -126,6 +130,7 @@ data class VirtualizedCodeBlockChunkSpec(
     val blockScrollKey: String,
     val isFirstChunk: Boolean,
     val isLastChunk: Boolean,
+    val language: String = "",
 )
 
 /**
@@ -300,21 +305,32 @@ fun VirtualizedCodeBlockChunk(
             }
         }
 
+    val syntaxPalette = rememberCodeSyntaxPalette()
+    val syntaxHighlighted =
+        remember(spec.text, spec.language, syntaxPalette) {
+            highlightCode(spec.text, spec.language, syntaxPalette)
+        }
+    val diffBands = syntaxHighlighted.diffBands
+    var chunkLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val searchHighlight = LocalMarkdownSearchHighlight.current
     val activeSearchIdx = searchHighlight?.activeMatchIndexFor("") ?: -1
-    val highlightedText =
+    val displayText =
         if (searchHighlight == null) {
-            null
+            syntaxHighlighted.text
         } else {
             remember(
-                spec.text,
+                syntaxHighlighted.text,
                 searchHighlight.matcher,
                 activeSearchIdx,
                 searchHighlight.matchBackground,
                 searchHighlight.activeMatchBackground,
                 searchHighlight.activeMatchContentColor,
             ) {
-                applyPlainTextSearchHighlight(spec.text, searchHighlight, leafKey = "")
+                applyAnnotatedSearchHighlight(
+                    syntaxHighlighted.text,
+                    searchHighlight,
+                    leafKey = "",
+                )
             }
         }
 
@@ -337,19 +353,35 @@ fun VirtualizedCodeBlockChunk(
                 }
                 .sharedHorizontalFadingEdges(scrollState),
         content = {
-            if (highlightedText != null) {
-                Text(
-                    text = highlightedText,
-                    style = codeTextStyle,
-                    softWrap = false,
-                )
-            } else {
-                Text(
-                    text = spec.text,
-                    style = codeTextStyle,
-                    softWrap = false,
-                )
-            }
+            Text(
+                text = displayText,
+                style = codeTextStyle,
+                softWrap = false,
+                onTextLayout = { layout -> if (diffBands.isNotEmpty()) chunkLayout = layout },
+                modifier =
+                    if (diffBands.isEmpty()) {
+                        Modifier
+                    } else {
+                        Modifier.drawBehind {
+                            val layout = chunkLayout ?: return@drawBehind
+                            val padPx = CodeBlockContentPadding.toPx()
+                            val bandWidth =
+                                maxOf(size.width, longestLineWidthPx.toFloat()) + padPx * 2f
+                            val textLen = layout.layoutInput.text.length
+                            for (band in diffBands) {
+                                if (band.startOffset >= textLen) continue
+                                val line = layout.getLineForOffset(band.startOffset)
+                                val top = layout.getLineTop(line)
+                                val bottom = layout.getLineBottom(line)
+                                drawRect(
+                                    color = band.color,
+                                    topLeft = Offset(-padPx, top),
+                                    size = Size(bandWidth, bottom - top),
+                                )
+                            }
+                        }
+                    },
+            )
         },
         measurePolicy = measurePolicy,
     )

@@ -43,67 +43,87 @@ internal fun MathAstParserState.parseDelimited(): MathNode? {
     return MathNode.Delimited(left = left, right = right, body = body)
 }
 
+private data class ParsedDelimiter(val kind: MathDelimiterKind, val isClose: Boolean)
+
 internal fun MathAstParserState.parseSizedDelimiterSymbol(): MathNode? {
-    val kind = parseDelimiterKind() ?: return null
+    val delim = parseDelimiter() ?: return null
     if (!countNode()) return null
-    val glyph =
-        when (kind) {
-            MathDelimiterKind.None -> ""
-            MathDelimiterKind.Paren -> "("
-            MathDelimiterKind.Bracket -> "["
-            MathDelimiterKind.Brace -> "{"
-            MathDelimiterKind.Pipe -> "|"
-            MathDelimiterKind.DoublePipe -> "‖"
-            MathDelimiterKind.Angle -> "⟨"
-            MathDelimiterKind.Floor -> "⌊"
-            MathDelimiterKind.Ceil -> "⌈"
-        }
+    val glyph = if (delim.isClose) delimiterCloseChar(delim.kind) else delimiterOpenChar(delim.kind)
     return MathNode.Text(glyph, MathTextStyle.Upright)
 }
 
-internal fun MathAstParserState.parseDelimiterKind(): MathDelimiterKind? {
+internal fun MathAstParserState.parseDelimiterKind(): MathDelimiterKind? = parseDelimiter()?.kind
+
+private fun MathAstParserState.parseDelimiter(): ParsedDelimiter? {
     skipWhitespace()
     return when (take()) {
-        '.' -> MathDelimiterKind.None
-        '(',
-        ')' -> MathDelimiterKind.Paren
-        '[',
-        ']' -> MathDelimiterKind.Bracket
-        '|' -> MathDelimiterKind.Pipe
-        '<',
-        '>' -> MathDelimiterKind.Angle
-        '\\' -> parseEscapedDelimiterKind()
+        '.' -> ParsedDelimiter(MathDelimiterKind.None, isClose = false)
+        '(' -> ParsedDelimiter(MathDelimiterKind.Paren, isClose = false)
+        ')' -> ParsedDelimiter(MathDelimiterKind.Paren, isClose = true)
+        '[' -> ParsedDelimiter(MathDelimiterKind.Bracket, isClose = false)
+        ']' -> ParsedDelimiter(MathDelimiterKind.Bracket, isClose = true)
+        '|' -> ParsedDelimiter(MathDelimiterKind.Pipe, isClose = false)
+        '<' -> ParsedDelimiter(MathDelimiterKind.Angle, isClose = false)
+        '>' -> ParsedDelimiter(MathDelimiterKind.Angle, isClose = true)
+        '\\' -> parseEscapedDelimiter()
         else -> null
     }
 }
 
-private fun MathAstParserState.parseEscapedDelimiterKind(): MathDelimiterKind? {
+private fun MathAstParserState.parseEscapedDelimiter(): ParsedDelimiter? {
     if (pos >= input.length) return null
     val len = readAsciiAlphaLen().coerceAtLeast(1)
     val name = input.substring(pos, pos + len)
     pos += len
     return when (name) {
         "{",
+        "lbrace" -> ParsedDelimiter(MathDelimiterKind.Brace, isClose = false)
         "}",
-        "lbrace",
-        "rbrace" -> MathDelimiterKind.Brace
-        "lbrack",
-        "rbrack" -> MathDelimiterKind.Bracket
+        "rbrace" -> ParsedDelimiter(MathDelimiterKind.Brace, isClose = true)
+        "lbrack" -> ParsedDelimiter(MathDelimiterKind.Bracket, isClose = false)
+        "rbrack" -> ParsedDelimiter(MathDelimiterKind.Bracket, isClose = true)
         "vert",
-        "lvert",
-        "rvert" -> MathDelimiterKind.Pipe
+        "lvert" -> ParsedDelimiter(MathDelimiterKind.Pipe, isClose = false)
+        "rvert" -> ParsedDelimiter(MathDelimiterKind.Pipe, isClose = true)
         "|",
         "Vert",
-        "lVert",
-        "rVert" -> MathDelimiterKind.DoublePipe
-        "langle",
-        "rangle" -> MathDelimiterKind.Angle
-        "lfloor",
-        "rfloor" -> MathDelimiterKind.Floor
-        "lceil",
-        "rceil" -> MathDelimiterKind.Ceil
+        "lVert" -> ParsedDelimiter(MathDelimiterKind.DoublePipe, isClose = false)
+        "rVert" -> ParsedDelimiter(MathDelimiterKind.DoublePipe, isClose = true)
+        "langle" -> ParsedDelimiter(MathDelimiterKind.Angle, isClose = false)
+        "rangle" -> ParsedDelimiter(MathDelimiterKind.Angle, isClose = true)
+        "lfloor" -> ParsedDelimiter(MathDelimiterKind.Floor, isClose = false)
+        "rfloor" -> ParsedDelimiter(MathDelimiterKind.Floor, isClose = true)
+        "lceil" -> ParsedDelimiter(MathDelimiterKind.Ceil, isClose = false)
+        "rceil" -> ParsedDelimiter(MathDelimiterKind.Ceil, isClose = true)
         else -> null
     }
+}
+
+internal fun MathAstParserState.parseBinom(): MathNode? {
+    val top = parseArgument() ?: return null
+    val bottom = parseArgument() ?: return null
+    if (!countNode()) return null
+    val body = MathNode.Frac(numerator = top, denominator = bottom, showRule = false)
+    if (!countNode()) return null
+    return MathNode.Delimited(
+        left = MathDelimiterKind.Paren,
+        right = MathDelimiterKind.Paren,
+        body = body,
+    )
+}
+
+internal fun MathAstParserState.parseExtensibleArrow(isRight: Boolean): MathNode? {
+    skipWhitespace()
+    val below =
+        if (peek() == '[') {
+            pos++
+            parseSequence(StopAt.CloseBracket) ?: return null
+        } else {
+            null
+        }
+    val above = parseArgument() ?: return null
+    if (!countNode()) return null
+    return MathNode.ExtensibleArrow(isRight = isRight, above = above, below = below)
 }
 
 internal fun MathAstParserState.parseBraceAnnotation(isOver: Boolean): MathNode? {

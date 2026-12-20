@@ -699,6 +699,7 @@ private fun appendCodeBlockItems(
                         blockScrollKey = blockKeyPrefix,
                         isFirstChunk = chunkIndex == 0,
                         isLastChunk = chunkIndex == chunks.lastIndex,
+                        language = codeBlock.language,
                     ),
             ),
         )

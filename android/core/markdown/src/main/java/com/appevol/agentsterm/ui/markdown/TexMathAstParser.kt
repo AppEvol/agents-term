@@ -7,11 +7,6 @@ private val LARGE_STACKED_OPS = setOf("sum", "prod", "coprod", "bigcup", "bigcap
 
 private val LARGE_INTEGRAL_OPS = setOf("int", "iint", "iiint", "oint")
 
-private val LIMIT_WORD_OPS = setOf("lim", "max", "min", "sup", "inf")
-
-private val PLAIN_WORD_OPS =
-    setOf("sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "det", "arg", "dim", "gcd")
-
 private val BINARY_SYMBOL_NAMES =
     setOf(
         "pm",
@@ -186,9 +181,12 @@ internal class MathAstParserState(internal val input: String) {
                 if (!attachScriptsToLast(items)) return false
                 continue
             }
-            val prevWasValue = isValueAtom(items.lastOrNull())
+            val prev = items.lastOrNull()
+            val prevWasValue = isValueAtom(prev)
             val atom = parseAtom(prevWasValue) ?: return false
-            if (needsThinSpaceAfterOperator(items.lastOrNull(), atom)) {
+            if (
+                needsThinSpaceAfterOperator(prev, atom) || needsThinSpaceBeforeOperator(prev, atom)
+            ) {
                 if (!countNode()) return false
                 items.add(MathNode.Space(MathSpacingKind.Thin))
             }
@@ -329,11 +327,17 @@ internal class MathAstParserState(internal val input: String) {
                     isWordOp = false,
                     limitsAboveBelow = false,
                 )
-            in LIMIT_WORD_OPS -> parseWordOp(name, supportsLimits = true)
-            in PLAIN_WORD_OPS -> parseWordOp(name, supportsLimits = false)
+            in MATH_LIMIT_WORD_OPS -> parseWordOp(name, supportsLimits = true)
+            in MATH_PLAIN_WORD_OPS -> parseWordOp(name, supportsLimits = false)
             "frac",
             "dfrac",
-            "tfrac" -> parseFraction()
+            "tfrac",
+            "cfrac" -> parseFraction()
+            "binom",
+            "dbinom",
+            "tbinom" -> parseBinom()
+            "xrightarrow" -> parseExtensibleArrow(isRight = true)
+            "xleftarrow" -> parseExtensibleArrow(isRight = false)
             "sqrt" -> parseSqrt()
             "begin" -> parseEnvironment()
             "boxed" -> parseBoxed()
@@ -522,11 +526,17 @@ internal class MathAstParserState(internal val input: String) {
             else -> true
         }
 
+    private fun isWordOperator(node: MathNode?): Boolean =
+        (node is MathNode.Text && node.style == MathTextStyle.Operator) ||
+            (node is MathNode.LargeOp && node.isWordOp)
+
+    private fun needsThinSpaceBeforeOperator(prev: MathNode?, current: MathNode): Boolean {
+        if (!isWordOperator(current) || !isValueAtom(prev)) return false
+        return !(prev is MathNode.Text && prev.text.last().isWhitespace())
+    }
+
     private fun needsThinSpaceAfterOperator(prev: MathNode?, current: MathNode): Boolean {
-        val prevIsWordOp =
-            (prev is MathNode.Text && prev.style == MathTextStyle.Operator) ||
-                (prev is MathNode.LargeOp && prev.isWordOp)
-        if (!prevIsWordOp) return false
+        if (!isWordOperator(prev)) return false
         return when (current) {
             is MathNode.Text ->
                 current.text.isNotEmpty() && current.text !in NO_SPACE_AFTER_OP_TOKENS

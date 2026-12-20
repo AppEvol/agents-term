@@ -110,7 +110,7 @@ class StreamingMarkdownState {
             val tail = markdown.substring(frozenOffset)
             val parsed = MarkdownParser.parseDocument(tail)
             cachedBlocks =
-                if (parsed.hasLinkReferenceDefinition) {
+                if (parsed.hasLinkReferenceDefinition || parsed.hasFootnoteDefinition) {
                     MarkdownParser.parse(markdown)
                 } else {
                     combineWithTail(parsed.blocks, fromIndex = 0)
@@ -155,9 +155,9 @@ class StreamingMarkdownState {
         val tail = if (frozenOffset == 0) markdown else markdown.substring(frozenOffset)
         val parsed = MarkdownParser.parseDocument(tail)
         val parsedBlocks = parsed.blocks
-        if (parsed.hasLinkReferenceDefinition) {
-            // A link reference definition can retroactively resolve `[ref]` links in earlier
-            // blocks.
+        if (parsed.hasLinkReferenceDefinition || parsed.hasFootnoteDefinition) {
+            // A link reference or footnote definition can retroactively resolve references in
+            // earlier blocks.
             if (frozenOffset > 0) {
                 reset()
                 hasLinkRefDef = true

@@ -22,6 +22,7 @@ internal data class MathReplacement(
     val end: Int,
     val rendered: String,
     val blockNode: MathNode? = null,
+    val inlineSpans: List<InlineMathSpan>? = null,
 ) {
     val isSpatial: Boolean
         get() = blockNode != null
@@ -56,6 +57,7 @@ private data class CloseMatch(
  */
 internal object MathPreprocessor {
     private val MATH_OPERATOR_CHARS = setOf('\\', '^', '_', '=', '+', '-', '*', '/', '<', '>')
+    private val SHELL_TRAILING_DELIMS = setOf(':', ';', '|')
 
     fun preprocess(source: String, astParser: Parser): MathPreprocessResult? {
         if (!mayContainMath(source)) return null
@@ -260,17 +262,30 @@ internal object MathPreprocessor {
         if (state.hasProtectedBefore(spanEnd)) return DelimiterOutcome()
         val formula = source.substring(bodyStart, closeMatch.end)
         if (token.open == "$") {
-            if (isInvalidInlineDollarBoundary(source, formula, spanEnd)) {
-                return DelimiterOutcome()
-            }
-            if (isCurrencyOrTicker(formula)) {
-                state.offset = spanEnd
-                return DelimiterOutcome()
-            }
+            val outcome = classifyInlineDollar(state, formula, spanEnd)
+            if (outcome != null) return outcome
         }
         state.offset = spanEnd
         val replacement = buildReplacement(state, token, start, spanEnd, formula)
         return DelimiterOutcome(replacement = replacement)
+    }
+
+    private fun classifyInlineDollar(
+        state: ScanState,
+        formula: String,
+        spanEnd: Int,
+    ): DelimiterOutcome? {
+        if (
+            isInvalidInlineDollarBoundary(state.source, formula, spanEnd) ||
+                isLikelyShellSubstitution(state.source, formula, spanEnd)
+        ) {
+            return DelimiterOutcome()
+        }
+        if (isCurrencyOrTicker(formula)) {
+            state.offset = spanEnd
+            return DelimiterOutcome()
+        }
+        return null
     }
 
     private fun skipSameLineRejectedDisplay(
@@ -325,7 +340,12 @@ internal object MathPreprocessor {
                     null
                 }
             return if (rendered != null) {
-                MathReplacement(start = start, end = spanEnd, rendered = rendered.text)
+                MathReplacement(
+                    start = start,
+                    end = spanEnd,
+                    rendered = rendered.text,
+                    inlineSpans = rendered.inlineSpans,
+                )
             } else {
                 MathReplacement(
                     start = start,
@@ -391,8 +411,32 @@ internal object MathPreprocessor {
 
     private fun isValidInlineDollarStart(source: String, bodyStart: Int): Boolean {
         if (bodyStart >= source.length) return false
-        val first = source[bodyStart]
-        return !first.isWhitespace() && first != '(' && first != '{'
+        return !source[bodyStart].isWhitespace()
+    }
+
+    private fun isLikelyShellSubstitution(
+        source: String,
+        formula: String,
+        spanEnd: Int,
+    ): Boolean {
+        val first = formula[0]
+        if (first != '(' && first != '{') return false
+        if (spanEnd < source.length && (source[spanEnd] == '(' || source[spanEnd] == '{')) {
+            return true
+        }
+        if (formula.last() in SHELL_TRAILING_DELIMS) return true
+        return first == '{' && isShellEnvBrace(formula)
+    }
+
+    private fun isShellEnvBrace(formula: String): Boolean {
+        if (formula.length < 4 || formula.last() != '}') return false
+        val start = formula[1]
+        if (start !in 'A'..'Z' && start != '_') return false
+        for (i in 1 until formula.lastIndex) {
+            val ch = formula[i]
+            if (ch !in 'A'..'Z' && ch !in '0'..'9' && ch != '_') return false
+        }
+        return true
     }
 
     private fun isInvalidInlineDollarBoundary(

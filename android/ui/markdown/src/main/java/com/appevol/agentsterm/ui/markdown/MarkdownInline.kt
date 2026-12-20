@@ -15,6 +15,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -62,7 +63,8 @@ private const val NO_BREAK = '\u2060'
 private const val CHIP_PAD = '\u00A0'
 private const val CHIP_PAD_START = "$CHIP_PAD$NO_BREAK"
 private const val CHIP_PAD_END = "$NO_BREAK$CHIP_PAD"
-private const val CHIP_PAD_EM = 0.32f
+private const val CHIP_PAD_EM = 0.15f
+private const val SCRIPT_EM = 0.72f
 
 /** Zero-width space: an invisible place where a line may break. */
 private const val BREAK_HINT = '​'
@@ -594,6 +596,10 @@ private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle =
         MdEmphasis.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
         MdEmphasis.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
         MdEmphasis.Strikethrough -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+        MdEmphasis.Superscript ->
+            SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = SCRIPT_EM.em)
+        MdEmphasis.Subscript ->
+            SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = SCRIPT_EM.em)
     }
 
 private fun AnnotatedString.Builder.appendInline(
@@ -643,6 +649,22 @@ private fun AnnotatedString.Builder.appendInline(
                     linkHandler = linkHandler,
                 )
             }
+        }
+
+        is MdInline.FootnoteRef -> {
+            withStyle(
+                SpanStyle(
+                    baselineShift = BaselineShift.Superscript,
+                    fontSize = SCRIPT_EM.em,
+                    color = style.linkColor,
+                    fontWeight = FontWeight.Medium,
+                ),
+            ) {
+                append('[')
+                append(inline.index.toString())
+                append(']')
+            }
+            false
         }
 
         MdInline.LineBreak -> {

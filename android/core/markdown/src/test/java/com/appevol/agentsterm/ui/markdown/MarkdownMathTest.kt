@@ -28,6 +28,13 @@ class MarkdownMathTest {
             is MdBlock.Image -> block.alt.ifBlank { block.target }
             is MathBlock -> block.text
             is MdBlock.Quote -> block.blocks.joinToString("\n") { blockPlain(it) }
+            is MdBlock.Details ->
+                (listOf(inlinesPlain(block.summary)) + block.blocks.map { blockPlain(it) })
+                    .joinToString("\n")
+            is MdBlock.Footnotes ->
+                block.items.joinToString("\n") { item ->
+                    "[${item.index}] " + item.blocks.joinToString(" ") { blockPlain(it) }
+                }
             is ItemList ->
                 block.items.joinToString("\n") { item ->
                     item.blocks.joinToString("\n") { blockPlain(it) }
@@ -47,6 +54,7 @@ class MarkdownMathTest {
                 is Styled -> inlinesPlain(inline.children)
                 is Link -> "${inlinesPlain(inline.children)} (${inline.target})"
                 is MdInline.Image -> "${inline.alt.ifBlank { inline.target }} (${inline.target})"
+                is MdInline.FootnoteRef -> "[${inline.index}]"
                 LineBreak -> "\n"
             }
         }
@@ -76,11 +84,11 @@ class MarkdownMathTest {
             plain("""Inline $\alpha^2 + \beta_{10}$ on $\mathbb{R}^n$."""),
         )
         assertEquals(
-            "Root √(x²+y²) and fraction a/((b)/(c)).",
+            "Root √(x²+y²) and fraction a/b/c.",
             plain("""Root $\sqrt{x^2+y^2}$ and fraction ${'$'}a/\frac{b}{c}$."""),
         )
         assertEquals(
-            "Percent: 3.8% and 100000 × 3.8% × ((360)/(365)) ≈ 3747.95.",
+            "Percent: 3.8% and 100000 × 3.8% × 360/365 ≈ 3747.95.",
             plain(
                 """Percent: $3.8\%$ and $100000 \times 3.8\% \times \frac{360}{365} \approx 3747.95$.""",
             ),
@@ -418,5 +426,333 @@ After the model: \(\alpha^2\)."""
         val finalBlocks = state.update(doc, isStreaming = false)
         assertEquals(expected, finalBlocks)
         assertNotNull(finalBlocks.firstOrNull { it is MathBlock })
+    }
+
+    @Test
+    fun sizedClosingDelimitersPreserveOrientation() {
+        val cases =
+            listOf(
+                """\big(x\big)""" to "(x)",
+                """\bigl(x\bigr)""" to "(x)",
+                """\Bigl(x\Bigr)""" to "(x)",
+                """\big[x\big]""" to "[x]",
+                """\big\{x\big\}""" to "{x}",
+                """\big\langle x\big\rangle""" to "⟨x⟩",
+                """\big\lfloor x\big\rfloor""" to "⌊x⌋",
+                """\big\rceil""" to "⌉",
+            )
+        for ((tex, expected) in cases) {
+            val node = TexMathAstParser.parse(tex)
+            assertNotNull(tex, node)
+            assertEquals(tex, expected, mathNodeToPlainText(node!!))
+        }
+        val ackermann =
+            MarkdownParser.parse(
+                    """${"$$"}A(m, n) = \begin{cases} A\big(m - 1, A(m, n - 1)\big) & \text{if } m > 0 \text{ and } n > 0 \end{cases}$$""",
+                )
+                .single() as MathBlock
+        assertTrue(ackermann.text, ackermann.text.contains("A(m − 1,A(m,n − 1))"))
+        assertFalse(ackermann.text, ackermann.text.contains("n − 1)("))
+    }
+
+    @Test
+    fun inlineDollarStartingWithParenOrBraceAllowsMathAndRejectsShell() {
+        assertEquals(
+            "Tuple (Ω, ℱ, ℙ) and cube (0, 1)ⁿ.",
+            plain("""Tuple $(\Omega, \mathcal{F}, \mathbb{P})$ and cube $(0, 1)^n$."""),
+        )
+        assertEquals(
+            "Set {x ∈ ℝ} and group a + b.",
+            plain("""Set $\{x \in \mathbb{R}\}$ and group ${'$'}{a + b}$."""),
+        )
+        val table = "| Space |\n| --- |\n| $(0, 1)^n$ |"
+        assertEquals("Space\n(0, 1)ⁿ", plain(table))
+
+        val shellCases =
+            listOf(
+                """Run ${'$'}(echo x) and ${'$'}{HOME}""",
+                """${'$'}(cmd1)${'$'}(cmd2)""",
+                """${'$'}{HOME}:${'$'}{PATH}""",
+                """${'$'}{A}-${'$'}{B}""",
+                """^${'$'}{HOME}$""",
+                """Run ${'$'}(echo x) and ${'$'}(echo y)""",
+            )
+        for (shell in shellCases) {
+            assertEquals(shell, shell, plain(shell))
+        }
+        assertEquals(
+            "Run $(echo x) and α",
+            plain("""Run $(echo x) and $\alpha$"""),
+        )
+    }
+
+    @Test
+    fun inlineLimitWordOpsAllowScriptsAndMatchDisplayWordOps() {
+        val lim =
+            TexMathRenderer.render(
+                """\lim_{n \to \infty} \left(1 + \frac{1}{n}\right)^n = e""",
+                MathMode.Inline,
+            )
+        assertNotNull(lim)
+        assertEquals("lim_{n → ∞} (1 + 1/n)ⁿ = e", lim!!.text)
+        assertEquals(
+            listOf(
+                InlineMathSpan.Text("lim"),
+                InlineMathSpan.Styled(
+                    InlineMathStyle.Subscript,
+                    listOf(InlineMathSpan.Text("n → ∞")),
+                ),
+                InlineMathSpan.Text(" (1 + 1/n)ⁿ = e"),
+            ),
+            lim.inlineSpans,
+        )
+
+        for (op in listOf("lim", "max", "min", "sup", "inf")) {
+            val rendered = TexMathRenderer.render("\\${op}_{x} f(x)", MathMode.Inline)
+            assertNotNull(op, rendered)
+            assertEquals(op, "${op}ₓ f(x)", rendered!!.text)
+        }
+        assertNull(TexMathRenderer.render("""\text{lim}_{n}""", MathMode.Inline))
+
+        assertEquals(
+            "det(AB) = det(A)det(B)",
+            plain("""$\det(AB) = \det(A)\det(B)$"""),
+        )
+        for (op in
+            listOf("sinh", "cosh", "tanh", "coth", "arg", "dim", "gcd", "cot", "sec", "csc")) {
+            assertEquals(op, "${op}(x)", TexMathRenderer.render("\\$op(x)", MathMode.Inline)?.text)
+            val ast = TexMathAstParser.parse("\\$op(x)") as? MathNode.Row
+            assertNotNull(op, ast)
+            assertEquals(op, MathNode.Text(op, MathTextStyle.Operator), ast!!.children[0])
+        }
+    }
+
+    @Test
+    fun blackboardBoldFullAlphabetCfracBinomAndExtensibleArrows() {
+        val expectedBb = "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ"
+        val letters = ('A'..'Z').joinToString("")
+        assertEquals(expectedBb, texBlackboardBold(letters))
+        assertEquals("μ = 𝔼[Xᵢ]", plain("""$\mu = \mathbb{E}[X_i]$"""))
+        assertEquals("𝔽 ℍ 𝕂 𝕋", plain("""$\mathbb{F} \mathbb{H} \mathbb{K} \mathbb{T}$"""))
+        assertNull(texBlackboardBold("a"))
+
+        val gelu =
+            TexMathAstParser.parse(
+                """\operatorname{GELU}(x) \approx \frac{x}{2}\left(1 + \tanh!\left[\sqrt{\frac{2}{\pi}}\left(x + 0.044715\, x^3\right)\right]\right)""",
+            )
+        assertNotNull(gelu)
+
+        val cfrac = TexMathAstParser.parse("""\pi = 3 + \cfrac{1^2}{6 + \cfrac{3^2}{6 + \ddots}}""")
+        assertNotNull(cfrac)
+        assertTrue((cfrac as MathNode.Row).children.any { it is MathNode.Frac })
+        assertEquals("1/2", TexMathRenderer.render("""\cfrac{1}{2}""", MathMode.Inline)?.text)
+
+        for (cmd in listOf("binom", "dbinom", "tbinom")) {
+            val node = TexMathAstParser.parse("\\$cmd{n}{k}")
+            assertTrue(cmd, node is MathNode.Delimited)
+            val delimited = node as MathNode.Delimited
+            assertEquals(MathDelimiterKind.Paren, delimited.left)
+            assertEquals(MathDelimiterKind.Paren, delimited.right)
+            val frac = delimited.body as MathNode.Frac
+            assertFalse(cmd, frac.showRule)
+            assertEquals("(n choose k)", mathNodeToPlainText(node))
+            assertEquals(
+                "(n choose k)",
+                TexMathRenderer.render("\\$cmd{n}{k}", MathMode.Inline)?.text,
+            )
+        }
+
+        val rArrow = TexMathAstParser.parse("""\xrightarrow[n\to\infty]{d}""")
+        assertTrue(rArrow is MathNode.ExtensibleArrow)
+        val arrowNode = rArrow as MathNode.ExtensibleArrow
+        assertTrue(arrowNode.isRight)
+        assertNotNull(arrowNode.below)
+        assertEquals("d", mathNodeToPlainText(arrowNode.above))
+
+        val lArrow = TexMathAstParser.parse("""\xleftarrow{f}""") as MathNode.ExtensibleArrow
+        assertFalse(lArrow.isRight)
+        assertNull(lArrow.below)
+        assertEquals("←ᶠ", mathNodeToPlainText(lArrow))
+
+        assertEquals(
+            "√(n)(X\u0304ₙ - μ) →ᵈ 𝒩(0, σ²)",
+            plain("""$\sqrt{n}(\bar{X}_n - \mu) \xrightarrow{d} \mathcal{N}(0, \sigma^2)$"""),
+        )
+        val labeled = TexMathRenderer.render("""\xleftarrow[x \to 0]{f}""", MathMode.Inline)!!
+        assertEquals(
+            listOf(
+                InlineMathSpan.Text("←"),
+                InlineMathSpan.Styled(
+                    InlineMathStyle.Subscript,
+                    listOf(InlineMathSpan.Text("x → 0")),
+                ),
+                InlineMathSpan.Text("ᶠ"),
+            ),
+            labeled.inlineSpans,
+        )
+    }
+
+    @Test
+    fun displaySpacingInsertsThinSpaceBeforeWordOperatorAfterValue() {
+        val kl =
+            TexMathAstParser.parse(
+                """\begin{aligned}
+\operatorname{softmax}(z)_j &= \frac{\exp(z_j - m)}{\sum_{k=1}^{n} \exp(z_k - m)} \\
+D_{\mathrm{KL}}(P \parallel Q) &= \sum_{x \in \mathcal{X}} P(x)\log \frac{P(x)}{Q(x)}
+\end{aligned}""",
+            ) as MathNode.Aligned
+        val klRhs = kl.rows[1][1] as MathNode.Row
+        val logIdx = klRhs.children.indexOf(MathNode.Text("log", MathTextStyle.Operator))
+        assertTrue(logIdx > 0)
+        assertEquals(MathNode.Space(MathSpacingKind.Thin), klRhs.children[logIdx - 1])
+        assertEquals(MathNode.Space(MathSpacingKind.Thin), klRhs.children[logIdx + 1])
+
+        // No double thin space between consecutive word operators or leading space after '('.
+        val limSup = TexMathAstParser.parse("""\lim \sup x""") as MathNode.Row
+        assertEquals(
+            listOf(
+                MathNode.Text("lim", MathTextStyle.Operator),
+                MathNode.Space(MathSpacingKind.Thin),
+                MathNode.Text("sup", MathTextStyle.Operator),
+                MathNode.Space(MathSpacingKind.Thin),
+                MathNode.Text("x", MathTextStyle.Variable),
+            ),
+            limSup.children,
+        )
+        val parenLog = TexMathAstParser.parse("""(\log x)""") as MathNode.Row
+        assertEquals(MathNode.Text("(", MathTextStyle.Upright), parenLog.children[0])
+        assertEquals(MathNode.Text("log", MathTextStyle.Operator), parenLog.children[1])
+    }
+
+    @Test
+    fun inlineFractionsOmitRedundantParensAndEmitRichSpans() {
+        assertEquals(
+            "ρ/ε₀",
+            TexMathRenderer.render("""\frac{\rho}{\varepsilon_0}""", MathMode.Inline)?.text,
+        )
+        assertEquals("1/n", TexMathRenderer.render("""\frac{1}{n}""", MathMode.Inline)?.text)
+        assertEquals(
+            "(1 + √(5))/2",
+            TexMathRenderer.render("""\frac{1 + \sqrt{5}}{2}""", MathMode.Inline)?.text,
+        )
+        assertEquals(
+            "(a+b)/(c+d)",
+            TexMathRenderer.render("""\frac{a+b}{c+d}""", MathMode.Inline)?.text,
+        )
+        assertEquals(
+            "1/(2n)",
+            TexMathRenderer.render("""\frac{1}{2n}""", MathMode.Inline)?.text,
+        )
+        assertEquals(
+            "1/(a/b)",
+            TexMathRenderer.render("""\frac{1}{\frac{a}{b}}""", MathMode.Inline)?.text,
+        )
+        assertEquals(
+            "e^{iπ}/2",
+            TexMathRenderer.render("""\frac{e^{i\pi}}{2}""", MathMode.Inline)?.text,
+        )
+
+        val euler = TexMathRenderer.render("""e^{i\pi} + 1 = 0""", MathMode.Inline)!!
+        assertEquals(
+            listOf(
+                InlineMathSpan.Text("e"),
+                InlineMathSpan.Styled(
+                    InlineMathStyle.Superscript,
+                    listOf(InlineMathSpan.Text("iπ")),
+                ),
+                InlineMathSpan.Text(" + 1 = 0"),
+            ),
+            euler.inlineSpans,
+        )
+
+        val maxwell =
+            MarkdownParser.parse(
+                    """Maxwell: $\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$.""",
+                )
+                .single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Maxwell: ∇ · "),
+                Styled(MdEmphasis.Bold, listOf(Text("E"))),
+                Text(" = ρ/ε₀."),
+            ),
+            maxwell.content,
+        )
+
+        val italic = MarkdownParser.parse("""Var $\mathit{x}_1$.""").single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Var "),
+                Styled(MdEmphasis.Italic, listOf(Text("x"))),
+                Text("₁."),
+            ),
+            italic.content,
+        )
+
+        val inTable = MarkdownParser.parse("| Eq |\n| --- |\n| $\\mathbf{E}$ |").single() as Table
+        assertEquals(
+            listOf(Styled(MdEmphasis.Bold, listOf(Text("E")))),
+            inTable.rows[0].cells[0],
+        )
+
+        val eulerParagraph =
+            MarkdownParser.parse("Euler: \$e^{i\\pi} + 1 = 0\$.").single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Euler: e"),
+                Styled(MdEmphasis.Superscript, listOf(Text("iπ"))),
+                Text(" + 1 = 0."),
+            ),
+            eulerParagraph.content,
+        )
+
+        val limitParagraph =
+            MarkdownParser.parse("Limit: \$\\lim_{n \\to \\infty} f(n)\$.").single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Limit: lim"),
+                Styled(MdEmphasis.Subscript, listOf(Text("n → ∞"))),
+                Text(" f(n)."),
+            ),
+            limitParagraph.content,
+        )
+    }
+
+    @Test
+    fun mathRendersInsideDetailsAndFootnotes() {
+        val md =
+            """
+            See proof[^m].
+
+            <details open>
+            <summary>Math inside details</summary>
+
+            Inline $\det(AB) = \det(A)\det(B)$.
+
+            $$\binom{n}{k} = \frac{n!}{k!(n - k)!}$$
+            </details>
+
+            [^m]: Expectation $\mathbb{E}[X^2]$ with ${'$'}e^{i\pi}$.
+            """
+                .trimIndent()
+        val blocks = MarkdownParser.parse(md)
+        assertEquals(3, blocks.size)
+        val details = blocks[1] as MdBlock.Details
+        assertEquals(
+            listOf(Text("Inline det(AB) = det(A)det(B).")),
+            (details.blocks[0] as Paragraph).content,
+        )
+        assertTrue(details.blocks[1] is MathBlock)
+
+        val footnotes = blocks[2] as MdBlock.Footnotes
+        val footnotePara = footnotes.items.single().blocks.single() as Paragraph
+        assertEquals(
+            listOf(
+                Text("Expectation 𝔼[X²] with e"),
+                Styled(MdEmphasis.Superscript, listOf(Text("iπ"))),
+                Text("."),
+            ),
+            footnotePara.content,
+        )
     }
 }

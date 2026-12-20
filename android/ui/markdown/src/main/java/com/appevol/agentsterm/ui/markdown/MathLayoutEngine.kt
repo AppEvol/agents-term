@@ -94,6 +94,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             is MathNode.Aligned -> layoutAligned(node, level)
             is MathNode.Boxed -> layoutBoxed(node, level)
             is MathNode.UnderOver -> layoutUnderOver(node, level)
+            is MathNode.ExtensibleArrow -> layoutExtensibleArrow(node, level)
             is MathNode.Substack -> layoutSubstack(node, level)
         }
 
@@ -104,6 +105,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         var maxAscent = 0f
         var maxDescent = 0f
         var maxVisualAscent = 0f
+        var maxVisualDescent = 0f
         for (child in node.children) {
             val box = layoutNode(child, level)
             placed.add(MathBox.Placed(box, dx = x, dy = 0f))
@@ -111,6 +113,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             maxAscent = max(maxAscent, box.ascent)
             maxDescent = max(maxDescent, box.descent)
             maxVisualAscent = max(maxVisualAscent, box.visualAscent)
+            maxVisualDescent = max(maxVisualDescent, box.visualDescent)
         }
         return MathBox.Container(
             children = placed,
@@ -118,6 +121,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             ascent = maxAscent,
             descent = maxDescent,
             visualAscent = maxVisualAscent,
+            visualDescent = maxVisualDescent,
         )
     }
 
@@ -156,6 +160,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         val ascent = max(-fm.ascent, -boundsScratch.top.toFloat())
         val descent = max(fm.descent, boundsScratch.bottom.toFloat())
         val visualAscent = (-boundsScratch.top.toFloat()).coerceIn(textSizePx * 0.35f, ascent)
+        val visualDescent = boundsScratch.bottom.toFloat().coerceIn(0f, descent)
         val leftPad = extraPadX + (-boundsScratch.left.toFloat()).coerceAtLeast(0f) * 0.3f
         val width = leftPad + advance + italicCorrection + extraPadX
         return MathBox.Glyph(
@@ -167,6 +172,7 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             ascent = ascent,
             descent = descent,
             visualAscent = visualAscent,
+            visualDescent = visualDescent,
         )
     }
 
@@ -204,31 +210,35 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
 
         val axis = axisHeight(fontSize)
         val thickness = ruleThickness(fontSize)
-        val overhang = fontSize * FRAC_OVERHANG_RATIO
-        val outerPad = fontSize * FRAC_OUTER_PAD_RATIO
-        val numGap = fontSize * FRAC_NUM_GAP_RATIO
-        val denGap = fontSize * FRAC_DEN_GAP_RATIO
+        val overhang = if (node.showRule) fontSize * FRAC_OVERHANG_RATIO else 0f
+        val outerPad = if (node.showRule) fontSize * FRAC_OUTER_PAD_RATIO else 0f
+        val numGap = fontSize * if (node.showRule) FRAC_NUM_GAP_RATIO else BINOM_HALF_GAP_RATIO
+        val denGap = fontSize * if (node.showRule) FRAC_DEN_GAP_RATIO else BINOM_HALF_GAP_RATIO
 
         val barWidth = max(numBox.width, denBox.width) + overhang * 2f
         val totalWidth = barWidth + outerPad * 2f
 
         val ruleY = -axis
-        val numBaselineY = ruleY - thickness * 0.5f - numGap - numBox.descent
-        val denBaselineY = ruleY + thickness * 0.5f + denGap + denBox.ascent
+        val numClearance = if (node.showRule) numBox.descent else numBox.visualDescent
+        val denClearance = if (node.showRule) denBox.ascent else denBox.visualAscent
+        val numBaselineY = ruleY - thickness * 0.5f - numGap - numClearance
+        val denBaselineY = ruleY + thickness * 0.5f + denGap + denClearance
 
         val numX = (totalWidth - numBox.width) * 0.5f
         val denX = (totalWidth - denBox.width) * 0.5f
-        val ruleBox = MathBox.HorizontalRule(barWidth, thickness, yOffsetFromBaseline = ruleY)
+
+        val children = ArrayList<MathBox.Placed>(if (node.showRule) 3 else 2)
+        children.add(MathBox.Placed(numBox, dx = numX, dy = numBaselineY))
+        if (node.showRule) {
+            val ruleBox = MathBox.HorizontalRule(barWidth, thickness, yOffsetFromBaseline = ruleY)
+            children.add(MathBox.Placed(ruleBox, dx = outerPad, dy = 0f))
+        }
+        children.add(MathBox.Placed(denBox, dx = denX, dy = denBaselineY))
 
         val ascent = max(-(numBaselineY - numBox.ascent), axis + thickness * 0.5f)
         val descent = max(denBaselineY + denBox.descent, thickness * 0.5f)
         return MathBox.Container(
-            children =
-                listOf(
-                    MathBox.Placed(numBox, dx = numX, dy = numBaselineY),
-                    MathBox.Placed(ruleBox, dx = outerPad, dy = 0f),
-                    MathBox.Placed(denBox, dx = denX, dy = denBaselineY),
-                ),
+            children = children,
             width = totalWidth,
             ascent = ascent,
             descent = descent,
@@ -377,20 +387,20 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
             if (node.isWordOp) {
                 0f
             } else {
-                val glyphCenterY = (-rawOp.ascent + rawOp.descent) * 0.5f
+                val glyphCenterY = (-rawOp.visualAscent + rawOp.visualDescent) * 0.5f
                 -axis - glyphCenterY
             }
-        val opTop = opDy - rawOp.ascent
-        val opBottom = opDy + rawOp.descent
+        val opVisualTop = opDy - rawOp.visualAscent
+        val opVisualBottom = opDy + rawOp.visualDescent
 
         val scriptLevel = minOf(level + 1, 2)
         val lower = node.lower?.let { layoutNode(it, scriptLevel) }
         val upper = node.upper?.let { layoutNode(it, scriptLevel) }
 
         return if (node.limitsAboveBelow) {
-            layoutStackedLimitsOp(rawOp, opDy, opTop, opBottom, lower, upper, fontSize)
+            layoutStackedLimitsOp(rawOp, opDy, opVisualTop, opVisualBottom, lower, upper, fontSize)
         } else {
-            layoutSideLimitsOp(rawOp, opDy, opTop, opBottom, lower, upper, fontSize)
+            layoutSideLimitsOp(rawOp, opDy, opVisualTop, opVisualBottom, lower, upper, fontSize)
         }
     }
 
@@ -404,25 +414,25 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         fontSize: Float,
     ): MathBox {
         val coreWidth = max(opBox.width, max(lower?.width ?: 0f, upper?.width ?: 0f))
-        val gap = fontSize * 0.12f
+        val gap = fontSize * STACKED_LIMIT_GAP_RATIO
         val children = ArrayList<MathBox.Placed>(3)
         children.add(MathBox.Placed(opBox, dx = (coreWidth - opBox.width) * 0.5f, dy = opDy))
 
         var top = opTop
         var bottom = opBottom
         if (upper != null) {
-            val upperBaselineY = opTop - gap - upper.descent
+            val upperBaselineY = opTop - gap - upper.visualDescent
             children.add(
                 MathBox.Placed(upper, dx = (coreWidth - upper.width) * 0.5f, dy = upperBaselineY),
             )
-            top = minOf(top, upperBaselineY - upper.ascent)
+            top = minOf(top, upperBaselineY - upper.visualAscent)
         }
         if (lower != null) {
-            val lowerBaselineY = opBottom + gap + lower.ascent
+            val lowerBaselineY = opBottom + gap + lower.visualAscent
             children.add(
                 MathBox.Placed(lower, dx = (coreWidth - lower.width) * 0.5f, dy = lowerBaselineY),
             )
-            bottom = max(bottom, lowerBaselineY + lower.descent)
+            bottom = max(bottom, lowerBaselineY + lower.visualDescent)
         }
         return MathBox.Container(
             children = children,
@@ -449,16 +459,16 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
 
         if (upper != null) {
             val ux = opBox.width + fontSize * 0.04f
-            val uBaselineY = opTop + upper.ascent * 0.55f
+            val uBaselineY = opTop + upper.visualAscent * 0.55f
             children.add(MathBox.Placed(upper, dx = ux, dy = uBaselineY))
-            top = minOf(top, uBaselineY - upper.ascent)
+            top = minOf(top, uBaselineY - upper.visualAscent)
             rightExtent = max(rightExtent, ux + upper.width)
         }
         if (lower != null) {
             val lx = opBox.width + fontSize * 0.02f
-            val lBaselineY = opBottom - lower.descent * 0.25f + fontSize * 0.10f
+            val lBaselineY = opBottom - lower.visualDescent * 0.25f + fontSize * 0.10f
             children.add(MathBox.Placed(lower, dx = lx, dy = lBaselineY))
-            bottom = max(bottom, lBaselineY + lower.descent)
+            bottom = max(bottom, lBaselineY + lower.visualDescent)
             rightExtent = max(rightExtent, lx + lower.width)
         }
         val hasLimits = lower != null || upper != null
@@ -485,7 +495,9 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         const val FRAC_OUTER_PAD_RATIO = 0.10f
         const val FRAC_NUM_GAP_RATIO = 0.18f
         const val FRAC_DEN_GAP_RATIO = 0.24f
+        const val BINOM_HALF_GAP_RATIO = 0.18f
         const val SQRT_TOP_GAP_RATIO = 0.15f
         const val SQRT_RIGHT_PAD_RATIO = 0.12f
+        const val STACKED_LIMIT_GAP_RATIO = 0.14f
     }
 }

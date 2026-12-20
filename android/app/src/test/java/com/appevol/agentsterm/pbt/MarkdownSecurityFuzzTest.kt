@@ -213,6 +213,12 @@ class MarkdownSecurityFuzzTest {
             is MdBlock.Paragraph -> visit(block.content)
             is MdBlock.Heading -> visit(block.content)
             is MdBlock.Quote -> block.blocks.forEach { walkInlineRuns(it, visit) }
+            is MdBlock.Details -> {
+                visit(block.summary)
+                block.blocks.forEach { walkInlineRuns(it, visit) }
+            }
+            is MdBlock.Footnotes ->
+                block.items.forEach { item -> item.blocks.forEach { walkInlineRuns(it, visit) } }
             is MdBlock.ItemList ->
                 block.items.forEach { item -> item.blocks.forEach { walkInlineRuns(it, visit) } }
             is MdBlock.Table -> {

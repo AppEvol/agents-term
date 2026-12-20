@@ -124,11 +124,15 @@ private fun buildDotsAccentBox(count: Int, width: Float, fontSize: Float, stroke
     return MathBox.FilledPath(path, width, ascent = r * 2f, descent = 0f)
 }
 
+private const val DELIM_OUTER_PAD_RATIO = 0.12f
+private const val MATRIX_OUTER_PAD_RATIO = 0.16f
+
 internal fun MathLayoutEngine.layoutDelimited(
     left: MathDelimiterKind,
     right: MathDelimiterKind,
     body: MathBox,
     level: Int,
+    outerPadRatio: Float = DELIM_OUTER_PAD_RATIO,
 ): MathBox {
     val fontSize = fontSizeFor(level)
     val axis = axisHeight(fontSize)
@@ -145,10 +149,12 @@ internal fun MathLayoutEngine.layoutDelimited(
     val leftWidth = delimiterWidth(left, delimHeight, fontSize)
     val rightWidth = delimiterWidth(right, delimHeight, fontSize)
     val innerPad = fontSize * 0.10f
+    val outerPad = fontSize * outerPadRatio
 
     val children = ArrayList<MathBox.Placed>(3)
     var x = 0f
     if (left != MathDelimiterKind.None) {
+        x += outerPad
         val leftPath = buildDelimiterPath(left, isLeft = true, leftWidth, topY, bottomY, stroke)
         children.add(
             MathBox.Placed(
@@ -177,7 +183,7 @@ internal fun MathLayoutEngine.layoutDelimited(
                 dy = 0f,
             ),
         )
-        x += rightWidth + fontSize * 0.06f
+        x += rightWidth + outerPad
     }
 
     return MathBox.Container(
@@ -265,7 +271,13 @@ internal fun MathLayoutEngine.layoutMatrix(node: MathNode.Matrix, level: Int): M
             ascent = -startTopY,
             descent = startTopY + totalH,
         )
-    return layoutDelimited(node.left, node.right, gridBox, level)
+    return layoutDelimited(
+        node.left,
+        node.right,
+        gridBox,
+        level,
+        outerPadRatio = MATRIX_OUTER_PAD_RATIO,
+    )
 }
 
 internal fun MathLayoutEngine.layoutAligned(node: MathNode.Aligned, level: Int): MathBox {
@@ -440,6 +452,76 @@ internal fun MathLayoutEngine.layoutUnderOver(node: MathNode.UnderOver, level: I
     return MathBox.Container(
         children = children,
         width = totalW,
+        ascent = ascent,
+        descent = descent,
+    )
+}
+
+internal fun MathLayoutEngine.layoutExtensibleArrow(
+    node: MathNode.ExtensibleArrow,
+    level: Int,
+): MathBox {
+    val fontSize = fontSizeFor(level)
+    val axis = axisHeight(fontSize)
+    val stroke = ruleThickness(fontSize) * 1.05f
+    val scriptLevel = minOf(level + 1, 2)
+    val above = layoutNode(node.above, scriptLevel)
+    val below = node.below?.let { layoutNode(it, scriptLevel) }
+
+    val labelWidth = max(above.width, below?.width ?: 0f)
+    val headLen = fontSize * 0.24f
+    val headHalfH = fontSize * 0.20f
+    val arrowWidth = max(labelWidth + headLen + fontSize * 0.42f, fontSize * 1.45f)
+    val relationPad = fontSize * 0.26f
+    val shaftY = -axis
+    val shaftPath =
+        Path().apply {
+            moveTo(0f, shaftY)
+            lineTo(arrowWidth, shaftY)
+            if (node.isRight) {
+                moveTo(arrowWidth - headLen, shaftY - headHalfH)
+                lineTo(arrowWidth, shaftY)
+                lineTo(arrowWidth - headLen, shaftY + headHalfH)
+            } else {
+                moveTo(headLen, shaftY - headHalfH)
+                lineTo(0f, shaftY)
+                lineTo(headLen, shaftY + headHalfH)
+            }
+        }
+    val arrowBox =
+        MathBox.StrokedPath(
+            path = shaftPath,
+            strokeWidth = stroke,
+            width = arrowWidth,
+            ascent = max(axis + headHalfH + stroke, 0f),
+            descent = max(-axis + headHalfH + stroke, 0f),
+        )
+
+    val coreWidth = max(arrowWidth, labelWidth)
+    val gap = fontSize * 0.14f
+    val labelNudge = if (node.isRight) -headLen * 0.20f else headLen * 0.20f
+    val children = ArrayList<MathBox.Placed>(3)
+    children.add(
+        MathBox.Placed(arrowBox, dx = relationPad + (coreWidth - arrowWidth) * 0.5f, dy = 0f),
+    )
+
+    var ascent = arrowBox.ascent
+    var descent = arrowBox.descent
+    val aboveDx = relationPad + (coreWidth - above.width) * 0.5f + labelNudge
+    val aboveBaselineY = shaftY - headHalfH - gap - above.visualDescent
+    children.add(MathBox.Placed(above, dx = aboveDx, dy = aboveBaselineY))
+    ascent = max(ascent, -(aboveBaselineY - above.visualAscent))
+
+    if (below != null) {
+        val belowDx = relationPad + (coreWidth - below.width) * 0.5f + labelNudge
+        val belowBaselineY = shaftY + headHalfH + gap + below.visualAscent
+        children.add(MathBox.Placed(below, dx = belowDx, dy = belowBaselineY))
+        descent = max(descent, belowBaselineY + below.visualDescent)
+    }
+
+    return MathBox.Container(
+        children = children,
+        width = coreWidth + relationPad * 2f,
         ascent = ascent,
         descent = descent,
     )

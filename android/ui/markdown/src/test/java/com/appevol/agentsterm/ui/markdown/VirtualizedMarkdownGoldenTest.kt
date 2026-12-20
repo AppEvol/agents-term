@@ -55,6 +55,7 @@ class VirtualizedMarkdownGoldenTest(
         VIRTUALIZED_TABLES_SCROLLED("virtualized_tables_scrolled", scrollFraction = 0.6f),
         VIRTUALIZED_CODE_BLOCK("virtualized_code_block"),
         VIRTUALIZED_CODE_BLOCK_SCROLLED("virtualized_code_block_scrolled", scrollFraction = 0.5f),
+        VIRTUALIZED_DIFF_BLOCK("virtualized_diff_block"),
     }
 
     @get:Rule val compose = createEmptyComposeRule()
@@ -96,7 +97,18 @@ class VirtualizedMarkdownGoldenTest(
 
                                     Scenario.VIRTUALIZED_CODE_BLOCK,
                                     Scenario.VIRTUALIZED_CODE_BLOCK_SCROLLED ->
-                                        VirtualizedSampleCodeBlock(scrollState = scrollState)
+                                        VirtualizedSampleCodeBlock(
+                                            language = "kotlin",
+                                            code = SAMPLE_LONG_CODE,
+                                            scrollState = scrollState,
+                                        )
+
+                                    Scenario.VIRTUALIZED_DIFF_BLOCK ->
+                                        VirtualizedSampleCodeBlock(
+                                            language = "diff",
+                                            code = SAMPLE_LONG_DIFF,
+                                            scrollState = scrollState,
+                                        )
                                 }
                             }
                         }
@@ -168,6 +180,7 @@ class VirtualizedMarkdownGoldenTest(
             scrolledViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_TABLES_SCROLLED, it)) }
             codeBlockViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_CODE_BLOCK, it)) }
             scrolledViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_CODE_BLOCK_SCROLLED, it)) }
+            scrolledViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_DIFF_BLOCK, it)) }
         }
     }
 }
@@ -268,29 +281,68 @@ private fun VirtualizedWideTableOnly(
 }
 
 @Composable
-private fun VirtualizedSampleCodeBlock(scrollState: SharedHorizontalScrollState) {
-    val chunks = remember {
-        checkNotNull(splitCodeBlockIntoChunks(SAMPLE_LONG_CODE)) {
-            "Expected sample code block to exceed virtualization threshold"
+private fun VirtualizedSampleCodeBlock(
+    language: String,
+    code: String,
+    scrollState: SharedHorizontalScrollState,
+) {
+    val chunks =
+        remember(code) {
+            checkNotNull(splitCodeBlockIntoChunks(code)) {
+                "Expected sample code block to exceed virtualization threshold"
+            }
         }
-    }
     Column(modifier = Modifier.fillMaxWidth()) {
-        VirtualizedCodeBlockHeader(language = "kotlin", fullCode = SAMPLE_LONG_CODE)
+        VirtualizedCodeBlockHeader(language = language, fullCode = code)
         chunks.chunks.forEachIndexed { chunkIndex, chunkText ->
             VirtualizedCodeBlockChunk(
                 spec =
                     VirtualizedCodeBlockChunkSpec(
                         text = chunkText,
                         longestLine = chunks.longestLine,
-                        blockScrollKey = "golden_code_block",
+                        blockScrollKey = "golden_code_block_$language",
                         isFirstChunk = chunkIndex == 0,
                         isLastChunk = chunkIndex == chunks.chunks.lastIndex,
+                        language = language,
                     ),
                 scrollStateOverride = scrollState,
             )
         }
     }
 }
+
+private val SAMPLE_LONG_DIFF =
+    """
+    diff --git a/android/ui/markdown/CodeBlockCard.kt b/android/ui/markdown/CodeBlockCard.kt
+    --- a/android/ui/markdown/CodeBlockCard.kt
+    +++ b/android/ui/markdown/CodeBlockCard.kt
+    @@ -40,12 +40,15 @@ fun CodeBlockCard(language: String, code: String) {
+     val clipboard = LocalClipboardManager.current
+     var copied by remember { mutableStateOf(false) }
+    -val highlighted = applyPlainTextSearchHighlight(code, searchHighlight, leafKey)
+    +val syntaxPalette = rememberCodeSyntaxPalette()
+    +val syntax = highlightCode(code, language, syntaxPalette)
+    +val highlighted = applyAnnotatedSearchHighlight(syntax.text, searchHighlight, leafKey)
+     // Preserve existing copy action
+     IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
+         Icon(painter = painter, contentDescription = null)
+     }
+     val scrollState = rememberScrollState()
+    -Text(text = code, fontFamily = MarkdownMonoFont)
+    +Text(text = highlighted, fontFamily = MarkdownMonoFont)
+     // Chunk boundary verification lines
+     val line16 = "keep context visible"
+     val line17 = "keep context visible"
+     val line18 = "keep context visible"
+     val line19 = "keep context visible"
+     val line20 = "keep context visible"
+    @@ -80,4 +83,5 @@ fun helper() {
+    -    return false
+    +    val enabled = true
+    +    return enabled
+     }
+    """
+        .trimIndent()
 
 private val SAMPLE_LONG_CODE =
     """
