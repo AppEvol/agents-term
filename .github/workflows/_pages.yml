@@ -101,6 +101,7 @@ jobs:
           MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
           TEST_ROI_RESULTS_DIR: test-roi-results
           CI_RUNTIME_RESULTS_DIR: ci-runtime-results
+          PAGES_URL: https://appevol.github.io/agents-term
         run: python3 -W error::ResourceWarning -m infra stage-pages-site
 
       - name: Download daemon Perfetto traces
