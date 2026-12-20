@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.Deflater
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
@@ -72,18 +73,40 @@ class HttpTransportHardeningTest {
         assertNotSame(api.httpClient.connectionPool, api.wsClient.connectionPool)
 
         val opened = CountDownLatch(1)
-        val closed = CountDownLatch(1)
-        val received = mutableListOf<String>()
+        val clientReceived = CountDownLatch(1)
+        val serverReceivedAfterEvict = CountDownLatch(1)
+        val clientClosed = CountDownLatch(1)
+        val serverClosed = CountDownLatch(1)
+        val serverSocket = AtomicReference<WebSocket?>(null)
         server.enqueue(
             MockResponse()
                 .withWebSocketUpgrade(
                     object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
-                            webSocket.send("""{"type":"model_throughput","models":[]}""")
+                            serverSocket.set(webSocket)
+                            webSocket.send("""{"type":"model_throughput","throughput":[]}""")
                         }
 
                         override fun onMessage(webSocket: WebSocket, text: String) {
-                            received.add(text)
+                            if (text.contains("tab_unsubscribe")) {
+                                serverReceivedAfterEvict.countDown()
+                            }
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, null)
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            serverClosed.countDown()
+                        }
+
+                        override fun onFailure(
+                            webSocket: WebSocket,
+                            t: Throwable,
+                            response: Response?,
+                        ) {
+                            serverClosed.countDown()
                         }
                     },
                 ),
@@ -94,22 +117,41 @@ class HttpTransportHardeningTest {
                 onOpen = { opened.countDown() },
                 onEvent = { event ->
                     if (event is WsServerEvent.ModelThroughput) {
-                        received.add("ok")
+                        clientReceived.countDown()
                     }
                 },
-                onClosed = { _, _ -> closed.countDown() },
+                onClosed = { _, _ -> clientClosed.countDown() },
             )
         try {
             assertTrue("WebSocket did not open", opened.await(3, TimeUnit.SECONDS))
+            assertTrue(
+                "Client did not receive initial WS frame",
+                clientReceived.await(3, TimeUnit.SECONDS),
+            )
             api.evictIdleConnections()
-            assertEquals("evictIdleConnections must not close live WS", 1L, closed.count)
+            assertEquals("evictIdleConnections must not close live WS", 1L, clientClosed.count)
+            assertEquals("evictIdleConnections must not close server WS", 1L, serverClosed.count)
             assertTrue(
                 "Live WS must still accept frames",
                 ws.send("""{"type":"tab_unsubscribe","tabId":"t1"}"""),
             )
+            assertTrue(
+                "Server did not receive post-evict WS frame",
+                serverReceivedAfterEvict.await(3, TimeUnit.SECONDS),
+            )
         } finally {
             ws.close(1000, "done")
+            val clientDone = clientClosed.await(2, TimeUnit.SECONDS)
+            val serverDone = serverClosed.await(2, TimeUnit.SECONDS)
+            if (!clientDone || !serverDone) {
+                ws.cancel()
+                serverSocket.get()?.cancel()
+                clientClosed.await(1, TimeUnit.SECONDS)
+                serverClosed.await(1, TimeUnit.SECONDS)
+            }
             api.httpClient.dispatcher.executorService.shutdown()
+            api.wsClient.dispatcher.executorService.shutdown()
+            api.httpClient.connectionPool.evictAll()
             api.wsClient.connectionPool.evictAll()
         }
     }
@@ -330,7 +372,7 @@ class HttpTransportHardeningTest {
         val rawServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val received = mutableListOf<String>()
         val negotiatedHeader = arrayOfNulls<String>(1)
-        val failureRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val failureRef = AtomicReference<Throwable?>(null)
         val allReceived = CountDownLatch(messages.size)
         val serverDone = CountDownLatch(1)
 
@@ -424,6 +466,8 @@ class HttpTransportHardeningTest {
             ws.close(1000, "done")
             serverThread.join(2_000L)
             api.httpClient.dispatcher.executorService.shutdown()
+            api.wsClient.dispatcher.executorService.shutdown()
+            api.httpClient.connectionPool.evictAll()
             api.wsClient.connectionPool.evictAll()
         }
     }

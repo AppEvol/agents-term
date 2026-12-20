@@ -280,6 +280,7 @@ class PtySessionManagerTest {
     @Test
     fun serverErrorFramePreservesErrorWithoutReconnectLoop() {
         val opened = CountDownLatch(1)
+        val serverClosed = CountDownLatch(1)
         server.enqueue(
             MockResponse()
                 .withWebSocketUpgrade(
@@ -288,6 +289,22 @@ class PtySessionManagerTest {
                             webSocket.send("""{"type":"error","error":"PTY spawn failed"}""")
                             webSocket.close(1000, "spawn error")
                             opened.countDown()
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, null)
+                        }
+
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            serverClosed.countDown()
+                        }
+
+                        override fun onFailure(
+                            webSocket: WebSocket,
+                            t: Throwable,
+                            response: Response?,
+                        ) {
+                            serverClosed.countDown()
                         }
                     },
                 ),
@@ -318,6 +335,7 @@ class PtySessionManagerTest {
             assertEquals(PtyConnectionState.ERROR, session.uiState.value.connectionState)
             assertEquals("PTY spawn failed", session.uiState.value.errorMessage)
             assertEquals(1, server.requestCount)
+            assertTrue(serverClosed.await(5, TimeUnit.SECONDS))
         } finally {
             session.close()
         }

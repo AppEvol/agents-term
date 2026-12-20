@@ -6,8 +6,10 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
@@ -50,15 +52,22 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36])
 class DesktopStreamSessionTest {
     private lateinit var server: MockWebServer
+    private lateinit var okHttpClient: OkHttpClient
     private lateinit var session: DesktopStreamSession
+    private val serverSides = CopyOnWriteArrayList<ServerSide>()
 
     /** One connection the session made, as the daemon's end sees it. */
     private class ServerSide : WebSocketListener() {
         val opened = LinkedBlockingQueue<WebSocket>()
         val received = LinkedBlockingQueue<ByteString>()
         val ended = LinkedBlockingQueue<String>()
+        val hasOpened = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
+        @Volatile private var activeSocket: WebSocket? = null
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            activeSocket = webSocket
+            hasOpened.set(true)
             opened.put(webSocket)
         }
 
@@ -68,10 +77,24 @@ class DesktopStreamSessionTest {
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             ended.put("closed")
+            webSocket.close(code, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            closed.countDown()
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             ended.put("failed")
+            closed.countDown()
+        }
+
+        fun awaitClosed() {
+            if (!hasOpened.get()) return
+            if (!closed.await(2, TimeUnit.SECONDS)) {
+                activeSocket?.cancel()
+                closed.await(1, TimeUnit.SECONDS)
+            }
         }
 
         fun socket(): WebSocket = checkNotNull(opened.poll(5, TimeUnit.SECONDS)) { "no connection" }
@@ -79,11 +102,13 @@ class DesktopStreamSessionTest {
 
     @Before
     fun setUp() {
+        serverSides.clear()
         server = MockWebServer()
         server.start()
+        okHttpClient = OkHttpClient()
         session =
             DesktopStreamSession(
-                socketClient = OkHttpDesktopSocketClient.fromBaseClient(OkHttpClient()),
+                socketClient = OkHttpDesktopSocketClient.fromBaseClient(okHttpClient),
                 ioDispatcher = Dispatchers.IO,
                 presentDispatcher = Dispatchers.Unconfined,
                 reconnectBaseDelayMs = 20L,
@@ -94,6 +119,9 @@ class DesktopStreamSessionTest {
     @After
     fun tearDown() {
         session.close()
+        serverSides.forEach(ServerSide::awaitClosed)
+        okHttpClient.dispatcher.executorService.shutdown()
+        okHttpClient.connectionPool.evictAll()
         server.shutdown()
     }
 
@@ -101,7 +129,10 @@ class DesktopStreamSessionTest {
         get() = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
 
     private fun expectConnection(): ServerSide =
-        ServerSide().also { server.enqueue(MockResponse().withWebSocketUpgrade(it)) }
+        ServerSide().also {
+            serverSides.add(it)
+            server.enqueue(MockResponse().withWebSocketUpgrade(it))
+        }
 
     private fun tile(
         color: Int,
@@ -578,9 +609,10 @@ class DesktopStreamSessionTest {
                     queued.put(block)
                 }
             }
+        val localClient = OkHttpClient()
         val pipelinedSession =
             DesktopStreamSession(
-                socketClient = OkHttpDesktopSocketClient.fromBaseClient(OkHttpClient()),
+                socketClient = OkHttpDesktopSocketClient.fromBaseClient(localClient),
                 ioDispatcher = Dispatchers.IO,
                 presentDispatcher = manualPresentDispatcher,
                 reconnectBaseDelayMs = 20L,
@@ -634,6 +666,9 @@ class DesktopStreamSessionTest {
             collectorScope.cancel()
             watch.close()
             pipelinedSession.close()
+            daemon.awaitClosed()
+            localClient.dispatcher.executorService.shutdown()
+            localClient.connectionPool.evictAll()
         }
     }
 }
