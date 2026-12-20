@@ -1,12 +1,33 @@
 package com.appevol.agentsterm.terminal
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.ShellMode
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.debug.DebugRecorder
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.Deflater
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -856,5 +877,855 @@ class PtySessionManagerTest {
             session.close()
             serverSocket?.close(1000, null)
         }
+    }
+
+    private class FakePtyWebSocket(
+        val request: PtyConnectRequest,
+        val listener: WebSocketListener,
+    ) : WebSocket {
+        val cancelCount = AtomicInteger(0)
+        val closeEvents = CopyOnWriteArrayList<Pair<Int, String?>>()
+        @Volatile var isClosedOrCanceled = false
+
+        override fun request(): Request =
+            Request.Builder()
+                .url(
+                    request.config.ptyWsUrl(
+                        tabId = request.tabId,
+                        afterSeq = request.afterSeq,
+                        sessionId = request.sessionId,
+                        cols = request.cols,
+                        rows = request.rows,
+                    ),
+                )
+                .build()
+
+        override fun queueSize(): Long = 0L
+
+        override fun send(text: String): Boolean = !isClosedOrCanceled
+
+        override fun send(bytes: ByteString): Boolean = !isClosedOrCanceled
+
+        override fun close(code: Int, reason: String?): Boolean {
+            if (isClosedOrCanceled) return false
+            isClosedOrCanceled = true
+            closeEvents.add(code to reason)
+            listener.onClosed(this, code, reason.orEmpty())
+            return true
+        }
+
+        override fun cancel() {
+            cancelCount.incrementAndGet()
+            if (isClosedOrCanceled) return
+            isClosedOrCanceled = true
+            listener.onFailure(this, java.io.IOException("canceled"), null)
+        }
+
+        fun sendReady(
+            sessionId: String,
+            replayFrom: Long,
+            nextSeq: Long,
+            truncated: Boolean = false,
+            running: Boolean = true,
+        ) {
+            listener.onMessage(
+                this,
+                """{"type":"ready","sessionId":"$sessionId","cols":80,"rows":24,""" +
+                    """"baseSeq":0,"nextSeq":$nextSeq,"replayFrom":$replayFrom,""" +
+                    """"truncated":$truncated,"running":$running}""",
+            )
+        }
+
+        fun sendOutput(startSeq: Long, text: String) {
+            val payload = text.encodeToByteArray()
+            val buf = ByteBuffer.allocate(8 + payload.size).order(ByteOrder.BIG_ENDIAN)
+            buf.putLong(startSeq)
+            buf.put(payload)
+            listener.onMessage(this, buf.array().toByteString())
+        }
+
+        fun sendReplayEnd(seq: Long) {
+            listener.onMessage(this, """{"type":"replay_end","seq":$seq}""")
+        }
+
+        fun dropFromServer(code: Int = 1011, reason: String = "dropped") {
+            if (isClosedOrCanceled) return
+            isClosedOrCanceled = true
+            listener.onClosed(this, code, reason)
+        }
+    }
+
+    private class FakePtySocketClient : PtySocketClient {
+        val sockets = CopyOnWriteArrayList<FakePtyWebSocket>()
+
+        override fun openPtySocket(
+            request: PtyConnectRequest,
+            listener: WebSocketListener,
+        ): WebSocket = FakePtyWebSocket(request, listener).also { sockets.add(it) }
+    }
+
+    @Test
+    fun okHttpPtySocketClientDefaultsAlignPingTo25SecondsAndZeroReadTimeout() {
+        val client = OkHttpPtySocketClient.defaultClient()
+        assertEquals(25_000, client.pingIntervalMillis)
+        assertEquals(0, client.readTimeoutMillis)
+    }
+
+    @Test
+    fun loopbackHostDetectionAcceptsValidLoopbackAndRejectsNonLoopback() {
+        assertTrue(isLoopbackHost("127.0.0.1"))
+        assertTrue(isLoopbackHost("127.0.1.1"))
+        assertTrue(isLoopbackHost("127.255.255.254"))
+        assertTrue(isLoopbackHost("::1"))
+        assertTrue(isLoopbackHost("[::1]"))
+        assertTrue(isLoopbackHost("0:0:0:0:0:0:0:1"))
+        assertTrue(isLoopbackHost("localhost"))
+        assertTrue(isLoopbackHost(" LOCALHOST. "))
+
+        assertFalse(isLoopbackHost("100.64.0.10"))
+        assertFalse(isLoopbackHost("128.0.0.1"))
+        assertFalse(isLoopbackHost("127.0.0.999"))
+        assertFalse(isLoopbackHost("127.example.com"))
+        assertFalse(isLoopbackHost("localhost.evil.com"))
+        assertFalse(isLoopbackHost(""))
+    }
+
+    @Test
+    fun jitteredBackoffAndWatchdogBackoffBoundsAndCaps() {
+        assertEquals(225L, computePtyReconnectDelayMs(0, 300L, 15_000L) { 0.0 })
+        assertEquals(300L, computePtyReconnectDelayMs(0, 300L, 15_000L) { 0.5 })
+        assertEquals(375L, computePtyReconnectDelayMs(0, 300L, 15_000L) { 1.0 })
+        assertEquals(1_200L, computePtyReconnectDelayMs(2, 300L, 15_000L) { 0.5 })
+        assertEquals(11_250L, computePtyReconnectDelayMs(10, 300L, 15_000L) { 0.0 })
+        assertEquals(15_000L, computePtyReconnectDelayMs(10, 300L, 15_000L) { 1.0 })
+        assertEquals(15_000L, computePtyReconnectDelayMs(20, Long.MAX_VALUE / 2, 15_000L) { 1.0 })
+        assertEquals(0L, computePtyReconnectDelayMs(0, 0L, 15_000L) { 0.5 })
+
+        assertEquals(10_000L, computePtyWatchdogTimeoutMs(10_000L, 0))
+        assertEquals(20_000L, computePtyWatchdogTimeoutMs(10_000L, 1))
+        assertEquals(30_000L, computePtyWatchdogTimeoutMs(10_000L, 2))
+        assertEquals(30_000L, computePtyWatchdogTimeoutMs(10_000L, 5))
+        assertEquals(0L, computePtyWatchdogTimeoutMs(0L, 2))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun hiddenTabGrace60sCancelsOnReturnAndResumesIncrementallyAfterExpiry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val remoteConfig = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val manager =
+            PtySessionManager(
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            val session = manager.getOrCreate("tab_hide", remoteConfig, TerminalThemePalette.Dark)
+            manager.setActiveTab("tab_hide")
+            session.ensureConnected()
+            runCurrent()
+            val ws1 = fakeClient.sockets[0]
+            ws1.sendReady("sess_hide", replayFrom = 0L, nextSeq = 5L)
+            ws1.sendOutput(0L, "FIRST")
+            ws1.sendReplayEnd(5L)
+            runCurrent()
+            assertEquals(PtyConnectionState.CONNECTED, session.uiState.value.connectionState)
+            assertEquals(5L, session.uiState.value.appliedSeq)
+
+            // Hidden for 59_999ms (<60s) then shown again -> zero disconnects.
+            manager.setActiveTab("tab_chat")
+            testScheduler.advanceTimeBy(59_999L)
+            runCurrent()
+            assertTrue(ws1.closeEvents.isEmpty())
+            assertEquals(0, ws1.cancelCount.get())
+            manager.setActiveTab("tab_hide")
+            testScheduler.advanceTimeBy(60_000L)
+            runCurrent()
+            assertEquals(1, fakeClient.sockets.size)
+            assertTrue(ws1.closeEvents.isEmpty())
+            assertEquals(PtyConnectionState.CONNECTED, session.uiState.value.connectionState)
+
+            // Hidden for full 60_000ms -> graceful 1000 close preserving state.
+            manager.setActiveTab("tab_chat")
+            testScheduler.advanceTimeBy(59_999L)
+            runCurrent()
+            assertTrue(ws1.closeEvents.isEmpty())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(listOf(1000 to "Tab hidden"), ws1.closeEvents.toList())
+            assertEquals(PtyConnectionState.IDLE, session.uiState.value.connectionState)
+            assertEquals("sess_hide", session.uiState.value.sessionId)
+            assertEquals(5L, session.uiState.value.appliedSeq)
+            assertTrue(session.uiState.value.frame?.toPlainText()?.contains("FIRST") == true)
+
+            // Returning resumes incrementally with sessionId + afterSeq.
+            manager.setActiveTab("tab_hide")
+            runCurrent()
+            assertEquals(2, fakeClient.sockets.size)
+            val ws2 = fakeClient.sockets[1]
+            assertEquals("sess_hide", ws2.request.sessionId)
+            assertEquals(5L, ws2.request.afterSeq)
+            ws2.sendReady("sess_hide", replayFrom = 5L, nextSeq = 12L)
+            ws2.sendOutput(5L, " SECOND")
+            ws2.sendReplayEnd(12L)
+            runCurrent()
+            assertEquals(12L, session.uiState.value.appliedSeq)
+            assertTrue(session.uiState.value.frame?.toPlainText()?.contains("FIRST SECOND") == true)
+        } finally {
+            manager.closeAll()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun backgroundGrace30sCancelsOnReturnAndResumesIncrementallyAfterExpiry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val remoteConfig = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val session =
+            PtyTabSession(
+                tabId = "tab_bg",
+                initialConfig = remoteConfig,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            session.connect()
+            runCurrent()
+            val ws1 = fakeClient.sockets[0]
+            ws1.sendReady("sess_bg", replayFrom = 0L, nextSeq = 4L)
+            ws1.sendOutput(0L, "BASE")
+            ws1.sendReplayEnd(4L)
+            runCurrent()
+
+            // Background for 29_999ms -> canceled on foreground return with zero disconnects.
+            session.onForegroundChanged(false)
+            testScheduler.advanceTimeBy(29_999L)
+            runCurrent()
+            assertTrue(ws1.closeEvents.isEmpty())
+            session.onForegroundChanged(true)
+            testScheduler.advanceTimeBy(30_000L)
+            runCurrent()
+            assertEquals(1, fakeClient.sockets.size)
+            assertTrue(ws1.closeEvents.isEmpty())
+
+            // Background for full 30_000ms -> graceful 1000 close preserving state.
+            session.onForegroundChanged(false)
+            testScheduler.advanceTimeBy(30_000L)
+            runCurrent()
+            assertEquals(listOf(1000 to "App backgrounded"), ws1.closeEvents.toList())
+            assertEquals(PtyConnectionState.IDLE, session.uiState.value.connectionState)
+            assertEquals("sess_bg", session.uiState.value.sessionId)
+            assertEquals(4L, session.uiState.value.appliedSeq)
+
+            // Foreground resumes incrementally via afterSeq.
+            session.onForegroundChanged(true)
+            runCurrent()
+            val ws2 = fakeClient.sockets[1]
+            assertEquals("sess_bg", ws2.request.sessionId)
+            assertEquals(4L, ws2.request.afterSeq)
+            ws2.sendReady("sess_bg", replayFrom = 4L, nextSeq = 10L)
+            ws2.sendOutput(4L, " AFTER")
+            ws2.sendReplayEnd(10L)
+            runCurrent()
+            assertTrue(session.uiState.value.frame?.toPlainText()?.contains("BASE AFTER") == true)
+        } finally {
+            session.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observeWorkspaceTracksActiveTabWhilePreservingStandaloneEnsureConnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val remoteConfig = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val ptyTab =
+            TabRecord(
+                id = "pty-1",
+                title = "Shell",
+                agent = AgentKind.Shell,
+                shellMode = ShellMode.PTY,
+                cwd = "/tmp",
+            )
+        val chatTab =
+            TabRecord(
+                id = "chat-1",
+                title = "Chat",
+                agent = AgentKind.Claude,
+                cwd = "/tmp",
+            )
+        val chrome =
+            MutableStateFlow(
+                WorkspaceChromeState(
+                    config = remoteConfig,
+                    connectionState = ConnectionState.CONNECTED,
+                    tabs = listOf(ptyTab, chatTab),
+                    selectedTabId = null,
+                ),
+            )
+        val manager =
+            PtySessionManager(
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                clockMs = { testScheduler.currentTime },
+            )
+        val observeScope = kotlinx.coroutines.CoroutineScope(dispatcher)
+        try {
+            manager.observeWorkspace(observeScope, chrome)
+            runCurrent()
+            val session = manager.getOrCreate("pty-1", remoteConfig, TerminalThemePalette.Dark)
+            session.ensureConnected()
+            runCurrent()
+            assertEquals(1, fakeClient.sockets.size)
+            val ws1 = fakeClient.sockets[0]
+            ws1.sendReady("sess_obs", replayFrom = 0L, nextSeq = 2L)
+            ws1.sendOutput(0L, "HI")
+            ws1.sendReplayEnd(2L)
+            runCurrent()
+
+            chrome.value = chrome.value.copy(selectedTabId = "chat-1")
+            runCurrent()
+            testScheduler.advanceTimeBy(60_000L)
+            runCurrent()
+            assertEquals(listOf(1000 to "Tab hidden"), ws1.closeEvents.toList())
+
+            chrome.value = chrome.value.copy(selectedTabId = "pty-1")
+            runCurrent()
+            assertEquals(2, fakeClient.sockets.size)
+        } finally {
+            observeScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            manager.closeAll()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun networkRoamingPreservesConnectedSocketAcceleratesConnectingAndReconnecting() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val remoteConfig = ConnectionConfig(host = "100.64.0.10", port = 7501, token = "tok")
+        val session =
+            PtyTabSession(
+                tabId = "tab_roam",
+                initialConfig = remoteConfig,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                reconnectBaseDelayMs = 300L,
+                reconnectMaxDelayMs = 15_000L,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            session.connect()
+            runCurrent()
+            val ws1 = fakeClient.sockets[0]
+
+            // While CONNECTING (pre-Ready), networkChanged accelerates replacement.
+            session.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(1, ws1.cancelCount.get())
+            assertEquals(2, fakeClient.sockets.size)
+            val ws2 = fakeClient.sockets[1]
+
+            // Once Ready arrives (even during replay), networkChanged causes ZERO cancels.
+            ws2.sendReady("sess_roam", replayFrom = 0L, nextSeq = 4L)
+            runCurrent()
+            session.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(0, ws2.cancelCount.get())
+            assertEquals(2, fakeClient.sockets.size)
+
+            ws2.sendOutput(0L, "LIVE")
+            ws2.sendReplayEnd(4L)
+            runCurrent()
+            session.onNetworkChanged(isOnline = true, networkChanged = true)
+            session.onNetworkChanged(isOnline = false, networkChanged = false)
+            session.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(0, ws2.cancelCount.get())
+            assertEquals(2, fakeClient.sockets.size)
+            assertEquals(PtyConnectionState.CONNECTED, session.uiState.value.connectionState)
+
+            // Offline pauses retries when socket drops.
+            session.onNetworkChanged(isOnline = false, networkChanged = false)
+            ws2.dropFromServer()
+            testScheduler.advanceTimeBy(30_000L)
+            runCurrent()
+            assertEquals(2, fakeClient.sockets.size)
+            assertEquals(PtyConnectionState.RECONNECTING, session.uiState.value.connectionState)
+
+            // Back online wakes immediately.
+            session.onNetworkChanged(isOnline = true, networkChanged = false)
+            runCurrent()
+            assertEquals(3, fakeClient.sockets.size)
+            val ws3 = fakeClient.sockets[2]
+
+            // Drop twice to build backoff, then networkChanged cancels backoff immediately.
+            ws3.dropFromServer()
+            runCurrent()
+            testScheduler.advanceTimeBy(300L)
+            runCurrent()
+            assertEquals(4, fakeClient.sockets.size)
+            fakeClient.sockets[3].dropFromServer()
+            runCurrent()
+            // Next retry would normally wait 600ms; networkChanged wakes at t+0.
+            session.onNetworkChanged(isOnline = true, networkChanged = true)
+            runCurrent()
+            assertEquals(5, fakeClient.sockets.size)
+        } finally {
+            session.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun offlineDoesNotPauseRetriesForLoopbackHosts() = runTest {
+        val hosts = listOf("127.0.0.1", "127.0.1.1", "::1", "[::1]", "localhost")
+        for (host in hosts) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val fakeClient = FakePtySocketClient()
+            val cfg = ConnectionConfig(host = host, port = 7501, token = "tok")
+            val session =
+                PtyTabSession(
+                    tabId = "tab_lb_$host",
+                    initialConfig = cfg,
+                    initialPalette = TerminalThemePalette.Dark,
+                    socketClient = fakeClient,
+                    ioDispatcher = dispatcher,
+                    reconnectBaseDelayMs = 300L,
+                    randomUnit = { 0.5 },
+                    clockMs = { testScheduler.currentTime },
+                )
+            try {
+                session.connect()
+                runCurrent()
+                session.onNetworkChanged(isOnline = false, networkChanged = false)
+                fakeClient.sockets[0].dropFromServer()
+                testScheduler.advanceTimeBy(300L)
+                runCurrent()
+                assertEquals("Expected loopback $host to keep retrying", 2, fakeClient.sockets.size)
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun handshakeWatchdogResetsOnProgressBacksOff10s20s30sAndResetsAfterReplayEnd() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val cfg = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val session =
+            PtyTabSession(
+                tabId = "tab_wd",
+                initialConfig = cfg,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                reconnectBaseDelayMs = 300L,
+                reconnectMaxDelayMs = 15_000L,
+                handshakeTimeoutMs = 10_000L,
+                randomUnit = { 0.5 },
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            session.connect()
+            runCurrent()
+            val ws0 = fakeClient.sockets[0]
+            // Progress at 6s, 12s, 18s keeps watchdog alive past 10s & 20s; ReplayEnd at 24s ends
+            // it.
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendReady("sess_wd", replayFrom = 0L, nextSeq = 4L)
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendOutput(0L, "A")
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws0.sendOutput(1L, "B")
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            assertEquals(0, ws0.cancelCount.get())
+            ws0.sendOutput(2L, "CD")
+            ws0.sendReplayEnd(4L)
+            runCurrent()
+            testScheduler.advanceTimeBy(60_000L)
+            runCurrent()
+            assertEquals(0, ws0.cancelCount.get())
+            assertEquals(1, fakeClient.sockets.size)
+
+            // Drop to start consecutive stalled handshakes: 10s -> 20s -> 30s -> 30s cap.
+            ws0.dropFromServer()
+            runCurrent()
+            testScheduler.advanceTimeBy(300L)
+            runCurrent()
+            val ws1 = fakeClient.sockets[1]
+            testScheduler.advanceTimeBy(9_999L)
+            runCurrent()
+            assertEquals(0, ws1.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("1st timeout should fire at 10s", 1, ws1.cancelCount.get())
+
+            // Reconnect delay (attempt 1 -> 600ms) then 2nd timeout at 20s.
+            testScheduler.advanceTimeBy(600L)
+            runCurrent()
+            val ws2 = fakeClient.sockets[2]
+            testScheduler.advanceTimeBy(19_999L)
+            runCurrent()
+            assertEquals(0, ws2.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("2nd timeout should fire at 20s", 1, ws2.cancelCount.get())
+
+            // Reconnect delay (attempt 2 -> 1200ms) then 3rd timeout capped at 30s.
+            testScheduler.advanceTimeBy(1_200L)
+            runCurrent()
+            val ws3 = fakeClient.sockets[3]
+            testScheduler.advanceTimeBy(29_999L)
+            runCurrent()
+            assertEquals(0, ws3.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("3rd timeout should cap at 30s", 1, ws3.cancelCount.get())
+
+            // Reconnect delay (attempt 3 -> 2400ms) then 4th timeout still capped at 30s.
+            testScheduler.advanceTimeBy(2_400L)
+            runCurrent()
+            val ws4 = fakeClient.sockets[4]
+            testScheduler.advanceTimeBy(29_999L)
+            runCurrent()
+            assertEquals(0, ws4.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("4th timeout should stay capped at 30s", 1, ws4.cancelCount.get())
+
+            // Reconnect succeeds with ReplayEnd -> resets watchdog timeout back to 10s.
+            testScheduler.advanceTimeBy(4_800L)
+            runCurrent()
+            val ws5 = fakeClient.sockets[5]
+            ws5.sendReady("sess_wd", replayFrom = 4L, nextSeq = 4L)
+            ws5.sendReplayEnd(4L)
+            runCurrent()
+            ws5.dropFromServer()
+            runCurrent()
+            testScheduler.advanceTimeBy(300L)
+            runCurrent()
+            val ws6 = fakeClient.sockets[6]
+            testScheduler.advanceTimeBy(9_999L)
+            runCurrent()
+            assertEquals(0, ws6.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(
+                "Watchdog must reset back to 10s after ReplayEnd",
+                1,
+                ws6.cancelCount.get(),
+            )
+
+            // ws6 timed out (attempt 0 -> 1), so ws7 uses a 20s watchdog. A frame arriving at t+6s
+            // shifts stall expiration precisely to t+26s (6s + 20s) without resetting backoff.
+            // ws5.dropFromServer() used attempt 0 and incremented reconnectAttempt to 1, so after
+            // ws6 times out its reconnect waits 600ms before opening ws7.
+            testScheduler.advanceTimeBy(600L)
+            runCurrent()
+            val ws7 = fakeClient.sockets[7]
+            testScheduler.advanceTimeBy(6_000L)
+            runCurrent()
+            ws7.sendReady("sess_wd", replayFrom = 4L, nextSeq = 5L)
+            testScheduler.advanceTimeBy(19_999L)
+            runCurrent()
+            assertEquals(0, ws7.cancelCount.get())
+            testScheduler.advanceTimeBy(1L)
+            runCurrent()
+            assertEquals(1, ws7.cancelCount.get())
+        } finally {
+            session.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun handshakeWatchdogDisabledWhenZeroAndStaleGenerationIsNoOp() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val fakeClient = FakePtySocketClient()
+        val cfg = ConnectionConfig(host = "vm.example.com", port = 7501, token = "tok")
+        val disabled =
+            PtyTabSession(
+                tabId = "tab_wd_off",
+                initialConfig = cfg,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = fakeClient,
+                ioDispatcher = dispatcher,
+                handshakeTimeoutMs = 0L,
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            disabled.connect()
+            runCurrent()
+            testScheduler.advanceTimeBy(120_000L)
+            runCurrent()
+            assertEquals(0, fakeClient.sockets[0].cancelCount.get())
+        } finally {
+            disabled.close()
+        }
+
+        val staleClient = FakePtySocketClient()
+        val active =
+            PtyTabSession(
+                tabId = "tab_wd_stale",
+                initialConfig = cfg,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = staleClient,
+                ioDispatcher = dispatcher,
+                handshakeTimeoutMs = 10_000L,
+                clockMs = { testScheduler.currentTime },
+            )
+        try {
+            active.connect()
+            runCurrent()
+            testScheduler.advanceTimeBy(5_000L)
+            active.connect() // Replaces generation 1 before its 10s timer fires.
+            runCurrent()
+            testScheduler.advanceTimeBy(5_000L)
+            runCurrent()
+            assertEquals(0, staleClient.sockets[1].cancelCount.get())
+            active.close()
+            testScheduler.advanceTimeBy(30_000L)
+            runCurrent()
+            assertEquals(2, staleClient.sockets.size)
+        } finally {
+            active.close()
+        }
+    }
+
+    @Test
+    fun okHttpAcceptsServerMaxWindowBits12AndInflatesMultiFrameBinaryPtyBursts() {
+        val clientExtensions = AtomicReference<String>("")
+        val serverError = AtomicReference<Throwable?>(null)
+        val burst1 = "BURST_1:" + "ABCDEFGHIJ0123456789".repeat(20) + "\r\n"
+        val burst2 = "BURST_2:" + "ABCDEFGHIJ0123456789".repeat(20) + "\r\n"
+        val burst3 = "BURST_3:" + "KLMNOPQRST9876543210".repeat(20) + "\r\n"
+        val len1 = burst1.encodeToByteArray().size.toLong()
+        val len2 = burst2.encodeToByteArray().size.toLong()
+        val totalLen = len1 + len2 + burst3.encodeToByteArray().size.toLong()
+        val deflateServer = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        val serverThread =
+            Thread(
+                {
+                    try {
+                        deflateServer.accept().use { socket ->
+                            socket.soTimeout = 5_000
+                            val input = BufferedInputStream(socket.getInputStream())
+                            val output = socket.getOutputStream()
+                            val reqHeaders = readHttpHeaders(input)
+                            val wsKey =
+                                reqHeaders["sec-websocket-key"]
+                                    ?: error("Missing Sec-WebSocket-Key")
+                            clientExtensions.set(reqHeaders["sec-websocket-extensions"].orEmpty())
+                            val accept = computeWsAccept(wsKey)
+                            val response = buildString {
+                                append("HTTP/1.1 101 Switching Protocols\r\n")
+                                append("Upgrade: websocket\r\n")
+                                append("Connection: Upgrade\r\n")
+                                append("Sec-WebSocket-Accept: ").append(accept).append("\r\n")
+                                append(
+                                    "Sec-WebSocket-Extensions: permessage-deflate; " +
+                                        "server_max_window_bits=12; client_no_context_takeover\r\n",
+                                )
+                                append("\r\n")
+                            }
+                            output.write(response.toByteArray(Charsets.US_ASCII))
+                            output.flush()
+
+                            val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+                            try {
+                                val ready =
+                                    """{"type":"ready","sessionId":"sess_deflate","cols":80,"rows":24,""" +
+                                        """"baseSeq":0,"nextSeq":$totalLen,"replayFrom":0,""" +
+                                        """"truncated":false,"running":true}"""
+                                writeWsFrame(
+                                    output,
+                                    opcode = 0x1,
+                                    payload = ready.toByteArray(Charsets.UTF_8),
+                                    compressed = false,
+                                )
+                                writeWsFrame(
+                                    output,
+                                    opcode = 0x2,
+                                    payload =
+                                        deflateSync(deflater, packOutput(0L, burst1).toByteArray()),
+                                    compressed = true,
+                                )
+                                writeWsFrame(
+                                    output,
+                                    opcode = 0x2,
+                                    payload =
+                                        deflateSync(
+                                            deflater,
+                                            packOutput(len1, burst2).toByteArray(),
+                                        ),
+                                    compressed = true,
+                                )
+                                writeWsFrame(
+                                    output,
+                                    opcode = 0x2,
+                                    payload =
+                                        deflateSync(
+                                            deflater,
+                                            packOutput(len1 + len2, burst3).toByteArray(),
+                                        ),
+                                    compressed = true,
+                                )
+                                val end = """{"type":"replay_end","seq":$totalLen}"""
+                                writeWsFrame(
+                                    output,
+                                    opcode = 0x1,
+                                    payload = end.toByteArray(Charsets.UTF_8),
+                                    compressed = false,
+                                )
+                                output.flush()
+                                // Keep socket alive briefly until client closes gracefully.
+                                val ignored = runCatching { input.read() }
+                                assertTrue(ignored.isSuccess || ignored.isFailure)
+                            } finally {
+                                deflater.end()
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        serverError.set(t)
+                    }
+                },
+                "pty-deflate-interop-server",
+            )
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        val config =
+            ConnectionConfig(
+                host = "127.0.0.1",
+                port = deflateServer.localPort,
+                token = "tok_deflate",
+            )
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_deflate_interop",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+            )
+        try {
+            session.connect()
+            waitUntil(timeoutMs = 5_000L) {
+                session.uiState.value.connectionState == PtyConnectionState.CONNECTED &&
+                    !session.uiState.value.isReplaying &&
+                    session.uiState.value.appliedSeq == totalLen
+            }
+            val offered = clientExtensions.get()
+            assertTrue(
+                "Expected permessage-deflate offer, got '$offered'",
+                offered.contains("permessage-deflate", ignoreCase = true),
+            )
+            assertFalse(
+                "OkHttp must not send client_max_window_bits, got '$offered'",
+                offered.contains("client_max_window_bits", ignoreCase = true),
+            )
+            val plain = session.uiState.value.frame?.toPlainText().orEmpty()
+            assertTrue("Missing BURST_1 in '$plain'", plain.contains("BURST_1:"))
+            assertTrue("Missing BURST_2 in '$plain'", plain.contains("BURST_2:"))
+            assertTrue("Missing BURST_3 in '$plain'", plain.contains("BURST_3:"))
+            assertTrue("Missing burst3 tail in '$plain'", plain.contains("KLMNOPQRST9876543210"))
+            assertEquals(null, serverError.get())
+        } finally {
+            session.close()
+            deflateServer.close()
+            serverThread.join(2_000L)
+        }
+    }
+
+    private fun readHttpHeaders(input: BufferedInputStream): Map<String, String> {
+        val headers = HashMap<String, String>()
+        val buf = StringBuilder()
+        var lineIndex = 0
+        while (true) {
+            buf.clear()
+            while (true) {
+                val b = input.read()
+                if (b < 0 || b == '\n'.code) break
+                if (b != '\r'.code) buf.append(b.toChar())
+            }
+            val line = buf.toString()
+            if (line.isEmpty()) break
+            if (lineIndex > 0) {
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    headers[line.substring(0, colon).trim().lowercase()] =
+                        line.substring(colon + 1).trim()
+                }
+            }
+            lineIndex++
+        }
+        return headers
+    }
+
+    private fun computeWsAccept(key: String): String {
+        val magic = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        val digest = MessageDigest.getInstance("SHA-1").digest(magic.toByteArray(Charsets.US_ASCII))
+        return Base64.getEncoder().encodeToString(digest)
+    }
+
+    private fun deflateSync(deflater: Deflater, input: ByteArray): ByteArray {
+        deflater.setInput(input)
+        val out = ByteArrayOutputStream()
+        val scratch = ByteArray(1024)
+        while (true) {
+            val n = deflater.deflate(scratch, 0, scratch.size, Deflater.SYNC_FLUSH)
+            if (n > 0) {
+                out.write(scratch, 0, n)
+            } else {
+                break
+            }
+        }
+        val bytes = out.toByteArray()
+        check(
+            bytes.size >= 4 &&
+                bytes[bytes.size - 4] == 0x00.toByte() &&
+                bytes[bytes.size - 3] == 0x00.toByte() &&
+                bytes[bytes.size - 2] == 0xFF.toByte() &&
+                bytes[bytes.size - 1] == 0xFF.toByte(),
+        ) {
+            "Deflated block did not end with RFC 7692 sync-flush marker"
+        }
+        return bytes.copyOf(bytes.size - 4)
+    }
+
+    private fun writeWsFrame(
+        output: OutputStream,
+        opcode: Int,
+        payload: ByteArray,
+        compressed: Boolean,
+    ) {
+        val firstByte = 0x80 or (if (compressed) 0x40 else 0x00) or (opcode and 0x0F)
+        output.write(firstByte)
+        val len = payload.size
+        when {
+            len <= 125 -> output.write(len)
+            len <= 65_535 -> {
+                output.write(126)
+                output.write((len ushr 8) and 0xFF)
+                output.write(len and 0xFF)
+            }
+            else -> error("Unexpected test frame size $len")
+        }
+        output.write(payload)
     }
 }
