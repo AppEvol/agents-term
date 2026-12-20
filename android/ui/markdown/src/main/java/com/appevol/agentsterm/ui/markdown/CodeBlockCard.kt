@@ -48,8 +48,12 @@ internal fun CodeBlockCard(language: String, code: String, leafKey: String = "")
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val syntaxPalette = rememberCodeSyntaxPalette()
+    val highlightCache = LocalMarkdownRenderCache.current?.codeHighlightCache
     val syntaxHighlighted =
-        remember(code, language, syntaxPalette) { highlightCode(code, language, syntaxPalette) }
+        remember(code, language, syntaxPalette, highlightCache) {
+            highlightCache?.getOrHighlight(code, language, syntaxPalette)
+                ?: highlightCode(code, language, syntaxPalette)
+        }
     val searchHighlight = LocalMarkdownSearchHighlight.current
     val activeSearchIdx = searchHighlight?.activeMatchIndexFor(leafKey) ?: -1
     val displayCode =
