@@ -220,4 +220,164 @@ class DesktopNetworkChaosTest {
             watch.close()
         }
     }
+
+    @Test
+    fun desktopBlackholeInitialFrameRecoversViaWatchdog() {
+        val longPingClient =
+            OkHttpClient.Builder()
+                .connectTimeout(1, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(1, TimeUnit.SECONDS)
+                .pingInterval(60, TimeUnit.SECONDS)
+                .build()
+        val wdSession =
+            DesktopStreamSession(
+                socketClient = OkHttpDesktopSocketClient(longPingClient),
+                ioDispatcher = Dispatchers.IO,
+                presentDispatcher = Dispatchers.Unconfined,
+                reconnectBaseDelayMs = 40L,
+                reconnectMaxDelayMs = 200L,
+                connectWatchdogTimeoutMs = 150L,
+            )
+        val conn1 = expectConnection()
+        val conn2 = expectConnection()
+        val watch = wdSession.watch()
+        try {
+            wdSession.setSource(config)
+            conn1.socket() // Blackholed initial frame.
+            val ws2 = conn2.socket()
+            ws2.send(tile(Color.MAGENTA, listOf(0, 0, 64, 48), last = true))
+            waitUntil(timeoutMs = 3_000L, what = "desktop watchdog recovery") {
+                wdSession.state.value == DesktopStreamState.LIVE &&
+                    wdSession.frame.value?.revision == 1L
+            }
+            assertColor(Color.MAGENTA, wdSession.frame.value!!.bitmap, 10, 10)
+            assertEquals(DESKTOP_STREAM_ACK, conn2.received.poll(5, TimeUnit.SECONDS))
+        } finally {
+            watch.close()
+            wdSession.close()
+            longPingClient.dispatcher.executorService.shutdown()
+            longPingClient.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun desktopSlowMultiTileUpdateLongerThanWatchdogCompletesWithoutFalseTeardown() {
+        val longPingClient =
+            OkHttpClient.Builder()
+                .connectTimeout(1, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS)
+                .pingInterval(60, TimeUnit.SECONDS)
+                .build()
+        val slowSession =
+            DesktopStreamSession(
+                socketClient = OkHttpDesktopSocketClient(longPingClient),
+                ioDispatcher = Dispatchers.IO,
+                presentDispatcher = Dispatchers.Unconfined,
+                reconnectBaseDelayMs = 40L,
+                reconnectMaxDelayMs = 200L,
+                // Each 16x48 JPEG tile arrives in ~350-450ms at 2 KB/s, so 4 tiles take ~1.5s+
+                // total (> 2x this 750ms watchdog), proving each tile resets the timer.
+                connectWatchdogTimeoutMs = 750L,
+            )
+        proxy.setProfile(
+            ChaosProfile(
+                serverToClient = DirectionFault(bytesPerSec = 2_000L, maxChunkBytes = 256),
+                seed = 0x5678_9ABCL,
+            ),
+        )
+        val conn1 = expectConnection()
+        val watch = slowSession.watch()
+        val startNs = System.nanoTime()
+        try {
+            slowSession.setSource(config)
+            val ws1 = conn1.socket()
+            ws1.send(tile(Color.RED, listOf(0, 0, 16, 48), last = false))
+            ws1.send(tile(Color.GREEN, listOf(16, 0, 16, 48), last = false))
+            ws1.send(tile(Color.BLUE, listOf(32, 0, 16, 48), last = false))
+            ws1.send(tile(Color.YELLOW, listOf(48, 0, 16, 48), last = true))
+
+            waitUntil(timeoutMs = 8_000L, what = "slow multi-tile desktop frame LIVE") {
+                slowSession.state.value == DesktopStreamState.LIVE &&
+                    slowSession.frame.value?.revision == 1L
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            assertTrue(
+                "Expected transfer slower than watchdog (got ${elapsedMs}ms)",
+                elapsedMs > 750L,
+            )
+            assertEquals("Slow multi-tile update must stay on 1 connection", 1, server.requestCount)
+            assertColor(Color.RED, slowSession.frame.value!!.bitmap, 4, 4)
+            assertColor(Color.YELLOW, slowSession.frame.value!!.bitmap, 56, 4)
+            assertEquals(DESKTOP_STREAM_ACK, conn1.received.poll(5, TimeUnit.SECONDS))
+        } finally {
+            watch.close()
+            slowSession.close()
+            longPingClient.dispatcher.executorService.shutdown()
+            longPingClient.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun desktopNetworkHandoffPreservesLiveSocketAndAcceleratesReconnecting() {
+        val longPingClient =
+            OkHttpClient.Builder()
+                .connectTimeout(1, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(1, TimeUnit.SECONDS)
+                .pingInterval(60, TimeUnit.SECONDS)
+                .build()
+        val roamSession =
+            DesktopStreamSession(
+                socketClient = OkHttpDesktopSocketClient(longPingClient),
+                ioDispatcher = Dispatchers.IO,
+                presentDispatcher = Dispatchers.Unconfined,
+                reconnectBaseDelayMs = 10_000L,
+                reconnectMaxDelayMs = 15_000L,
+            )
+        val conn1 = expectConnection()
+        val conn2 = expectConnection()
+        val watch = roamSession.watch()
+        try {
+            roamSession.setSource(config)
+            val ws1 = conn1.socket()
+            ws1.send(tile(Color.RED, listOf(0, 0, 64, 48), last = true))
+            waitUntil(what = "initial red frame LIVE") {
+                roamSession.state.value == DesktopStreamState.LIVE &&
+                    roamSession.frame.value?.revision == 1L
+            }
+            assertEquals(DESKTOP_STREAM_ACK, conn1.received.poll(5, TimeUnit.SECONDS))
+
+            // Network change while LIVE must NOT tear down the healthy socket.
+            roamSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            ws1.send(tile(Color.BLUE, listOf(0, 0, 64, 48), last = true))
+            waitUntil(what = "second blue frame on original socket") {
+                roamSession.frame.value?.revision == 2L
+            }
+            assertEquals("LIVE socket must stay open on roam", 1, server.requestCount)
+            assertEquals(DESKTOP_STREAM_ACK, conn1.received.poll(5, TimeUnit.SECONDS))
+
+            // Drop into 10s backoff, then trigger networkChanged to wake immediately.
+            proxy.resetAllActive()
+            waitUntil(what = "enters RECONNECTING after RST") {
+                roamSession.state.value == DesktopStreamState.RECONNECTING
+            }
+            roamSession.onNetworkChanged(isOnline = true, networkChanged = true)
+            val ws2 = conn2.socket()
+            assertNotNull("Last frame remains visible during wakeup", roamSession.frame.value)
+            ws2.send(tile(Color.GREEN, listOf(0, 0, 64, 48), last = true))
+            waitUntil(timeoutMs = 2_000L, what = "desktop immediate wakeup to green") {
+                roamSession.state.value == DesktopStreamState.LIVE &&
+                    roamSession.frame.value?.revision == 3L
+            }
+            assertColor(Color.GREEN, roamSession.frame.value!!.bitmap, 10, 10)
+            assertEquals(DESKTOP_STREAM_ACK, conn2.received.poll(5, TimeUnit.SECONDS))
+        } finally {
+            watch.close()
+            roamSession.close()
+            longPingClient.dispatcher.executorService.shutdown()
+            longPingClient.connectionPool.evictAll()
+        }
+    }
 }

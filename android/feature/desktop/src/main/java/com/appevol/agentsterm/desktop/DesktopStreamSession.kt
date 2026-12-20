@@ -8,6 +8,9 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
 import com.appevol.agentsterm.trace.generateRequestId
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToLong
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,13 +50,15 @@ class OkHttpDesktopSocketClient(private val client: OkHttpClient) : DesktopSocke
     }
 
     companion object {
+        internal const val PING_INTERVAL_SECONDS = 25L
+
         /** Shares the connection pool of [baseClient] and never times out an idle stream. */
         fun fromBaseClient(baseClient: OkHttpClient): OkHttpDesktopSocketClient =
             OkHttpDesktopSocketClient(
                 baseClient
                     .newBuilder()
                     .readTimeout(0, TimeUnit.SECONDS)
-                    .pingInterval(20, TimeUnit.SECONDS)
+                    .pingInterval(PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
                     .build(),
             )
     }
@@ -88,22 +93,34 @@ class DesktopStreamSession(
     private val socketClient: DesktopSocketClient,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val presentDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
-    private val reconnectBaseDelayMs: Long = 1_000L,
-    private val reconnectMaxDelayMs: Long = 15_000L,
+    private val reconnectBaseDelayMs: Long = DEFAULT_RECONNECT_BASE_MS,
+    private val reconnectMaxDelayMs: Long = DEFAULT_RECONNECT_MAX_MS,
+    private val connectWatchdogTimeoutMs: Long = DEFAULT_CONNECT_WATCHDOG_TIMEOUT_MS,
+    private val randomUnit: () -> Double = { Random.nextDouble() },
+    private val clockMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = Any()
     private var source: ConnectionConfig? = null
     private var watchers = 0
     private var inForeground = true
+    private var isOnline = true
     private var closed = false
 
     /** Identifies the current socket. Callbacks of an older socket are ignored. */
     private var generation = 0L
     private var socket: WebSocket? = null
+    private var initialFrameReceived = false
+    private var connectWatchdogJob: Job? = null
+    private var watchdogTimeoutAttempts = 0
+    private var watchdogLastProgressMs = 0L
     private var reconnectJob: Job? = null
     private var reconnectAttempt = 0
     private var revision = 0L
+
+    /** Serializes updates on [presentDispatcher] in FIFO order and owns queued decoded bitmaps. */
+    private val pendingUpdates = ArrayDeque<PendingUpdate>()
+    private var presentDrainScheduled = false
 
     private val mutableState = MutableStateFlow(DesktopStreamState.IDLE)
     private val mutableFrame = MutableStateFlow<DesktopFrame?>(null)
@@ -115,37 +132,98 @@ class DesktopStreamSession(
      * desktop that is gone is dropped.
      */
     fun setSource(config: ConnectionConfig?) {
+        val toCancel: WebSocket?
+        val toRecycle: List<PendingUpdate>
         synchronized(lock) {
             if (source == config) return
             source = config
-            disconnectLocked()
+            val disconnected = disconnectLocked()
+            toCancel = disconnected.first
+            toRecycle = disconnected.second
             if (config == null) mutableFrame.value = null
             reconcileLocked()
         }
+        recycleUpdates(toRecycle)
+        toCancel?.cancel()
     }
 
     /** Keeps the stream open until the returned handle is closed. */
     fun watch(): AutoCloseable {
+        val toCancel: WebSocket?
+        val toRecycle: List<PendingUpdate>
         synchronized(lock) {
             watchers++
-            reconcileLocked()
+            val result = reconcileLocked()
+            toCancel = result.first
+            toRecycle = result.second
         }
+        recycleUpdates(toRecycle)
+        toCancel?.cancel()
         var released = false
         return AutoCloseable {
+            val releasedCancel: WebSocket?
+            val releasedRecycle: List<PendingUpdate>
             synchronized(lock) {
                 if (released) return@AutoCloseable
                 released = true
                 watchers--
-                reconcileLocked()
+                val result = reconcileLocked()
+                releasedCancel = result.first
+                releasedRecycle = result.second
             }
+            recycleUpdates(releasedRecycle)
+            releasedCancel?.cancel()
         }
     }
 
     fun onForegroundChanged(inForeground: Boolean) {
+        val toCancel: WebSocket?
+        val toRecycle: List<PendingUpdate>
         synchronized(lock) {
             this.inForeground = inForeground
-            reconcileLocked()
+            val result = reconcileLocked()
+            toCancel = result.first
+            toRecycle = result.second
         }
+        recycleUpdates(toRecycle)
+        toCancel?.cancel()
+    }
+
+    /**
+     * Informs the desktop stream of connectivity changes so retries pause offline (except for
+     * loopback hosts), wake immediately when disconnected/reconnecting, and accelerate stalled
+     * initial handshakes without tearing down an already-LIVE socket during transparent roaming.
+     */
+    fun onNetworkChanged(isOnline: Boolean, networkChanged: Boolean) {
+        var toCancel: WebSocket? = null
+        var toRecycle: List<PendingUpdate> = emptyList()
+        synchronized(lock) {
+            this.isOnline = isOnline
+            if (!isEffectiveOnlineLocked()) {
+                cancelTimersLocked()
+                return
+            }
+            if (!wantedIgnoringNetworkLocked()) return
+            if (socket == null) {
+                reconnectAttempt = 0
+                watchdogTimeoutAttempts = 0
+                reconnectJob?.cancel()
+                reconnectJob = null
+                connectLocked()
+            } else if (!initialFrameReceived) {
+                if (networkChanged) {
+                    reconnectAttempt = 0
+                    watchdogTimeoutAttempts = 0
+                    val dropped = forceReconnectLocked()
+                    toCancel = dropped.first
+                    toRecycle = dropped.second
+                } else if (connectWatchdogJob == null) {
+                    armConnectWatchdogLocked(generation)
+                }
+            }
+        }
+        recycleUpdates(toRecycle)
+        toCancel?.cancel()
     }
 
     /** Clicks the left mouse button on the pixel ([x], [y]) of the desktop's screen. */
@@ -183,78 +261,264 @@ class DesktopStreamSession(
     }
 
     override fun close() {
+        val toCancel: WebSocket?
+        val toRecycle: List<PendingUpdate>
         synchronized(lock) {
             closed = true
-            disconnectLocked()
+            val disconnected = disconnectLocked()
+            toCancel = disconnected.first
+            toRecycle = disconnected.second
         }
+        recycleUpdates(toRecycle)
+        toCancel?.cancel()
         scope.cancel()
     }
 
-    private fun wantedLocked(): Boolean = !closed && watchers > 0 && inForeground && source != null
+    private fun isEffectiveOnlineLocked(): Boolean =
+        isOnline || source?.host?.let(::isDesktopLoopbackHost) == true
 
-    private fun reconcileLocked() {
-        if (!wantedLocked()) {
-            disconnectLocked()
-        } else if (socket == null && reconnectJob == null) {
-            connectLocked()
+    private fun wantedIgnoringNetworkLocked(): Boolean =
+        !closed && watchers > 0 && inForeground && source != null
+
+    private fun wantedLocked(): Boolean = wantedIgnoringNetworkLocked() && isEffectiveOnlineLocked()
+
+    private fun reconcileLocked(): Pair<WebSocket?, List<PendingUpdate>> =
+        when {
+            !wantedIgnoringNetworkLocked() -> disconnectLocked()
+            !isEffectiveOnlineLocked() -> {
+                cancelTimersLocked()
+                null to emptyList()
+            }
+            socket == null && reconnectJob == null -> {
+                connectLocked()
+                null to emptyList()
+            }
+            else -> null to emptyList()
         }
+
+    private fun cancelTimersLocked() {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        connectWatchdogJob?.cancel()
+        connectWatchdogJob = null
+    }
+
+    private fun drainPendingUpdatesLocked(): List<PendingUpdate> {
+        if (pendingUpdates.isEmpty()) return emptyList()
+        val drained = ArrayList<PendingUpdate>(pendingUpdates.size)
+        while (pendingUpdates.isNotEmpty()) {
+            drained.add(pendingUpdates.removeFirst())
+        }
+        return drained
     }
 
     private fun connectLocked() {
         val config = source ?: return
         val socketGeneration = ++generation
+        initialFrameReceived = false
+        cancelTimersLocked()
         mutableState.value =
-            if (reconnectAttempt == 0) DesktopStreamState.CONNECTING
-            else DesktopStreamState.RECONNECTING
-        socket = socketClient.openDesktopStream(config, StreamListener(socketGeneration))
+            if (reconnectAttempt == 0 && mutableFrame.value == null) {
+                DesktopStreamState.CONNECTING
+            } else {
+                DesktopStreamState.RECONNECTING
+            }
+        val socketEnded = AtomicBoolean(false)
+        val opened =
+            socketClient.openDesktopStream(config, StreamListener(socketGeneration, socketEnded))
+        if (socketGeneration == generation && wantedLocked()) {
+            if (!socketEnded.get()) {
+                socket = opened
+                armConnectWatchdogLocked(socketGeneration)
+            }
+        } else {
+            opened.cancel()
+        }
     }
 
-    private fun disconnectLocked() {
-        generation++
-        socket?.cancel()
+    private fun forceReconnectLocked(): Pair<WebSocket?, List<PendingUpdate>> {
+        val previous = socket
         socket = null
-        reconnectJob?.cancel()
-        reconnectJob = null
+        val dropped = drainPendingUpdatesLocked()
+        connectLocked()
+        return previous to dropped
+    }
+
+    private fun disconnectLocked(): Pair<WebSocket?, List<PendingUpdate>> {
+        generation++
+        val previous = socket
+        socket = null
+        initialFrameReceived = false
+        cancelTimersLocked()
         reconnectAttempt = 0
+        watchdogTimeoutAttempts = 0
         mutableState.value = DesktopStreamState.IDLE
+        return previous to drainPendingUpdatesLocked()
+    }
+
+    private fun onConnectWatchdogProgressLocked(socketGeneration: Long) {
+        if (socketGeneration == generation && !initialFrameReceived) {
+            watchdogLastProgressMs = clockMs()
+        }
+    }
+
+    private fun armConnectWatchdogLocked(socketGeneration: Long) {
+        connectWatchdogJob?.cancel()
+        connectWatchdogJob = null
+        val timeoutMs =
+            computeDesktopWatchdogTimeoutMs(connectWatchdogTimeoutMs, watchdogTimeoutAttempts)
+        if (timeoutMs <= 0L || initialFrameReceived || !wantedLocked()) return
+        watchdogLastProgressMs = clockMs()
+        connectWatchdogJob = scope.launch { runConnectWatchdog(socketGeneration, timeoutMs) }
+    }
+
+    private suspend fun runConnectWatchdog(socketGeneration: Long, timeoutMs: Long) {
+        while (true) {
+            val remainingMs =
+                synchronized(lock) {
+                    if (socketGeneration != generation || initialFrameReceived || !wantedLocked()) {
+                        return
+                    }
+                    val elapsed = (clockMs() - watchdogLastProgressMs).coerceAtLeast(0L)
+                    timeoutMs - elapsed
+                }
+            if (remainingMs <= 0L) {
+                onConnectWatchdogTimeout(socketGeneration)
+                return
+            }
+            delay(remainingMs)
+        }
+    }
+
+    private fun onConnectWatchdogTimeout(socketGeneration: Long) {
+        val stalledSocket: WebSocket?
+        val dropped: List<PendingUpdate>
+        synchronized(lock) {
+            if (socketGeneration != generation || initialFrameReceived || !wantedLocked()) return
+            connectWatchdogJob = null
+            stalledSocket = socket
+            socket = null
+            dropped = drainPendingUpdatesLocked()
+            watchdogTimeoutAttempts++
+            generation++
+            mutableState.value = DesktopStreamState.RECONNECTING
+            scheduleReconnectLocked(generation)
+        }
+        recycleUpdates(dropped)
+        stalledSocket?.cancel()
     }
 
     private fun onSocketEnded(socketGeneration: Long) {
+        val dropped: List<PendingUpdate>
         synchronized(lock) {
             if (socketGeneration != generation) return
             socket = null
-            if (!wantedLocked()) {
+            connectWatchdogJob?.cancel()
+            connectWatchdogJob = null
+            dropped = drainPendingUpdatesLocked()
+            if (!wantedIgnoringNetworkLocked()) {
                 mutableState.value = DesktopStreamState.IDLE
+                recycleUpdates(dropped)
                 return
             }
             mutableState.value = DesktopStreamState.RECONNECTING
-            val delayMs =
-                (reconnectBaseDelayMs shl reconnectAttempt.coerceAtMost(MAX_BACKOFF_SHIFT))
-                    .coerceAtMost(reconnectMaxDelayMs)
-            reconnectAttempt++
-            reconnectJob = scope.launch {
-                delay(delayMs)
-                synchronized(lock) {
-                    if (socketGeneration != generation) return@launch
-                    reconnectJob = null
-                    reconcileLocked()
+            if (!isEffectiveOnlineLocked()) {
+                recycleUpdates(dropped)
+                return
+            }
+            scheduleReconnectLocked(socketGeneration)
+        }
+        recycleUpdates(dropped)
+    }
+
+    private fun scheduleReconnectLocked(expectedGeneration: Long) {
+        reconnectJob?.cancel()
+        val delayMs =
+            computeDesktopReconnectDelayMs(
+                attempt = reconnectAttempt,
+                baseDelayMs = reconnectBaseDelayMs,
+                maxDelayMs = reconnectMaxDelayMs,
+                randomUnit = randomUnit,
+            )
+        reconnectAttempt++
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            synchronized(lock) {
+                if (expectedGeneration != generation) return@launch
+                reconnectJob = null
+                reconcileLocked()
+            }
+        }
+    }
+
+    private fun enqueueUpdate(
+        socketGeneration: Long,
+        webSocket: WebSocket,
+        update: List<DecodedTile>,
+    ) {
+        val accepted =
+            synchronized(lock) {
+                if (socketGeneration != generation) {
+                    false
+                } else {
+                    onConnectWatchdogProgressLocked(socketGeneration)
+                    pendingUpdates.addLast(PendingUpdate(socketGeneration, webSocket, update))
+                    if (!presentDrainScheduled) {
+                        presentDrainScheduled = true
+                        scope.launch(presentDispatcher) { drainPendingUpdates() }
+                    }
+                    true
                 }
+            }
+        if (!accepted) {
+            update.forEach { it.image.recycle() }
+        }
+    }
+
+    private fun drainPendingUpdates() {
+        try {
+            while (true) {
+                val next =
+                    synchronized(lock) {
+                        if (pendingUpdates.isEmpty()) {
+                            presentDrainScheduled = false
+                            return
+                        }
+                        pendingUpdates.removeFirst()
+                    }
+                present(next)
+            }
+        } finally {
+            var reschedule = false
+            synchronized(lock) {
+                if (pendingUpdates.isEmpty()) {
+                    presentDrainScheduled = false
+                } else if (!closed) {
+                    presentDrainScheduled = true
+                    reschedule = true
+                } else {
+                    presentDrainScheduled = false
+                }
+            }
+            if (reschedule) {
+                scope.launch(presentDispatcher) { drainPendingUpdates() }
             }
         }
     }
 
     /** Draws one update into the picture and tells the daemon that it was shown. */
-    private fun present(socketGeneration: Long, webSocket: WebSocket, update: List<DecodedTile>) {
-        val current = synchronized(lock) { socketGeneration == generation }
-        if (current) {
-            val screen = update.first().tile
+    private fun present(item: PendingUpdate) {
+        try {
+            val current = synchronized(lock) { item.socketGeneration == generation }
+            if (!current) return
+            val screen = item.tiles.first().tile
             val previous = mutableFrame.value?.bitmap
             val bitmap =
                 previous?.takeIf {
                     it.width == screen.screenWidth && it.height == screen.screenHeight
                 } ?: createBitmap(screen.screenWidth, screen.screenHeight)
             val canvas = Canvas(bitmap)
-            for (decoded in update) {
+            for (decoded in item.tiles) {
                 canvas.drawBitmap(
                     decoded.image,
                     decoded.tile.x.toFloat(),
@@ -262,32 +526,73 @@ class DesktopStreamSession(
                     null,
                 )
             }
-            synchronized(lock) {
-                // A socket that was dropped while drawing must not bring its picture back.
-                if (socketGeneration == generation) {
-                    mutableFrame.value = DesktopFrame(bitmap, ++revision)
-                    mutableState.value = DesktopStreamState.LIVE
-                    reconnectAttempt = 0
+            val stillCurrent =
+                synchronized(lock) {
+                    // A socket that was dropped while drawing must not bring its picture back.
+                    if (item.socketGeneration == generation) {
+                        mutableFrame.value = DesktopFrame(bitmap, ++revision)
+                        mutableState.value = DesktopStreamState.LIVE
+                        if (!initialFrameReceived) {
+                            initialFrameReceived = true
+                            connectWatchdogJob?.cancel()
+                            connectWatchdogJob = null
+                        }
+                        watchdogTimeoutAttempts = 0
+                        reconnectAttempt = 0
+                        true
+                    } else {
+                        false
+                    }
                 }
+            if (stillCurrent) {
+                item.webSocket.send(DESKTOP_STREAM_ACK)
             }
-            webSocket.send(DESKTOP_STREAM_ACK)
+        } finally {
+            item.tiles.forEach { it.image.recycle() }
         }
-        update.forEach { it.image.recycle() }
+    }
+
+    private fun recycleUpdates(updates: List<PendingUpdate>) {
+        for (update in updates) {
+            update.tiles.forEach { it.image.recycle() }
+        }
     }
 
     private class DecodedTile(val tile: DesktopTile, val image: Bitmap)
 
-    private inner class StreamListener(private val socketGeneration: Long) : WebSocketListener() {
+    private class PendingUpdate(
+        val socketGeneration: Long,
+        val webSocket: WebSocket,
+        val tiles: List<DecodedTile>,
+    )
+
+    private inner class StreamListener(
+        private val socketGeneration: Long,
+        private val socketEnded: AtomicBoolean,
+    ) : WebSocketListener() {
         /** Tiles of the update that is still arriving. Only the socket's reader touches it. */
         private var pending = ArrayList<DecodedTile>()
 
+        private fun clearPending() {
+            pending.forEach { it.image.recycle() }
+            pending = ArrayList()
+        }
+
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            val isStale = synchronized(lock) { socketGeneration != generation }
+            if (isStale) {
+                clearPending()
+                return
+            }
             val tile = parseDesktopTile(bytes)
             if (tile == null) {
                 // Message kinds this version does not know are skipped. A tile that does not
                 // fit its screen is different: skipping it would leave an update that never
                 // ends, so the stream starts over.
-                if (bytes.size > 0 && bytes[0] == TILE_MESSAGE) webSocket.cancel()
+                if (bytes.size > 0 && bytes[0] == TILE_MESSAGE) {
+                    clearPending()
+                    webSocket.cancel()
+                }
                 return
             }
             val screenChanged =
@@ -304,14 +609,16 @@ class DesktopStreamSession(
                 // The stream cannot be trusted any more. A new connection starts with the
                 // whole screen.
                 image?.recycle()
+                clearPending()
                 webSocket.cancel()
                 return
             }
+            synchronized(lock) { onConnectWatchdogProgressLocked(socketGeneration) }
             pending.add(DecodedTile(tile, image))
             if (tile.isLastOfUpdate) {
                 val update = pending
                 pending = ArrayList()
-                scope.launch(presentDispatcher) { present(socketGeneration, webSocket, update) }
+                enqueueUpdate(socketGeneration, webSocket, update)
             }
         }
 
@@ -320,19 +627,97 @@ class DesktopStreamSession(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            onSocketEnded(socketGeneration)
+            clearPending()
+            if (socketEnded.compareAndSet(false, true)) {
+                onSocketEnded(socketGeneration)
+            }
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            onSocketEnded(socketGeneration)
+            clearPending()
+            if (socketEnded.compareAndSet(false, true)) {
+                onSocketEnded(socketGeneration)
+            }
         }
     }
 
     private companion object {
-        const val MAX_BACKOFF_SHIFT = 4
+        const val DEFAULT_RECONNECT_BASE_MS = 300L
+        const val DEFAULT_RECONNECT_MAX_MS = 15_000L
+        const val DEFAULT_CONNECT_WATCHDOG_TIMEOUT_MS = 10_000L
         const val NORMAL_CLOSURE = 1000
 
         fun Bitmap.matches(tile: DesktopTile): Boolean =
             width == tile.width && height == tile.height
     }
+}
+
+private const val MAX_DESKTOP_BACKOFF_SHIFT = 10
+private const val DESKTOP_JITTER_MIN_FACTOR = 0.75
+private const val DESKTOP_JITTER_SPAN = 0.50
+private const val MAX_DESKTOP_WATCHDOG_TIMEOUT_MS = 30_000L
+private const val MAX_DESKTOP_WATCHDOG_MULTIPLIER = 3L
+private const val DESKTOP_IPV4_OCTET_COUNT = 4
+private const val DESKTOP_IPV4_MAX_OCTET = 255
+private const val DESKTOP_IPV4_LOOPBACK_FIRST_OCTET = 127
+
+internal fun isDesktopLoopbackHost(rawHost: String): Boolean {
+    val trimmed = rawHost.trim().lowercase()
+    if (trimmed.isEmpty()) return false
+    val unbracketed =
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            trimmed.substring(1, trimmed.length - 1)
+        } else {
+            trimmed
+        }
+    val normalized = unbracketed.removeSuffix(".")
+    if (normalized == "localhost" || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
+        return true
+    }
+    return isDesktopIpv4Loopback(normalized)
+}
+
+private fun isDesktopIpv4Loopback(host: String): Boolean {
+    val parts = host.split('.')
+    if (parts.size != DESKTOP_IPV4_OCTET_COUNT) return false
+    var firstOctet = -1
+    for (i in parts.indices) {
+        val part = parts[i]
+        if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return false
+        val value = part.toIntOrNull() ?: return false
+        if (value !in 0..DESKTOP_IPV4_MAX_OCTET) return false
+        if (i == 0) firstOctet = value
+    }
+    return firstOctet == DESKTOP_IPV4_LOOPBACK_FIRST_OCTET
+}
+
+internal fun computeDesktopWatchdogTimeoutMs(
+    baseTimeoutMs: Long,
+    consecutiveTimeouts: Int,
+): Long {
+    if (baseTimeoutMs <= 0L) return 0L
+    val multiplier =
+        (consecutiveTimeouts.coerceAtLeast(0) + 1)
+            .toLong()
+            .coerceAtMost(MAX_DESKTOP_WATCHDOG_MULTIPLIER)
+    val capMs = maxOf(baseTimeoutMs, MAX_DESKTOP_WATCHDOG_TIMEOUT_MS)
+    return if (baseTimeoutMs > capMs / multiplier) capMs else baseTimeoutMs * multiplier
+}
+
+internal fun computeDesktopReconnectDelayMs(
+    attempt: Int,
+    baseDelayMs: Long,
+    maxDelayMs: Long,
+    randomUnit: () -> Double,
+): Long {
+    if (baseDelayMs <= 0L || maxDelayMs <= 0L) return 0L
+    val clampedAttempt = attempt.coerceIn(0, MAX_DESKTOP_BACKOFF_SHIFT)
+    var expDelay = baseDelayMs.coerceAtMost(maxDelayMs)
+    repeat(clampedAttempt) {
+        if (expDelay >= maxDelayMs) return@repeat
+        expDelay = if (expDelay > maxDelayMs / 2L) maxDelayMs else expDelay * 2L
+    }
+    val jitterFactor =
+        DESKTOP_JITTER_MIN_FACTOR + randomUnit().coerceIn(0.0, 1.0) * DESKTOP_JITTER_SPAN
+    return (expDelay * jitterFactor).roundToLong().coerceIn(0L, maxDelayMs)
 }
