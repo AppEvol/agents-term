@@ -404,7 +404,7 @@ done
         deflate_snap.wire_len
     );
 
-    // 3. PTY WS keeps compression disabled even when client offers permessage-deflate.
+    // 3. PTY WS negotiates bounded-window permessage-deflate (OkHttp 4.12 compat).
     let (st, pty_tab) = daemon.api(
         "POST",
         "/api/tabs",
@@ -418,10 +418,16 @@ done
         Some(&daemon.token),
     )
     .expect("connect pty ws");
+    let pty_ext = pty_ws.negotiated_extensions().unwrap_or("");
     assert!(
-        pty_ws.negotiated_extensions().is_none(),
-        "PTY WS should keep compression disabled: {:?}",
-        pty_ws.negotiated_extensions()
+        pty_ext.contains("permessage-deflate")
+            && pty_ext.contains("server_max_window_bits=12")
+            && pty_ext.contains("client_no_context_takeover"),
+        "PTY WS should negotiate bounded-window permessage-deflate: {pty_ext:?}"
+    );
+    assert!(
+        !pty_ext.contains("client_max_window_bits"),
+        "PTY WS must not advertise client_max_window_bits: {pty_ext:?}"
     );
     drop(pty_ws);
 

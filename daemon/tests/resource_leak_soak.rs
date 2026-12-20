@@ -374,11 +374,128 @@ fn wait_for_quiesce(
     }
 }
 
+fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(data).unwrap();
+    enc.finish().unwrap()
+}
+
+fn gunzip_bytes(data: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut dec = flate2::read::MultiGzDecoder::new(data);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).unwrap();
+    out
+}
+
+fn decode_chunked_body(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut idx = 0usize;
+    while idx < raw.len() {
+        let Some(rel_end) = raw[idx..].windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let size_line = std::str::from_utf8(&raw[idx..idx + rel_end])
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .trim();
+        let Ok(size) = usize::from_str_radix(size_line, 16) else {
+            break;
+        };
+        idx += rel_end + 2;
+        if size == 0 {
+            break;
+        }
+        out.extend_from_slice(&raw[idx..idx + size]);
+        idx += size + 2;
+    }
+    out
+}
+
+fn http_gzip_cycle(
+    daemon: &SoakDaemon,
+    path: &str,
+    method: &str,
+    json_body: Option<Value>,
+) -> Value {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", daemon.port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let gz_body = json_body.map(|v| gzip_bytes(&serde_json::to_vec(&v).unwrap()));
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\n\
+         Host: 127.0.0.1:{}\r\n\
+         Authorization: Bearer {}\r\n\
+         Accept-Encoding: gzip\r\n\
+         Connection: close\r\n",
+        daemon.port, daemon.token
+    );
+    if let Some(ref b) = gz_body {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str("Content-Encoding: gzip\r\n");
+        req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    if let Some(ref b) = gz_body {
+        stream.write_all(b).unwrap();
+    }
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("HTTP response head");
+    let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(status, 200, "gzip HTTP {method} {path} failed: {head}");
+    let body_raw = if head.contains("transfer-encoding: chunked") {
+        decode_chunked_body(&raw[split + 4..])
+    } else {
+        raw[split + 4..].to_vec()
+    };
+    let decoded = if head.contains("content-encoding: gzip") {
+        gunzip_bytes(&body_raw)
+    } else {
+        body_raw
+    };
+    serde_json::from_slice(&decoded).unwrap()
+}
+
 /// Runs one mixed batch of 4 concurrent tabs (1 streaming agent tab, 1 mid-stream-deleted or
 /// normal agent tab, 1 interactive PTY tab, 1 command-mode persistent shell tab) plus main `/ws`
-/// client churn.
+/// client churn and gzipped HTTP request/response cycles.
 fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
     let cwd = work.to_string_lossy().into_owned();
+
+    // Exercise gzipped HTTP responses and gzipped request bodies each batch.
+    let info = http_gzip_cycle(daemon, "/api/info", "GET", None);
+    assert!(info.get("version").is_some());
+    if batch_idx.is_multiple_of(4) {
+        let dump_resp = http_gzip_cycle(
+            daemon,
+            "/api/debug/dumps",
+            "POST",
+            Some(json!({
+                "reason": format!("soak-{batch_idx}"),
+                "state": { "pad": "s".repeat(1024) }
+            })),
+        );
+        assert_eq!(dump_resp["ok"].as_bool(), Some(true));
+    }
 
     // Main /ws client connects (alternating compressed permessage-deflate and plain),
     // receives snapshot, and stays open during part of the batch so deflate state is soaked too.
@@ -451,7 +568,7 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
         daemon.port,
         &format!("/api/tabs/{pty_tab}/pty?afterSeq=0&cols=80&rows=24"),
         &daemon.token,
-        false,
+        true,
     );
     drain_pty_until_replay_end(&mut pty_ws);
 
@@ -467,7 +584,7 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
             daemon.port,
             &format!("/api/tabs/{pty_tab}/pty?restart=1&cols=80&rows=24"),
             &daemon.token,
-            false,
+            true,
         );
         drain_pty_until_replay_end(&mut pty_ws2);
         let marker2 = format!("PTY_RESTART_{batch_idx}");
