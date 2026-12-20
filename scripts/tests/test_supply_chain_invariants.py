@@ -255,6 +255,23 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                 f"Docker E2E base image must not pull from Docker Hub directly: {line!r}",
             )
 
+    def test_external_actions_use_consistent_sha_across_workflows_and_actions(self) -> None:
+        yaml_files = sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml"))
+        refs_by_action: Dict[str, Dict[str, List[str]]] = {}
+        for path in yaml_files:
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            for line_no, target, _comment, _block in _iter_yaml_steps_with_uses(path):
+                if target.startswith("./"):
+                    continue
+                action, ref = target.rsplit("@", 1)
+                refs_by_action.setdefault(action, {}).setdefault(ref, []).append(f"{rel}:{line_no}")
+        inconsistent = {action: ref_map for action, ref_map in sorted(refs_by_action.items()) if len(ref_map) > 1}
+        self.assertEqual(
+            inconsistent,
+            {},
+            f"External GitHub Actions must pin a single consistent SHA across workflows and actions: {inconsistent}",
+        )
+
     def test_emulator_kvm_setup_is_ci_guarded_and_never_world_writable(self) -> None:
         action_text = (ACTIONS_DIR / "run-android-emulator" / "action.yml").read_text(encoding="utf-8")
         self.assertNotIn("0666", action_text)

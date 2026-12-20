@@ -78,7 +78,7 @@ def _run_checked(
 def _extract_existing_releases(
     raw_output: str,
 ) -> List[Tuple[str, bool]]:
-    """Parse ``gh api repos/<repo>/releases?per_page=100`` JSON into ``(tag, has_official_apk)`` pairs."""
+    """Parse ``gh api`` releases JSON (flat or ``--paginate --slurp`` pages) into ``(tag, has_official_apk)`` pairs."""
     text = raw_output.strip()
     if not text:
         return []
@@ -86,9 +86,16 @@ def _extract_existing_releases(
     if not isinstance(parsed, list):
         return []
 
+    items: List[Dict[str, Any]] = []
+    for entry in parsed:
+        if isinstance(entry, list):
+            items.extend(item for item in entry if isinstance(item, dict))
+        elif isinstance(entry, dict):
+            items.append(entry)
+
     results: List[Tuple[str, bool]] = []
-    for item in parsed:
-        if not isinstance(item, dict) or item.get("draft"):
+    for item in items:
+        if item.get("draft"):
             continue
         tag = str(item.get("tag_name") or "").strip()
         if not tag:
@@ -306,7 +313,7 @@ def publish_releases(
 
     try:
         releases_proc = _run_checked(
-            ["gh", "api", f"repos/{github_repo}/releases?per_page=100"],
+            ["gh", "api", "--paginate", "--slurp", f"repos/{github_repo}/releases?per_page=100"],
             env=environ,
             run_cmd=run_cmd,
         )

@@ -6,9 +6,6 @@ import os
 import shutil
 import subprocess
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -16,13 +13,13 @@ from infra import REPO_ROOT
 from infra.reporting.allure_cli import generate_report
 from infra.reporting.badges import generate_badges
 from infra.reporting.history import cap_history_file, filter_valid_jsonl_lines
+from infra.reporting.http_fetch import fetch_text
 from infra.reporting.markdown import build_markdown_summary, write_summary_outputs
 from infra.reporting.merger import merge_results
 from infra.reporting.outcomes import OUTCOMES_FILENAME, write_run_outcomes
 
 # Cap remote GitHub Pages history downloads so a malformed or oversized response cannot exhaust CI runner memory.
 MAX_REMOTE_HISTORY_BYTES = 32 * 1024 * 1024
-_HISTORY_READ_CHUNK_BYTES = 64 * 1024
 
 
 def _write_github_output(github_output: Optional[Path], key: str, value: str) -> None:
@@ -43,44 +40,8 @@ def _restore_remote_history(
     max_bytes: int = MAX_REMOTE_HISTORY_BYTES,
 ) -> bool:
     history_url = f"{dashboard_url}history.jsonl"
-    parsed = urllib.parse.urlsplit(history_url)
-    if parsed.scheme not in ("http", "https"):
-        print(f"Refusing non-HTTP(S) Allure 3 history URL: {history_url}", file=sys.stderr)
-        return False
-
-    try:
-        with urllib.request.urlopen(history_url, timeout=15) as resp:
-            content_length = resp.headers.get("Content-Length") if resp.headers is not None else None
-            if content_length is not None:
-                try:
-                    declared = int(content_length.strip())
-                except ValueError:
-                    declared = -1
-                if declared > max_bytes:
-                    print(
-                        f"Remote Allure 3 history at {history_url} exceeds {max_bytes} byte cap "
-                        f"(Content-Length={declared}); starting fresh.",
-                        file=sys.stderr,
-                    )
-                    return False
-
-            chunks: List[bytes] = []
-            total_read = 0
-            while True:
-                remaining = max_bytes - total_read + 1
-                chunk = resp.read(min(_HISTORY_READ_CHUNK_BYTES, remaining))
-                if not chunk:
-                    break
-                total_read += len(chunk)
-                if total_read > max_bytes:
-                    print(
-                        f"Remote Allure 3 history at {history_url} exceeded {max_bytes} byte cap; starting fresh.",
-                        file=sys.stderr,
-                    )
-                    return False
-                chunks.append(chunk)
-            raw_text = b"".join(chunks).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError, ValueError):
+    raw_text = fetch_text(history_url, max_bytes=max_bytes, timeout=15, label="Allure 3 history")
+    if raw_text is None:
         print(f"No existing Allure 3 history at {history_url} (starting fresh).")
         return False
 

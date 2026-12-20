@@ -30,20 +30,12 @@ inputs:
     description: Cache libghostty-vt toolchain and static libraries in setup-android.
     required: false
     default: 'false'
-  set-build-version-env:
-    description: Export APP_VERSION_CODE and APP_VERSION_NAME into GITHUB_ENV.
-    required: false
-    default: 'false'
   extra-report-artifact-name:
     description: Optional additional report artifact name to upload on always().
     required: false
     default: ''
   extra-report-path:
     description: Optional additional report path to upload on always().
-    required: false
-    default: ''
-  benchmark-kind:
-    description: Optional benchmark kind ('micro' or 'macro') to process and upload.
     required: false
     default: ''
   raw-benchmark-artifact-name:
@@ -75,14 +67,9 @@ runs:
         debug-keystore: ${{ inputs.debug-keystore }}
         cache-ghostty-vt: ${{ inputs.cache-ghostty-vt }}
 
-    - name: Set build version environment
-      if: inputs.set-build-version-env == 'true'
-      shell: bash
-      run: python3 -W error::ResourceWarning -m infra set-build-version-env
-
     - name: Download static Rust daemon binary
       if: inputs.with-docker-vm == 'true'
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: daemon-binaries
         path: dist-daemon
@@ -112,51 +99,16 @@ runs:
 
     - name: Upload CI-generated Baseline Profile
       if: inputs.upload-baseline-profile == 'true'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: baseline-profile
         path: android/app/build/generated/ci-baseline-profile/
         retention-days: 30
         if-no-files-found: error
 
-    - name: Process benchmark results and write step summary
-      if: inputs.benchmark-kind != ''
-      shell: bash
-      env:
-        BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
-        BENCHMARK_KIND: ${{ inputs.benchmark-kind }}
-      run: |
-        set -euo pipefail
-        if [ "${BENCHMARK_KIND}" = "macro" ]; then
-          python3 -W error::ResourceWarning -m infra process-benchmarks --kind macro
-        elif [ "${BENCHMARK_KIND}" = "micro" ]; then
-          python3 -W error::ResourceWarning -m infra process-benchmarks
-        else
-          echo "ERROR: Unsupported benchmark-kind '${BENCHMARK_KIND}' (expected 'micro' or 'macro')" >&2
-          exit 1
-        fi
-
-    - name: Upload microbenchmark results
-      if: inputs.benchmark-kind == 'micro'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-      with:
-        name: microbenchmark-results
-        path: microbenchmark-results/
-        retention-days: 30
-        if-no-files-found: error
-
-    - name: Upload macrobenchmark results
-      if: inputs.benchmark-kind == 'macro'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-      with:
-        name: macrobenchmark-results
-        path: macrobenchmark-results/
-        retention-days: 30
-        if-no-files-found: error
-
     - name: Upload raw benchmark JSON outputs
       if: inputs.raw-benchmark-artifact-name != '' && inputs.raw-benchmark-path != ''
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.raw-benchmark-artifact-name }}
         path: ${{ inputs.raw-benchmark-path }}
@@ -165,7 +117,7 @@ runs:
 
     - name: Upload Android app Perfetto traces
       if: always() && inputs.upload-app-traces == 'true'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: app-traces-${{ inputs.suite-id }}
         path: app-traces/
@@ -174,7 +126,7 @@ runs:
 
     - name: Upload daemon Perfetto traces
       if: always() && inputs.with-docker-vm == 'true'
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: daemon-traces-${{ inputs.suite-id }}
         path: daemon-traces/
@@ -183,7 +135,7 @@ runs:
 
     - name: Upload extra suite report
       if: always() && inputs.extra-report-artifact-name != '' && inputs.extra-report-path != ''
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.extra-report-artifact-name }}
         path: ${{ inputs.extra-report-path }}
@@ -191,7 +143,7 @@ runs:
 
     - name: Upload Allure results
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: allure-results-${{ inputs.allure-suite }}${{ inputs.shard-id != '' && format('-{0}', inputs.shard-id) || '' }}
         path: allure-results/${{ inputs.allure-suite }}/
@@ -199,7 +151,7 @@ runs:
 
     - name: Upload emulator diagnostics
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: emulator-diagnostics-${{ inputs.allure-suite }}${{ inputs.shard-id != '' && format('-{0}', inputs.shard-id) || '' }}
         path: emulator-diagnostics/${{ inputs.allure-suite }}/

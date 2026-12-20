@@ -302,9 +302,12 @@ class PublishReleasesTest(unittest.TestCase):
                     fh.write(json.dumps(args) + "\\n")
 
                 if args[:1] == ["api"] and len(args) >= 2:
-                    endpoint = args[1]
+                    endpoint = args[-1]
                     if "releases?per_page=100" in endpoint:
-                        print({releases_json!r})
+                        if "--paginate" in args and "--slurp" in args:
+                            print(json.dumps([json.loads({releases_json!r})]))
+                        else:
+                            print({releases_json!r})
                         sys.exit(0)
                     if endpoint.endswith("/git/ref/tags/latest"):
                         sys.exit(0 if {latest_ref_exists!r} else 1)
@@ -647,6 +650,37 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertNotIn("--latest=false", create_call)
         self.assertEqual(create_call[create_call.index("--notes-start-tag") + 1], "v0.3.615-aaaaaaa")
         self.assertTrue((self.work / "dist" / f"AgentsTerm-{expected_tag}-debug.apk").is_file())
+
+    def test_publish_paginates_releases_api_and_flattens_slurped_pages(self) -> None:
+        slurped = json.dumps(
+            [
+                [{"tag_name": "v0.5.702-aaaaaaa", "draft": False, "assets": []}],
+                [
+                    {
+                        "tag_name": "v0.5.710-bbbbbbb",
+                        "draft": False,
+                        "assets": [{"name": "AgentsTerm-release.apk"}],
+                    },
+                    {"tag_name": "v0.5.711-ccccccc", "draft": True, "assets": []},
+                ],
+            ]
+        )
+        self.assertEqual(
+            publish._extract_existing_releases(slurped),
+            [("v0.5.702-aaaaaaa", False), ("v0.5.710-bbbbbbb", True)],
+        )
+
+        _create_dist_files(self.work)
+        self._install_fake_gh(
+            existing_tags=["latest", "v0.5.700-aaaaaaa"],
+            existing_release_views=["latest"],
+        )
+        rc, _out, err = self._publish(APP_MAJOR_MINOR="0.5", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(rc, 0, msg=err)
+        api_call = next(c for c in self._read_invocations() if c[:1] == ["api"] and "releases?per_page=100" in c[-1])
+        self.assertEqual(
+            api_call[:4], ["api", "--paginate", "--slurp", "repos/AppEvol/agents-term/releases?per_page=100"]
+        )
 
     def test_publish_requires_matching_signing_key(self) -> None:
         _create_dist_files(self.work)

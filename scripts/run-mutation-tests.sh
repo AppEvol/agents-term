@@ -107,29 +107,26 @@ ensure_tool() {
 
   if [ -n "$target" ]; then
     local url="https://github.com/sourcefrog/cargo-mutants/releases/download/v${CARGO_MUTANTS_VERSION}/cargo-mutants-${target}.tar.gz"
-    local tmp_dir
-    tmp_dir="$(mktemp -d)"
-    local archive="${tmp_dir}/cargo-mutants.tar.gz"
-    echo "Downloading cargo-mutants v${CARGO_MUTANTS_VERSION} (${target})..." >&2
-    curl -fsSL --retry 3 -o "$archive" "$url"
-    local actual_sha
-    actual_sha="$(compute_sha256 "$archive")"
-    if [ "$actual_sha" != "$expected_sha" ]; then
-      rm -rf "$tmp_dir"
-      echo "error: cargo-mutants SHA-256 mismatch: expected ${expected_sha}, got ${actual_sha}" >&2
-      exit 1
-    fi
-    tar -xzf "$archive" -C "$tmp_dir"
-    local extracted
-    extracted="$(find "$tmp_dir" -type f -name cargo-mutants | head -n 1)"
-    if [ -z "$extracted" ]; then
-      rm -rf "$tmp_dir"
-      echo "error: cargo-mutants binary not found inside archive" >&2
-      exit 1
-    fi
-    mv "$extracted" "$bin_path"
-    chmod +x "$bin_path"
-    rm -rf "$tmp_dir"
+    (
+      tmp_dir="$(mktemp -d)"
+      trap 'rm -rf "$tmp_dir"' EXIT
+      archive="${tmp_dir}/cargo-mutants.tar.gz"
+      echo "Downloading cargo-mutants v${CARGO_MUTANTS_VERSION} (${target})..." >&2
+      curl -fsSL --retry 3 -o "$archive" "$url"
+      actual_sha="$(compute_sha256 "$archive")"
+      if [ "$actual_sha" != "$expected_sha" ]; then
+        echo "error: cargo-mutants SHA-256 mismatch: expected ${expected_sha}, got ${actual_sha}" >&2
+        exit 1
+      fi
+      tar -xzf "$archive" -C "$tmp_dir"
+      extracted="$(find "$tmp_dir" -type f -name cargo-mutants | head -n 1)"
+      if [ -z "$extracted" ]; then
+        echo "error: cargo-mutants binary not found inside archive" >&2
+        exit 1
+      fi
+      mv "$extracted" "$bin_path"
+      chmod +x "$bin_path"
+    )
   else
     echo "Installing cargo-mutants v${CARGO_MUTANTS_VERSION} from crates.io..." >&2
     local install_root="${cache_dir}/cargo-root-${CARGO_MUTANTS_VERSION}"

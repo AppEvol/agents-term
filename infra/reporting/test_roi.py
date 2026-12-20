@@ -305,7 +305,8 @@ def ingest_outcomes(state: Dict[str, Any], runs: Sequence[Mapping[str, Any]]) ->
                 continue
 
             if event == "pull_request":
-                same_commit = bool(head_sha and head_sha == ev.get("failing_head_sha"))
+                prev_head_sha = ev.get("last_failing_head_sha") or ev.get("failing_head_sha")
+                same_commit = bool(head_sha and head_sha == prev_head_sha)
                 if same_commit or code == "r":
                     ev["classification"] = "rerun_flake"
                 else:
@@ -314,7 +315,8 @@ def ingest_outcomes(state: Dict[str, Any], runs: Sequence[Mapping[str, Any]]) ->
             else:
                 # merge_group
                 compare_sha = merge_sha or head_sha
-                same_commit = bool(compare_sha and compare_sha == ev.get("failing_merge_sha"))
+                prev_merge_sha = ev.get("last_failing_merge_sha") or ev.get("failing_merge_sha")
+                same_commit = bool(compare_sha and compare_sha == prev_merge_sha)
                 if same_commit or code == "r":
                     ev["classification"] = "rerun_flake"
                 ev["fixing_sha"] = compare_sha
@@ -343,7 +345,12 @@ def ingest_outcomes(state: Dict[str, Any], runs: Sequence[Mapping[str, Any]]) ->
             if existing_id and existing_id in events_by_id:
                 ev = events_by_id[existing_id]
                 ev["failing_runs"] = int(ev.get("failing_runs") or 1) + 1
-                ev["last_failing_sha"] = head_sha or merge_sha
+                latest_merge_sha = merge_sha or head_sha
+                if head_sha:
+                    ev["last_failing_head_sha"] = head_sha
+                if latest_merge_sha:
+                    ev["last_failing_merge_sha"] = latest_merge_sha
+                ev["last_failing_sha"] = latest_merge_sha if event == "merge_group" else (head_sha or merge_sha)
                 ev["last_failing_run_url"] = run_url
                 ev["last_failed_at"] = recorded_at
                 if failure.get("message"):
@@ -375,7 +382,9 @@ def ingest_outcomes(state: Dict[str, Any], runs: Sequence[Mapping[str, Any]]) ->
                 "suite_executed_count": suite_executed,
                 "failing_head_sha": head_sha,
                 "failing_merge_sha": merge_sha,
-                "last_failing_sha": head_sha or merge_sha,
+                "last_failing_head_sha": head_sha,
+                "last_failing_merge_sha": merge_sha or head_sha,
+                "last_failing_sha": (merge_sha or head_sha) if event == "merge_group" else (head_sha or merge_sha),
                 "failing_run_id": run_id,
                 "failing_run_url": run_url,
                 "last_failing_run_url": run_url,

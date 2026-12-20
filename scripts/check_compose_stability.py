@@ -11,7 +11,7 @@ Parses the Compose Compiler ``*-composables.txt`` report emitted during
   3. Allowlist entries are ratchets: stale entries that no longer match a
      finding fail the check so fixed exceptions are cleaned up.
   4. Every class declared in ``config/compose-stability.conf`` is verified to
-     exist under ``android/core/data/src/main/`` and contain no mutable ``var``
+     exist under ``android/**/src/main/`` and contain no mutable ``var``
      or ``MutableList``/``MutableMap``/``MutableSet`` properties.
 
 Usage:
@@ -126,8 +126,60 @@ def _extract_declaration_snippet(source: str, start_idx: int) -> str:
 
 
 def _strip_kotlin_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
+    """Strip Kotlin comments and blank string/char literal bodies while preserving line structure."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+            continue
+        if text[i : i + 3] == '"""':
+            i += 3
+            while i < n and text[i : i + 3] != '"""':
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = min(n, i + 3)
+            out.append('""')
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                elif text[i] == quote:
+                    i += 1
+                    break
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(quote + quote)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def verify_stability_conf(repo_root: Path, stability_conf_path: Path) -> List[str]:

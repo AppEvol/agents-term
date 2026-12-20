@@ -20,13 +20,12 @@ import json
 import os
 import re
 import shutil
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra.reporting.benchmarks_page import SHARED_CSS
+from infra.reporting.http_fetch import fetch_bytes
 
 ARTIFACT_PREFIX = "daemon-traces-"
 APP_ARTIFACT_PREFIX = "app-traces-"
@@ -42,6 +41,7 @@ PERFETTO_UI = "https://ui.perfetto.dev/#!/?url="
 SCHEMA_VERSION = 1
 # Carried-over traces are downloaded from the published site; keep that bounded.
 MAX_CARRY_OVER_BYTES = 256 * 1024 * 1024
+MAX_INDEX_JSON_BYTES = 4 * 1024 * 1024
 
 _ZIP_MAGIC = b"PK\x03\x04"
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -72,13 +72,9 @@ def suite_title(suite: str) -> str:
     return suite
 
 
-def fetch_url(url: str, *, timeout: int = 30) -> Optional[bytes]:
-    """Fetch ``url`` and return its body, or ``None`` on any failure (best-effort)."""
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return resp.read()
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
+def fetch_url(url: str, *, timeout: int = 30, max_bytes: int = MAX_CARRY_OVER_BYTES) -> Optional[bytes]:
+    """Fetch ``url`` with scheme validation and byte cap, or return ``None`` on failure."""
+    return fetch_bytes(url, max_bytes=max_bytes, timeout=timeout, label="Perfetto trace")
 
 
 def _is_trace_filename(name: str) -> bool:
@@ -231,7 +227,7 @@ def carry_over_suites(
             if relative is None:
                 continue
             url = f"{pages_url.rstrip('/')}/traces/{urllib.parse.quote(f'{suite}/{relative.as_posix()}')}"
-            body = fetch(url)
+            body = fetch_url(url, max_bytes=budget) if fetch is fetch_url else fetch(url)
             if not body or len(body) > budget:
                 continue
             budget -= len(body)
@@ -333,7 +329,8 @@ def stage_traces(
     suites = collect_current_suites(artifacts_dir, output_dir, run)
     previous: Optional[Dict[str, Any]] = None
     if pages_url:
-        raw = fetch(f"{pages_url.rstrip('/')}/traces/{INDEX_JSON}")
+        index_url = f"{pages_url.rstrip('/')}/traces/{INDEX_JSON}"
+        raw = fetch_url(index_url, max_bytes=MAX_INDEX_JSON_BYTES) if fetch is fetch_url else fetch(index_url)
         try:
             parsed = json.loads(raw) if raw else None
         except ValueError:
@@ -392,6 +389,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(summary)
     summary_path = env.get("GITHUB_STEP_SUMMARY")
     if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as handle:
+        target = Path(summary_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as handle:
             handle.write(summary)
     return 0

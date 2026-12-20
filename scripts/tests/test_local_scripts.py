@@ -22,6 +22,7 @@ INSTALL_SDK = REPO_ROOT / "scripts" / "install-android-sdk.sh"
 BUILD_GHOSTTY_VT = REPO_ROOT / "scripts" / "build-libghostty-vt.sh"
 STATIC_CHECKS = REPO_ROOT / "scripts" / "static-checks.sh"
 RUN_ANNEAL_CHECKS = REPO_ROOT / "scripts" / "run-anneal-checks.sh"
+RUN_MUTATION_TESTS = REPO_ROOT / "scripts" / "run-mutation-tests.sh"
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -702,6 +703,106 @@ PY
         )
         self.assertNotEqual(proc_tainted.returncode, 0)
         self.assertIn("tainted receipt", proc_tainted.stderr)
+
+    def test_run_mutation_tests_cleans_temp_dir_on_curl_or_tar_failure(self) -> None:
+        if platform.machine() not in ("x86_64", "amd64"):
+            self.skipTest("tarball download path is only used on x86_64")
+        script_text = RUN_MUTATION_TESTS.read_text(encoding="utf-8")
+        sha_key = (
+            "CARGO_MUTANTS_SHA256_DARWIN_X86_64"
+            if platform.system() == "Darwin"
+            else "CARGO_MUTANTS_SHA256_LINUX_X86_64"
+        )
+        expected_sha = next(
+            line.split("=", 1)[1].strip().strip('"')
+            for line in script_text.splitlines()
+            if line.startswith(f"{sha_key}=")
+        )
+        cache_dir = self.tmp / "mutants-cache"
+        tmp_root = self.tmp / "mutants-tmp"
+        tmp_root.mkdir()
+
+        _write_executable(self.fake_bin / "curl", "#!/usr/bin/env bash\nexit 22\n")
+        curl_proc = subprocess.run(
+            [str(RUN_MUTATION_TESTS), "--ensure-tool"],
+            env=self._base_env(CARGO_MUTANTS_CACHE=str(cache_dir), TMPDIR=str(tmp_root)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(curl_proc.returncode, 0)
+        self.assertEqual(list(tmp_root.iterdir()), [], "tmp dir leaked after curl failure")
+
+        _write_executable(
+            self.fake_bin / "curl",
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                out=""
+                while [ $# -gt 0 ]; do
+                  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+                done
+                printf 'valid-looking-archive' > "$out"
+                """
+            ),
+        )
+        _write_executable(
+            self.fake_bin / "sha256sum",
+            f'#!/usr/bin/env bash\nprintf \'%s  %s\\n\' "{expected_sha}" "$1"\n',
+        )
+        _write_executable(self.fake_bin / "tar", "#!/usr/bin/env bash\nexit 2\n")
+        tar_proc = subprocess.run(
+            [str(RUN_MUTATION_TESTS), "--ensure-tool"],
+            env=self._base_env(CARGO_MUTANTS_CACHE=str(cache_dir), TMPDIR=str(tmp_root)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(tar_proc.returncode, 0)
+        self.assertEqual(list(tmp_root.iterdir()), [], "tmp dir leaked after tar failure")
+
+    def test_build_libghostty_vt_cleans_stage_dir_on_tar_failure(self) -> None:
+        machine = platform.machine()
+        if machine == "x86_64":
+            host_zig_target = "x86_64-linux-gnu"
+            zig_sha_key = "ZIG_X86_64_SHA256"
+        elif machine in ("aarch64", "arm64"):
+            host_zig_target = "aarch64-linux-gnu"
+            zig_sha_key = "ZIG_AARCH64_SHA256"
+        else:
+            self.skipTest(f"unsupported host architecture: {machine}")
+
+        script_text = BUILD_GHOSTTY_VT.read_text(encoding="utf-8")
+        zig_sha = next(
+            line.split("=", 1)[1].strip().strip('"')
+            for line in script_text.splitlines()
+            if line.startswith(f"{zig_sha_key}=")
+        )
+        zig_ver = next(
+            line.split("=", 1)[1].strip().strip('"')
+            for line in script_text.splitlines()
+            if line.startswith("ZIG_VERSION=")
+        )
+        cache_dir = self.tmp / "ghostty-stage-cleanup"
+        downloads_dir = cache_dir / "downloads"
+        downloads_dir.mkdir(parents=True)
+        tarball_name = f"zig-{'x86_64' if host_zig_target.startswith('x86_64') else 'aarch64'}-linux-{zig_ver}.tar.xz"
+        (downloads_dir / tarball_name).write_bytes(b"corrupt")
+        _write_executable(
+            self.fake_bin / "sha256sum",
+            f'#!/usr/bin/env bash\nprintf \'%s  %s\\n\' "{zig_sha}" "$1"\n',
+        )
+        _write_executable(self.fake_bin / "tar", "#!/usr/bin/env bash\nexit 2\n")
+        proc = subprocess.run(
+            [str(BUILD_GHOSTTY_VT), "--host-only"],
+            env=self._base_env(GHOSTTY_VT_CACHE_DIR=str(cache_dir), GHOSTTY_VT_OUT_DIR=str(self.tmp / "out")),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(list(cache_dir.glob("zig-*.tmp.*")), [], "zig staging dir leaked after tar failure")
 
 
 if __name__ == "__main__":

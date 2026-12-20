@@ -181,11 +181,14 @@ ensure_zig() {
     "$tarball" \
     "$ZIG_SHA256"
   local stage="$CACHE_DIR/zig-$ZIG_VERSION.tmp.$$"
-  rm -rf "$stage"
-  mkdir -p "$stage"
-  tar -xJf "$tarball" -C "$stage" --strip-components=1
-  rm -rf "$CACHE_DIR/zig-$ZIG_VERSION"
-  mv "$stage" "$CACHE_DIR/zig-$ZIG_VERSION"
+  (
+    rm -rf "$stage"
+    trap 'rm -rf "$stage"' EXIT
+    mkdir -p "$stage"
+    tar -xJf "$tarball" -C "$stage" --strip-components=1
+    rm -rf "$CACHE_DIR/zig-$ZIG_VERSION"
+    mv "$stage" "$CACHE_DIR/zig-$ZIG_VERSION"
+  )
 }
 
 SRC_DIR="$CACHE_DIR/src-$GHOSTTY_VT_VERSION"
@@ -207,13 +210,16 @@ ensure_ghostty_source() {
 
   local src_stage="$SRC_DIR.tmp.$$"
   local deps_stage="$CACHE_DIR/deps-$GHOSTTY_VT_VERSION.tmp.$$"
-  rm -rf "$src_stage" "$deps_stage"
-  mkdir -p "$src_stage" "$deps_stage"
-  tar -xzf "$src_tar" -C "$src_stage" --strip-components=1
-  tar -xzf "$deps_tar" -C "$deps_stage"
-  rm -rf "$SRC_DIR" "$CACHE_DIR/deps-$GHOSTTY_VT_VERSION"
-  mv "$src_stage" "$SRC_DIR"
-  mv "$deps_stage" "$CACHE_DIR/deps-$GHOSTTY_VT_VERSION"
+  (
+    rm -rf "$src_stage" "$deps_stage"
+    trap 'rm -rf "$src_stage" "$deps_stage"' EXIT
+    mkdir -p "$src_stage" "$deps_stage"
+    tar -xzf "$src_tar" -C "$src_stage" --strip-components=1
+    tar -xzf "$deps_tar" -C "$deps_stage"
+    rm -rf "$SRC_DIR" "$CACHE_DIR/deps-$GHOSTTY_VT_VERSION"
+    mv "$src_stage" "$SRC_DIR"
+    mv "$deps_stage" "$CACHE_DIR/deps-$GHOSTTY_VT_VERSION"
+  )
 }
 
 resolve_jdk_include() {
@@ -242,24 +248,27 @@ build_libghostty_static_locked() {
   ensure_ghostty_source
   echo "==> Building libghostty-vt $GHOSTTY_VT_VERSION ($zig_target, $optimize)"
   local stage="${prefix}.tmp.$$"
-  rm -rf "$stage"
   (
-    cd "$SRC_DIR"
-    export ZIG_GLOBAL_CACHE_DIR="$CACHE_DIR/zig-global-cache"
-    export ZIG_LOCAL_CACHE_DIR="$CACHE_DIR/zig-local-cache-$zig_target"
-    if [ -n "$ndk_home" ]; then
-      export ANDROID_NDK_HOME="$ndk_home"
-      export ANDROID_NDK_ROOT="$ndk_home"
-    fi
-    "$ZIG_BIN" build \
-      -Demit-lib-vt \
-      -Dtarget="$zig_target" \
-      -Doptimize="$optimize" \
-      --system "$DEPS_ROOT" \
-      --prefix "$stage"
+    rm -rf "$stage"
+    trap 'rm -rf "$stage"' EXIT
+    (
+      cd "$SRC_DIR"
+      export ZIG_GLOBAL_CACHE_DIR="$CACHE_DIR/zig-global-cache"
+      export ZIG_LOCAL_CACHE_DIR="$CACHE_DIR/zig-local-cache-$zig_target"
+      if [ -n "$ndk_home" ]; then
+        export ANDROID_NDK_HOME="$ndk_home"
+        export ANDROID_NDK_ROOT="$ndk_home"
+      fi
+      "$ZIG_BIN" build \
+        -Demit-lib-vt \
+        -Dtarget="$zig_target" \
+        -Doptimize="$optimize" \
+        --system "$DEPS_ROOT" \
+        --prefix "$stage"
+    )
+    rm -rf "$prefix"
+    mv "$stage" "$prefix"
   )
-  rm -rf "$prefix"
-  mv "$stage" "$prefix"
 }
 
 build_libghostty_static() {

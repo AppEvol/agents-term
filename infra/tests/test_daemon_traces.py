@@ -339,6 +339,78 @@ class StageDaemonTracesTest(unittest.TestCase):
         self.assertNotIn("stale-macro.perfetto-trace", page)
         self.assertNotIn("stale-micro.perfetto-trace", page)
 
+    def test_fetch_url_enforces_scheme_and_max_bytes(self) -> None:
+        import http.server
+        import threading
+
+        body = b"x" * 200
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/with-cl":
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/chunked":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                del format, args
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            self.assertIsNone(daemon_traces.fetch_url("file:///etc/passwd", max_bytes=1024))
+            self.assertIsNone(daemon_traces.fetch_url(f"{base}/with-cl", max_bytes=64))
+            self.assertIsNone(daemon_traces.fetch_url(f"{base}/chunked", max_bytes=64))
+            self.assertEqual(daemon_traces.fetch_url(f"{base}/chunked", max_bytes=1024), body)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_cli_entrypoint_creates_missing_parent_dir_for_step_summary(self) -> None:
+        _write(self.artifacts / "daemon-traces-rust-tests" / "rust-tests" / "t" / "a.pftrace", b"abc")
+        nested_summary = self.tmp / "nested" / "dir" / "summary.md"
+        env = {
+            **os.environ,
+            "GITHUB_RUN_ID": "201",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": "abcdef1234567890",
+            "GITHUB_STEP_SUMMARY": str(nested_summary),
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "infra",
+                "stage-perfetto-traces",
+                "--artifacts-dir",
+                str(self.artifacts),
+                "--output-dir",
+                str(self.out),
+                "--pages-url",
+                "http://127.0.0.1:9",
+                "--recorded-at",
+                "2026-11-30T20:00:00Z",
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertTrue(nested_summary.is_file())
+        self.assertTrue(nested_summary.read_text(encoding="utf-8").strip())
+
 
 if __name__ == "__main__":
     unittest.main()
