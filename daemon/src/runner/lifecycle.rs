@@ -2,7 +2,8 @@ use std::sync::atomic::Ordering;
 
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
 use crate::content::replies::{
-    message_reply_excerpt, prompt_with_prior_conversation, prompt_with_reply,
+    latest_assistant_preview, message_reply_excerpt, prompt_with_prior_conversation,
+    prompt_with_reply,
 };
 use crate::content::skills::{prompt_with_skills, skill_summaries};
 use crate::harnesses;
@@ -562,11 +563,15 @@ impl AgentRunner {
             final_status: MessageStatus,
             tab_status: TabStatus,
             status_detail: Option<String>,
-            msg_text: String,
+            preview: Option<String>,
         }
 
         let finalized = self.store.tab_publish_lock(tab_id).and_then(|tab_pub| {
             let _pub_guard = tab_pub.lock();
+            let has_queued = self
+                .store
+                .get_tab(tab_id)
+                .is_some_and(|t| !t.queued_messages.is_empty());
             let (merged_msg, seq, meta) = self.store.update_message(tab_id, msg_id, |m| {
                 let mut done_detected = work_done_detected;
                 if done_detected {
@@ -670,7 +675,7 @@ impl AgentRunner {
                         exit_code.unwrap_or(-1),
                         truncate(stderr_text.trim(), 240)
                     ));
-                } else if !failed && done_detected {
+                } else if !failed && done_detected && !has_queued {
                     tab_status = TabStatus::Done;
                     status_detail = Some("Task finished".to_string());
                 }
@@ -687,11 +692,13 @@ impl AgentRunner {
                 m.usage = Some(final_usage);
                 m.updated_at = now_ms();
 
+                let preview = latest_assistant_preview(m, 120);
+
                 FinalizedMeta {
                     final_status,
                     tab_status,
                     status_detail,
-                    msg_text: m.text.clone(),
+                    preview,
                 }
             })?;
 
@@ -711,8 +718,7 @@ impl AgentRunner {
                     interrupted_by_restart: Some(interrupted_by_restart),
                     session_ref: session_ref.map(Some),
                     cwd: new_cwd,
-                    last_message_preview: (!meta.msg_text.trim().is_empty())
-                        .then(|| Some(truncate(&meta.msg_text, 120))),
+                    last_message_preview: meta.preview.clone().map(Some),
                     ..Default::default()
                 };
                 if let Some(mut su) = session_usage {

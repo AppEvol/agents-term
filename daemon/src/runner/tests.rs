@@ -1867,6 +1867,153 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
 }
 
 #[tokio::test]
+async fn finalize_turn_uses_last_text_segment_for_preview_and_never_marks_done_with_queued_work() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("agy", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    // 1. Multi-segment finished turn should preview its final segment, not the opening dispatch.
+    let msg = ChatMessage {
+        id: "m-multi-done".to_string(),
+        tab_id: tab_id.clone(),
+        role: MessageRole::Assistant,
+        text: "Dispatched worker...\n\nPR #526 merged into main!\n\n<this-work-is-done-172728>"
+            .to_string(),
+        thinking: None,
+        tool_calls: Vec::new(),
+        segments: vec![
+            MessageSegment::text("Dispatched worker..."),
+            MessageSegment::tool("tc1"),
+            MessageSegment::text("PR #526 merged into main!\n\n<this-work-is-done-172728>"),
+        ],
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: MessageStatus::Streaming,
+        error: None,
+        usage: None,
+        created_at: 1,
+        updated_at: 1,
+        attachments: Vec::new(),
+        skills: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: None,
+        sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
+    };
+    let msg_id = msg.id.clone();
+    env.store.add_message(&tab_id, msg);
+
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg_id,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 50,
+                ..Default::default()
+            },
+        )
+        .await;
+
+    let done_tab = env.store.get_tab(&tab_id).unwrap();
+    assert_eq!(done_tab.status, TabStatus::Done);
+    assert_eq!(
+        done_tab.last_message_preview.as_deref(),
+        Some("PR #526 merged into main!")
+    );
+
+    // 2. If a queued follow-up exists when a turn finishes with the done token, finalize_turn
+    //    must NOT broadcast TabStatus::Done before draining the queue.
+    let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_sink = Arc::clone(&events);
+    let runner_with_events = AgentRunner::new(
+        env.store.clone(),
+        Arc::new(move |ev| {
+            events_sink.lock().unwrap().push(ev);
+        }),
+    );
+    let tab2 = env
+        .store
+        .create_tab("agy", None, None, None, None, None, None)
+        .unwrap();
+    let tab2_id = tab2.id.clone();
+    env.store
+        .enqueue_message(
+            &tab2_id,
+            "Follow-up task",
+            None,
+            &[],
+            &[],
+            None,
+            Some("mut-q-1"),
+        )
+        .unwrap();
+    let msg2 = ChatMessage {
+        id: "m-queued-done".to_string(),
+        tab_id: tab2_id.clone(),
+        role: MessageRole::Assistant,
+        text: "Step 1 complete.\n\n<this-work-is-done-172728>".to_string(),
+        thinking: None,
+        tool_calls: Vec::new(),
+        segments: vec![MessageSegment::text(
+            "Step 1 complete.\n\n<this-work-is-done-172728>",
+        )],
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: MessageStatus::Streaming,
+        error: None,
+        usage: None,
+        created_at: 2,
+        updated_at: 2,
+        attachments: Vec::new(),
+        skills: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: None,
+        sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
+        pinned: false,
+        pinned_at: None,
+        reply_to: None,
+    };
+    let msg2_id = msg2.id.clone();
+    env.store.add_message(&tab2_id, msg2);
+
+    runner_with_events
+        .finalize_turn(
+            &tab2_id,
+            &msg2_id,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 50,
+                ..Default::default()
+            },
+        )
+        .await;
+
+    let saw_done_event = events.lock().unwrap().iter().any(|ev| {
+        matches!(
+            ev,
+            WsServerEvent::TabUpdated { tab } if tab.id == tab2_id && tab.status == TabStatus::Done
+        )
+    });
+    assert!(
+        !saw_done_event,
+        "daemon must never broadcast TabStatus::Done while queued follow-up work is pending"
+    );
+    runner_with_events.shutdown_active_turns("test").await;
+}
+
+#[tokio::test]
 async fn per_tab_publish_locks_isolate_concurrent_tabs_and_workspace_snapshots() {
     let env = ScratchRunner::new();
     let tab_a = env

@@ -94,6 +94,20 @@ internal fun shouldShowTabLoadingIndicator(store: WorkspaceStore, tabId: String)
     return tab == null || tab.hasServerHistory
 }
 
+internal fun shouldShowSyncingLatestIndicator(
+    store: WorkspaceStore,
+    tabId: String,
+    appliedSeq: Long?,
+): Boolean {
+    val msgs = store.tabMessages(tabId)
+    val hasLocalContent = msgs.isNotEmpty() || store.tabArtifacts(tabId).isNotEmpty()
+    if (!hasLocalContent) return false
+    val tab = store.latestTab(tabId) ?: return false
+    if (appliedSeq == null || appliedSeq < tab.seq) return true
+    return tab.status != com.appevol.agentsterm.data.TabStatus.WORKING &&
+        msgs.any { it.status == com.appevol.agentsterm.data.MessageStatus.STREAMING }
+}
+
 /**
  * Coordinates the active-tab WebSocket live-tail plane (`tab_subscribe` / `tab_unsubscribe` <->
  * `tab_sync` + sequenced live events) and immutable HTTP backward pagination (`?before=`) for
@@ -120,6 +134,19 @@ internal class TabMessageSyncTracker(
 
     fun hasActiveSubscriptionLocked(): Boolean = subscribedTabId != null
 
+    internal fun currentSubscribedTabIdLocked(): String? = subscribedTabId
+
+    internal fun hasPendingSyncLocked(): Boolean = pendingSyncId != null
+
+    private fun pushSubscriptionStateToStoreLocked() {
+        val pendingTabId = if (pendingSyncId != null) subscribedTabId else null
+        store.syncSubscriptionState(
+            subscribedTabId = subscribedTabId,
+            pendingSyncTabId = pendingTabId,
+            appliedSeqByTab = appliedSeqByTab,
+        )
+    }
+
     /**
      * Highest contiguous sequence reflected in [WorkspaceStore] + [PendingDeltaBuffer] for [tabId].
      */
@@ -135,6 +162,7 @@ internal class TabMessageSyncTracker(
         val cur = appliedSeqByTab[tabId] ?: return
         if (flushedMaxSeq > cur) {
             appliedSeqByTab[tabId] = flushedMaxSeq
+            store.updateTabAppliedSeq(tabId, flushedMaxSeq)
         }
     }
 
@@ -144,6 +172,7 @@ internal class TabMessageSyncTracker(
         val cur = appliedSeqByTab[tabId]
         if (cur == null || seq > cur) {
             appliedSeqByTab[tabId] = seq
+            store.updateTabAppliedSeq(tabId, seq)
         }
     }
 
@@ -183,16 +212,23 @@ internal class TabMessageSyncTracker(
         val syncId = ++nextSyncId
         val frame = buildSubscribeFrameLocked(tabId, syncId, forceReset)
         val showLoading = shouldShowTabLoadingIndicator(store, tabId)
+        val afterSeq = if (forceReset || tabId !in syncedTabIds) null else appliedSeqByTab[tabId]
+        val showSyncingLatest =
+            !showLoading && shouldShowSyncingLatestIndicator(store, tabId, afterSeq)
         subscribedTabId = tabId
         pendingSyncId = syncId
-        updateLoadingForSubscribeLocked(tabId, prevSubscribed, showLoading)
+        updateLoadingForSubscribeLocked(tabId, prevSubscribed, showLoading, showSyncingLatest)
+        pushSubscriptionStateToStoreLocked()
 
         if (!sendWsFrame(frame) && pendingSyncId == syncId) {
             subscribedTabId = null
             pendingSyncId = null
-            if (showLoading) {
-                store.updateTabHistory(tabId) { it.copy(isLoading = false) }
+            if (showLoading || showSyncingLatest) {
+                store.updateTabHistory(tabId) {
+                    it.copy(isLoading = false, isSyncingLatest = false)
+                }
             }
+            pushSubscriptionStateToStoreLocked()
         }
     }
 
@@ -217,13 +253,21 @@ internal class TabMessageSyncTracker(
         tabId: String,
         prevSubscribed: String?,
         showLoading: Boolean,
+        showSyncingLatest: Boolean,
     ) {
         val prevToClear = prevSubscribed?.takeIf { it != tabId }
         if (prevToClear != null) {
-            store.updateTabHistory(prevToClear) { it.copy(isLoading = false) }
+            store.updateTabHistory(prevToClear) {
+                it.copy(isLoading = false, isSyncingLatest = false)
+            }
         }
-        if (showLoading) {
-            store.updateTabHistory(tabId) { it.copy(isLoading = true) }
+        if (showLoading || showSyncingLatest) {
+            store.updateTabHistory(tabId) {
+                it.copy(
+                    isLoading = showLoading || it.isLoading,
+                    isSyncingLatest = showSyncingLatest,
+                )
+            }
         }
     }
 
@@ -235,9 +279,15 @@ internal class TabMessageSyncTracker(
         subscribedTabId = null
         pendingSyncId = null
         if (currentTab != null) {
-            store.updateTabHistory(currentTab) { it.copy(isLoading = false) }
-            sendWsFrame(encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = currentTab)))
+            store.updateTabHistory(currentTab) {
+                it.copy(isLoading = false, isSyncingLatest = false)
+            }
+            val _ =
+                sendWsFrame(
+                    encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = currentTab)),
+                )
         }
+        pushSubscriptionStateToStoreLocked()
     }
 
     /**
@@ -270,35 +320,38 @@ internal class TabMessageSyncTracker(
         syncedTabIds.add(tabId)
         appliedSeqByTab[tabId] = seq
 
-        return if (mode == TabSyncMode.UP_TO_DATE) {
-            store.applyTabSyncUpToDate(
-                tabId = tabId,
-                syncedTab = syncedTab,
-                clearVisibleUnread = true,
-            )
-        } else {
-            val response =
-                TabMessagesResponse(
-                    tab = syncedTab,
-                    messages = event.messages,
-                    artifacts = event.artifacts,
-                    pinnedMessages = event.pinnedMessages,
-                    hasMore = event.hasMore,
-                    totalCount =
-                        if (event.totalCount > 0) event.totalCount else event.messages.size,
-                    incremental = mode == TabSyncMode.DELTA,
-                    seq = seq,
-                    streamEpoch = event.streamEpoch,
-                    prevMessageId = event.prevMessageId,
+        val unreadVisible =
+            if (mode == TabSyncMode.UP_TO_DATE) {
+                store.applyTabSyncUpToDate(
+                    tabId = tabId,
+                    syncedTab = syncedTab,
+                    clearVisibleUnread = true,
                 )
-            store.applyTabMessagesLoaded(
-                tabId = tabId,
-                res = response,
-                clearOlderPageError = mode == TabSyncMode.RESET,
-                markSynced = true,
-                clearVisibleUnread = true,
-            )
-        }
+            } else {
+                val response =
+                    TabMessagesResponse(
+                        tab = syncedTab,
+                        messages = event.messages,
+                        artifacts = event.artifacts,
+                        pinnedMessages = event.pinnedMessages,
+                        hasMore = event.hasMore,
+                        totalCount =
+                            if (event.totalCount > 0) event.totalCount else event.messages.size,
+                        incremental = mode == TabSyncMode.DELTA,
+                        seq = seq,
+                        streamEpoch = event.streamEpoch,
+                        prevMessageId = event.prevMessageId,
+                    )
+                store.applyTabMessagesLoaded(
+                    tabId = tabId,
+                    res = response,
+                    clearOlderPageError = mode == TabSyncMode.RESET,
+                    markSynced = true,
+                    clearVisibleUnread = true,
+                )
+            }
+        pushSubscriptionStateToStoreLocked()
+        return unreadVisible
     }
 
     private fun matchesPendingTabSyncLocked(tabId: String, syncId: Long): Boolean =
@@ -342,11 +395,13 @@ internal class TabMessageSyncTracker(
                 it.copy(
                     isLoading = false,
                     isSynced = true,
+                    isSyncingLatest = false,
                     hasMoreBefore = hasMoreBefore,
                     historyError = null,
                     olderPageError = null,
                 )
             }
+            pushSubscriptionStateToStoreLocked()
             if (subscribeAfter && subscribedTabId != tabId) {
                 subscribeTabLocked(tabId, forceReset = false)
             }
@@ -395,8 +450,14 @@ internal class TabMessageSyncTracker(
         syncedTabIds.add(tab.id)
         appliedSeqByTab[tab.id] = 0L
         store.updateTabHistory(tab.id) {
-            it.copy(isSynced = true, hasMoreBefore = false, historyError = null)
+            it.copy(
+                isSynced = true,
+                isSyncingLatest = false,
+                hasMoreBefore = false,
+                historyError = null,
+            )
         }
+        pushSubscriptionStateToStoreLocked()
     }
 
     private fun onSnapshotAppliedLocked(
@@ -426,11 +487,13 @@ internal class TabMessageSyncTracker(
                 prev.copy(
                     isLoading = false,
                     isSynced = isSynced,
+                    isSyncingLatest = false,
                     hasMoreBefore = if (isNewlyEmpty) false else prev.hasMoreBefore,
                     historyError = if (isNewlyEmpty) null else prev.historyError,
                 )
             }
         }
+        pushSubscriptionStateToStoreLocked()
     }
 
     private fun reconcileTabsOnSnapshotLocked(
@@ -467,6 +530,7 @@ internal class TabMessageSyncTracker(
             pendingSyncId = null
         }
         olderPageJobs.remove(tabId)?.cancel()
+        pushSubscriptionStateToStoreLocked()
     }
 
     fun selectTab(tabId: String) {
@@ -516,6 +580,7 @@ internal class TabMessageSyncTracker(
             appliedSeqByTab.clear()
         }
         store.resetAllTabHistory(clearCachedSync = clearCachedSync)
+        pushSubscriptionStateToStoreLocked()
     }
 
     fun retryHistory(tabId: String) {

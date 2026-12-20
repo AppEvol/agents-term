@@ -371,6 +371,96 @@ class TabHistorySyncVerificationTest {
             }
         }
         add { harness.serverFinishMessage(tab) }
+        add { harness.deliverTabUpdated(tab) }
+    }
+
+    @Test
+    fun backgroundFinishedTabIsNotMarkedFinishedWhileSyncingStaleStreamingTail() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
+        try {
+            harness.connectInitial(listOf("t1", "t2"))
+            // t1 is actively streaming on screen.
+            harness.serverCreateMessage("t1", status = MessageStatus.STREAMING, text = "Working...")
+            harness.deliverTabUpdated("t1")
+            assertFalse("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            // User switches to t2; while in background, t1 finishes and broadcasts
+            // tab_updated(DONE).
+            harness.selectTab("t2")
+            harness.serverStreamDelta("t1", textDelta = " merged!", advanceClockMs = 100L)
+            harness.serverFinishMessage("t1")
+            harness.deliverTabUpdated("t1")
+            assertTrue(
+                "Background t1 with live tab_updated(DONE) can show finished in drawer/strip",
+                "t1" in harness.repo.chromeState.value.finishedTabIds,
+            )
+
+            // User taps t1 while network delays tab_sync: cached tail is STILL STREAMING and behind
+            // tab.seq, so t1 MUST NOT be marked finished until tab_sync arrives!
+            harness.holdWsFifo = true
+            harness.selectTab("t1")
+            assertFalse(
+                "Active tab with stale STREAMING cache and in-flight tab_sync must not show finished",
+                "t1" in harness.repo.chromeState.value.finishedTabIds,
+            )
+            assertTrue(
+                "Active stale tab must expose isSyncingLatest while tab_sync is in flight",
+                harness.repo.activeTabHistory.value.isSyncingLatest,
+            )
+
+            // Once tab_sync arrives with the finalized message, finished becomes true cleanly.
+            harness.deliverAllFifo()
+            assertTrue("t1" in harness.repo.chromeState.value.finishedTabIds)
+            assertFalse(harness.repo.activeTabHistory.value.isSyncingLatest)
+
+            harness.settleAndCheck()
+            TlcTraceValidator.validateTrace(
+                harness.recorder.toTlaModule(),
+                label = "background-finished-stale-sync-invariant",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun disconnectedAndPreSnapshotSocketNeverMarksFinished() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
+        try {
+            harness.connectInitial(listOf("t1"))
+            harness.serverCreateMessage("t1", status = MessageStatus.STREAMING, text = "Hi")
+            harness.serverFinishMessage("t1")
+            harness.deliverTabUpdated("t1")
+            assertTrue("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            // Disconnect immediately clears finished state.
+            harness.disconnect()
+            assertFalse("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            // Socket opens BEFORE Snapshot arrives: must STILL not mark finished.
+            harness.reconnectOpenOnly()
+            assertFalse("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            // Snapshot arrives while tab_sync is held on FIFO: active tab must STILL wait for
+            // tab_sync.
+            harness.holdWsFifo = true
+            harness.deliverReconnectSnapshot()
+            assertFalse("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            // Delivering tab_sync confirms state and restores finished cleanly.
+            harness.deliverAllFifo()
+            assertTrue("t1" in harness.repo.chromeState.value.finishedTabIds)
+
+            harness.settleAndCheck()
+            TlcTraceValidator.validateTrace(
+                harness.recorder.toTlaModule(),
+                label = "disconnect-presnapshot-presync-finished-invariant",
+            )
+        } finally {
+            harness.close()
+        }
     }
 
     private fun MutableList<() -> Unit>.addClientActions(

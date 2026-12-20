@@ -197,6 +197,7 @@ class DataModelsAndStateTest {
 
         val state =
             WorkspaceState(
+                connectionState = ConnectionState.CONNECTED,
                 tabs =
                     listOf(
                         tab("t1", unread = true),
@@ -856,6 +857,7 @@ class DataModelsAndStateTest {
 
         val ws =
             WorkspaceState(
+                connectionState = ConnectionState.CONNECTED,
                 tabs = listOf(explicitDone, idleTab, workingTab, shellTab),
             )
         assertTrue(ws.isTabFinished(explicitDone))
@@ -864,6 +866,62 @@ class DataModelsAndStateTest {
         assertFalse(ws.isTabFinished(shellTab))
         assertEquals(setOf("t_done"), ws.finishedTabIds)
         assertEquals("All set!", resolveTabLatestDetail(explicitDone, null))
+
+        // Disconnected, unsynced workspace, queued messages, pending sends, syncing, or active
+        // streaming messages must NEVER mark a tab finished.
+        assertFalse(
+            ws.copy(connectionState = ConnectionState.DISCONNECTED).isTabFinished(explicitDone),
+        )
+        assertFalse(
+            ws.copy(connectionState = ConnectionState.CONNECTING).isTabFinished(explicitDone),
+        )
+        assertFalse(ws.copy(isWorkspaceSynced = false).isTabFinished(explicitDone))
+        assertFalse(ws.copy(syncingLatestTabIds = setOf("t_done")).isTabFinished(explicitDone))
+        assertFalse(ws.copy(loadingTabIds = setOf("t_done")).isTabFinished(explicitDone))
+        val queuedDone =
+            explicitDone.copy(
+                queuedMessages = listOf(QueuedMessage(id = "q1", text = "Follow-up")),
+            )
+        assertFalse(ws.copy(tabs = listOf(queuedDone)).isTabFinished(queuedDone))
+        assertFalse(
+            ws.copy(
+                    pendingOutgoingByTab =
+                        mapOf(
+                            "t_done" to
+                                listOf(
+                                    PendingOutgoingMessage(
+                                        clientMutationId = "m1",
+                                        tabId = "t_done",
+                                        text = "Next step",
+                                    ),
+                                ),
+                        ),
+                )
+                .isTabFinished(explicitDone),
+        )
+        assertFalse(
+            ws.copy(
+                    selectedTabId = "t_done",
+                    messagesByTab =
+                        mapOf(
+                            "t_done" to
+                                listOf(
+                                    ChatMessage(
+                                        id = "msg_1",
+                                        tabId = "t_done",
+                                        role = MessageRole.ASSISTANT,
+                                        text = "Still streaming...",
+                                        status = MessageStatus.STREAMING,
+                                    ),
+                                ),
+                        ),
+                )
+                .isTabFinished(explicitDone),
+        )
+        assertEquals(
+            TabStatus.IDLE,
+            ws.copy(connectionState = ConnectionState.DISCONNECTED).displayStatusOf(explicitDone),
+        )
 
         val statusJson = encodeAgentsTermJson(UpdateTabRequest(status = TabStatus.DONE))
         assertTrue(statusJson.contains("\"status\":\"done\""))
@@ -893,6 +951,7 @@ class DataModelsAndStateTest {
 
         val base =
             WorkspaceState(
+                connectionState = ConnectionState.CONNECTED,
                 tabs = listOf(doneTab, idleTab, streamingTab),
                 selectedTabId = "t_stream",
                 messagesByTab =
@@ -1206,7 +1265,11 @@ class DataModelsAndStateTest {
                 pinned = true,
             )
 
-        val ws = WorkspaceState(tabs = listOf(t1, t2, t3, t4))
+        val ws =
+            WorkspaceState(
+                connectionState = ConnectionState.CONNECTED,
+                tabs = listOf(t1, t2, t3, t4),
+            )
         assertEquals(listOf("t2", "t4", "t1", "t3"), ws.orderedTabs.map { it.id })
         assertEquals(setOf("t1", "t2"), ws.finishedTabIds)
         assertEquals(setOf("t1"), ws.closableFinishedTabIds)

@@ -115,11 +115,28 @@ ClientMsgsSubsetOfServer ==
             /\ Cur.serverMsgs[j].id = Cur.clientMsgs[i].id
             /\ Cur.serverMsgs[j].muts = Cur.clientMsgs[i].muts
 
+ServerNeverDoneWhileWorkingOrQueued ==
+    Cur.serverDone => (~Cur.serverWorking /\ Len(Cur.serverQueue) = 0)
+
+NeverFinishedWhileWorkingOrPending ==
+    /\ Cur.clientFinished = Cur.clientChromeFinished
+    /\ Cur.clientFinished =>
+           /\ Cur.clientDone
+           /\ ~Cur.clientWorking
+           /\ Len(Cur.clientQueue) = 0
+           /\ Len(Cur.clientPending) = 0
+    /\ (Cur.clientFinished /\ ~Cur.hasUnreadWorkingWs) =>
+           /\ Cur.serverDone
+           /\ ~Cur.serverWorking
+           /\ Len(Cur.serverQueue) = 0
+
 SettledMatchesServer ==
     (Cur.action = "settle_check") =>
         /\ Cur.clientPending = <<>>
         /\ Cur.clientMsgs = Cur.serverMsgs
         /\ Cur.clientQueue = Cur.serverQueue
         /\ Cur.clientWorking = Cur.serverWorking
+        /\ Cur.clientDone = Cur.serverDone
+        /\ Cur.clientFinished = Cur.serverDone
 
 =============================================================================

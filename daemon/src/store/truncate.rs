@@ -1,4 +1,4 @@
-use crate::content::replies::{message_preview_text, message_reply_ref};
+use crate::content::replies::{latest_assistant_preview, message_preview_text, message_reply_ref};
 use crate::protocol::{
     ChatMessage, MessageAttachment, MessageReplyRef, MessageRole, PinnedMessageSummary, TabRecord,
 };
@@ -97,9 +97,14 @@ impl StateStore {
                 if pos == 0 {
                     tab.task_summary = None;
                 }
-                tab.last_message_preview = remaining_messages
-                    .last()
-                    .map(|m| message_preview_text(m, 120));
+                tab.last_message_preview = remaining_messages.last().map(|m| {
+                    if m.role == crate::protocol::MessageRole::Assistant {
+                        latest_assistant_preview(m, 120)
+                            .unwrap_or_else(|| message_preview_text(m, 120))
+                    } else {
+                        message_preview_text(m, 120)
+                    }
+                });
                 tab.seq = seq;
                 tab.updated_at = now_ms();
             }
