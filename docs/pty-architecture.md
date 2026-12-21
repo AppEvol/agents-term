@@ -204,6 +204,8 @@ Client                                                    Daemon
 [`scripts/build-libghostty-vt.sh`](../scripts/build-libghostty-vt.sh) builds and caches `libghostty-vt` `1.1.0` and compiles the thin C JNI wrapper [`android/app/src/main/jni/ghostty_vt_jni.c`](../android/app/src/main/jni/ghostty_vt_jni.c):
 
 - **Pinned, SHA-256 verified inputs:** Downloads and verifies `libghostty-vt` `1.1.0` source and offline dependency bundle (`--system "$DEPS_ROOT"`), plus Zig `0.17.0` (`x86_64-linux` and `aarch64-linux`).
+- **Prebuilt libraries:** By default the script downloads the static libraries that `publish-libghostty-vt.yml` built from these inputs, from the `libghostty-vt-<version>-zig<version>-ndk<version>` GitHub release, and checks them against `GHOSTTY_VT_PREBUILT_SHA256` (a mismatch is fatal). If the archive is unavailable, it builds from source (~18 min in CI). Set `GHOSTTY_VT_PREBUILT=0` to force a source build.
+- **Bumping a version:** Change the pins and set `GHOSTTY_VT_PREBUILT_SHA256=""` so CI builds from source, run the publish workflow for that branch with the new tag, then pin the checksum it prints.
 - **Android NDK resolution:** Targets NDK `29.0.14206865` (`ANDROID_NDK_VERSION`, min API `24`), checking `GHOSTTY_VT_ANDROID_NDK_HOME`, `$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION`, major-version-matching `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`, then highest available NDK under `$ANDROID_HOME/ndk`.
 - **Cache & `flock` serialization:** Stores downloaded toolchains and compiled static libraries (`libghostty-vt.a` + headers) under `~/.cache/agentsterm-ghostty-vt` (`GHOSTTY_VT_CACHE_DIR`). Static builds are serialized with an exclusive `flock` on `$CACHE_DIR/.lock` so concurrent Gradle tasks or parallel worktrees on the same machine never corrupt shared cache entries. Per-target `.libghostty_vt_jni.stamp` files (`<version>:<zig_target>:<sha256(ghostty_vt_jni.c)>`) skip unnecessary recompiles.
 - **Targets & 16 KB ELF alignment:**
@@ -286,7 +288,7 @@ All PTY tests run in GitHub Actions (`.github/workflows/batch_submit_queue.yml` 
 
 ### CI Caching & Local Toolchains
 
-- Both `android-build-and-unit` and `android-e2e` cache `~/.cache/agentsterm-ghostty-vt` keyed by `hashFiles('scripts/build-libghostty-vt.sh')` so Zig `0.17.0` and the compiled `libghostty-vt` `1.1.0` static archives are reused across runs.
+- CI jobs download the published prebuilt libraries (~11 MB) instead of keeping them in the GitHub Actions cache.
 - [`install_deps.sh`](../install_deps.sh) installs `ndk;29.0.14206865` alongside the Android SDK platform and build tools so local Android builds match CI.
 
 ---

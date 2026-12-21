@@ -1,0 +1,3 @@
+- **Prebuilt `libghostty-vt`** ([PR #556](https://github.com/AppEvol/agents-term/pull/556)):
+  - `scripts/build-libghostty-vt.sh` downloads checksum-pinned static libraries from a GitHub release and builds from source only when they are unavailable.
+  - CI no longer keeps these libraries in the GitHub Actions cache.

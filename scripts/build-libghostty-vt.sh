@@ -15,6 +15,13 @@ ZIG_AARCH64_SHA256="c6c6782a0a0cc0f4363554b1f92a6a3f03923eb082e4d57b98f79825a70e
 ANDROID_NDK_VERSION="${ANDROID_NDK_VERSION:-29.0.14206865}"
 ANDROID_MIN_API="24"
 
+# Static libraries built from the sources above by publish-libghostty-vt.yml.
+# After bumping a version, empty the checksum (which builds from source), publish
+# the new tag, and pin its checksum here. GHOSTTY_VT_PREBUILT=0 also builds from source.
+GHOSTTY_VT_PREBUILT_TAG="libghostty-vt-$GHOSTTY_VT_VERSION-zig$ZIG_VERSION-ndk$ANDROID_NDK_VERSION"
+GHOSTTY_VT_PREBUILT_URL="https://github.com/AppEvol/agents-term/releases/download/$GHOSTTY_VT_PREBUILT_TAG/libghostty-vt-prebuilt.tar.gz"
+GHOSTTY_VT_PREBUILT_SHA256="b74b9ee0789dd945df8588859b822aeb6db1b7531f2814c6f36d2cf740bde04b"
+
 MODE="all"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -236,12 +243,55 @@ resolve_jdk_include() {
   printf '%s\n' "$java_home/include"
 }
 
+# Installs one target from the published archive. Returns 1 when the archive is
+# disabled, unreachable, or lacks the target, so the caller builds from source.
+# A checksum mismatch is fatal.
+install_prebuilt() {
+  local name="$1"
+  local prefix="$2"
+  if [ "${GHOSTTY_VT_PREBUILT:-1}" = "0" ] || [ -z "$GHOSTTY_VT_PREBUILT_SHA256" ]; then
+    return 1
+  fi
+  local archive="$CACHE_DIR/downloads/$GHOSTTY_VT_PREBUILT_TAG.tar.gz"
+  if [ ! -f "$archive" ]; then
+    echo "==> Downloading $GHOSTTY_VT_PREBUILT_TAG"
+    if ! curl -fsSL --retry 3 -o "$archive.tmp.$$" "$GHOSTTY_VT_PREBUILT_URL"; then
+      rm -f "$archive.tmp.$$"
+      echo "WARNING: prebuilt libghostty-vt is unavailable; building from source" >&2
+      return 1
+    fi
+    mv "$archive.tmp.$$" "$archive"
+  fi
+  local actual_sha
+  actual_sha="$(sha256sum "$archive" | awk '{print $1}')"
+  if [ "$actual_sha" != "$GHOSTTY_VT_PREBUILT_SHA256" ]; then
+    rm -f "$archive"
+    echo "ERROR: SHA-256 mismatch for $GHOSTTY_VT_PREBUILT_URL (expected $GHOSTTY_VT_PREBUILT_SHA256, got $actual_sha)" >&2
+    exit 1
+  fi
+  local stage="${prefix}.tmp.$$"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  if ! tar -xzf "$archive" -C "$stage" "./$name" 2>/dev/null ||
+    [ ! -f "$stage/$name/lib/libghostty-vt.a" ] || [ ! -f "$stage/$name/include/ghostty/vt.h" ]; then
+    rm -rf "$stage"
+    echo "WARNING: prebuilt libghostty-vt has no $name; building from source" >&2
+    return 1
+  fi
+  rm -rf "$prefix"
+  mv "$stage/$name" "$prefix"
+  rm -rf "$stage"
+}
+
 build_libghostty_static_locked() {
   local zig_target="$1"
   local optimize="$2"
   local ndk_home="${3:-}"
   local prefix="$CACHE_DIR/built-$GHOSTTY_VT_VERSION/$zig_target-$optimize"
   if [ -f "$prefix/lib/libghostty-vt.a" ] && [ -f "$prefix/include/ghostty/vt.h" ]; then
+    return 0
+  fi
+  if install_prebuilt "$zig_target-$optimize" "$prefix"; then
     return 0
   fi
   ensure_zig

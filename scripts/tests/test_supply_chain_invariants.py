@@ -211,13 +211,6 @@ class SupplyChainInvariantsTest(unittest.TestCase):
             setup_android.index("gradle/actions/setup-gradle@"),
         )
 
-    def test_libghostty_vt_cache_path_matches_pinned_version(self) -> None:
-        build_ghostty = (REPO_ROOT / "scripts" / "build-libghostty-vt.sh").read_text(encoding="utf-8")
-        version = re.search(r'^GHOSTTY_VT_VERSION="([^"]+)"$', build_ghostty, re.MULTILINE)
-        assert version is not None
-        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
-        self.assertIn(f"path: ~/.cache/agentsterm-ghostty-vt/built-{version.group(1)}\n", setup_android)
-
     def test_allure_ci_cache_key_hashes_package_lock(self) -> None:
         workflow_texts = "\n".join(wf.read_text(encoding="utf-8") for wf in sorted(WORKFLOWS_DIR.glob("*.yml")))
         self.assertIn("infra/reporting/allure-cli/package-lock.json", workflow_texts)

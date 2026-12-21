@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import fcntl
+import hashlib
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -14,7 +16,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENSURE_KEYSTORE = REPO_ROOT / "scripts" / "ensure-debug-keystore.sh"
@@ -796,13 +798,90 @@ PY
         _write_executable(self.fake_bin / "tar", "#!/usr/bin/env bash\nexit 2\n")
         proc = subprocess.run(
             [str(BUILD_GHOSTTY_VT), "--host-only"],
-            env=self._base_env(GHOSTTY_VT_CACHE_DIR=str(cache_dir), GHOSTTY_VT_OUT_DIR=str(self.tmp / "out")),
+            env=self._base_env(
+                GHOSTTY_VT_PREBUILT="0",
+                GHOSTTY_VT_CACHE_DIR=str(cache_dir),
+                GHOSTTY_VT_OUT_DIR=str(self.tmp / "out"),
+            ),
             capture_output=True,
             text=True,
             timeout=15,
         )
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(list(cache_dir.glob("zig-*.tmp.*")), [], "zig staging dir leaked after tar failure")
+
+    def _run_ghostty_host_build_with_archive(self, archive: Optional[Path], sha256: str) -> subprocess.CompletedProcess:
+        """Run a copy of the script pinned to ``sha256`` with ``curl`` serving ``archive`` (404 when None)."""
+        script = self.tmp / "repo" / "scripts" / "build-libghostty-vt.sh"
+        jni_src = self.tmp / "repo" / "android/feature/terminal/src/main/jni/ghostty_vt_jni.c"
+        for path in (script, jni_src):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        jni_src.write_text("// fake\n", encoding="utf-8")
+        _write_executable(
+            script,
+            re.sub(
+                r'^GHOSTTY_VT_PREBUILT_SHA256=".*"$',
+                f'GHOSTTY_VT_PREBUILT_SHA256="{sha256}"',
+                BUILD_GHOSTTY_VT.read_text(encoding="utf-8"),
+                flags=re.MULTILINE,
+            ),
+        )
+        serve = f'cp "{archive}" "$out"' if archive else "exit 22"
+        _write_executable(
+            self.fake_bin / "curl",
+            "#!/usr/bin/env bash\n"
+            f'printf "%s\\n" "${{@: -1}}" >> "{self.tmp}/curl.log"\n'
+            'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done\n'
+            f'case "$(cat "{self.tmp}/curl.log" | tail -n 1)" in *ziglang.org*) exit 22 ;; esac\n'
+            f"{serve}\n",
+        )
+        _write_executable(
+            self.fake_bin / "cc",
+            '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then echo so > "$2"; fi; shift; done\n',
+        )
+        jdk = self.tmp / "prebuilt-jdk"
+        (jdk / "include").mkdir(parents=True, exist_ok=True)
+        (jdk / "include" / "jni.h").write_text("", encoding="utf-8")
+        return subprocess.run(
+            [str(script), "--host-only"],
+            env=self._base_env(
+                GHOSTTY_VT_CACHE_DIR=str(self.tmp / "prebuilt-cache"),
+                GHOSTTY_VT_OUT_DIR=str(self.tmp / "prebuilt-out"),
+                JAVA_HOME=str(jdk),
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_build_libghostty_vt_uses_verified_prebuilt_archive(self) -> None:
+        arch = {"x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform.machine())
+        if arch is None:
+            self.skipTest(f"unsupported host architecture: {platform.machine()}")
+        target = self.tmp / "tree" / f"{arch}-linux-gnu-ReleaseFast"
+        (target / "lib").mkdir(parents=True)
+        (target / "include" / "ghostty").mkdir(parents=True)
+        (target / "lib" / "libghostty-vt.a").write_bytes(b"archive")
+        (target / "include" / "ghostty" / "vt.h").write_text("", encoding="utf-8")
+        archive = self.tmp / "prebuilt.tar.gz"
+        subprocess.run(["tar", "-C", str(self.tmp / "tree"), "-czf", str(archive), "."], check=True)
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+        mismatch = self._run_ghostty_host_build_with_archive(archive, "0" * 64)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("SHA-256 mismatch", mismatch.stderr)
+        self.assertFalse((self.tmp / "prebuilt-out" / "host" / "libghostty_vt_jni.so").exists())
+
+        ok = self._run_ghostty_host_build_with_archive(archive, sha)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertTrue((self.tmp / "prebuilt-out" / "host" / "libghostty_vt_jni.so").is_file())
+        self.assertNotIn("ziglang.org", (self.tmp / "curl.log").read_text(encoding="utf-8"))
+
+    def test_build_libghostty_vt_falls_back_to_source_when_prebuilt_is_unavailable(self) -> None:
+        proc = self._run_ghostty_host_build_with_archive(None, "0" * 64)
+        self.assertNotEqual(proc.returncode, 0)  # The fake curl also refuses the Zig download.
+        self.assertIn("building from source", proc.stderr)
+        self.assertIn("ziglang.org", (self.tmp / "curl.log").read_text(encoding="utf-8"))
 
     def test_build_libghostty_vt_filters_and_deduplicates_android_abis(self) -> None:
         cache_dir = self.tmp / "ghostty-abis-cache"

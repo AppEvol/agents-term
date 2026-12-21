@@ -19,7 +19,6 @@ on:
       - 'rust-toolchain.toml'
       - 'infra/reporting/allure_cli.py'
       - 'infra/reporting/allure-cli/**'
-      - 'scripts/build-libghostty-vt.sh'
       - 'scripts/install-android-sdk.sh'
       - 'scripts/run-anneal-checks.sh'
       - 'scripts/run-tla-checks.sh'
@@ -37,7 +36,7 @@ concurrency:
 
 jobs:
   gradle:
-    name: Gradle, Robolectric & libghostty-vt
+    name: Gradle & Robolectric
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -56,18 +55,7 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-robolectric: 'true'
-          cache-ghostty-vt: 'true'
           cache-write: 'true'
-
-      - name: Build libghostty-vt for the host and all Android ABIs
-        run: scripts/build-libghostty-vt.sh --all
-
-      - name: Save libghostty-vt static libraries
-        if: steps.android.outputs.ghostty-vt-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
-          key: ${{ steps.android.outputs.ghostty-vt-key }}
 
       # Same tasks and flags as the CI jobs, so their build cache keys match.
       - name: Build debug APK and run unit tests

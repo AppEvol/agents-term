@@ -2,7 +2,8 @@ name: Publish libghostty-vt Prebuilts
 
 # Builds the pinned libghostty-vt static libraries from source and publishes
 # them as an immutable release asset. Run by hand after bumping
-# libghostty-vt, Zig, or the NDK in scripts/build-libghostty-vt.sh.
+# libghostty-vt, Zig, or the NDK in scripts/build-libghostty-vt.sh, then pin the
+# printed checksum there.
 on:
   workflow_dispatch:
     inputs:
@@ -49,9 +50,9 @@ jobs:
       - name: Install Android SDK components
         run: scripts/install-android-sdk.sh
 
-      # A fresh cache directory guarantees a build from the pinned sources.
       - name: Build from source
         env:
+          GHOSTTY_VT_PREBUILT: '0'
           GHOSTTY_VT_CACHE_DIR: ${{ runner.temp }}/ghostty-vt
         run: scripts/build-libghostty-vt.sh --all
 

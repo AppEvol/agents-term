@@ -99,8 +99,6 @@ jobs:
       - name: Set up JDK, Android SDK, Gradle and build caches
         if: steps.official.outputs.official == 'true'
         uses: ./.github/actions/setup-android
-        with:
-          cache-ghostty-vt: 'true'
 
       - name: Build and sign the release APK
         if: steps.official.outputs.official == 'true'

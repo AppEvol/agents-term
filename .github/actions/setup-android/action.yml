@@ -22,10 +22,6 @@ inputs:
       Every other caller restores read-only.
     required: false
     default: 'false'
-  cache-ghostty-vt:
-    description: Restore the prebuilt libghostty-vt static libraries (native build).
-    required: false
-    default: 'false'
 
 # warm-caches.yml saves with these keys, so each key is defined only once.
 outputs:
@@ -37,10 +33,6 @@ outputs:
     value: ${{ steps.robolectric.outputs.cache-primary-key }}
   robolectric-hit:
     value: ${{ steps.robolectric.outputs.cache-hit }}
-  ghostty-vt-key:
-    value: ${{ steps.ghostty_vt.outputs.cache-primary-key }}
-  ghostty-vt-hit:
-    value: ${{ steps.ghostty_vt.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -105,10 +97,8 @@ runs:
       with:
         path: ~/.gradle/caches/modules-2/files-2.1
         key: gradle-modules-v2-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
-        # gradle-modules-v1 is a temporary fallback until main has a v2 entry.
         restore-keys: |
           ${{ inputs.cache-write != 'true' && format('gradle-modules-v2-{0}-', runner.os) || '' }}
-          ${{ inputs.cache-write != 'true' && format('gradle-modules-v1-{0}-', runner.os) || '' }}
 
     - name: Warn on Gradle dependency cache miss
       if: steps.gradle_modules.outputs.cache-matched-key == ''
@@ -124,12 +114,3 @@ runs:
         key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
         restore-keys: |
           ${{ inputs.cache-write != 'true' && format('robolectric-{0}-', runner.os) || '' }}
-
-    # Exact key only: these libraries ship in release APKs.
-    - name: Restore libghostty-vt 1.1.0 static libraries (host + all Android ABIs)
-      id: ghostty_vt
-      if: inputs.cache-ghostty-vt == 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
-        key: ghostty-vt-built-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}

@@ -48,10 +48,6 @@ inputs:
     description: Ensure debug.keystore exists in setup-android.
     required: false
     default: 'false'
-  cache-ghostty-vt:
-    description: Cache libghostty-vt toolchain and static libraries in setup-android.
-    required: false
-    default: 'false'
   extra-report-artifact-name:
     description: Optional additional report artifact name to upload on always().
     required: false
@@ -88,7 +84,6 @@ runs:
       uses: ./.github/actions/setup-android
       with:
         debug-keystore: ${{ inputs.debug-keystore }}
-        cache-ghostty-vt: ${{ inputs.cache-ghostty-vt }}
 
     - name: Download prebuilt suite artifact
       if: inputs.download-artifact-name != '' && inputs.download-artifact-path != ''
