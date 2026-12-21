@@ -8,7 +8,7 @@ inputs:
     description: Command to run once the emulator has booted.
     required: true
   skip-sysimg-cache:
-    description: Skip restoring/saving the API 35 system image cache (e.g. second emulator boot in the same job).
+    description: Skip restoring the API 35 system image cache (e.g. second emulator boot in the same job).
     required: false
     default: 'false'
 
@@ -50,17 +50,13 @@ runs:
         fi
         printf 'dir=%s\n' "$sdk_dir" >> "$GITHUB_OUTPUT"
 
-    # Use restore + explicit save instead of actions/cache post-step so
-    # steps.sdk.outputs.dir remains in scope (post-steps in composite actions
-    # lose prior step outputs, which previously caused Path Validation Error
-    # and prevented saving the system image on every run).
     - name: Restore Android API 35 emulator system image
       if: inputs.skip-sysimg-cache != 'true'
-      id: sysimg_cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.sdk.outputs.dir }}/system-images/android-35/google_apis/x86_64
-        # Bump suffix when changing api-level, target, or arch below.
+        # Bump the suffix here and in warm-caches.yml when changing api-level,
+        # target, or arch below.
         key: android-sysimg-${{ runner.os }}-api35-google_apis-x86_64-v1
 
     - name: Run on Android emulator
@@ -73,10 +69,3 @@ runs:
         disable-animations: true
         emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
         script: ${{ inputs.script }}
-
-    - name: Save Android API 35 emulator system image
-      if: inputs.skip-sysimg-cache != 'true' && github.ref == 'refs/heads/main' && steps.sysimg_cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ steps.sdk.outputs.dir }}/system-images/android-35/google_apis/x86_64
-        key: ${{ steps.sysimg_cache.outputs.cache-primary-key }}

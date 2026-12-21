@@ -9,6 +9,7 @@ Keeps:
   that carries ``AgentsTerm-release.apk``)
 - All other official release builds within the official retention window (default: 30 days)
 - The current GitHub Latest release (keeps ``/releases/latest`` redirects valid)
+- Prebuilt native library releases (``libghostty-vt-*``), which source builds pin by checksum
 - Draft releases (never auto-deleted)
 - Non-official releases published within the configured retention window (default: 48 hours)
 
@@ -36,6 +37,7 @@ ROLLING_LATEST_TAG = "latest"
 ROLLING_OFFICIAL_TAG = "official"
 OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
 OFFICIAL_TAG_ASSET_NAME = "official-release-tag.txt"
+PREBUILT_LIBRARY_TAG_PREFIX = "libghostty-vt-"
 VERSIONED_RELEASE_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
 MAJOR_RELEASE_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.0)?$")
 
@@ -241,6 +243,9 @@ def plan_release_cleanup(
             continue
         if is_major_release_tag(release.tag_name):
             kept.append(CleanupDecision(release=release, reason="major/minor release"))
+            continue
+        if release.tag_name.startswith(PREBUILT_LIBRARY_TAG_PREFIX):
+            kept.append(CleanupDecision(release=release, reason="prebuilt library pinned by the build"))
             continue
         if not release.tag_name:
             kept.append(CleanupDecision(release=release, reason="missing tag name"))

@@ -1,0 +1,5 @@
+- **Single CI cache writer** ([PR #554](https://github.com/AppEvol/agents-term/pull/554)):
+  - Added `warm-caches.yml`, the only workflow that writes shared CI caches (daily, by hand, and when a cache-key file changes on `main`). All other workflows restore read-only.
+  - All Android jobs now share one Gradle cache entry instead of one per job.
+  - Removed the cold-cache probe/seed steps and the cache-key bypass, so `main` can always reuse verified merge queue results.
+  - Added `publish-libghostty-vt.yml` to publish prebuilt `libghostty-vt` libraries as a release asset, and kept those releases out of release cleanup.

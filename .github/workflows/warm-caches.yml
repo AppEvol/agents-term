@@ -1,0 +1,282 @@
+name: Warm CI Caches
+
+# The only workflow that writes the shared build and tool caches. Every other
+# workflow restores them read-only, so a cache never depends on which
+# verification jobs happened to run on main. Not a required check: when it
+# fails, other runs keep using the previous caches.
+on:
+  push:
+    branches:
+      - main
+    # Files that define a cache key or pinned tool. The daily run covers the rest.
+    paths:
+      - '.github/workflows/warm-caches.yml'
+      - '.github/actions/**'
+      - 'gradle/**'
+      - '**/*.gradle.kts'
+      - 'daemon/Cargo.lock'
+      - 'daemon/fuzz/Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'infra/reporting/allure_cli.py'
+      - 'infra/reporting/allure-cli/**'
+      - 'scripts/build-libghostty-vt.sh'
+      - 'scripts/install-android-sdk.sh'
+      - 'scripts/run-anneal-checks.sh'
+      - 'scripts/run-tla-checks.sh'
+      - 'scripts/static-checks.sh'
+  schedule:
+    - cron: '11 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gradle:
+    name: Gradle, Robolectric & libghostty-vt
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        id: android
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-robolectric: 'true'
+          cache-ghostty-vt: 'true'
+          cache-write: 'true'
+
+      - name: Build libghostty-vt for the host and all Android ABIs
+        run: scripts/build-libghostty-vt.sh --all
+
+      - name: Save libghostty-vt static libraries
+        if: steps.android.outputs.ghostty-vt-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
+          key: ${{ steps.android.outputs.ghostty-vt-key }}
+
+      # Same tasks and flags as the CI jobs, so their build cache keys match.
+      - name: Build debug APK and run unit tests
+        run: python3 -W error::ResourceWarning -m infra build-android-unit --skip-lint
+
+      - name: Run lint and dependency health
+        run: python3 -W error::ResourceWarning -m infra build-android-lint
+
+      - name: Assemble E2E APKs
+        run: |
+          set -euo pipefail
+          python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
+          python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
+
+      - name: Assemble benchmark APKs
+        run: >-
+          python3 -W error::ResourceWarning -c
+          'import sys; from infra.gradle_retry import run_gradle_with_429_retry;
+          sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace",
+          ":microbenchmark:assembleReleaseAndroidTest",
+          ":app:assembleBenchmarkProfile", ":macrobenchmark:assembleBenchmarkProfile",
+          ":app:assembleBenchmark", ":macrobenchmark:assembleBenchmark",
+          "-Pagentsterm.ghosttyVtAbis=x86_64"])[0])'
+
+      # Saved only after every build passed: a cache key is immutable, so a
+      # partial entry would stay partial until the key changes.
+      - name: Save Gradle dependency modules
+        if: steps.android.outputs.gradle-modules-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ steps.android.outputs.gradle-modules-key }}
+
+      - name: Save Robolectric android-all jars
+        if: steps.android.outputs.robolectric-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.android.outputs.robolectric-key }}
+
+  cargo:
+    name: Cargo (${{ matrix.key-prefix }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key-prefix: cargo
+            command: cargo test --manifest-path daemon/Cargo.toml --features fuzzing --no-run
+          - key-prefix: cargo-musl
+            command: python3 -W error::ResourceWarning -m infra build-daemon
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up Rust toolchain and Cargo cache
+        uses: ./.github/actions/setup-rust
+        with:
+          key-prefix: ${{ matrix.key-prefix }}
+          cache-write: 'true'
+
+      - name: Build
+        run: ${{ matrix.command }}
+
+  fuzz:
+    name: Cargo fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up pinned nightly Rust toolchain and cargo-fuzz
+        id: fuzz
+        uses: ./.github/actions/setup-rust-fuzz
+        with:
+          cache-write: 'true'
+
+      - name: Save cargo-fuzz binary
+        if: steps.fuzz.outputs.cargo-fuzz-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: ${{ steps.fuzz.outputs.cargo-fuzz-key }}
+
+      - name: Build fuzz targets
+        env:
+          FUZZ_SECONDS_PER_TARGET: '1'
+        run: python3 -W error::ResourceWarning -m infra rust-fuzz
+
+  anneal:
+    name: Anneal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up pinned Anneal toolchain
+        id: anneal
+        uses: ./.github/actions/setup-anneal
+
+      - name: Run Anneal proofs to fill the .olean cache
+        if: steps.anneal.outputs.cache-hit != 'true'
+        run: scripts/run-anneal-checks.sh
+
+      - name: Save cargo-anneal binary and shared .olean artifacts
+        if: steps.anneal.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-anneal
+            ~/.cache/agentsterm-anneal-olean
+          key: ${{ steps.anneal.outputs.cache-key }}
+
+  tools:
+    name: Static checks, TLA+, Allure & emulator image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Cache pinned TLA+ tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agentsterm-tla
+          key: tla-tools-${{ runner.os }}-${{ hashFiles('scripts/run-tla-checks.sh') }}
+
+      - name: Cache pinned Allure 3 CLI
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agentsterm-allure
+          key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporting/allure_cli.py', 'infra/reporting/allure-cli/package.json', 'infra/reporting/allure-cli/package-lock.json') }}
+
+      - name: Cache pinned static-check tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/agentsterm-static-checks
+          key: static-checks-${{ runner.os }}-${{ hashFiles('scripts/static-checks.sh') }}
+
+      - name: Cache Cargo registry and Clippy build artifacts
+        uses: ./.github/actions/cache-cargo
+        with:
+          key-prefix: cargo-static
+          cache-write: 'true'
+
+      - name: Resolve Android SDK directory
+        id: sdk
+        run: printf 'dir=%s\n' "${ANDROID_HOME:?}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android API 35 emulator system image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.sdk.outputs.dir }}/system-images/android-35/google_apis/x86_64
+          key: android-sysimg-${{ runner.os }}-api35-google_apis-x86_64-v1
+
+      - name: Install pinned TLA+ and Allure tools
+        run: |
+          set -euo pipefail
+          scripts/run-tla-checks.sh --ensure-jar
+          python3 -c 'from infra.reporting.allure_cli import ensure_allure_bin; print(ensure_allure_bin())'
+
+      - name: Install Android API 35 emulator system image
+        env:
+          SDK_DIR: ${{ steps.sdk.outputs.dir }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$SDK_DIR/system-images/android-35/google_apis/x86_64/system.img" ]; then
+            sdkmanager="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$sdkmanager" --install 'system-images;android-35;google_apis;x86_64'
+          fi
+
+      - name: Run static checks
+        run: scripts/static-checks.sh

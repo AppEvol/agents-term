@@ -92,30 +92,6 @@ ANDROID_NON_MICROBENCHMARK_RE = re.compile(
     r"benchmarks/macro|release-e2e)/"
 )
 
-# Files whose contents define GitHub Actions cache keys or toolchains/install scripts that warm
-# `main`'s caches. When any of these change on a push to `main`, bypass `merge_group` reuse so
-# `main` refreshes its caches immediately for subsequent pull requests.
-CACHE_KEY_FILE_RE = re.compile(
-    r"^(scripts/build-libghostty-vt\.sh|"
-    r"gradle/libs\.versions\.toml|"
-    r"gradle/wrapper/gradle-wrapper\.properties|"
-    r"settings\.gradle\.kts|"
-    r"build\.gradle\.kts|"
-    r"android/build-logic/settings\.gradle\.kts|"
-    r"android/.*/build\.gradle\.kts|"
-    r"daemon/Cargo\.lock|"
-    r"rust-toolchain\.toml|"
-    r"daemon/fuzz/Cargo\.lock|"
-    r"\.github/actions/setup-android/action\.yml|"
-    r"scripts/install-android-sdk\.sh|"
-    r"\.github/actions/setup-rust-fuzz/action\.yml|"
-    r"\.github/actions/setup-anneal/action\.yml|"
-    r"scripts/run-anneal-checks\.sh|"
-    r"\.github/actions/run-android-emulator/action\.yml|"
-    r"scripts/run-tla-checks\.sh|"
-    r"scripts/static-checks\.sh)$"
-)
-
 MERGE_GROUP_DEFAULT_WORKFLOWS: Tuple[str, ...] = ("batch_submit_queue.yml", "ci.yml")
 MERGE_GROUP_DEFAULT_POLL_MAX_SECONDS = 90.0
 MERGE_GROUP_DEFAULT_POLL_INTERVAL_SECONDS = 5.0
@@ -968,18 +944,10 @@ def run_change_check(
         and not force_daemon_tests
         and not classification.docs_only
     ):
-        cache_key_files = sorted(rel for rel in changed_files if CACHE_KEY_FILE_RE.search(rel))
         if not changed_files:
             reuse_decision = MergeGroupReuseDecision(
                 reused=False,
-                reason="unable to verify changed files for cache-key safety (empty diff)",
-            )
-        elif cache_key_files:
-            shown = ", ".join(cache_key_files[:5])
-            extra = f" (+{len(cache_key_files) - 5} more)" if len(cache_key_files) > 5 else ""
-            reuse_decision = MergeGroupReuseDecision(
-                reused=False,
-                reason=f"cache-key files changed: {shown}{extra}",
+                reason="unable to verify changed files (empty diff)",
             )
         else:
             workflows = _parse_workflows(env.get("MERGE_GROUP_WORKFLOWS", ""))

@@ -8,6 +8,10 @@ inputs:
     description: Cache key prefix passed to ./.github/actions/cache-cargo.
     required: false
     default: cargo
+  cache-write:
+    description: Save the cache ('true' only in warm-caches.yml, the single cache writer).
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -29,3 +33,4 @@ runs:
       uses: ./.github/actions/cache-cargo
       with:
         key-prefix: ${{ inputs.key-prefix }}
+        cache-write: ${{ inputs.cache-write }}

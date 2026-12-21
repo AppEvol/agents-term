@@ -1,13 +1,20 @@
 name: Set up Anneal formal verification toolchain
 description: >-
-  Cache the pinned cargo-anneal binary and shared .olean cache, then install
+  Restore the pinned cargo-anneal binary and shared .olean cache, then install
   or verify cargo-anneal and its pinned omnibus Lean/MIR toolchain.
+
+outputs:
+  cache-key:
+    value: ${{ steps.anneal_cache.outputs.cache-primary-key }}
+  cache-hit:
+    value: ${{ steps.anneal_cache.outputs.cache-hit }}
 
 runs:
   using: composite
   steps:
-    - name: Cache cargo-anneal binary and shared .olean artifacts
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Restore cargo-anneal binary and shared .olean artifacts
+      id: anneal_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/bin/cargo-anneal

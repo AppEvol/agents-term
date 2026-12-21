@@ -117,6 +117,8 @@ class CleanupReleasesUnitTest(unittest.TestCase):
             _make_release(release_id=3, tag_name="v0.3", published_at=now - timedelta(days=30)),
             _make_release(release_id=4, tag_name="0.4", published_at=now - timedelta(days=20)),
             _make_release(release_id=5, tag_name="v1.0.0", published_at=now - timedelta(days=15)),
+            # Prebuilt native library pinned by the build -> MUST KEEP
+            _make_release(release_id=11, tag_name="libghostty-vt-1.1.0-zig1", published_at=now - timedelta(days=90)),
             # Draft release -> MUST KEEP
             _make_release(release_id=6, tag_name="v0.3.999-draft11", published_at=None, draft=True),
             # Published 47h59m ago -> KEEP (within 48h)
@@ -164,6 +166,7 @@ class CleanupReleasesUnitTest(unittest.TestCase):
                 "v0.3.999-draft11",
                 "v0.3.480-aaaaaaa",
                 "v0.3.100-ccccccc",
+                "libghostty-vt-1.1.0-zig1",
             },
         )
         self.assertTrue(all(d.reason for d in plan.kept))

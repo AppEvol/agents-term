@@ -240,7 +240,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Run Android Lint
         run: >-
@@ -277,7 +276,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Run Gradle dependency hygiene checks
         run: |
@@ -306,7 +304,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Assemble debug app and androidTest APKs once (x86_64 only)
         run: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
@@ -415,7 +412,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Assemble R8-minified releaseE2e APKs and verify R8 mapping
         run: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
@@ -514,8 +510,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Cache pinned Allure 3 CLI
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore pinned Allure 3 CLI
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/agentsterm-allure
           key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporting/allure_cli.py', 'infra/reporting/allure-cli/package.json', 'infra/reporting/allure-cli/package-lock.json') }}

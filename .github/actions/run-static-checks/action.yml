@@ -41,8 +41,8 @@ runs:
         PUSH_BEFORE_SHA: ${{ inputs.push-before-sha }}
       run: python3 scripts/check_commit_attribution.py --github-event
 
-    - name: Cache pinned static-check tools
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Restore pinned static-check tools
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/agentsterm-static-checks
         key: static-checks-${{ runner.os }}-${{ hashFiles('scripts/static-checks.sh') }}

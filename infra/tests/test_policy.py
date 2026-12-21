@@ -1899,48 +1899,6 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(tooling_ok["run_debug_apk_package"], "false")
         self.assertEqual(tooling_ok["has_reused_baseline_profile"], "false")
 
-    def test_merge_group_reuse_bypassed_for_cache_key_files(self) -> None:
-        self._install_fake_gh(published_hash=EXPECTED_HASH)
-        cache_key_paths = (
-            "scripts/build-libghostty-vt.sh",
-            "gradle/libs.versions.toml",
-            "gradle/wrapper/gradle-wrapper.properties",
-            "settings.gradle.kts",
-            "build.gradle.kts",
-            "android/build-logic/settings.gradle.kts",
-            "android/app/build.gradle.kts",
-            "daemon/Cargo.lock",
-            "rust-toolchain.toml",
-            "daemon/fuzz/Cargo.lock",
-            ".github/actions/setup-rust-fuzz/action.yml",
-            ".github/actions/setup-anneal/action.yml",
-            "scripts/run-anneal-checks.sh",
-            ".github/actions/run-android-emulator/action.yml",
-            "scripts/run-tla-checks.sh",
-            "scripts/static-checks.sh",
-        )
-        api_calls: List[str] = []
-
-        def forbid_api(endpoint: str) -> Optional[str]:
-            api_calls.append(endpoint)
-            return None
-
-        for path in cache_key_paths:
-            with self.subTest(path=path):
-                self._git("reset", "--hard", "-q", self.base_sha)
-                self._commit_change(path, "# cache key change\n")
-                out, summary = self._run_check_with_hooks(
-                    api_fetch=forbid_api,
-                    extra_env={
-                        "EVENT_NAME": "push",
-                        "GITHUB_REF": "refs/heads/main",
-                        "PUSH_BEFORE_SHA": self.base_sha,
-                    },
-                )
-                self.assertEqual(out["reuse_verified_ci"], "false")
-                self.assertIn(f"cache-key files changed: {path}", summary)
-        self.assertEqual(api_calls, [])
-
     def test_merge_group_reuse_paginates_jobs_and_artifacts(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         self._commit_change("android/app/Main.kt", "fun main() { println(100) }\n")
