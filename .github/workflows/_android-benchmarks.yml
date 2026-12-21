@@ -16,7 +16,7 @@ on:
       smoke_mode:
         description: >-
           Run fast single-iteration smoke checks (dryRunMode microbenchmarks in 1 shard and
-          1-iteration macrobenchmarks in 2 shards, skipping benchmark reports and trace uploads)
+          1-iteration macrobenchmarks in 4 shards, skipping benchmark reports and trace uploads)
           for PR and merge_group verification while main_benchmarks.yml tracks full perf metrics.
         type: boolean
         required: false
@@ -239,9 +239,12 @@ jobs:
           - id: startup-and-new-tab
             label: Startup & New Tab Sheet
             class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStartupProfile,com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateNewTabSheetBaselineProfile
-          - id: chat-and-streaming
-            label: Chat Scroll, Tab Switch & Streaming
-            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateChatScrollAndTabSwitchBaselineProfile,com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStreamingReplyBaselineProfile
+          - id: chat-and-tab-switch
+            label: Chat Scroll & Tab Switch
+            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateChatScrollAndTabSwitchBaselineProfile
+          - id: streaming-reply
+            label: Streaming Reply
+            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStreamingReplyBaselineProfile
 
     steps:
       - name: Checkout repository
@@ -435,12 +438,18 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - id: scroll-startup-pty-newtab
-            label: Scroll, Startup, PTY & New Tab
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
-          - id: tab-switch-and-streaming
-            label: Tab Switch & Streaming
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark
+          - id: tab-switching
+            label: Tab Switching & Scroll
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
+          - id: streaming
+            label: Streaming Reply
+            class_filter: com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark
+          - id: heavy-chat-scroll
+            label: Heavy Chat Scroll
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile
+          - id: startup-pty-newtab
+            label: Startup, PTY & New Tab
+            class_filter: com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark
 
     steps:
       - name: Checkout repository
