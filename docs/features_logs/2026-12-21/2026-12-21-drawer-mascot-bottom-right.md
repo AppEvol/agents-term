@@ -1,0 +1,4 @@
+- **Drawer mascot stands in the bottom right of the free space** ([PR #550](https://github.com/AppEvol/agents-term/pull/550)):
+  - In `Comic` and `Steampunk`, the robot mascot in the tab drawer no longer sits directly under the last tab. It stands in the bottom right corner of the space the tab list leaves free, and is hidden when the tabs leave no room for it.
+  - Whether it fits is decided in the draw phase, so scrolling the tab list does not recompose it.
+  - Added `drawer_whitespace` chrome goldens for `comic` and `steampunk`.
