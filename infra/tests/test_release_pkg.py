@@ -28,17 +28,21 @@ def _write_executable(path: Path, content: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def _create_dist_files(workdir: Path) -> None:
+DEFAULT_DAEMON_BUILD_HASH = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _create_dist_files(workdir: Path, *, build_hash: str = DEFAULT_DAEMON_BUILD_HASH) -> None:
     dist = workdir / "dist"
     dist.mkdir(parents=True, exist_ok=True)
     (dist / "app-debug.apk").write_bytes(b"fake-apk")
     for name in (
         "agentsterm-daemon-linux-x86_64",
-        "agentsterm-daemon-linux-x86_64.sha256",
         "agentsterm-daemon-linux-aarch64",
-        "agentsterm-daemon-linux-aarch64.sha256",
     ):
-        (dist / name).write_bytes(b"fake-asset")
+        binary_bytes = f"fake-daemon-{name}\nAGENTSTERM_BUILD_HASH_V1:{build_hash}:END\n".encode()
+        (dist / name).write_bytes(binary_bytes)
+        digest = hashlib.sha256(binary_bytes).hexdigest()
+        (dist / f"{name}.sha256").write_text(f"{digest}  {name}\n", encoding="utf-8")
 
 
 def _repo_version_setting(key: str) -> str:
@@ -267,6 +271,8 @@ class PublishReleasesTest(unittest.TestCase):
             text=True,
         )
         self.signing_key_pem = self.signing_key_path.read_text(encoding="utf-8")
+        self.build_hash_script = self.tmp / "daemon_build_hash.py"
+        self.build_hash_script.write_text(f"print({DEFAULT_DAEMON_BUILD_HASH!r})\n", encoding="utf-8")
 
     def _install_fake_gh(
         self,
@@ -351,6 +357,7 @@ class PublishReleasesTest(unittest.TestCase):
             "GITHUB_SHA": "1234567890abcdef1234567890abcdef12345678",
             "GITHUB_RUN_ID": "999",
             "GITHUB_REPOSITORY": "AppEvol/agents-term",
+            "DAEMON_BUILD_HASH_SCRIPT": str(self.build_hash_script),
             "DAEMON_RELEASE_SIGNING_KEY": self.signing_key_pem,
             "RELEASE_SIGNING_PUBKEY_FILE": str(self.signing_pub_path),
         }
@@ -737,6 +744,169 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertTrue(any(c[:3] == ["release", "upload", "v0.3.287-1234567"] for c in calls))
         self.assertTrue(any(c[:3] == ["release", "edit", "v0.3.287-1234567"] for c in calls))
 
+    def _run_publish_with_spy(
+        self,
+        *,
+        hash_script_override: Optional[str] = None,
+        hash_stdout: str = DEFAULT_DAEMON_BUILD_HASH,
+        hash_rc: int = 0,
+        hash_stderr: str = "",
+    ) -> Tuple[int, str, str, List[List[str]]]:
+        recorded: List[List[str]] = []
+
+        def spy_run_cmd(
+            cmd: Any,
+            _env: Optional[Any],
+        ) -> subprocess.CompletedProcess[str]:
+            cmd_list = list(cmd)
+            recorded.append(cmd_list)
+            if len(cmd_list) >= 2 and cmd_list[1].endswith("daemon_build_hash.py"):
+                return subprocess.CompletedProcess(cmd_list, hash_rc, f"{hash_stdout}\n", hash_stderr)
+            if len(cmd_list) >= 3 and cmd_list[1].endswith("release_signing.py") and cmd_list[2] == "sign":
+                return subprocess.CompletedProcess(cmd_list, 0, "", "")
+            if cmd_list[:4] == ["api", "--paginate", "--slurp", "repos/AppEvol/agents-term/releases?per_page=100"]:
+                return subprocess.CompletedProcess(cmd_list, 0, "[]", "")
+            if cmd_list[:2] == ["gh", "api"] and "releases?per_page=100" in cmd_list[-1]:
+                return subprocess.CompletedProcess(cmd_list, 0, "[[]]", "")
+            if cmd_list[:3] == ["gh", "release", "view"]:
+                return subprocess.CompletedProcess(cmd_list, 1, "", "not found")
+            return subprocess.CompletedProcess(cmd_list, 0, "", "")
+
+        env = self._base_env(
+            APP_MAJOR_MINOR="0.3",
+            GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
+            GITHUB_RUN_ID="999",
+            GITHUB_RUN_NUMBER="287",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+            RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
+        )
+        if hash_script_override is not None:
+            env["DAEMON_BUILD_HASH_SCRIPT"] = hash_script_override
+        else:
+            env.pop("DAEMON_BUILD_HASH_SCRIPT", None)
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with _chdir(self.work), redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            rc = publish.publish_releases(env=env, run_cmd=spy_run_cmd)
+        return rc, stdout_buf.getvalue(), stderr_buf.getvalue(), recorded
+
+    def test_publish_verifies_daemon_binaries_before_signing_using_default_hash_script(self) -> None:
+        _create_dist_files(self.work)
+        rc, _out, err, recorded = self._run_publish_with_spy()
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(recorded[0], [sys.executable, str(REPO_ROOT / "scripts" / "daemon_build_hash.py")])
+        self.assertEqual(recorded[1][1], str(REPO_ROOT / "scripts" / "release_signing.py"))
+        self.assertEqual(recorded[1][2], "sign")
+
+    def test_publish_rejects_corrupted_daemon_binary_before_signing(self) -> None:
+        self._install_fake_gh(existing_tags=[], existing_release_views=[])
+        for target_name in ("agentsterm-daemon-linux-x86_64", "agentsterm-daemon-linux-aarch64"):
+            with self.subTest(target_name=target_name):
+                _create_dist_files(self.work)
+                bin_path = self.work / "dist" / target_name
+                bin_path.write_bytes(bin_path.read_bytes() + b"corrupted")
+
+                rc, _out, err, recorded = self._run_publish_with_spy(hash_script_override=str(self.build_hash_script))
+                self.assertEqual(rc, 1)
+                self.assertIn("ERROR:", err)
+                self.assertIn("checksum mismatch", err)
+                self.assertIn(target_name, err)
+                self.assertEqual(recorded, [])
+                self.assertFalse((self.work / "dist" / "agentsterm-daemon-linux-x86_64.sha256.sig").exists())
+                self.assertFalse((self.work / "dist" / "agentsterm-daemon-linux-aarch64.sha256.sig").exists())
+                self.assertEqual(self._read_invocations(), [])
+
+    def test_publish_rejects_malformed_or_missing_daemon_files_before_signing(self) -> None:
+        cases = [
+            ("missing_binary", "Missing daemon binary"),
+            ("missing_checksum", "Missing daemon checksum file"),
+            ("single_space", "Malformed daemon checksum file"),
+            ("wrong_filename", "Malformed daemon checksum file"),
+            ("extra_line", "Malformed daemon checksum file"),
+            ("uppercase_hex", "Malformed daemon checksum file"),
+            ("crlf", "Malformed daemon checksum file"),
+        ]
+        for case, expected_err in cases:
+            with self.subTest(case=case):
+                _create_dist_files(self.work)
+                bin_path = self.work / "dist" / "agentsterm-daemon-linux-x86_64"
+                sha_path = self.work / "dist" / "agentsterm-daemon-linux-x86_64.sha256"
+                digest = hashlib.sha256(bin_path.read_bytes()).hexdigest()
+                if case == "missing_binary":
+                    bin_path.unlink()
+                elif case == "missing_checksum":
+                    sha_path.unlink()
+                elif case == "single_space":
+                    sha_path.write_text(f"{digest} agentsterm-daemon-linux-x86_64\n", encoding="utf-8")
+                elif case == "wrong_filename":
+                    sha_path.write_text(f"{digest}  agentsterm-daemon-linux-aarch64\n", encoding="utf-8")
+                elif case == "extra_line":
+                    sha_path.write_text(f"{digest}  agentsterm-daemon-linux-x86_64\nextra\n", encoding="utf-8")
+                elif case == "uppercase_hex":
+                    sha_path.write_text(f"{digest.upper()}  agentsterm-daemon-linux-x86_64\n", encoding="utf-8")
+                elif case == "crlf":
+                    sha_path.write_bytes(f"{digest}  agentsterm-daemon-linux-x86_64\r\n".encode())
+
+                rc, _out, err, recorded = self._run_publish_with_spy(hash_script_override=str(self.build_hash_script))
+                self.assertEqual(rc, 1)
+                self.assertIn(expected_err, err)
+                self.assertEqual(recorded, [])
+
+    def test_publish_rejects_wrong_or_missing_build_hash_marker_before_signing(self) -> None:
+        self._install_fake_gh(existing_tags=[], existing_release_views=[])
+        stale_hash = "fedcba9876543210fedcba9876543210fedcba98"
+        for target_name, content in (
+            (
+                "agentsterm-daemon-linux-x86_64",
+                f"stale\nAGENTSTERM_BUILD_HASH_V1:{stale_hash}:END\n".encode(),
+            ),
+            (
+                "agentsterm-daemon-linux-aarch64",
+                b"binary-without-marker\n",
+            ),
+        ):
+            with self.subTest(target_name=target_name):
+                _create_dist_files(self.work)
+                bin_path = self.work / "dist" / target_name
+                bin_path.write_bytes(content)
+                digest = hashlib.sha256(content).hexdigest()
+                (self.work / "dist" / f"{target_name}.sha256").write_text(
+                    f"{digest}  {target_name}\n",
+                    encoding="utf-8",
+                )
+
+                rc, _out, err, recorded = self._run_publish_with_spy(hash_script_override=str(self.build_hash_script))
+                self.assertEqual(rc, 1)
+                self.assertIn("ERROR:", err)
+                self.assertIn(f"AGENTSTERM_BUILD_HASH_V1:{DEFAULT_DAEMON_BUILD_HASH}:END", err)
+                self.assertIn(target_name, err)
+                self.assertEqual(len(recorded), 1)
+                self.assertTrue(recorded[0][1].endswith("daemon_build_hash.py"))
+                self.assertFalse((self.work / "dist" / "agentsterm-daemon-linux-x86_64.sha256.sig").exists())
+                self.assertFalse((self.work / "dist" / "agentsterm-daemon-linux-aarch64.sha256.sig").exists())
+                self.assertEqual(self._read_invocations(), [])
+
+        # Script failure and malformed hash stdout also abort before signing.
+        _create_dist_files(self.work)
+        rc_fail, _out, err_fail, recorded_fail = self._run_publish_with_spy(
+            hash_script_override=str(self.build_hash_script),
+            hash_rc=2,
+            hash_stderr="boom",
+        )
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("boom", err_fail)
+        self.assertEqual(len(recorded_fail), 1)
+
+        rc_bad, _out, err_bad, recorded_bad = self._run_publish_with_spy(
+            hash_script_override=str(self.build_hash_script),
+            hash_stdout="not-a-hash",
+        )
+        self.assertEqual(rc_bad, 1)
+        self.assertIn("invalid build hash", err_bad)
+        self.assertEqual(len(recorded_bad), 1)
+
 
 class BuildAndroidTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -989,6 +1159,87 @@ class BuildAndroidTest(unittest.TestCase):
                     self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
                     self._assert_stable_dev_env(invocations[0])
                     self._assert_stable_dev_env(invocations[1])
+
+    def test_build_android_unit_apk_only_mode(self) -> None:
+        capture_file = self.tmp / "gradle_apk_only.jsonl"
+        self._install_capturing_gradle(capture_file)
+
+        for pub_rel, extra_env in (
+            ("true", {"APP_VERSION_CODE": "55", "GITHUB_SHA_FULL": "1234567890abcdef"}),
+            (
+                "false",
+                {
+                    "APP_VERSION_CODE": "55",
+                    "APP_VERSION_NAME": "0.3.55-stale",
+                    "AGENTSTERM_DAEMON_RELEASE_BASE_URL": "https://example.invalid/stale",
+                    "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG": "v0.3.55-stale",
+                },
+            ),
+        ):
+            with self.subTest(pub_rel=pub_rel):
+                capture_file.write_text("", encoding="utf-8")
+                env = self._base_env(
+                    APP_MAJOR_MINOR="0.3",
+                    PUBLISH_RELEASE=pub_rel,
+                    GITHUB_REPOSITORY="AppEvol/agents-term",
+                    **extra_env,
+                )
+                with mock.patch.object(
+                    build_android.subprocess,
+                    "run",
+                    side_effect=AssertionError("unexpected subprocess.run in --apk-only mode"),
+                ):
+                    rc, _out, err = _run_in_process(
+                        build_android.build_android_unit_main,
+                        ["--apk-only"],
+                        cwd=self.work,
+                        env=env,
+                    )
+                self.assertEqual(rc, 0, msg=err)
+                invocations = [
+                    json.loads(line) for line in capture_file.read_text(encoding="utf-8").splitlines() if line
+                ]
+                self.assertEqual(len(invocations), 1)
+                self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                if pub_rel == "true":
+                    self._assert_release_pin_env(invocations[0])
+                else:
+                    self._assert_stable_dev_env(invocations[0])
+
+        # --apk-only with PUBLISH_RELEASE=true still requires version/SHA/repo before invoking Gradle.
+        capture_file.write_text("", encoding="utf-8")
+        for missing_key in ("APP_VERSION_CODE", "GITHUB_SHA_FULL", "GITHUB_REPOSITORY"):
+            with self.subTest(missing_key=missing_key):
+                env = self._base_env(
+                    APP_MAJOR_MINOR="0.3",
+                    APP_VERSION_CODE="55",
+                    GITHUB_SHA_FULL="1234567890abcdef",
+                    PUBLISH_RELEASE="true",
+                    GITHUB_REPOSITORY="AppEvol/agents-term",
+                )
+                env.pop(missing_key, None)
+                rc_missing, _out_m, err_m = _run_in_process(
+                    build_android.build_android_unit_main,
+                    ["--apk-only"],
+                    cwd=self.work,
+                    env=env,
+                )
+                self.assertEqual(rc_missing, 1)
+                self.assertIn(f"{missing_key} is required", err_m)
+        self.assertEqual(capture_file.read_text(encoding="utf-8"), "")
+
+        # Non-zero exit from Gradle is propagated directly.
+        _write_executable(
+            self.fake_bin / "gradle",
+            "#!/usr/bin/env python3\nimport sys\nsys.exit(17)\n",
+        )
+        rc_fail, _out_f, _err_f = _run_in_process(
+            build_android.build_android_unit_main,
+            ["--apk-only"],
+            cwd=self.work,
+            env=self._base_env(APP_MAJOR_MINOR="0.3", PUBLISH_RELEASE="false"),
+        )
+        self.assertEqual(rc_fail, 17)
 
     def test_build_android_lint_main_uses_stable_dev_defaults(self) -> None:
         capture_file = self.tmp / "gradle_lint_capture.jsonl"

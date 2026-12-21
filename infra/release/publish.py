@@ -20,14 +20,17 @@ from infra import REPO_ROOT
 from infra.release.version import format_app_version, is_official_release_build, read_app_major_minor
 
 VERSIONED_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
+BUILD_HASH_RE = re.compile(r"^[0-9a-f]{40}$")
+DAEMON_BINARY_NAMES: Tuple[str, ...] = (
+    "agentsterm-daemon-linux-x86_64",
+    "agentsterm-daemon-linux-aarch64",
+)
 OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
 
 CommandRunner = Callable[[Sequence[str], Optional[Mapping[str, str]]], subprocess.CompletedProcess]
 
 
-def _write_sha256_file(asset_path: str) -> str:
-    """Write `<hex>  <filename>\\n` to `<asset_path>.sha256` and return its path string."""
-    path = Path(asset_path)
+def _sha256_file(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as fh:
         while True:
@@ -35,9 +38,73 @@ def _write_sha256_file(asset_path: str) -> str:
             if not chunk:
                 break
             hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _write_sha256_file(asset_path: str) -> str:
+    """Write `<hex>  <filename>\\n` to `<asset_path>.sha256` and return its path string."""
+    path = Path(asset_path)
     checksum_path = f"{asset_path}.sha256"
-    Path(checksum_path).write_text(f"{hasher.hexdigest()}  {path.name}\n", encoding="utf-8")
+    Path(checksum_path).write_text(f"{_sha256_file(path)}  {path.name}\n", encoding="utf-8")
     return checksum_path
+
+
+def _verify_daemon_binaries(
+    dist_dir: Path,
+    *,
+    daemon_build_hash_script: str,
+    env: Mapping[str, str],
+    run_cmd: CommandRunner,
+) -> None:
+    """Verify daemon binary checksum files and embedded build hash markers before signing."""
+    verified_bytes: Dict[str, bytes] = {}
+    for binary_name in DAEMON_BINARY_NAMES:
+        bin_path = dist_dir / binary_name
+        checksum_path = dist_dir / f"{binary_name}.sha256"
+        if not bin_path.is_file():
+            raise RuntimeError(f"Missing daemon binary: {bin_path}")
+        if not checksum_path.is_file():
+            raise RuntimeError(f"Missing daemon checksum file: {checksum_path}")
+
+        try:
+            raw_checksum = checksum_path.read_bytes().decode("utf-8")
+        except (UnicodeDecodeError, OSError) as exc:
+            raise RuntimeError(f"Failed to read daemon checksum file {checksum_path}: {exc}") from exc
+
+        line = raw_checksum[:-1] if raw_checksum.endswith("\n") else raw_checksum
+        match = re.fullmatch(rf"([0-9a-f]{{64}})  {re.escape(binary_name)}", line)
+        if match is None:
+            raise RuntimeError(f"Malformed daemon checksum file {checksum_path}: expected '<64-hex>  {binary_name}'")
+        expected_sha256 = match.group(1)
+
+        try:
+            binary_bytes = bin_path.read_bytes()
+        except OSError as exc:
+            raise RuntimeError(f"Failed to read daemon binary {bin_path}: {exc}") from exc
+
+        actual_sha256 = hashlib.sha256(binary_bytes).hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise RuntimeError(
+                f"Daemon checksum mismatch for {bin_path}: expected {expected_sha256}, got {actual_sha256}"
+            )
+        verified_bytes[binary_name] = binary_bytes
+
+    hash_proc = _run_checked(
+        [sys.executable, daemon_build_hash_script],
+        env=env,
+        run_cmd=run_cmd,
+    )
+    expected_hash = hash_proc.stdout.strip()
+    if not BUILD_HASH_RE.fullmatch(expected_hash):
+        raise RuntimeError(
+            f"daemon_build_hash.py returned invalid build hash {expected_hash!r} (expected 40 lowercase hex chars)"
+        )
+    expected_marker = f"AGENTSTERM_BUILD_HASH_V1:{expected_hash}:END".encode("ascii")
+
+    for binary_name in DAEMON_BINARY_NAMES:
+        if expected_marker not in verified_bytes[binary_name]:
+            bin_path = dist_dir / binary_name
+            raise RuntimeError(f"Embedded build hash marker {expected_marker.decode('ascii')} missing from {bin_path}")
 
 
 def _default_run_cmd(
@@ -228,12 +295,21 @@ def publish_releases(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    daemon_build_hash_script = environ.get("DAEMON_BUILD_HASH_SCRIPT") or str(
+        REPO_ROOT / "scripts" / "daemon_build_hash.py"
+    )
     signing_script = environ.get("RELEASE_SIGNING_SCRIPT") or str(REPO_ROOT / "scripts" / "release_signing.py")
     signing_pubkey = environ.get("RELEASE_SIGNING_PUBKEY_FILE") or str(
         REPO_ROOT / "daemon" / "src" / "release_signing.pub"
     )
 
     try:
+        _verify_daemon_binaries(
+            Path("dist"),
+            daemon_build_hash_script=daemon_build_hash_script,
+            env=environ,
+            run_cmd=run_cmd,
+        )
         _run_checked(
             [
                 sys.executable,

@@ -123,6 +123,14 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Skip lintAllDebug and buildHealth checks (when run in a parallel CI job).",
     )
+    parser.add_argument(
+        "--apk-only",
+        action="store_true",
+        help=(
+            "Assemble only the debug APK without running lint, Compose stability, or JVM unit tests "
+            "(used on main when reusing verified merge_group CI results)."
+        ),
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     raw_env = dict(os.environ)
@@ -152,6 +160,10 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     print(f"Building AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
+
+    if args.apk_only:
+        apk_code, _ = run_gradle_with_429_retry(["gradle", *GRADLE_DEBUG_APK_TASKS], env=apk_env)
+        return apk_code
 
     # Always run unit tests, lint (when enabled), and Compose stability under stable dev BuildConfig
     # defaults so main publish runs hit Gradle caches and populate PR-reusable cache entries.
