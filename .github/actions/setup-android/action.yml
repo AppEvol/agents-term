@@ -204,6 +204,7 @@ runs:
     # Cache only built-1.1.0 (prebuilt static libs + headers) rather than the
     # full directory (Zig, downloads, sources, deps, and Zig caches).
     - name: Cache libghostty-vt 1.1.0 static libraries (host + all Android ABIs)
+      id: ghostty_vt_built_cache
       if: >-
         inputs.cache-ghostty-vt == 'true' &&
         github.ref == 'refs/heads/main' &&
@@ -214,6 +215,7 @@ runs:
         key: ghostty-vt-built-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
 
     - name: Restore libghostty-vt 1.1.0 static libraries (read-only)
+      id: ghostty_vt_built_restore
       if: >-
         inputs.cache-ghostty-vt == 'true' &&
         !(github.ref == 'refs/heads/main' && (inputs.ghostty-vt-cache-profile == 'all' || (inputs.ghostty-vt-cache-profile == '' && inputs.cache-robolectric == 'true')))
@@ -221,3 +223,17 @@ runs:
       with:
         path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
         key: ghostty-vt-built-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+
+    # Temporary read-only migration fallback to the legacy full-directory cache
+    # so PRs, merge_group, and the first main push avoid a ~18-min Zig rebuild
+    # before ghostty-vt-built-all- exists. Once main saves ghostty-vt-built-all-,
+    # both primary steps above hit and this step is skipped.
+    - name: Restore libghostty-vt 1.1.0 static libraries (legacy migration fallback)
+      if: >-
+        inputs.cache-ghostty-vt == 'true' &&
+        steps.ghostty_vt_built_cache.outputs.cache-hit != 'true' &&
+        steps.ghostty_vt_built_restore.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/agentsterm-ghostty-vt
+        key: ghostty-vt-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}

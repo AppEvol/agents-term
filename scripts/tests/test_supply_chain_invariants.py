@@ -196,18 +196,26 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         assert m_ghostty_ver is not None
         expected_ghostty_cache_path = f"~/.cache/agentsterm-ghostty-vt/built-{m_ghostty_ver.group(1)}"
         ghostty_cache_steps = [
-            "\n".join(block)
+            (target, "\n".join(block))
             for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(
                 ACTIONS_DIR / "setup-android" / "action.yml"
             )
             if target.startswith(("actions/cache@", "actions/cache/restore@"))
             and "agentsterm-ghostty-vt" in "\n".join(block)
         ]
-        self.assertEqual(len(ghostty_cache_steps), 2)
-        for block_text in ghostty_cache_steps:
+        built_steps = [(t, b) for t, b in ghostty_cache_steps if "key: ghostty-vt-built-all-" in b]
+        legacy_steps = [(t, b) for t, b in ghostty_cache_steps if "key: ghostty-vt-all-" in b]
+        self.assertEqual(len(built_steps), 2)
+        for _target, block_text in built_steps:
             self.assertIn(f"path: {expected_ghostty_cache_path}", block_text)
-            self.assertIn("key: ghostty-vt-built-all-", block_text)
-            self.assertNotIn("ghostty-vt-all-", block_text)
+        self.assertEqual(len(legacy_steps), 1)
+        legacy_target, legacy_block = legacy_steps[0]
+        self.assertTrue(legacy_target.startswith("actions/cache/restore@"))
+        self.assertIn("path: ~/.cache/agentsterm-ghostty-vt\n", legacy_block + "\n")
+        self.assertIn("id: ghostty_vt_built_cache", setup_android)
+        self.assertIn("id: ghostty_vt_built_restore", setup_android)
+        self.assertIn("steps.ghostty_vt_built_cache.outputs.cache-hit != 'true'", setup_android)
+        self.assertIn("steps.ghostty_vt_built_restore.outputs.cache-hit != 'true'", setup_android)
 
         setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
         heap_cfg_pos = setup_android.find("org.gradle.jvmargs=-Xmx8g")
