@@ -411,6 +411,36 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         self.assertEqual(calls, 2)
         self.assertEqual(sleeps, [4.0])
 
+    def test_run_gradle_with_429_retry_default_attempts_and_backoff_schedule(self) -> None:
+        self.assertEqual(gradle_retry.DEFAULT_MAX_ATTEMPTS, 5)
+        self.assertEqual(gradle_retry.DEFAULT_BASE_DELAY_SECONDS, 15.0)
+        self.assertEqual(gradle_retry.DEFAULT_MAX_DELAY_SECONDS, 120.0)
+
+        for rng_value, expected_sleeps in (
+            (0.0, [15.0, 30.0, 60.0, 120.0]),
+            (1.0, [18.75, 37.5, 75.0, 120.0]),
+        ):
+            with self.subTest(rng_value=rng_value):
+                sleeps: list[float] = []
+                calls = 0
+
+                def always_429(_cmd: object, **_kwargs: object) -> tuple[int, str]:
+                    nonlocal calls
+                    calls += 1
+                    return 1, "Received status code 429 from server: Too Many Requests"
+
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code, _ = gradle_retry.run_gradle_with_429_retry(
+                        ["gradle", ":app:assembleReleaseE2e"],
+                        runner=always_429,
+                        sleep_fn=sleeps.append,
+                        rng=lambda v=rng_value: v,
+                    )
+
+                self.assertEqual(code, 1)
+                self.assertEqual(calls, 5)
+                self.assertEqual(sleeps, expected_sleeps)
+
     def test_run_android_release_e2e_build_only_retries_on_http_429(self) -> None:
         attempts = 0
 

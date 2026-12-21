@@ -15,9 +15,9 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from infra.process import stream_command
 
-DEFAULT_MAX_ATTEMPTS = 3
-DEFAULT_BASE_DELAY_SECONDS = 10.0
-DEFAULT_MAX_DELAY_SECONDS = 60.0
+DEFAULT_MAX_ATTEMPTS = 5
+DEFAULT_BASE_DELAY_SECONDS = 15.0
+DEFAULT_MAX_DELAY_SECONDS = 120.0
 DEFAULT_JITTER_RATIO = 0.25
 
 _TRANSIENT_HTTP_429_RE = re.compile(
