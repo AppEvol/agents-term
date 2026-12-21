@@ -3,6 +3,18 @@ description: >-
   Cache Cargo fuzz artifacts and install the pinned nightly Rust toolchain
   (with clippy) and cargo-fuzz binary. Keep versions in step with install_deps.sh.
 
+inputs:
+  cache-write:
+    description: Save the cache ('true' only in warm-caches.yml, the single cache writer).
+    required: false
+    default: 'false'
+
+outputs:
+  cargo-fuzz-key:
+    value: ${{ steps.cargo_fuzz_bin.outputs.cache-primary-key }}
+  cargo-fuzz-hit:
+    value: ${{ steps.cargo_fuzz_bin.outputs.cache-hit }}
+
 runs:
   using: composite
   steps:
@@ -17,8 +29,6 @@ runs:
 
     # Prune daemon/fuzz/target and ~/.cargo via Swatinem/rust-cache (matching
     # cache-cargo/action.yml) instead of caching raw unpruned ASan binaries.
-    # Save only on main so PRs and ephemeral merge_group refs do not bloat or
-    # orphan duplicate cache entries.
     - name: Cache Cargo registry and pruned fuzz build artifacts
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       env:
@@ -28,19 +38,12 @@ runs:
         prefix-key: cargo-fuzz-nightly
         shared-key: cargo-fuzz-nightly
         cache-bin: 'false'
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ inputs.cache-write == 'true' }}
 
     # Keep cargo-fuzz in a separate small cache keyed only on this action file
     # so lockfile updates do not force reinstalling cargo-fuzz.
-    - name: Cache cargo-fuzz binary
-      if: github.ref == 'refs/heads/main'
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.cargo/bin/cargo-fuzz
-        key: cargo-fuzz-bin-${{ runner.os }}-${{ hashFiles('.github/actions/setup-rust-fuzz/action.yml') }}
-
-    - name: Restore cargo-fuzz binary (read-only)
-      if: github.ref != 'refs/heads/main'
+    - name: Restore cargo-fuzz binary
+      id: cargo_fuzz_bin
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cargo/bin/cargo-fuzz

@@ -144,97 +144,79 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                         f"{path}:{line_no} daemon/target cargo cache must not use broad restore-keys",
                     )
 
-    def test_ci_caches_prevent_pr_bloat_and_composite_post_output_loss(self) -> None:
-        # Unpruned daemon/fuzz/target via raw actions/cache exceeded 3.7 GiB across 3 copies.
-        setup_fuzz = (ACTIONS_DIR / "setup-rust-fuzz" / "action.yml").read_text(encoding="utf-8")
-        self.assertIn("Swatinem/rust-cache@", setup_fuzz)
-        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", setup_fuzz)
-        for line_no, target, _comment, block in _iter_yaml_steps_with_uses(
-            ACTIONS_DIR / "setup-rust-fuzz" / "action.yml"
-        ):
-            if target.startswith(("actions/cache@", "actions/cache/restore@")):
-                self.assertNotIn(
-                    "daemon/fuzz/target",
-                    "\n".join(block),
-                    f"setup-rust-fuzz/action.yml:{line_no} must not raw-cache unpruned daemon/fuzz/target",
-                )
-
-        # setup-android must keep Gradle caches read-only outside main (or when
-        # cache-read-only is requested), exclude per-job modules-*/files-* and
-        # Gradle/AGP transforms from setup-gradle, run setup-gradle before any
-        # actions/cache step touching ~/.gradle (or setup-gradle skips restoring),
-        # configure the CI daemon heap after setup-gradle, seed gradle-modules-v1
-        # only on completely cold main runs (never occupying the primary key),
-        # warn on cache misses, and cache only built-<GHOSTTY_VT_VERSION> for
-        # libghostty-vt without letting Android-only callers save a partial cache.
-        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
-        self.assertIn(
-            "cache-read-only: ${{ inputs.cache-read-only == 'true' || github.ref != 'refs/heads/main' }}",
-            setup_android,
-        )
-        self.assertIn("gradle-home-cache-excludes: |", setup_android)
-        self.assertIn("          caches/modules-*/files-*", setup_android)
-        self.assertIn("          caches/transforms-*", setup_android)
-        self.assertIn("          caches/*/transforms", setup_android)
-        self.assertNotIn("gradle_modules_present", setup_android)
-        self.assertNotIn("cache-gradle-dependencies", setup_android)
-        self.assertIn("id: gradle_modules_primary", setup_android)
-        self.assertIn("id: gradle_modules_probe", setup_android)
-        self.assertIn("lookup-only: true", setup_android)
-        self.assertIn("id: gradle_modules_seed", setup_android)
-        self.assertIn("gradle-modules-v1-${{ runner.os }}-seed-", setup_android)
-        self.assertIn("id: gradle_modules_restore", setup_android)
-        self.assertIn(
-            "::warning::Gradle dependency cache (gradle-modules-v1) missed; downloading dependencies from network",
-            setup_android,
-        )
-        self.assertIn("org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8", setup_android)
-
-        build_ghostty = (REPO_ROOT / "scripts" / "build-libghostty-vt.sh").read_text(encoding="utf-8")
-        m_ghostty_ver = re.search(r'^GHOSTTY_VT_VERSION="([^"]+)"$', build_ghostty, re.MULTILINE)
-        self.assertIsNotNone(m_ghostty_ver, "scripts/build-libghostty-vt.sh missing GHOSTTY_VT_VERSION")
-        assert m_ghostty_ver is not None
-        expected_ghostty_cache_path = f"~/.cache/agentsterm-ghostty-vt/built-{m_ghostty_ver.group(1)}"
-        ghostty_cache_steps = [
-            (target, "\n".join(block))
-            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(
-                ACTIONS_DIR / "setup-android" / "action.yml"
+    def test_only_warm_caches_writes_shared_caches(self) -> None:
+        # The rolling Baseline Profile is handed from benchmark/release runs to later
+        # builds, and rust-mutants owns a binary that no other workflow uses.
+        other_writers = {
+            ("_android-benchmarks.yml", "baseline-profile-v1-"),
+            ("_release.yml", "baseline-profile-v1-"),
+            ("rust-mutants.yml", "cargo-mutants-"),
+        }
+        writers = set()
+        for path in sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml")):
+            if path.name == "warm-caches.yml":
+                continue
+            self.assertNotRegex(
+                path.read_text(encoding="utf-8"), r"cache-write: '?true", f"{path} must not write caches"
             )
-            if target.startswith(("actions/cache@", "actions/cache/restore@"))
-            and "agentsterm-ghostty-vt" in "\n".join(block)
-        ]
-        built_steps = [(t, b) for t, b in ghostty_cache_steps if "key: ghostty-vt-built-all-" in b]
-        legacy_steps = [(t, b) for t, b in ghostty_cache_steps if "key: ghostty-vt-all-" in b]
-        self.assertEqual(len(built_steps), 2)
-        for _target, block_text in built_steps:
-            self.assertIn(f"path: {expected_ghostty_cache_path}", block_text)
-        self.assertEqual(len(legacy_steps), 1)
-        legacy_target, legacy_block = legacy_steps[0]
-        self.assertTrue(legacy_target.startswith("actions/cache/restore@"))
-        self.assertIn("path: ~/.cache/agentsterm-ghostty-vt\n", legacy_block + "\n")
-        self.assertIn("id: ghostty_vt_built_cache", setup_android)
-        self.assertIn("id: ghostty_vt_built_restore", setup_android)
-        self.assertIn("steps.ghostty_vt_built_cache.outputs.cache-hit != 'true'", setup_android)
-        self.assertIn("steps.ghostty_vt_built_restore.outputs.cache-hit != 'true'", setup_android)
-
-        setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
-        heap_cfg_pos = setup_android.find("org.gradle.jvmargs=-Xmx8g")
-        modules_cache_pos = setup_android.find("gradle-modules-v1-")
-        self.assertGreater(setup_gradle_pos, 0)
-        self.assertGreater(heap_cfg_pos, setup_gradle_pos)
-        self.assertGreater(modules_cache_pos, setup_gradle_pos)
-
-        # Composite actions must not reference steps.*.outputs.* in actions/cache@ path:
-        # because post-job evaluation drops composite step outputs, silently skipping saves.
-        for path in sorted(ACTIONS_DIR.glob("*/action.yml")):
             for line_no, target, _comment, block in _iter_yaml_steps_with_uses(path):
-                if not target.startswith("actions/cache@"):
-                    continue
-                self.assertNotRegex(
-                    "\n".join(block),
-                    r"path:.*steps\.[^.]+\.outputs\.",
-                    f"{path}:{line_no} actions/cache post-step cannot rely on composite steps.*.outputs.*; use restore+save",
-                )
+                block_text = "\n".join(block)
+                if target.startswith(("actions/cache@", "actions/cache/save@")):
+                    m = re.search(r"key: ([a-z0-9-]+-)", block_text)
+                    self.assertIsNotNone(m, f"{path}:{line_no} cache key must start with a literal prefix")
+                    assert m is not None
+                    writers.add((path.name, m.group(1)))
+                elif target.startswith("Swatinem/rust-cache@"):
+                    self.assertIn("save-if: ${{ inputs.cache-write == 'true' }}", block_text, f"{path}:{line_no}")
+                elif target.startswith("gradle/actions/setup-gradle@"):
+                    self.assertIn(
+                        "cache-read-only: ${{ inputs.cache-write != 'true' }}", block_text, f"{path}:{line_no}"
+                    )
+        self.assertEqual(writers, other_writers)
+
+    def test_warmed_caches_match_a_reader(self) -> None:
+        # A cache is found only if both key and path match, so drift between the
+        # writer and its readers would silently turn every restore into a miss.
+        def cache_id(block: List[str]) -> tuple[str, str]:
+            text = "\n".join(block)
+            path_m = re.search(r"path: (?:\|\n)?(.*?)\n\s*key: (.*)", text, re.DOTALL)
+            assert path_m is not None, text
+            return " ".join(path_m.group(1).split()), path_m.group(2).strip()
+
+        readers = {
+            cache_id(block)
+            for path in sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml"))
+            if path.name != "warm-caches.yml"
+            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(path)
+            if target.startswith("actions/cache/restore@")
+        }
+        reader_paths = {path for path, _key in readers}
+        written = [
+            cache_id(block)
+            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(WORKFLOWS_DIR / "warm-caches.yml")
+            if target.startswith(("actions/cache@", "actions/cache/save@"))
+        ]
+        self.assertTrue(written)
+        for path, key in written:
+            if key.startswith("${{ steps."):  # Key comes from the composite action that restores it.
+                self.assertIn(path, reader_paths)
+            else:
+                self.assertIn((path, key), readers)
+
+    def test_setup_gradle_restores_before_gradle_module_cache(self) -> None:
+        # setup-gradle skips its restore when ~/.gradle/caches already exists.
+        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
+        self.assertGreater(
+            setup_android.index("path: ~/.gradle/caches/modules-2/files-2.1"),
+            setup_android.index("gradle/actions/setup-gradle@"),
+        )
+
+    def test_libghostty_vt_cache_path_matches_pinned_version(self) -> None:
+        build_ghostty = (REPO_ROOT / "scripts" / "build-libghostty-vt.sh").read_text(encoding="utf-8")
+        version = re.search(r'^GHOSTTY_VT_VERSION="([^"]+)"$', build_ghostty, re.MULTILINE)
+        assert version is not None
+        setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
+        self.assertIn(f"path: ~/.cache/agentsterm-ghostty-vt/built-{version.group(1)}\n", setup_android)
 
     def test_allure_ci_cache_key_hashes_package_lock(self) -> None:
         workflow_texts = "\n".join(wf.read_text(encoding="utf-8") for wf in sorted(WORKFLOWS_DIR.glob("*.yml")))
@@ -342,21 +324,11 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         self.assertIsNotNone(pkg_match, "Expected package-debug-apk job in main_release.yml")
         assert pkg_match is not None
         pkg_body = pkg_match.group("body")
-        self.assertIn("cache-robolectric: 'false'", pkg_body)
-        self.assertIn("cache-read-only: 'true'", pkg_body)
-        self.assertIn("ghostty-vt-cache-profile: android", pkg_body)
         self.assertIn("build-android-unit --apk-only", pkg_body)
 
         main_benchmarks = (WORKFLOWS_DIR / "main_benchmarks.yml").read_text(encoding="utf-8")
         self.assertIn("cancel-in-progress: true", main_benchmarks)
         self.assertIn("infra overlay-pages", main_benchmarks)
-        self.assertIn("cache_read_only: true", main_benchmarks)
-
-        android_benchmarks = (WORKFLOWS_DIR / "_android-benchmarks.yml").read_text(encoding="utf-8")
-        self.assertEqual(
-            android_benchmarks.count("cache-read-only: ${{ inputs.cache_read_only && 'true' || 'false' }}"),
-            3,
-        )
 
         release_reusable = (WORKFLOWS_DIR / "_release.yml").read_text(encoding="utf-8")
         # Reused baseline profiles must be saved and restored using the exact same path

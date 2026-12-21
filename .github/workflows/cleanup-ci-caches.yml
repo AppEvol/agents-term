@@ -2,7 +2,7 @@ name: Cleanup CI Caches
 
 on:
   schedule:
-    # Run daily at 06:23 UTC (after the 05:41 UTC Main Release cache warmup).
+    # Run daily at 06:23 UTC (after the 05:11 UTC Warm CI Caches run).
     - cron: '23 6 * * *'
   workflow_run:
     workflows: ['Main Release']

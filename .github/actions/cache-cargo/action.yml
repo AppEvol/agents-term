@@ -1,5 +1,5 @@
 name: Cache Cargo
-description: Cache the Cargo registry and pruned daemon build artifacts via Swatinem/rust-cache.
+description: Restore the Cargo registry and pruned daemon build artifacts via Swatinem/rust-cache.
 
 inputs:
   key-prefix:
@@ -8,6 +8,10 @@ inputs:
       tests and release binaries) use separate prefixes so they do not evict
       each other's artifacts.
     required: true
+  cache-write:
+    description: Save the cache ('true' only in warm-caches.yml, the single cache writer).
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -18,4 +22,4 @@ runs:
         workspaces: daemon -> target
         prefix-key: ${{ inputs.key-prefix }}
         shared-key: ${{ inputs.key-prefix }}
-        save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'merge_group' }}
+        save-if: ${{ inputs.cache-write == 'true' }}

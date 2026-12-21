@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    # Daily full verification and cache warming on main (does not publish releases or Pages).
+    # Daily full verification on main (does not publish releases or Pages).
     - cron: '41 5 * * *'
   workflow_dispatch:
     inputs:
@@ -28,8 +28,7 @@ env:
   APP_VERSION_CODE_OFFSET: '1400'
 
 jobs:
-  # Keep static-checks ungated so static-checks-* and cargo-static caches stay
-  # warm on main in parallel with change-check.
+  # Keep static-checks ungated so it runs in parallel with change-check.
   static-checks:
     name: Static Checks (lint, formatting, import order, dead code)
     runs-on: ubuntu-latest
@@ -125,7 +124,7 @@ jobs:
           if-no-files-found: error
 
   # Fast path when merge_group verification for this exact commit is reused:
-  # package only the signed debug APK without overwriting shared caches.
+  # package only the signed debug APK.
   package-debug-apk:
     name: Package Signed Debug APK
     runs-on: ubuntu-latest
@@ -142,15 +141,12 @@ jobs:
       - name: Set up Python
         uses: ./.github/actions/setup-python
 
-      - name: Set up JDK, Android SDK, Gradle and read-only build caches
+      - name: Set up JDK, Android SDK, Gradle and build caches
         uses: ./.github/actions/setup-android
         with:
           debug-keystore: 'true'
           debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-          cache-robolectric: 'false'
-          cache-read-only: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Assemble signed debug APK (apk-only reuse fast path)
         env:
@@ -290,7 +286,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Run Android Lint
         run: >-
@@ -327,7 +322,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Run Gradle dependency hygiene checks
         run: |
@@ -356,7 +350,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Assemble debug app and androidTest APKs once (x86_64 only)
         run: python3 -W error::ResourceWarning -m infra android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64
@@ -465,7 +458,6 @@ jobs:
         with:
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
-          ghostty-vt-cache-profile: android
 
       - name: Assemble R8-minified releaseE2e APKs and verify R8 mapping
         run: python3 -W error::ResourceWarning -m infra android-release-e2e --build-only
@@ -567,8 +559,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Cache pinned Allure 3 CLI
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore pinned Allure 3 CLI
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/agentsterm-allure
           key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporting/allure_cli.py', 'infra/reporting/allure-cli/package.json', 'infra/reporting/allure-cli/package-lock.json') }}
