@@ -1103,7 +1103,7 @@ internal val GardenTeaTheme =
                                 leaf = GardenTeaVineLeaf,
                                 blossom = GardenTeaRosebud,
                                 blossomLight = GardenTeaRosebudCream,
-                                accentEdge = GardenTeaGilt.copy(alpha = 0.62f),
+                                accentEdge = GardenTeaGilt,
                             ),
                     ),
                 panelHeader =

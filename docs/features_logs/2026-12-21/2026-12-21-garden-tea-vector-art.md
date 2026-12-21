@@ -1,0 +1,6 @@
+- **Garden Tea vector art redrawn closer to its design mockups** ([PR #553](https://github.com/AppEvol/agents-term/pull/553)):
+  - **Connect hero**: a new afternoon tea scene with layered garden roses and dense climbing foliage over an iron trellis arch, a sunlit garden behind it, a floral gold-trimmed teapot and cup, and a two-tier scone stand. The scene keeps its proportions on every card size and leaves the title clear.
+  - **Title bars**: a gilded rose vine with leaf sprigs and buds trails along the bar's bottom edge and hangs slightly over the page. The drawer's VM card gets matching corner vines.
+  - **Card frames**: the thin double line is now a glazed sage band with a burnished gold inner edge, and the connect screen's setup card has it too.
+  - **Page backdrop**: larger engraved rose branches with veined leaves replace the small sprigs.
+  - **Performance**: the hero is painted once per size into a bitmap, so only the steam is drawn each frame. The vines and branches are a few merged paths each.

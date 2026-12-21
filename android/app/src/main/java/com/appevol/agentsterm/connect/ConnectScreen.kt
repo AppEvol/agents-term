@@ -97,6 +97,7 @@ import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.screenBackdrop
+import com.appevol.agentsterm.ui.theme.themedCalloutFrame
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
@@ -530,7 +531,7 @@ fun ConnectScreen(
                                     1.dp,
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                 ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().themedCalloutFrame(18.dp),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
