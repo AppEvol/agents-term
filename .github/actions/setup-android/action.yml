@@ -76,14 +76,20 @@ runs:
     #
     # Exclude caches/modules-*/files-* so setup-gradle never saves per-job
     # gradle-dependencies-v1 copies (3.6+ GB across 9 jobs); dependency jars
-    # live once in the shared gradle-modules-v1 cache below. Keep transforms and
-    # build-cache-1 managed by setup-gradle (it stops the daemon before saving).
+    # live once in the shared gradle-modules-v1 cache below. Also exclude
+    # Gradle/AGP transforms (caches/transforms-* and caches/*/transforms) so
+    # setup-gradle stops saving per-job gradle-transforms-v1 archives (~200 MiB
+    # each). Keep build-cache-1 managed by setup-gradle (it stops the daemon
+    # before saving).
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       with:
         gradle-version: 9.9.3
         cache-read-only: ${{ inputs.cache-read-only == 'true' || github.ref != 'refs/heads/main' }}
-        gradle-home-cache-excludes: caches/modules-*/files-*
+        gradle-home-cache-excludes: |
+          caches/modules-*/files-*
+          caches/transforms-*
+          caches/*/transforms
 
     # Raise the Gradle daemon heap on 16 GB CI runners (in-process Kotlin
     # compilation and R8 share this JVM) while keeping project gradle.properties
@@ -97,14 +103,20 @@ runs:
         mkdir -p "$gradle_user_home"
         printf '\norg.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8\n' >> "$gradle_user_home/gradle.properties"
 
-    # Single shared Gradle dependency artifact cache saved only on main by the
-    # canonical writer (cache-robolectric == 'true', i.e. android-build-and-unit)
-    # and restored read-only with restore-keys fallback by all other jobs and
-    # all PR/merge_group runs. Runs after setup-gradle so afterRestore() never
-    # deletes the restored files-2.1 directory; files-2.1 holds immutable
-    # content-addressed artifacts, so saving before setup-gradle stops the
-    # Gradle daemon in post-job LIFO order is safe.
+    # Shared Gradle dependency artifact cache:
+    # - Canonical writer on main (cache-robolectric == 'true', i.e.
+    #   android-build-and-unit) saves the exact primary key.
+    # - Non-canonical main jobs probe first; if the cache is completely cold
+    #   (no primary or restore-key match), they save a `-seed-` fallback key so
+    #   a failing canonical build cannot deadlock every subsequent run cold.
+    # - All other callers (PR/merge_group, cache-read-only == 'true', or warm
+    #   non-canonical main jobs) restore read-only with restore-keys fallback.
+    # Runs after setup-gradle so afterRestore() never deletes the restored
+    # files-2.1 directory; files-2.1 holds immutable content-addressed artifacts,
+    # so saving before setup-gradle stops the Gradle daemon in post-job LIFO
+    # order is safe.
     - name: Cache Gradle dependency modules (shared)
+      id: gradle_modules_primary
       if: >-
         github.ref == 'refs/heads/main' &&
         inputs.cache-robolectric == 'true' &&
@@ -116,17 +128,57 @@ runs:
         restore-keys: |
           gradle-modules-v1-${{ runner.os }}-
 
-    - name: Restore Gradle dependency modules (read-only)
+    - name: Probe Gradle dependency modules cache (cold-seed guard)
+      id: gradle_modules_probe
       if: >-
-        !(github.ref == 'refs/heads/main' &&
-          inputs.cache-robolectric == 'true' &&
-          inputs.cache-read-only != 'true')
+        github.ref == 'refs/heads/main' &&
+        inputs.cache-robolectric != 'true' &&
+        inputs.cache-read-only != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.gradle/caches/modules-2/files-2.1
         key: gradle-modules-v1-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
         restore-keys: |
           gradle-modules-v1-${{ runner.os }}-
+        lookup-only: true
+
+    - name: Seed Gradle dependency modules (cold main fallback)
+      id: gradle_modules_seed
+      if: >-
+        github.ref == 'refs/heads/main' &&
+        inputs.cache-robolectric != 'true' &&
+        inputs.cache-read-only != 'true' &&
+        steps.gradle_modules_probe.outputs.cache-matched-key == ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/caches/modules-2/files-2.1
+        key: gradle-modules-v1-${{ runner.os }}-seed-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
+        restore-keys: |
+          gradle-modules-v1-${{ runner.os }}-
+
+    - name: Restore Gradle dependency modules (read-only)
+      id: gradle_modules_restore
+      if: >-
+        !(github.ref == 'refs/heads/main' && inputs.cache-read-only != 'true') ||
+        (inputs.cache-robolectric != 'true' && steps.gradle_modules_probe.outputs.cache-matched-key != '')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/caches/modules-2/files-2.1
+        key: gradle-modules-v1-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
+        restore-keys: |
+          gradle-modules-v1-${{ runner.os }}-
+
+    - name: Warn on Gradle dependency cache miss
+      shell: bash
+      env:
+        PRIMARY_KEY: ${{ steps.gradle_modules_primary.outputs.cache-matched-key }}
+        SEED_KEY: ${{ steps.gradle_modules_seed.outputs.cache-matched-key }}
+        RESTORE_KEY: ${{ steps.gradle_modules_restore.outputs.cache-matched-key }}
+      run: |
+        set -euo pipefail
+        if [ -z "${PRIMARY_KEY}${SEED_KEY}${RESTORE_KEY}" ]; then
+          echo "::warning::Gradle dependency cache (gradle-modules-v1) missed; downloading dependencies from network"
+        fi
 
     - name: Cache Robolectric android-all jars
       if: inputs.cache-robolectric == 'true' && github.ref == 'refs/heads/main'
@@ -149,21 +201,23 @@ runs:
     # Only 'all' callers (host JVM + all 3 Android ABIs) save the shared cache
     # on main so --android-only jobs cannot save a partial cache missing the
     # host JVM library, and PRs/merge_group never create orphaned copies.
-    - name: Cache libghostty-vt 1.1.0 toolchain and static libraries (host + all Android ABIs)
+    # Cache only built-1.1.0 (prebuilt static libs + headers) rather than the
+    # full directory (Zig, downloads, sources, deps, and Zig caches).
+    - name: Cache libghostty-vt 1.1.0 static libraries (host + all Android ABIs)
       if: >-
         inputs.cache-ghostty-vt == 'true' &&
         github.ref == 'refs/heads/main' &&
         (inputs.ghostty-vt-cache-profile == 'all' || (inputs.ghostty-vt-cache-profile == '' && inputs.cache-robolectric == 'true'))
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/agentsterm-ghostty-vt
-        key: ghostty-vt-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+        path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
+        key: ghostty-vt-built-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
 
-    - name: Restore libghostty-vt 1.1.0 toolchain and static libraries (read-only)
+    - name: Restore libghostty-vt 1.1.0 static libraries (read-only)
       if: >-
         inputs.cache-ghostty-vt == 'true' &&
         !(github.ref == 'refs/heads/main' && (inputs.ghostty-vt-cache-profile == 'all' || (inputs.ghostty-vt-cache-profile == '' && inputs.cache-robolectric == 'true')))
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/agentsterm-ghostty-vt
-        key: ghostty-vt-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+        path: ~/.cache/agentsterm-ghostty-vt/built-1.1.0
+        key: ghostty-vt-built-all-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}

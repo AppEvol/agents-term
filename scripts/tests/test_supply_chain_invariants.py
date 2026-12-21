@@ -160,21 +160,55 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                 )
 
         # setup-android must keep Gradle caches read-only outside main (or when
-        # cache-read-only is requested), exclude per-job modules-*/files-* from
-        # setup-gradle, run setup-gradle before any actions/cache step touching
-        # ~/.gradle (or setup-gradle skips restoring), configure the CI daemon
-        # heap after setup-gradle, and avoid letting Android-only callers save a
-        # partial ghostty-vt cache.
+        # cache-read-only is requested), exclude per-job modules-*/files-* and
+        # Gradle/AGP transforms from setup-gradle, run setup-gradle before any
+        # actions/cache step touching ~/.gradle (or setup-gradle skips restoring),
+        # configure the CI daemon heap after setup-gradle, seed gradle-modules-v1
+        # only on completely cold main runs (never occupying the primary key),
+        # warn on cache misses, and cache only built-<GHOSTTY_VT_VERSION> for
+        # libghostty-vt without letting Android-only callers save a partial cache.
         setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
         self.assertIn(
             "cache-read-only: ${{ inputs.cache-read-only == 'true' || github.ref != 'refs/heads/main' }}",
             setup_android,
         )
-        self.assertIn("gradle-home-cache-excludes: caches/modules-*/files-*", setup_android)
+        self.assertIn("gradle-home-cache-excludes: |", setup_android)
+        self.assertIn("          caches/modules-*/files-*", setup_android)
+        self.assertIn("          caches/transforms-*", setup_android)
+        self.assertIn("          caches/*/transforms", setup_android)
         self.assertNotIn("gradle_modules_present", setup_android)
         self.assertNotIn("cache-gradle-dependencies", setup_android)
+        self.assertIn("id: gradle_modules_primary", setup_android)
+        self.assertIn("id: gradle_modules_probe", setup_android)
+        self.assertIn("lookup-only: true", setup_android)
+        self.assertIn("id: gradle_modules_seed", setup_android)
+        self.assertIn("gradle-modules-v1-${{ runner.os }}-seed-", setup_android)
+        self.assertIn("id: gradle_modules_restore", setup_android)
+        self.assertIn(
+            "::warning::Gradle dependency cache (gradle-modules-v1) missed; downloading dependencies from network",
+            setup_android,
+        )
         self.assertIn("org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8", setup_android)
-        self.assertIn("ghostty-vt-all-", setup_android)
+
+        build_ghostty = (REPO_ROOT / "scripts" / "build-libghostty-vt.sh").read_text(encoding="utf-8")
+        m_ghostty_ver = re.search(r'^GHOSTTY_VT_VERSION="([^"]+)"$', build_ghostty, re.MULTILINE)
+        self.assertIsNotNone(m_ghostty_ver, "scripts/build-libghostty-vt.sh missing GHOSTTY_VT_VERSION")
+        assert m_ghostty_ver is not None
+        expected_ghostty_cache_path = f"~/.cache/agentsterm-ghostty-vt/built-{m_ghostty_ver.group(1)}"
+        ghostty_cache_steps = [
+            "\n".join(block)
+            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(
+                ACTIONS_DIR / "setup-android" / "action.yml"
+            )
+            if target.startswith(("actions/cache@", "actions/cache/restore@"))
+            and "agentsterm-ghostty-vt" in "\n".join(block)
+        ]
+        self.assertEqual(len(ghostty_cache_steps), 2)
+        for block_text in ghostty_cache_steps:
+            self.assertIn(f"path: {expected_ghostty_cache_path}", block_text)
+            self.assertIn("key: ghostty-vt-built-all-", block_text)
+            self.assertNotIn("ghostty-vt-all-", block_text)
+
         setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
         heap_cfg_pos = setup_android.find("org.gradle.jvmargs=-Xmx8g")
         modules_cache_pos = setup_android.find("gradle-modules-v1-")
@@ -308,6 +342,13 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         main_benchmarks = (WORKFLOWS_DIR / "main_benchmarks.yml").read_text(encoding="utf-8")
         self.assertIn("cancel-in-progress: true", main_benchmarks)
         self.assertIn("infra overlay-pages", main_benchmarks)
+        self.assertIn("cache_read_only: true", main_benchmarks)
+
+        android_benchmarks = (WORKFLOWS_DIR / "_android-benchmarks.yml").read_text(encoding="utf-8")
+        self.assertEqual(
+            android_benchmarks.count("cache-read-only: ${{ inputs.cache_read_only && 'true' || 'false' }}"),
+            3,
+        )
 
         release_reusable = (WORKFLOWS_DIR / "_release.yml").read_text(encoding="utf-8")
         # Reused baseline profiles must be saved and restored using the exact same path
