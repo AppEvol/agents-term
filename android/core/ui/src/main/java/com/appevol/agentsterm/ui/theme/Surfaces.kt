@@ -454,6 +454,14 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
     }
 }
 
+/**
+ * The active theme's ornamental frame for a featured callout card with [cornerRadius] corners,
+ * drawn over the card's own hairline. Themes without one leave the card as it is.
+ */
+@Composable
+fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
+    if (AppTheme.chrome.backdrop is Backdrop.Botanical) porcelainFrame(cornerRadius) else this
+
 /** Framed card container for collapsible workspace summaries (e.g. active task summary). */
 @Composable
 fun ThemedSummaryCard(
@@ -597,7 +605,6 @@ fun ThemedHeroCard(
                             )
                         is Backdrop.Botanical ->
                             GardenTeaHeroScene(
-                                texture = backdrop.texture,
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_garden"),
                             )
                         is Backdrop.CyberCircuit ->
