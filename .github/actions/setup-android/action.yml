@@ -16,16 +16,12 @@ inputs:
     description: Cache the Robolectric android-all jars (unit tests).
     required: false
     default: 'false'
-  cache-gradle-dependencies:
+  cache-read-only:
     description: >-
-      Whether this caller writes the shared ~/.gradle/caches/modules-2/files-2.1
-      fallback cache on main ('true' or 'false'). All other callers (and all
-      PR/merge_group runs) restore it read-only so an evicted per-job
-      setup-gradle gradle-dependencies-v1 entry does not trigger a cold Maven
-      Central flood. When omitted, defaults to 'true' if cache-robolectric is
-      'true', else 'false'.
+      Keep Gradle caches read-only even on main ('true' or 'false'), for
+      packaging jobs that only reuse build caches.
     required: false
-    default: ''
+    default: 'false'
   cache-ghostty-vt:
     description: Cache the libghostty-vt toolchain and static libraries (native build).
     required: false
@@ -57,21 +53,6 @@ runs:
             ;;
         esac
 
-    - name: Validate cache-gradle-dependencies input
-      if: inputs.cache-gradle-dependencies != ''
-      shell: bash
-      env:
-        CACHE_GRADLE_DEPENDENCIES: ${{ inputs.cache-gradle-dependencies }}
-      run: |
-        set -euo pipefail
-        case "$CACHE_GRADLE_DEPENDENCIES" in
-          true | false) ;;
-          *)
-            echo "ERROR: Invalid cache-gradle-dependencies '$CACHE_GRADLE_DEPENDENCIES' (expected 'true' or 'false')" >&2
-            exit 1
-            ;;
-        esac
-
     - name: Set up JDK 21
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
@@ -91,36 +72,43 @@ runs:
 
     # Run setup-gradle BEFORE any actions/cache step that writes inside ~/.gradle.
     # setup-gradle skips restoring (and later saving) its entire Gradle User Home
-    # cache if ~/.gradle already exists on disk.
+    # cache if ~/.gradle/caches already exists on disk.
+    #
+    # Exclude caches/modules-*/files-* so setup-gradle never saves per-job
+    # gradle-dependencies-v1 copies (3.6+ GB across 9 jobs); dependency jars
+    # live once in the shared gradle-modules-v1 cache below. Keep transforms and
+    # build-cache-1 managed by setup-gradle (it stops the daemon before saving).
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       with:
         gradle-version: 9.9.3
-        # Keep Gradle caches read-only on PRs and ephemeral merge_group refs.
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+        cache-read-only: ${{ inputs.cache-read-only == 'true' || github.ref != 'refs/heads/main' }}
+        gradle-home-cache-excludes: caches/modules-*/files-*
 
-    # Single shared Gradle dependency artifact cache saved only on main by the
-    # canonical caller (cache-robolectric == 'true', i.e. android-build-and-unit)
-    # and restored read-only with restore-keys fallback by other Android jobs
-    # only when setup-gradle did not already restore modules-2/files-2.1.
-    - name: Check whether Gradle dependency modules are already restored
-      id: gradle_modules_present
-      if: >-
-        !(github.ref == 'refs/heads/main' &&
-          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true')))
+    # Raise the Gradle daemon heap on 16 GB CI runners (in-process Kotlin
+    # compilation and R8 share this JVM) while keeping project gradle.properties
+    # at -Xmx4g for developer machines. Written after setup-gradle so any
+    # ACTIONS_RUNNER_DEBUG logging properties are preserved.
+    - name: Configure CI Gradle daemon heap
       shell: bash
       run: |
         set -euo pipefail
-        if [ -d "${HOME}/.gradle/caches/modules-2/files-2.1" ] && [ -n "$(ls -A "${HOME}/.gradle/caches/modules-2/files-2.1" 2>/dev/null)" ]; then
-          echo "present=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "present=false" >> "$GITHUB_OUTPUT"
-        fi
+        gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
+        mkdir -p "$gradle_user_home"
+        printf '\norg.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8\n' >> "$gradle_user_home/gradle.properties"
 
-    - name: Cache Gradle dependency modules (shared fallback)
+    # Single shared Gradle dependency artifact cache saved only on main by the
+    # canonical writer (cache-robolectric == 'true', i.e. android-build-and-unit)
+    # and restored read-only with restore-keys fallback by all other jobs and
+    # all PR/merge_group runs. Runs after setup-gradle so afterRestore() never
+    # deletes the restored files-2.1 directory; files-2.1 holds immutable
+    # content-addressed artifacts, so saving before setup-gradle stops the
+    # Gradle daemon in post-job LIFO order is safe.
+    - name: Cache Gradle dependency modules (shared)
       if: >-
         github.ref == 'refs/heads/main' &&
-        (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true'))
+        inputs.cache-robolectric == 'true' &&
+        inputs.cache-read-only != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.gradle/caches/modules-2/files-2.1
@@ -128,11 +116,11 @@ runs:
         restore-keys: |
           gradle-modules-v1-${{ runner.os }}-
 
-    - name: Restore Gradle dependency modules (read-only fallback)
+    - name: Restore Gradle dependency modules (read-only)
       if: >-
         !(github.ref == 'refs/heads/main' &&
-          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true'))) &&
-        steps.gradle_modules_present.outputs.present != 'true'
+          inputs.cache-robolectric == 'true' &&
+          inputs.cache-read-only != 'true')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.gradle/caches/modules-2/files-2.1
