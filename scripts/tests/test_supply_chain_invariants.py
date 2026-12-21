@@ -301,7 +301,7 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         assert pkg_match is not None
         pkg_body = pkg_match.group("body")
         self.assertIn("cache-robolectric: 'false'", pkg_body)
-        self.assertIn("cache-gradle-dependencies: 'false'", pkg_body)
+        self.assertIn("cache-read-only: 'true'", pkg_body)
         self.assertIn("ghostty-vt-cache-profile: android", pkg_body)
         self.assertIn("build-android-unit --apk-only", pkg_body)
 

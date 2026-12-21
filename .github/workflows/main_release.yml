@@ -148,7 +148,7 @@ jobs:
           debug-keystore: 'true'
           debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           cache-robolectric: 'false'
-          cache-gradle-dependencies: 'false'
+          cache-read-only: 'true'
           cache-ghostty-vt: 'true'
           ghostty-vt-cache-profile: android
 
