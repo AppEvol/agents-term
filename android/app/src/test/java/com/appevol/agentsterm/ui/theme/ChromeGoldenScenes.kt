@@ -202,6 +202,26 @@ internal fun DrawerScene() {
     )
 }
 
+/** A sparse tab drawer with two tabs, showing the whitespace backdrop artwork beneath them. */
+@Composable
+internal fun DrawerWhitespaceScene() {
+    TabDrawerContent(
+        state =
+            chromeGoldenWorkspace.copy(
+                tabs = listOf(workingTab, finishedTab),
+                selectedTabId = finishedTab.id,
+            ),
+        nowMs = GOLDEN_HEALTH_NOW_MS,
+        hostHealth = goldenHostHealth,
+        onOpenHostHealthDetails = {},
+        onSelectTab = {},
+        onNewTab = {},
+        onDeleteTab = {},
+        onOpenSettings = {},
+        onReconnect = {},
+    )
+}
+
 /**
  * The top bar, the task summary banner, and the bottom quick tab strip, as the workspace stacks
  * them.

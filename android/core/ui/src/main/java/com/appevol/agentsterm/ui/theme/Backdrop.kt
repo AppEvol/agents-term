@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -56,6 +57,12 @@ private const val RAIN_MAX_LENGTH = 22
 private const val RAIN_MAX_STREAMS = 3
 
 private class RainStream(val layout: TextLayoutResult, val topLeft: Offset)
+
+/**
+ * Controls whether continuous ambient backdrop animations run in this subtree. Defaults to `true`
+ * so animations run normally unless a host (such as a closed modal drawer) pauses them.
+ */
+val LocalBackdropAnimationsEnabled = compositionLocalOf { true }
 
 /** The current theme's [Backdrop], over its background color. */
 @Composable

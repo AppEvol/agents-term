@@ -364,6 +364,33 @@ fun DrawerBackdropMascot(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Optional animated artwork rendered in the open whitespace behind the tabs drawer list.
+ * [availableTopOffsetPx] is read in the draw phase to keep the artwork below visible tab cards
+ * without triggering recomposition.
+ */
+@Composable
+fun DrawerWhitespaceArtwork(
+    modifier: Modifier = Modifier,
+    availableTopOffsetPx: () -> Float = { 0f },
+) {
+    when (val backdrop = AppTheme.chrome.backdrop) {
+        is Backdrop.HalftoneJellyfish ->
+            HalftoneJellyfishDrawerScene(
+                texture = backdrop.texture,
+                modifier = modifier,
+                availableTopOffsetPx = availableTopOffsetPx,
+            )
+        Backdrop.Plain,
+        is Backdrop.CodeRain,
+        is Backdrop.Paper,
+        is Backdrop.Gearwork,
+        is Backdrop.CyberCircuit,
+        is Backdrop.Snowfall,
+        is Backdrop.Botanical -> Unit
+    }
+}
+
 /** Utility action row card at the bottom of the tab drawer (History / App Settings). */
 @Composable
 fun ThemedDrawerActionCard(

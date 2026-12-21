@@ -1,0 +1,5 @@
+- **Animated jellyfish in tabs drawer whitespace**:
+  - Generalized the procedural dual-jellyfish halftone renderer in `HalftoneJellyfish.kt` to share bell, tentacle, spore, glow, and numeral-tile rendering between the Connect hero and a new transparent `HalftoneJellyfishDrawerScene`.
+  - Added theme-encapsulated `DrawerWhitespaceArtwork` (`DrawerChrome.kt`) wired behind the drawer's tab list and empty/no-matches states (`TabDrawer.kt`) for both **Jellyfish Light** and **Jellyfish Dark**, tracking the bottom of visible tab cards during the draw phase (zero recomposition) and fading out cleanly when tabs fill the drawer.
+  - Added `LocalBackdropAnimationsEnabled` (`Backdrop.kt`) provided by `ModalNavigationDrawer` (`WorkspaceChrome.kt`) so ambient 24fps drawer animations pause when the modal drawer is closed and resume smoothly without resetting phase when reopened.
+  - Added `DRAWER_WHITESPACE` golden test coverage in `ChromeGoldenTest` for `HALFTONE_JELLYFISH_DARK` and `HALFTONE_JELLYFISH_LIGHT`.
