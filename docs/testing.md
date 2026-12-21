@@ -434,9 +434,9 @@ GitHub Actions orchestration is split into four top-level workflows — [`.githu
 
 ### CI Caches
 
-- **One writer:** `warm-caches.yml` runs on `main` daily, by hand, and on pushes that touch a file defining a cache key or pinned tool. It saves the Gradle, Robolectric, `libghostty-vt`, Cargo, fuzz, Anneal, emulator image, and tool caches. Every other workflow restores them read-only.
+- **One writer:** `warm-caches.yml` runs on `main` daily, by hand, and on pushes that touch a file defining a cache key or pinned tool. It saves the Gradle, Robolectric, Cargo, fuzz, Anneal, emulator image, and tool caches. Every other workflow restores them read-only.
 - **Exceptions:** the rolling `baseline-profile-v1-*` entry, which passes a generated profile to later builds, and the `cargo-mutants` binary used only by `rust-mutants.yml`.
-- **After a dependency bump:** until the warm run finishes (or if it fails), other runs use the previous Gradle entry and download only the difference. Exact-key caches (Cargo, `libghostty-vt`, pinned tools) are rebuilt or downloaded in each job instead.
+- **After a dependency bump:** until the warm run finishes (or if it fails), other runs use the previous Gradle entry and download only the difference. Exact-key caches (Cargo, pinned tools) are rebuilt or downloaded in each job instead.
 - **Adding a cache:** restore it with `actions/cache/restore` where it is used and save it from `warm-caches.yml` with the same key and path. `scripts/tests/test_supply_chain_invariants.py` enforces both rules.
 
 ### Isolated Retry Policy

@@ -199,7 +199,6 @@ jobs:
         uses: ./.github/actions/setup-android
         with:
           debug-keystore: 'true'
-          cache-ghostty-vt: 'true'
 
       - name: Assemble unobfuscated benchmarkProfile APKs once (x86_64 only)
         run: >-
@@ -333,7 +332,6 @@ jobs:
         uses: ./.github/actions/setup-android
         with:
           debug-keystore: 'true'
-          cache-ghostty-vt: 'true'
 
       - name: Restore latest main-cached Baseline Profile
         id: bp_cache
