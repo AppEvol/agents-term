@@ -83,6 +83,9 @@ internal inline fun <T> runCatchingCancellable(block: () -> T): Result<T> =
 
 private const val DEFAULT_DELTA_FLUSH_INTERVAL_MS = 60L
 private const val FOREGROUND_CONNECT_GRACE_MS = 2_000L
+internal const val DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS = 5L * 60L * 1000L
+private const val WS_CLOSE_CODE_NORMAL = 1000
+private const val WS_CLOSE_REASON_BACKGROUNDED = "App backgrounded"
 
 private fun persistConnectionConfig(
     settings: ConnectionSettings,
@@ -305,9 +308,12 @@ private fun applyEnvelopeAndDispatchEffects(
     withSocketLockIfCurrent: (() -> Unit) -> Unit,
     onSnapshotLocked: () -> Unit,
     onSnapshot: () -> Unit,
+    isInForeground: () -> Boolean = { true },
 ): String? {
     var result: EnvelopeResult? = null
+    var inForegroundAtApply = true
     withSocketLockIfCurrent {
+        inForegroundAtApply = isInForeground()
         if (event.isLiveTailEvent) {
             when (tabMessageSync.classifyLiveTailEventLocked(event)) {
                 LiveTailDecision.DROP -> return@withSocketLockIfCurrent
@@ -327,7 +333,7 @@ private fun applyEnvelopeAndDispatchEffects(
                 store.applyEvent(
                     event = event,
                     preferredTabId = lastSavedTabId,
-                    clearVisibleUnread = true,
+                    clearVisibleUnread = inForegroundAtApply,
                 )
         }
         if (event.isLiveTailEvent) {
@@ -344,6 +350,7 @@ private fun applyEnvelopeAndDispatchEffects(
         selectedAfter = applied.selectedAfter,
         onSnapshot = onSnapshot,
         toolCallDetailsCache = toolCallDetailsCache,
+        shouldSubscribeActiveTab = inForegroundAtApply,
     )
     // The daemon flags a tab unread whenever its turn ends, including the tab on
     // screen. Return it so the caller clears it before the user switches away.
@@ -539,6 +546,7 @@ class AgentsTermRepository(
     private val networkMonitor: NetworkConnectivityMonitor = NoOpNetworkConnectivityMonitor,
     private val syncWatchdogTimeoutMs: Long = DEFAULT_SYNC_WATCHDOG_TIMEOUT_MS,
     private val reconnectRandomUnit: () -> Double = { Random.nextDouble() },
+    private val backgroundDisconnectDelayMs: Long = DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -600,8 +608,10 @@ class AgentsTermRepository(
         toolCallDetailsCache.details
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
+    private var backgroundDisconnectJob: Job? = null
     private var shouldStayConnected = false
     private var isInForeground = true
+    private var backgroundedAtMs = 0L
     private var hostHealthSubscribed = false
     private var reconnectAttempt = 0
     private var socketGeneration = 0L
@@ -724,6 +734,7 @@ class AgentsTermRepository(
             reconnectAttempt = 0
             reconnectJob?.cancel()
             reconnectJob = null
+            cancelBackgroundDisconnectLocked()
         }
         openSocketNow(config)
     }
@@ -735,6 +746,7 @@ class AgentsTermRepository(
             socketGeneration++
             reconnectJob?.cancel()
             reconnectJob = null
+            cancelBackgroundDisconnectLocked()
             pendingDeltas.clear()
             tabMessageSync.onSocketResetLocked(clearCachedSync = false)
             socketToClose = webSocket
@@ -742,7 +754,7 @@ class AgentsTermRepository(
             store.clearHostHealth()
             store.updateChrome { it.copy(connectionState = ConnectionState.DISCONNECTED) }
         }
-        socketToClose?.close(1000, "User disconnected")
+        socketToClose?.close(WS_CLOSE_CODE_NORMAL, "User disconnected")
     }
 
     /**
@@ -785,34 +797,121 @@ class AgentsTermRepository(
             .onSuccess { details -> store.updateHostHealth(details.health) }
     }
 
-    fun onBackground() {
-        val unsubscribeFrame =
+    private fun cancelBackgroundDisconnectLocked() {
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = null
+    }
+
+    private fun disconnectForBackgroundLocked(): WebSocket? {
+        cancelBackgroundDisconnectLocked()
+        val socketToClose = webSocket ?: return null
+        socketGeneration++
+        reconnectJob?.cancel()
+        reconnectJob = null
+        pendingDeltas.clear()
+        tabMessageSync.onSocketResetLocked(clearCachedSync = false)
+        webSocket = null
+        store.applySocketClosed(
+            stayConnected = shouldStayConnected,
+            isAuthFailure = false,
+            isInForeground = false,
+            reason = null,
+        )
+        return socketToClose
+    }
+
+    private fun finishBackgroundDisconnect(socketToClose: WebSocket?) {
+        if (socketToClose == null) return
+        debugRecorder?.record(
+            category = "ws",
+            event = "ws_background_disconnected",
+            detail =
+                "Closed WebSocket after ${backgroundDisconnectDelayMs / 1_000L}s in background",
+        )
+        socketToClose.close(WS_CLOSE_CODE_NORMAL, WS_CLOSE_REASON_BACKGROUNDED)
+        api.evictIdleConnections()
+    }
+
+    private fun scheduleBackgroundDisconnectLocked(): WebSocket? {
+        if (webSocket == null) {
+            cancelBackgroundDisconnectLocked()
+            return null
+        }
+        if (backgroundDisconnectDelayMs <= 0L) {
+            return disconnectForBackgroundLocked()
+        }
+        if (backgroundDisconnectJob?.isActive == true) {
+            return null
+        }
+        val expectedGen = socketGeneration
+        backgroundDisconnectJob = scope.launch {
+            delay(backgroundDisconnectDelayMs)
+            val socketToClose =
+                synchronized(socketLock) {
+                    if (isInForeground || expectedGen != socketGeneration || webSocket == null) {
+                        null
+                    } else {
+                        disconnectForBackgroundLocked()
+                    }
+                }
+            finishBackgroundDisconnect(socketToClose)
+        }
+        return null
+    }
+
+    private fun maybeDisconnectPastBackgroundGrace(generation: Long): Boolean {
+        if (backgroundDisconnectDelayMs <= 0L) return false
+        val socketToClose =
             synchronized(socketLock) {
-                isInForeground = false
-                reconnectJob?.cancel()
-                reconnectJob = null
-                tabMessageSync.unsubscribeActiveTabLocked()
-                if (hostHealthSubscribed && webSocket != null) {
-                    webSocket to
+                if (isInForeground || generation != socketGeneration) return false
+                if (webSocket == null || backgroundedAtMs <= 0L) return false
+                if (clockMs() - backgroundedAtMs < backgroundDisconnectDelayMs) return false
+                disconnectForBackgroundLocked()
+            }
+        finishBackgroundDisconnect(socketToClose)
+        return socketToClose != null
+    }
+
+    fun onBackground() {
+        var unsubscribeFrame: Pair<WebSocket, String>? = null
+        var socketToClose: WebSocket? = null
+        synchronized(socketLock) {
+            if (isInForeground) {
+                backgroundedAtMs = clockMs()
+            }
+            isInForeground = false
+            reconnectJob?.cancel()
+            reconnectJob = null
+            tabMessageSync.unsubscribeActiveTabLocked()
+            val currentSocket = webSocket
+            if (hostHealthSubscribed && currentSocket != null) {
+                unsubscribeFrame =
+                    currentSocket to
                         encodeAgentsTermJson<WsClientMessage>(
                             WsClientMessage.HostHealthSubscribe(enabled = false),
                         )
-                } else {
-                    null
-                }
             }
-        unsubscribeFrame?.let { (socket, payload) -> socket?.send(payload) }
+            socketToClose = scheduleBackgroundDisconnectLocked()
+        }
+        unsubscribeFrame?.let { (socket, payload) -> socket.send(payload) }
+        finishBackgroundDisconnect(socketToClose)
     }
 
     fun ensureConnectedOnForeground() {
         val chrome = store.chromeState.value
         if (!chrome.config.isValid) {
-            synchronized(socketLock) { isInForeground = true }
+            synchronized(socketLock) {
+                isInForeground = true
+                backgroundedAtMs = 0L
+                cancelBackgroundDisconnectLocked()
+            }
             return
         }
         val (action, resubscribeHealth) =
             synchronized(socketLock) {
                 isInForeground = true
+                backgroundedAtMs = 0L
+                cancelBackgroundDisconnectLocked()
                 val act =
                     resolveForegroundAction(
                         connectionState = chrome.connectionState,
@@ -861,6 +960,7 @@ class AgentsTermRepository(
             }
             reconnectJob?.cancel()
             reconnectJob = null
+            cancelBackgroundDisconnectLocked()
             pendingDeltas.clear()
             val prevConfig = store.chromeState.value.config
             val hostChanged = isHostChanged(prevConfig, config)
@@ -901,6 +1001,7 @@ class AgentsTermRepository(
         lastSavedTabId: String?,
         event: WsServerEvent,
     ) {
+        if (maybeDisconnectPastBackgroundGrace(generation)) return
         when (event) {
             is WsServerEvent.AppStateRequest -> handleAppStateRequest(event, generation)
             is WsServerEvent.PhoneNotesRequest -> handlePhoneNotesRequest(event, generation)
@@ -945,6 +1046,7 @@ class AgentsTermRepository(
                             sendAppHello()
                             sendHostHealthSubscriptionIfNeeded()
                         },
+                        isInForeground = { isInForeground },
                     )
                     ?.let { markTabRead(config, it) }
                 dispatchReminderHostEvent(event)
@@ -1054,6 +1156,7 @@ class AgentsTermRepository(
         val shouldReconnect =
             synchronized(socketLock) {
                 if (generation != socketGeneration) return
+                cancelBackgroundDisconnectLocked()
                 webSocket = null
                 tabMessageSync.onSocketResetLocked(clearCachedSync = false)
                 val isAuthFailure = isAuthStatusCode(httpStatusCode)
@@ -1077,6 +1180,7 @@ class AgentsTermRepository(
         socketClosed: AtomicBoolean,
         newSocket: WebSocket,
     ) {
+        var backgroundSocketToClose: WebSocket? = null
         val superseded =
             synchronized(socketLock) {
                 if (generation != socketGeneration || !shouldStayConnected) {
@@ -1085,7 +1189,8 @@ class AgentsTermRepository(
                     if (!socketClosed.get()) {
                         webSocket = newSocket
                         if (
-                            receivedSnapshotForGeneration == generation &&
+                            isInForeground &&
+                                receivedSnapshotForGeneration == generation &&
                                 !tabMessageSync.hasActiveSubscriptionLocked()
                         ) {
                             store.chromeState.value.selectedTabId?.let {
@@ -1103,11 +1208,18 @@ class AgentsTermRepository(
                                 ),
                             )
                         }
+                        if (!isInForeground) {
+                            backgroundSocketToClose = scheduleBackgroundDisconnectLocked()
+                        }
                     }
                     false
                 }
             }
-        if (superseded) newSocket.cancel()
+        if (superseded) {
+            newSocket.cancel()
+        } else {
+            finishBackgroundDisconnect(backgroundSocketToClose)
+        }
     }
 
     private fun openSocketNow(

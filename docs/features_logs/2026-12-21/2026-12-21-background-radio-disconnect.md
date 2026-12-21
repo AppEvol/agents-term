@@ -1,0 +1,4 @@
+- **Turn off active radio after 5 minutes in background** ([PR #552](https://github.com/AppEvol/agents-term/pull/552)):
+  - Closed the main daemon WebSocket (`/ws`) and evicted idle pooled HTTP connections after 5 minutes in the background (with a wall-clock fallback across Android deep sleep), eliminating ongoing keepalive pings and broadcast traffic while preserving sync cursors for fast incremental catch-up on foreground resume.
+  - Guarded background frames during the 5-minute grace window so unread clearing (`markRead`), tab auto-subscribes, and restart auto-continue do not trigger network activity while backgrounded.
+  - Preserved local reminder alarms and notifications (`AlarmManager`) unchanged.

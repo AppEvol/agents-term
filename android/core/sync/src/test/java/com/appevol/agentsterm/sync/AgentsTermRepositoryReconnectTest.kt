@@ -145,7 +145,12 @@ class AgentsTermRepositoryReconnectTest {
         val listDirCalls = mutableListOf<String?>()
         val markReadCalls = mutableListOf<String>()
         var createTabCalls = 0
+        var evictIdleConnectionsCalls = 0
         var hostHealthDetailsResponse: HostHealthDetailsResponse? = null
+
+        override fun evictIdleConnections() {
+            evictIdleConnectionsCalls++
+        }
 
         override suspend fun getHostHealthDetails(
             config: ConnectionConfig,
@@ -1473,4 +1478,187 @@ class AgentsTermRepositoryReconnectTest {
             assertNull(repo.hostHealth.value)
             repo.close()
         }
+
+    @Test
+    fun backgroundDisconnectsWebSocketAfterFiveMinutesAndReconnectsOnForeground() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakeApiClient(fireClosedOnCancel = false)
+        val recorder = DebugRecorder()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                debugRecorder = recorder,
+                ioDispatcher = dispatcher,
+            )
+
+        try {
+            repo.connect(testConfig)
+            api.sockets[0].emitOpen()
+            assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+
+            repo.onBackground()
+            // Still connected throughout the 5-minute grace window.
+            advanceTimeBy(DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS - 1L)
+            runCurrent()
+            assertFalse(api.sockets[0].closed)
+            assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+            assertEquals(0, api.evictIdleConnectionsCalls)
+
+            // At 5 minutes, socket closes cleanly, idle HTTP pool is evicted, and no retry starts.
+            advanceTimeBy(1L)
+            runCurrent()
+            assertTrue(api.sockets[0].closed)
+            assertEquals(ConnectionState.DISCONNECTED, repo.snapshotState().connectionState)
+            assertNull(repo.snapshotState().connectionError)
+            assertEquals(1, api.evictIdleConnectionsCalls)
+            assertTrue(
+                recorder.snapshot().any { it.event == "ws_background_disconnected" },
+            )
+
+            // Stays silent while remaining in background.
+            advanceTimeBy(DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS)
+            runCurrent()
+            assertEquals(1, api.sockets.size)
+
+            // Returning to foreground reconnects immediately.
+            repo.ensureConnectedOnForeground()
+            assertEquals(2, api.sockets.size)
+            api.sockets[1].emitOpen()
+            assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun foregroundBeforeBackgroundGraceCancelsDisconnectTimer() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakeApiClient(fireClosedOnCancel = false)
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = dispatcher,
+            )
+
+        try {
+            repo.connect(testConfig)
+            api.sockets[0].emitOpen()
+
+            repo.onBackground()
+            advanceTimeBy(60_000L)
+            runCurrent()
+            assertFalse(api.sockets[0].closed)
+
+            repo.ensureConnectedOnForeground()
+            advanceTimeBy(DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS * 2)
+            runCurrent()
+            assertFalse(api.sockets[0].closed)
+            assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+            assertEquals(1, api.sockets.size)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun backgroundWallClockPastFiveMinutesDisconnectsOnNextFrameAfterSleep() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakeApiClient(fireClosedOnCancel = false)
+        var nowMs = 1_000_000L
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
+
+        try {
+            repo.connect(testConfig)
+            api.sockets[0].emitOpen()
+
+            repo.onBackground()
+            // Simulate deep CPU sleep where monotonic coroutine delay did not advance,
+            // while wall-clock time passed 5 minutes before a frame wakes the process.
+            nowMs += DEFAULT_BACKGROUND_DISCONNECT_DELAY_MS
+            api.sockets[0].emitEvent(
+                WsServerEvent.TabStatus(
+                    tabId = "tab_1",
+                    status = TabStatus.IDLE,
+                ),
+            )
+            runCurrent()
+
+            assertTrue(api.sockets[0].closed)
+            assertEquals(ConnectionState.DISCONNECTED, repo.snapshotState().connectionState)
+            assertEquals(1, api.evictIdleConnectionsCalls)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun backgroundEventsDoNotMarkReadOrAutoSubscribeWhileInGraceWindow() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakeApiClient(fireClosedOnCancel = false)
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = dispatcher,
+            )
+
+        try {
+            repo.connect(testConfig)
+            val sock = api.sockets[0]
+            sock.emitOpen()
+            val tab1 =
+                TabRecord(
+                    id = "tab_1",
+                    title = "Tab 1",
+                    agent = AgentKind.Claude,
+                    cwd = "/tmp",
+                    status = TabStatus.WORKING,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                )
+            val tab2 =
+                TabRecord(
+                    id = "tab_2",
+                    title = "Tab 2",
+                    agent = AgentKind.Claude,
+                    cwd = "/tmp",
+                    status = TabStatus.IDLE,
+                    createdAt = 2L,
+                    updatedAt = 2L,
+                )
+            sock.emitEvent(
+                WsServerEvent.Snapshot(
+                    tabs = listOf(tab1, tab2),
+                    activeTabId = "tab_1",
+                    streamEpoch = "ep_1",
+                ),
+            )
+            runCurrent()
+            val subscribesBeforeBackground = sock.sentSubscribes().size
+
+            repo.onBackground()
+            // Selected tab finishes with unread=true while backgrounded -> must NOT POST markRead.
+            sock.emitEvent(
+                WsServerEvent.TabUpdated(
+                    tab = tab1.copy(status = TabStatus.IDLE, unread = true, updatedAt = 3L),
+                ),
+            )
+            // Selected tab deleted while backgrounded -> must NOT auto-subscribe replacement tab.
+            sock.emitEvent(WsServerEvent.TabDeleted(tabId = "tab_1"))
+            runCurrent()
+
+            assertEquals(emptyList<String>(), api.markReadCalls)
+            assertEquals(subscribesBeforeBackground, sock.sentSubscribes().size)
+        } finally {
+            repo.close()
+        }
+    }
 }

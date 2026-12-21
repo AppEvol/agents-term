@@ -464,26 +464,17 @@ internal class TabMessageSyncTracker(
         selectedAfter: String?,
         onSnapshot: () -> Unit,
         toolCallDetailsCache: ToolCallDetailsCache,
-    ) {
-        when (event) {
-            is WsServerEvent.TabDeleted -> {
-                toolCallDetailsCache.clearTab(event.tabId)
-                if (selectedBefore != selectedAfter) {
-                    selectedAfter?.let { subscribeTab(it) }
-                }
-            }
-            is WsServerEvent.Snapshot -> {
-                val openIds = event.tabs.mapTo(HashSet()) { it.id }
-                toolCallDetailsCache.retainTabs(openIds)
-                onSnapshot()
-                selectedAfter?.let { subscribeTab(it) }
-            }
-            is WsServerEvent.TabCreated -> {
-                if (selectedBefore == null) selectedAfter?.let { subscribeTab(it) }
-            }
-            else -> Unit
-        }
-    }
+        shouldSubscribeActiveTab: Boolean = true,
+    ) =
+        applyWorkspaceEnvelopeEffects(
+            event = event,
+            selectedBefore = selectedBefore,
+            selectedAfter = selectedAfter,
+            onSnapshot = onSnapshot,
+            toolCallDetailsCache = toolCallDetailsCache,
+            shouldSubscribeActiveTab = shouldSubscribeActiveTab,
+            subscribeTab = ::subscribeTab,
+        )
 
     private fun onTabCreatedLocked(tab: TabRecord?) {
         if (tab == null || tab.hasServerHistory || tab.seq > 0L) return
@@ -801,5 +792,38 @@ internal class TabMessageSyncTracker(
         for (id in ids) {
             store.updateTabHistory(id) { it.copy(isLoadingOlder = false) }
         }
+    }
+}
+
+private fun applyWorkspaceEnvelopeEffects(
+    event: WsServerEvent,
+    selectedBefore: String?,
+    selectedAfter: String?,
+    onSnapshot: () -> Unit,
+    toolCallDetailsCache: ToolCallDetailsCache,
+    shouldSubscribeActiveTab: Boolean,
+    subscribeTab: (String) -> Unit,
+) {
+    when (event) {
+        is WsServerEvent.TabDeleted -> {
+            toolCallDetailsCache.clearTab(event.tabId)
+            if (shouldSubscribeActiveTab && selectedBefore != selectedAfter) {
+                selectedAfter?.let(subscribeTab)
+            }
+        }
+        is WsServerEvent.Snapshot -> {
+            val openIds = event.tabs.mapTo(HashSet()) { it.id }
+            toolCallDetailsCache.retainTabs(openIds)
+            onSnapshot()
+            if (shouldSubscribeActiveTab) {
+                selectedAfter?.let(subscribeTab)
+            }
+        }
+        is WsServerEvent.TabCreated -> {
+            if (shouldSubscribeActiveTab && selectedBefore == null) {
+                selectedAfter?.let(subscribeTab)
+            }
+        }
+        else -> Unit
     }
 }
