@@ -82,6 +82,7 @@ import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.LocalBackdropAnimationsEnabled
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.screenBackdrop
@@ -171,62 +172,64 @@ internal fun WorkspaceNavigationShell(
         ModalNavigationDrawer(
             drawerState = drawerState,
             drawerContent = {
-                TabDrawerContent(
-                    state = state,
-                    debugSharingEnabled = debugSharingEnabled,
-                    revivingClosedTabId = revivingClosedTabId,
-                    resetSearchKey = drawerSearchResetKey,
-                    isNotesSelected = isNotesSelected,
-                    notesBadgeCount = notesBadgeCount,
-                    onSelectNotes = {
-                        actions.onSelectNotes()
-                        scope.launch { drawerState.close() }
-                    },
-                    onSelectTab = { id ->
-                        actions.onSelectTab(id)
-                        scope.launch { drawerState.close() }
-                    },
-                    onNewTab = {
-                        scope.launch {
-                            drawerState.close()
-                            actions.onNewTab()
-                        }
-                    },
-                    onDeleteTab = actions.onDeleteTab,
-                    onTogglePinTab = actions.onTogglePinTab,
-                    onOpenTabOptions = { tabId ->
-                        scope.launch { drawerState.close() }
-                        actions.onOpenTabOptions(tabId)
-                    },
-                    onCloseFinishedTabs = actions.onCloseFinishedTabs,
-                    onOpenRecentlyClosed = {
-                        scope.launch { drawerState.close() }
-                        actions.onOpenRecentlyClosed()
-                    },
-                    onReviveClosedTab = actions.onReviveClosedTab,
-                    onOpenSettings = {
-                        scope.launch { drawerState.close() }
-                        actions.onOpenSettings()
-                    },
-                    onOpenAppSettings = {
-                        scope.launch { drawerState.close() }
-                        actions.onOpenAppSettings()
-                    },
-                    onReconnect = actions.onReconnect,
-                    savedVmCount = savedVmCount,
-                    onOpenVmSwitcher = {
-                        scope.launch { drawerState.close() }
-                        actions.onOpenVmSwitcher()
-                    },
-                    hostHealthFlow = hostHealthFlow,
-                    onOpenHostHealthDetails = {
-                        actions.onPrefetchHostHealthDetails()
-                        scope.launch {
-                            drawerState.close()
-                            actions.onOpenHostHealthDetails()
-                        }
-                    },
-                )
+                CompositionLocalProvider(LocalBackdropAnimationsEnabled provides drawerVisible) {
+                    TabDrawerContent(
+                        state = state,
+                        debugSharingEnabled = debugSharingEnabled,
+                        revivingClosedTabId = revivingClosedTabId,
+                        resetSearchKey = drawerSearchResetKey,
+                        isNotesSelected = isNotesSelected,
+                        notesBadgeCount = notesBadgeCount,
+                        onSelectNotes = {
+                            actions.onSelectNotes()
+                            scope.launch { drawerState.close() }
+                        },
+                        onSelectTab = { id ->
+                            actions.onSelectTab(id)
+                            scope.launch { drawerState.close() }
+                        },
+                        onNewTab = {
+                            scope.launch {
+                                drawerState.close()
+                                actions.onNewTab()
+                            }
+                        },
+                        onDeleteTab = actions.onDeleteTab,
+                        onTogglePinTab = actions.onTogglePinTab,
+                        onOpenTabOptions = { tabId ->
+                            scope.launch { drawerState.close() }
+                            actions.onOpenTabOptions(tabId)
+                        },
+                        onCloseFinishedTabs = actions.onCloseFinishedTabs,
+                        onOpenRecentlyClosed = {
+                            scope.launch { drawerState.close() }
+                            actions.onOpenRecentlyClosed()
+                        },
+                        onReviveClosedTab = actions.onReviveClosedTab,
+                        onOpenSettings = {
+                            scope.launch { drawerState.close() }
+                            actions.onOpenSettings()
+                        },
+                        onOpenAppSettings = {
+                            scope.launch { drawerState.close() }
+                            actions.onOpenAppSettings()
+                        },
+                        onReconnect = actions.onReconnect,
+                        savedVmCount = savedVmCount,
+                        onOpenVmSwitcher = {
+                            scope.launch { drawerState.close() }
+                            actions.onOpenVmSwitcher()
+                        },
+                        hostHealthFlow = hostHealthFlow,
+                        onOpenHostHealthDetails = {
+                            actions.onPrefetchHostHealthDetails()
+                            scope.launch {
+                                drawerState.close()
+                                actions.onOpenHostHealthDetails()
+                            }
+                        },
+                    )
+                }
             },
             content = {
                 Box(if (drawerVisible) Modifier.clearAndSetSemantics {} else Modifier) {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -86,6 +90,7 @@ import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.DrawerActionRole
 import com.appevol.agentsterm.ui.theme.DrawerBackdropMascot
+import com.appevol.agentsterm.ui.theme.DrawerWhitespaceArtwork
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
 import com.appevol.agentsterm.ui.theme.SectionCaptionRole
@@ -427,30 +432,46 @@ fun TabSidebarBody(
 
         when {
             !isSearching && state.tabs.isEmpty() -> {
+                var emptyTextBottomPx by remember { mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
+                    DrawerWhitespaceArtwork(
+                        modifier = Modifier.fillMaxSize().testTag("drawer_whitespace_artwork"),
+                        availableTopOffsetPx = { emptyTextBottomPx },
+                    )
                     Text(
                         text = stringResource(R.string.drawer_empty_tabs),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
+                        modifier =
+                            Modifier.padding(16.dp).onPlaced {
+                                emptyTextBottomPx = it.boundsInParent().bottom
+                            },
                     )
                 }
             }
 
             isSearching && matchingOpenTabs.isEmpty() && matchingClosedTabs.isEmpty() -> {
+                var emptyTextBottomPx by remember { mutableFloatStateOf(0f) }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
+                    DrawerWhitespaceArtwork(
+                        modifier = Modifier.fillMaxSize().testTag("drawer_whitespace_artwork"),
+                        availableTopOffsetPx = { emptyTextBottomPx },
+                    )
                     Text(
                         text = stringResource(R.string.drawer_search_no_matches, trimmedQuery),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(16.dp).testTag("drawer_search_no_matches"),
+                        modifier =
+                            Modifier.padding(16.dp)
+                                .onPlaced { emptyTextBottomPx = it.boundsInParent().bottom }
+                                .testTag("drawer_search_no_matches"),
                     )
                 }
             }
@@ -460,81 +481,104 @@ fun TabSidebarBody(
                 val unpinnedTabs = matchingOpenTabs.filterNot { it.pinned }
                 val listState = rememberLazyListState()
                 LaunchedEffect(trimmedQuery) { listState.scrollToItem(0) }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().verticalFadingEdges(listState),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(pinnedTabs, key = { it.id }) { tab ->
-                        DrawerTabRow(
-                            tab = tab,
-                            selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                            finished = state.isTabFinished(tab),
-                            onClick = { onSelectTab(tab.id) },
-                            onLongClick = onOpenTabOptions?.let { handler -> { handler(tab.id) } },
-                            onTogglePin = { onTogglePinTab(tab, false) },
-                            onDelete = { onDeleteTab(tab.id) },
-                        )
-                    }
-                    if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
-                        item(key = "drawer_pinned_divider") {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                modifier =
-                                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("drawer_pinned_divider"),
-                            )
-                        }
-                    }
-                    items(unpinnedTabs, key = { it.id }) { tab ->
-                        DrawerTabRow(
-                            tab = tab,
-                            selected = !isNotesSelected && tab.id == state.activeTab?.id,
-                            finished = state.isTabFinished(tab),
-                            onClick = { onSelectTab(tab.id) },
-                            onLongClick = onOpenTabOptions?.let { handler -> { handler(tab.id) } },
-                            onTogglePin = { onTogglePinTab(tab, true) },
-                            onDelete = { onDeleteTab(tab.id) },
-                        )
-                    }
-                    if (matchingClosedTabs.isNotEmpty()) {
-                        item(key = "drawer_search_closed_header") {
-                            DrawerSearchClosedSectionHeader(
-                                closedMatchCount = matchingClosedTabs.size,
-                                showTopDivider = matchingOpenTabs.isNotEmpty(),
-                                canReviveTab = state.canCreateTab,
-                            )
-                        }
-                        items(matchingClosedTabs, key = { "closed_${it.id}" }) { tab ->
-                            val isReviving = revivingClosedTabId == tab.id
-                            val actionEnabled = state.canCreateTab && revivingClosedTabId == null
-                            ClosedTabCard(
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    DrawerWhitespaceArtwork(
+                        modifier = Modifier.fillMaxSize().testTag("drawer_whitespace_artwork"),
+                        availableTopOffsetPx = {
+                            val layout = listState.layoutInfo
+                            val lastTabItem =
+                                layout.visibleItemsInfo.lastOrNull {
+                                    it.key != "drawer_backdrop_mascot"
+                                }
+                            when {
+                                listState.canScrollForward -> layout.viewportEndOffset.toFloat()
+                                lastTabItem == null -> 0f
+                                else ->
+                                    (lastTabItem.offset + lastTabItem.size)
+                                        .toFloat()
+                                        .coerceAtLeast(0f)
+                            }
+                        },
+                    )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().verticalFadingEdges(listState),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(pinnedTabs, key = { it.id }) { tab ->
+                            DrawerTabRow(
                                 tab = tab,
-                                agentLabel = tab.agentLabel(availableAgents),
-                                closedAgoLabel =
-                                    stringResource(
-                                        R.string.recently_closed_time_ago,
-                                        formatRelativeClosedTime(tab.closedAt, nowMs),
-                                    ),
-                                isReviving = isReviving,
-                                enabled = actionEnabled,
-                                onRevive = { onReviveClosedTab(tab.id) },
-                                cardTestTag = "drawer_closed_tab_${tab.id}",
-                                reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
-                                availableAgents = availableAgents,
+                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
+                                finished = state.isTabFinished(tab),
+                                onClick = { onSelectTab(tab.id) },
+                                onLongClick =
+                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
+                                onTogglePin = { onTogglePinTab(tab, false) },
+                                onDelete = { onDeleteTab(tab.id) },
                             )
                         }
-                    }
-                    item(key = "drawer_backdrop_mascot") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            DrawerBackdropMascot(
-                                modifier =
-                                    Modifier.padding(top = 4.dp, end = 10.dp)
-                                        .height(DrawerRobotHeight),
+                        if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
+                            item(key = "drawer_pinned_divider") {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    modifier =
+                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("drawer_pinned_divider"),
+                                )
+                            }
+                        }
+                        items(unpinnedTabs, key = { it.id }) { tab ->
+                            DrawerTabRow(
+                                tab = tab,
+                                selected = !isNotesSelected && tab.id == state.activeTab?.id,
+                                finished = state.isTabFinished(tab),
+                                onClick = { onSelectTab(tab.id) },
+                                onLongClick =
+                                    onOpenTabOptions?.let { handler -> { handler(tab.id) } },
+                                onTogglePin = { onTogglePinTab(tab, true) },
+                                onDelete = { onDeleteTab(tab.id) },
                             )
+                        }
+                        if (matchingClosedTabs.isNotEmpty()) {
+                            item(key = "drawer_search_closed_header") {
+                                DrawerSearchClosedSectionHeader(
+                                    closedMatchCount = matchingClosedTabs.size,
+                                    showTopDivider = matchingOpenTabs.isNotEmpty(),
+                                    canReviveTab = state.canCreateTab,
+                                )
+                            }
+                            items(matchingClosedTabs, key = { "closed_${it.id}" }) { tab ->
+                                val isReviving = revivingClosedTabId == tab.id
+                                val actionEnabled =
+                                    state.canCreateTab && revivingClosedTabId == null
+                                ClosedTabCard(
+                                    tab = tab,
+                                    agentLabel = tab.agentLabel(availableAgents),
+                                    closedAgoLabel =
+                                        stringResource(
+                                            R.string.recently_closed_time_ago,
+                                            formatRelativeClosedTime(tab.closedAt, nowMs),
+                                        ),
+                                    isReviving = isReviving,
+                                    enabled = actionEnabled,
+                                    onRevive = { onReviveClosedTab(tab.id) },
+                                    cardTestTag = "drawer_closed_tab_${tab.id}",
+                                    reviveButtonTestTag = "drawer_revive_tab_${tab.id}",
+                                    availableAgents = availableAgents,
+                                )
+                            }
+                        }
+                        item(key = "drawer_backdrop_mascot") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                DrawerBackdropMascot(
+                                    modifier =
+                                        Modifier.padding(top = 4.dp, end = 10.dp)
+                                            .height(DrawerRobotHeight),
+                                )
+                            }
                         }
                     }
                 }
