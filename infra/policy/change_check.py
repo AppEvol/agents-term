@@ -11,14 +11,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra import REPO_ROOT
 from infra.github import append_step_summary, write_github_output
@@ -88,6 +92,60 @@ ANDROID_NON_MICROBENCHMARK_RE = re.compile(
     r"benchmarks/macro|release-e2e)/"
 )
 
+# Files whose contents define GitHub Actions cache keys or toolchains/install scripts that warm
+# `main`'s caches. When any of these change on a push to `main`, bypass `merge_group` reuse so
+# `main` refreshes its caches immediately for subsequent pull requests.
+CACHE_KEY_FILE_RE = re.compile(
+    r"^(scripts/build-libghostty-vt\.sh|"
+    r"gradle/libs\.versions\.toml|"
+    r"gradle/wrapper/gradle-wrapper\.properties|"
+    r"settings\.gradle\.kts|"
+    r"build\.gradle\.kts|"
+    r"android/build-logic/settings\.gradle\.kts|"
+    r"android/.*/build\.gradle\.kts|"
+    r"daemon/Cargo\.lock|"
+    r"rust-toolchain\.toml|"
+    r"daemon/fuzz/Cargo\.lock|"
+    r"\.github/actions/setup-rust-fuzz/action\.yml|"
+    r"\.github/actions/setup-anneal/action\.yml|"
+    r"scripts/run-anneal-checks\.sh|"
+    r"\.github/actions/run-android-emulator/action\.yml|"
+    r"scripts/run-tla-checks\.sh|"
+    r"scripts/static-checks\.sh)$"
+)
+
+MERGE_GROUP_DEFAULT_WORKFLOWS: Tuple[str, ...] = ("batch_submit_queue.yml", "ci.yml")
+MERGE_GROUP_DEFAULT_POLL_MAX_SECONDS = 90.0
+MERGE_GROUP_DEFAULT_POLL_INTERVAL_SECONDS = 5.0
+MERGE_GROUP_BRANCH_PREFIX = "gh-readonly-queue/main/"
+MERGE_GROUP_DISALLOWED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required"})
+CI_GATE_JOB_NAME = "All Required CI Checks"
+
+RUST_DAEMON_BUILD_JOB_NAME = "Rust VM Daemon (format, clippy, tests, static musl binaries)"
+RUST_DAEMON_MUSL_JOB_NAME = "Rust VM Daemon Static Musl Build"
+RUST_DAEMON_FUZZ_JOB_NAME = "Rust VM Daemon Checks / Fuzzing (libFuzzer + ASan)"
+RUST_DAEMON_ANNEAL_JOB_NAME = "Rust VM Daemon Checks / Formal Verification (Anneal)"
+INSTALLER_TESTS_JOB_NAME = "Rust VM Daemon Checks / Installer Tests (Python 3.11 & 3.13)"
+DAEMON_VM_E2E_JOB_NAMES: Tuple[str, ...] = (
+    "Rust VM Daemon E2E / Linux VM E2E (Ubuntu 24.04 & 22.04 LTS)",
+    "Rust VM Daemon E2E / Linux VM E2E (Debian 12 & Alpine 3.21)",
+    "Rust VM Daemon E2E / Linux VM E2E (AlmaLinux 9, Fedora 41 & Amazon Linux 2023)",
+)
+ANDROID_BUILD_JOB_NAMES: Tuple[str, ...] = (
+    "Build APK & Unit Tests",
+    "Android Lint",
+    "Dependency Health",
+)
+ANDROID_E2E_JOB_NAMES: Tuple[str, ...] = (
+    "Android E2E Build (x86_64)",
+    "End-to-End Android Instrumented Tests",
+    "Android Real-VM E2E (Docker VM)",
+    "Release APK E2E Build (R8-Minified)",
+    "Release APK E2E (R8-Minified, Non-Debuggable)",
+)
+TLA_VERIFICATION_JOB_NAME = "Verification & Tooling / TLA+ Formal Verification (TLC)"
+PYTHON_TOOLING_TESTS_JOB_NAME = "Verification & Tooling / Python Tooling & Viewer Tests"
+
 
 def _bool_str(value: bool) -> str:
     return "true" if value else "false"
@@ -148,6 +206,12 @@ class ChangeCheckResult:
     run_android_microbenchmarks: bool = True
     run_tla_verification: bool = True
     run_python_tooling_tests: bool = True
+    publish_android_release: bool = False
+    reuse_verified_ci: bool = False
+    reuse_merge_group_run_id: str = ""
+    reuse_reason: str = ""
+    has_reused_baseline_profile: bool = False
+    run_debug_apk_package: bool = False
 
     def to_github_outputs(self) -> Dict[str, str]:
         return {
@@ -164,35 +228,55 @@ class ChangeCheckResult:
             "run_android_microbenchmarks": _bool_str(self.run_android_microbenchmarks),
             "run_tla_verification": _bool_str(self.run_tla_verification),
             "run_python_tooling_tests": _bool_str(self.run_python_tooling_tests),
+            "publish_android_release": _bool_str(self.publish_android_release),
+            "reuse_verified_ci": _bool_str(self.reuse_verified_ci),
+            "reuse_merge_group_run_id": self.reuse_merge_group_run_id,
+            "has_reused_baseline_profile": _bool_str(self.has_reused_baseline_profile),
+            "run_debug_apk_package": _bool_str(self.run_debug_apk_package),
         }
 
     def to_markdown_summary(self) -> str:
-        return "\n".join(
-            [
-                "### Daemon Change Detection",
-                f"- Expected build hash: `{self.expected_hash}`",
-                f"- Latest release hash: `{self.published_hash}`",
-                f"- Binary changed: `{_bool_str(self.binary_changed)}`",
-                f"- Run Rust daemon build & tests: `{_bool_str(self.run_rust_daemon_build)}`",
-                f"- Run Rust daemon fuzzing: `{_bool_str(self.run_rust_daemon_fuzz)}`",
-                f"- Run Rust daemon Anneal verification: `{_bool_str(self.run_rust_daemon_anneal)}`",
-                f"- Run multi-distro Linux VM E2E matrix: `{_bool_str(self.run_daemon_vm_e2e)}`",
-                f"- Run installer tests: `{_bool_str(self.run_installer_tests)}`",
-                f"- Documentation-only change: `{_bool_str(self.docs_only)}`",
-                f"- Run Android build & unit tests: `{_bool_str(self.run_android_build)}`",
-                f"- Run Android E2E (debug + release APK): `{_bool_str(self.run_android_e2e)}`",
-                f"- Run Android benchmarks (micro + macro): `{_bool_str(self.run_android_benchmarks)}`",
-                f"- Run Android microbenchmarks: `{_bool_str(self.run_android_microbenchmarks)}`",
-                f"- Run TLA+ verification: `{_bool_str(self.run_tla_verification)}`",
-                f"- Run Python tooling & viewer tests: `{_bool_str(self.run_python_tooling_tests)}`",
-                "",
-            ]
-        )
+        lines = [
+            "### Daemon Change Detection",
+            f"- Expected build hash: `{self.expected_hash}`",
+            f"- Latest release hash: `{self.published_hash}`",
+            f"- Binary changed: `{_bool_str(self.binary_changed)}`",
+            f"- Run Rust daemon build & tests: `{_bool_str(self.run_rust_daemon_build)}`",
+            f"- Run Rust daemon fuzzing: `{_bool_str(self.run_rust_daemon_fuzz)}`",
+            f"- Run Rust daemon Anneal verification: `{_bool_str(self.run_rust_daemon_anneal)}`",
+            f"- Run multi-distro Linux VM E2E matrix: `{_bool_str(self.run_daemon_vm_e2e)}`",
+            f"- Run installer tests: `{_bool_str(self.run_installer_tests)}`",
+            f"- Documentation-only change: `{_bool_str(self.docs_only)}`",
+            f"- Run Android build & unit tests: `{_bool_str(self.run_android_build)}`",
+            f"- Run Android E2E (debug + release APK): `{_bool_str(self.run_android_e2e)}`",
+            f"- Run Android benchmarks (micro + macro): `{_bool_str(self.run_android_benchmarks)}`",
+            f"- Run Android microbenchmarks: `{_bool_str(self.run_android_microbenchmarks)}`",
+            f"- Run TLA+ verification: `{_bool_str(self.run_tla_verification)}`",
+            f"- Run Python tooling & viewer tests: `{_bool_str(self.run_python_tooling_tests)}`",
+            f"- Publish Android release: `{_bool_str(self.publish_android_release)}`",
+            f"- Reuse verified merge_group CI: `{_bool_str(self.reuse_verified_ci)}`",
+            f"- Has reused Baseline Profile: `{_bool_str(self.has_reused_baseline_profile)}`",
+            f"- Run debug APK package: `{_bool_str(self.run_debug_apk_package)}`",
+        ]
+        if self.reuse_merge_group_run_id:
+            lines.append(f"- Reused merge_group run ID: `{self.reuse_merge_group_run_id}`")
+        if self.reuse_reason:
+            lines.append(f"- Merge group reuse note: {self.reuse_reason}")
+        lines.append("")
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class MergeGroupReuseDecision:
+    reused: bool
+    run_id: str = ""
+    has_baseline_profile: bool = False
+    reason: str = ""
 
 
 def requires_fresh_daemon_build(event_name: str, github_ref: str) -> bool:
-    """Manual main dispatches force fresh daemon binaries; pushes reuse verified signed releases."""
-    return github_ref == "refs/heads/main" and event_name == "workflow_dispatch"
+    """Manual main dispatches and scheduled runs compile fresh daemon binaries; other events reuse signed releases."""
+    return github_ref == "refs/heads/main" and event_name in ("workflow_dispatch", "schedule")
 
 
 def resolve_base_sha(
@@ -398,7 +482,336 @@ def _list_changed_files(base_sha: str, *, cwd: Path, env: Dict[str, str]) -> Lis
     return [line for line in diff_proc.stdout.splitlines() if line]
 
 
-def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> ChangeCheckResult:
+def _resolve_head_sha(env: Mapping[str, str], *, cwd: Path, child_env: Dict[str, str]) -> str:
+    explicit = env.get("GITHUB_SHA", "").strip()
+    if explicit:
+        return explicit
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(cwd),
+            env=child_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _parse_workflows(raw: str) -> Tuple[str, ...]:
+    items = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return items or MERGE_GROUP_DEFAULT_WORKFLOWS
+
+
+def _parse_non_negative_float(raw: str, default: float, name: str) -> float:
+    text = raw.strip()
+    if not text:
+        return default
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError(f"{name} must be a non-negative number (got {raw!r})") from None
+    if value < 0 or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite non-negative number (got {raw!r})")
+    return value
+
+
+def _default_gh_api_get(endpoint: str, *, env: Mapping[str, str]) -> Optional[str]:
+    try:
+        proc = subprocess.run(
+            ["gh", "api", endpoint],
+            env=dict(env),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _fetch_paginated_items(
+    endpoint_base: str,
+    item_key: str,
+    api_fetch: Callable[[str], Optional[str]],
+) -> Optional[List[Dict[str, object]]]:
+    items: List[Dict[str, object]] = []
+    page = 1
+    while True:
+        separator = "&" if "?" in endpoint_base else "?"
+        raw = api_fetch(f"{endpoint_base}{separator}per_page=100&page={page}")
+        if not raw:
+            return None
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        page_items = payload.get(item_key)
+        if not isinstance(page_items, list):
+            return None
+        items.extend(item for item in page_items if isinstance(item, dict))
+        total_count = payload.get("total_count")
+        if len(page_items) < 100:
+            break
+        if isinstance(total_count, int) and len(items) >= total_count:
+            break
+        page += 1
+    return items
+
+
+def _coerce_positive_int(value: object) -> Optional[int]:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.isdigit():
+        parsed = int(value)
+        return parsed if parsed > 0 else None
+    return None
+
+
+def _find_merge_group_candidate_run(
+    *,
+    repository: str,
+    head_sha: str,
+    workflows: Sequence[str],
+    api_fetch: Callable[[str], Optional[str]],
+) -> Optional[int]:
+    encoded_sha = urllib.parse.quote(head_sha, safe="")
+    best_key: Optional[Tuple[str, int]] = None
+    best_run_id: Optional[int] = None
+
+    for workflow in workflows:
+        encoded_wf = urllib.parse.quote(workflow, safe="")
+        endpoint = (
+            f"repos/{repository}/actions/workflows/{encoded_wf}/runs"
+            f"?event=merge_group&head_sha={encoded_sha}&per_page=10"
+        )
+        raw = api_fetch(endpoint)
+        if not raw:
+            continue
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        runs = payload.get("workflow_runs")
+        if not isinstance(runs, list):
+            continue
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            if run.get("event") != "merge_group":
+                continue
+            if run.get("head_sha") != head_sha:
+                continue
+            head_branch = run.get("head_branch")
+            if not isinstance(head_branch, str) or not head_branch.startswith(MERGE_GROUP_BRANCH_PREFIX):
+                continue
+            if run.get("conclusion") in MERGE_GROUP_DISALLOWED_CONCLUSIONS:
+                continue
+            run_id = _coerce_positive_int(run.get("id"))
+            if run_id is None:
+                continue
+            created_at = run.get("created_at")
+            sort_key = (created_at if isinstance(created_at, str) else "", run_id)
+            if best_key is None or sort_key > best_key:
+                best_key = sort_key
+                best_run_id = run_id
+
+    return best_run_id
+
+
+def _required_merge_group_jobs(
+    *,
+    binary_changed: bool,
+    run_rust_daemon_build: bool,
+    run_rust_daemon_fuzz: bool,
+    run_rust_daemon_anneal: bool,
+    run_daemon_vm_e2e: bool,
+    run_installer_tests: bool,
+    run_android_build: bool,
+    run_android_e2e: bool,
+    run_tla_verification: bool,
+    run_python_tooling_tests: bool,
+) -> List[str]:
+    required: List[str] = []
+    if run_rust_daemon_build:
+        required.append(RUST_DAEMON_BUILD_JOB_NAME)
+        if binary_changed:
+            required.append(RUST_DAEMON_MUSL_JOB_NAME)
+    if run_rust_daemon_fuzz:
+        required.append(RUST_DAEMON_FUZZ_JOB_NAME)
+    if run_rust_daemon_anneal:
+        required.append(RUST_DAEMON_ANNEAL_JOB_NAME)
+    if run_installer_tests:
+        required.append(INSTALLER_TESTS_JOB_NAME)
+    if run_daemon_vm_e2e:
+        required.extend(DAEMON_VM_E2E_JOB_NAMES)
+    if run_android_build:
+        required.extend(ANDROID_BUILD_JOB_NAMES)
+    if run_android_e2e:
+        required.extend(ANDROID_E2E_JOB_NAMES)
+    if run_tla_verification:
+        required.append(TLA_VERIFICATION_JOB_NAME)
+    if run_python_tooling_tests:
+        required.append(PYTHON_TOOLING_TESTS_JOB_NAME)
+    return required
+
+
+def _index_jobs_by_name(jobs: Sequence[Dict[str, object]]) -> Dict[str, Dict[str, object]]:
+    by_name: Dict[str, Tuple[int, Dict[str, object]]] = {}
+    for idx, job in enumerate(jobs):
+        name = job.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        job_id = _coerce_positive_int(job.get("id"))
+        order = job_id if job_id is not None else idx
+        existing = by_name.get(name)
+        if existing is None or order >= existing[0]:
+            by_name[name] = (order, job)
+    return {name: entry[1] for name, entry in by_name.items()}
+
+
+def _check_merge_group_artifacts(
+    artifacts: Sequence[Dict[str, object]],
+    *,
+    require_android_release_artifacts: bool,
+) -> Tuple[bool, bool, str]:
+    unexpired_names = [
+        name for item in artifacts if not item.get("expired") and isinstance((name := item.get("name")), str) and name
+    ]
+    has_baseline_profile = "baseline-profile" in unexpired_names
+    if not require_android_release_artifacts:
+        return True, False, ""
+    missing: List[str] = []
+    if "daemon-binaries" not in unexpired_names:
+        missing.append("daemon-binaries")
+    if not any(name.startswith("allure-results-") for name in unexpired_names):
+        missing.append("allure-results-*")
+    if missing:
+        return False, False, f"waiting for unexpired artifacts: {', '.join(missing)}"
+    return True, has_baseline_profile, ""
+
+
+def _evaluate_merge_group_reuse(
+    *,
+    repository: str,
+    head_sha: str,
+    workflows: Sequence[str],
+    required_jobs: Sequence[str],
+    publish_android_release: bool,
+    poll_max_seconds: float,
+    poll_interval_seconds: float,
+    api_fetch: Callable[[str], Optional[str]],
+    sleep_fn: Callable[[float], None],
+    monotonic_fn: Callable[[], float],
+) -> MergeGroupReuseDecision:
+    if not head_sha:
+        return MergeGroupReuseDecision(reused=False, reason="unable to resolve HEAD SHA")
+
+    run_id = _find_merge_group_candidate_run(
+        repository=repository,
+        head_sha=head_sha,
+        workflows=workflows,
+        api_fetch=api_fetch,
+    )
+    if run_id is None:
+        return MergeGroupReuseDecision(reused=False, reason=f"no matching merge_group run found for {head_sha}")
+
+    run_id_str = str(run_id)
+    deadline = monotonic_fn() + poll_max_seconds
+    last_reason = f"timed out waiting for merge_group run {run_id_str}"
+
+    while True:
+        jobs = _fetch_paginated_items(f"repos/{repository}/actions/runs/{run_id_str}/jobs", "jobs", api_fetch)
+        if jobs is None:
+            last_reason = f"failed to fetch jobs for merge_group run {run_id_str}"
+        else:
+            jobs_by_name = _index_jobs_by_name(jobs)
+            gate_job = jobs_by_name.get(CI_GATE_JOB_NAME)
+            if gate_job is None or gate_job.get("status") != "completed":
+                last_reason = f"merge_group run {run_id_str} job '{CI_GATE_JOB_NAME}' not yet completed"
+            elif gate_job.get("conclusion") != "success":
+                return MergeGroupReuseDecision(
+                    reused=False,
+                    reason=(
+                        f"merge_group run {run_id_str} job '{CI_GATE_JOB_NAME}' concluded "
+                        f"with {gate_job.get('conclusion')!r}"
+                    ),
+                )
+            else:
+                failed_or_skipped: List[str] = []
+                pending: List[str] = []
+                for job_name in required_jobs:
+                    job = jobs_by_name.get(job_name)
+                    if job is None:
+                        failed_or_skipped.append(f"{job_name} (missing)")
+                    elif job.get("status") != "completed":
+                        pending.append(job_name)
+                    elif job.get("conclusion") != "success":
+                        failed_or_skipped.append(f"{job_name} ({job.get('conclusion')})")
+
+                if failed_or_skipped:
+                    return MergeGroupReuseDecision(
+                        reused=False,
+                        reason=(
+                            f"merge_group run {run_id_str} did not succeed for required jobs: "
+                            f"{', '.join(failed_or_skipped)}"
+                        ),
+                    )
+                if pending:
+                    last_reason = f"merge_group run {run_id_str} required jobs still finishing: {', '.join(pending)}"
+                elif not publish_android_release:
+                    return MergeGroupReuseDecision(
+                        reused=True,
+                        run_id=run_id_str,
+                        has_baseline_profile=False,
+                        reason=f"reused verified merge_group run {run_id_str}",
+                    )
+                else:
+                    artifacts = _fetch_paginated_items(
+                        f"repos/{repository}/actions/runs/{run_id_str}/artifacts",
+                        "artifacts",
+                        api_fetch,
+                    )
+                    if artifacts is None:
+                        last_reason = f"failed to fetch artifacts for merge_group run {run_id_str}"
+                    else:
+                        ready, has_baseline_profile, artifact_reason = _check_merge_group_artifacts(
+                            artifacts,
+                            require_android_release_artifacts=True,
+                        )
+                        if ready:
+                            return MergeGroupReuseDecision(
+                                reused=True,
+                                run_id=run_id_str,
+                                has_baseline_profile=has_baseline_profile,
+                                reason=f"reused verified merge_group run {run_id_str}",
+                            )
+                        last_reason = f"merge_group run {run_id_str} {artifact_reason}"
+
+        remaining = deadline - monotonic_fn()
+        if remaining <= 0:
+            return MergeGroupReuseDecision(reused=False, reason=last_reason)
+        sleep_seconds = min(poll_interval_seconds, remaining) if poll_interval_seconds > 0 else 0.0
+        if sleep_seconds > 0:
+            sleep_fn(sleep_seconds)
+
+
+def run_change_check(
+    env: Mapping[str, str],
+    *,
+    cwd: Optional[Path] = None,
+    api_fetch: Optional[Callable[[str], Optional[str]]] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> ChangeCheckResult:
     """Execute daemon change detection, write GitHub outputs/summary, and return the decision."""
     repository = env.get("GITHUB_REPOSITORY", "").strip()
     if not repository:
@@ -444,15 +857,22 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
     binary_changed = True
     published_hash = "none"
 
-    # Manual main dispatches compile fresh daemon binaries; PRs, merge_group, and
-    # pushes to main verify and reuse the signed latest release binaries when their
-    # embedded build hash matches HEAD.
+    # Manual main dispatches and scheduled runs compile fresh daemon binaries; PRs,
+    # merge_group, and pushes to main verify and reuse the signed latest release
+    # binaries when their embedded build hash matches HEAD.
     if requires_fresh_daemon_build(event_name, github_ref):
-        published_hash = "skipped (fresh main release build)"
-        print(
-            "Manual main dispatch run: skipping latest release reuse and compiling fresh daemon binaries.",
-            flush=True,
-        )
+        if event_name == "schedule":
+            published_hash = "skipped (scheduled main build)"
+            print(
+                "Scheduled main run: skipping latest release reuse and compiling fresh daemon binaries.",
+                flush=True,
+            )
+        else:
+            published_hash = "skipped (fresh main release build)"
+            print(
+                "Manual main dispatch run: skipping latest release reuse and compiling fresh daemon binaries.",
+                flush=True,
+            )
     else:
         dist_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -493,6 +913,104 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         shutil.rmtree(dist_dir, ignore_errors=True)
 
     if classification.docs_only:
+        base_run_rust_daemon_build = False
+        base_run_rust_daemon_fuzz = False
+        base_run_rust_daemon_anneal = False
+        base_run_daemon_vm_e2e = False
+        base_run_installer_tests = False
+        base_run_android_build = False
+        base_run_android_e2e = False
+        base_run_android_benchmarks = False
+        base_run_android_microbenchmarks = False
+    else:
+        base_run_rust_daemon_build = (
+            binary_changed
+            or classification.daemon_rs_tests_changed
+            or classification.daemon_fuzz_changed
+            or force_daemon_tests
+        )
+        base_run_rust_daemon_fuzz = base_run_rust_daemon_build
+        base_run_rust_daemon_anneal = binary_changed or classification.daemon_anneal_changed or force_daemon_tests
+        base_run_daemon_vm_e2e = binary_changed or classification.daemon_e2e_harness_changed or force_daemon_tests
+        base_run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
+
+        skip_all_android = classification.non_android_only and not binary_changed
+        skip_android_benchmarks = skip_all_android or (
+            classification.daemon_only and event_name in ("pull_request", "merge_group")
+        )
+        skip_android_microbenchmarks = skip_android_benchmarks or classification.non_microbenchmark_only
+        base_run_android_build = not skip_all_android
+        base_run_android_e2e = not skip_all_android
+        base_run_android_benchmarks = not skip_android_benchmarks
+        base_run_android_microbenchmarks = not skip_android_microbenchmarks
+
+    base_run_tla_verification = classification.tla_verification_changed or force_daemon_tests
+    base_run_python_tooling_tests = not classification.docs_only
+    publish_android_release = base_run_android_build
+
+    reuse_decision = MergeGroupReuseDecision(reused=False)
+    if (
+        event_name == "push"
+        and github_ref == "refs/heads/main"
+        and not force_daemon_tests
+        and not classification.docs_only
+    ):
+        cache_key_files = sorted(rel for rel in changed_files if CACHE_KEY_FILE_RE.search(rel))
+        if not changed_files:
+            reuse_decision = MergeGroupReuseDecision(
+                reused=False,
+                reason="unable to verify changed files for cache-key safety (empty diff)",
+            )
+        elif cache_key_files:
+            shown = ", ".join(cache_key_files[:5])
+            extra = f" (+{len(cache_key_files) - 5} more)" if len(cache_key_files) > 5 else ""
+            reuse_decision = MergeGroupReuseDecision(
+                reused=False,
+                reason=f"cache-key files changed: {shown}{extra}",
+            )
+        else:
+            workflows = _parse_workflows(env.get("MERGE_GROUP_WORKFLOWS", ""))
+            poll_max_seconds = _parse_non_negative_float(
+                env.get("MERGE_GROUP_POLL_MAX_SECONDS", ""),
+                MERGE_GROUP_DEFAULT_POLL_MAX_SECONDS,
+                "MERGE_GROUP_POLL_MAX_SECONDS",
+            )
+            poll_interval_seconds = _parse_non_negative_float(
+                env.get("MERGE_GROUP_POLL_INTERVAL_SECONDS", ""),
+                MERGE_GROUP_DEFAULT_POLL_INTERVAL_SECONDS,
+                "MERGE_GROUP_POLL_INTERVAL_SECONDS",
+            )
+            head_sha = _resolve_head_sha(env, cwd=work_dir, child_env=child_env)
+            required_jobs = _required_merge_group_jobs(
+                binary_changed=binary_changed,
+                run_rust_daemon_build=base_run_rust_daemon_build,
+                run_rust_daemon_fuzz=base_run_rust_daemon_fuzz,
+                run_rust_daemon_anneal=base_run_rust_daemon_anneal,
+                run_daemon_vm_e2e=base_run_daemon_vm_e2e,
+                run_installer_tests=base_run_installer_tests,
+                run_android_build=base_run_android_build,
+                run_android_e2e=base_run_android_e2e,
+                run_tla_verification=base_run_tla_verification,
+                run_python_tooling_tests=base_run_python_tooling_tests,
+            )
+            fetch_fn = api_fetch or (lambda endpoint: _default_gh_api_get(endpoint, env=child_env))
+            reuse_decision = _evaluate_merge_group_reuse(
+                repository=repository,
+                head_sha=head_sha,
+                workflows=workflows,
+                required_jobs=required_jobs,
+                publish_android_release=publish_android_release,
+                poll_max_seconds=poll_max_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+                api_fetch=fetch_fn,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+            )
+        if reuse_decision.reason:
+            print(f"merge_group reuse decision (reused={reuse_decision.reused}): {reuse_decision.reason}", flush=True)
+
+    if reuse_decision.reused:
+        shutil.rmtree(dist_dir, ignore_errors=True)
         run_rust_daemon_build = False
         run_rust_daemon_fuzz = False
         run_rust_daemon_anneal = False
@@ -502,30 +1020,22 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_android_e2e = False
         run_android_benchmarks = False
         run_android_microbenchmarks = False
+        run_tla_verification = False
+        run_python_tooling_tests = False
+        run_debug_apk_package = publish_android_release
     else:
-        run_rust_daemon_build = (
-            binary_changed
-            or classification.daemon_rs_tests_changed
-            or classification.daemon_fuzz_changed
-            or force_daemon_tests
-        )
-        run_rust_daemon_fuzz = run_rust_daemon_build
-        run_rust_daemon_anneal = binary_changed or classification.daemon_anneal_changed or force_daemon_tests
-        run_daemon_vm_e2e = binary_changed or classification.daemon_e2e_harness_changed or force_daemon_tests
-        run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
-
-        skip_all_android = classification.non_android_only and not binary_changed
-        skip_android_benchmarks = skip_all_android or (
-            classification.daemon_only and event_name in ("pull_request", "merge_group")
-        )
-        skip_android_microbenchmarks = skip_android_benchmarks or classification.non_microbenchmark_only
-        run_android_build = not skip_all_android
-        run_android_e2e = not skip_all_android
-        run_android_benchmarks = not skip_android_benchmarks
-        run_android_microbenchmarks = not skip_android_microbenchmarks
-
-    run_tla_verification = classification.tla_verification_changed or force_daemon_tests
-    run_python_tooling_tests = not classification.docs_only
+        run_rust_daemon_build = base_run_rust_daemon_build
+        run_rust_daemon_fuzz = base_run_rust_daemon_fuzz
+        run_rust_daemon_anneal = base_run_rust_daemon_anneal
+        run_daemon_vm_e2e = base_run_daemon_vm_e2e
+        run_installer_tests = base_run_installer_tests
+        run_android_build = base_run_android_build
+        run_android_e2e = base_run_android_e2e
+        run_android_benchmarks = base_run_android_benchmarks
+        run_android_microbenchmarks = base_run_android_microbenchmarks
+        run_tla_verification = base_run_tla_verification
+        run_python_tooling_tests = base_run_python_tooling_tests
+        run_debug_apk_package = False
 
     result = ChangeCheckResult(
         expected_hash=expected_hash,
@@ -543,6 +1053,12 @@ def run_change_check(env: Mapping[str, str], *, cwd: Optional[Path] = None) -> C
         run_android_microbenchmarks=run_android_microbenchmarks,
         run_tla_verification=run_tla_verification,
         run_python_tooling_tests=run_python_tooling_tests,
+        publish_android_release=publish_android_release,
+        reuse_verified_ci=reuse_decision.reused,
+        reuse_merge_group_run_id=reuse_decision.run_id,
+        reuse_reason=reuse_decision.reason,
+        has_reused_baseline_profile=reuse_decision.has_baseline_profile,
+        run_debug_apk_package=run_debug_apk_package,
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))
