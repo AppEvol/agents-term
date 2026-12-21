@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle as TextFontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -407,6 +409,8 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
 @Composable
 fun ThemedSummaryCard(
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val panels = AppTheme.chrome.panels
@@ -416,32 +420,51 @@ fun ThemedSummaryCard(
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = themedCorner(14.dp)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
-    Surface(
-        shape = shape,
-        color = surfaceColor,
-        border =
+    val border =
+        when {
+            panels is PanelStyle.Inked -> inkBorder(panels.inks)
+            isBotanical || isCyber || halftone != null -> null
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        }
+    val cardModifier =
+        modifier.then(
             when {
-                panels is PanelStyle.Inked -> inkBorder(panels.inks)
-                isBotanical || isCyber || halftone != null -> null
-                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                panels is PanelStyle.Inked ->
+                    Modifier.brassOuterRim(panels.inks, shape)
+                        .clip(shape)
+                        .background(surfaceColor)
+                        .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
+                isBotanical -> Modifier.porcelainFrame(14.dp)
+                isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
+                else -> Modifier
             },
-        modifier =
-            modifier.then(
-                when {
-                    panels is PanelStyle.Inked ->
-                        Modifier.brassOuterRim(panels.inks, shape)
-                            .clip(shape)
-                            .background(surfaceColor)
-                            .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
-                    isBotanical -> Modifier.porcelainFrame(14.dp)
-                    isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
-                    halftone != null ->
-                        Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
-                    else -> Modifier
-                },
-            ),
-        content = content,
-    )
+        )
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = surfaceColor,
+            border = border,
+            modifier =
+                cardModifier.then(
+                    if (onClickLabel != null) {
+                        Modifier.semantics { onClick(label = onClickLabel, action = null) }
+                    } else {
+                        Modifier
+                    },
+                ),
+            content = content,
+        )
+    } else {
+        Surface(
+            shape = shape,
+            color = surfaceColor,
+            border = border,
+            modifier = cardModifier,
+            content = content,
+        )
+    }
 }
 
 /**

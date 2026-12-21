@@ -11,12 +11,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,12 +32,17 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.resolveTabTaskSummary
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -186,22 +194,22 @@ class TabSummaryUiTest {
         composeRule.onNodeWithTag("quick_tab_tab_b").performClick()
         composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
         composeRule
-            .onNodeWithTag("tab_task_summary_text")
+            .onNodeWithTag("tab_task_summary_text", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Fix daemon restart survival over SSH")
         composeRule
-            .onNodeWithTag("tab_task_summary_latest")
+            .onNodeWithTag("tab_task_summary_latest", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Running ./gradlew testDebugUnitTest")
 
         // Tapping tab_a immediately updates the summary card to tab_a's task & latest outcome
         composeRule.onNodeWithTag("quick_tab_tab_a").performClick()
         composeRule
-            .onNodeWithTag("tab_task_summary_text")
+            .onNodeWithTag("tab_task_summary_text", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Clean up app-state leftovers and update AGENTS.md")
         composeRule
-            .onNodeWithTag("tab_task_summary_latest")
+            .onNodeWithTag("tab_task_summary_latest", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Latest: Merged PR #23 and cleaned up worktree.")
 
@@ -232,7 +240,9 @@ class TabSummaryUiTest {
 
         // Tapping the active empty tab explicitly reveals the empty-state hint
         composeRule.onNodeWithTag("quick_tab_tab_empty").performClick()
-        composeRule.onNodeWithTag("tab_task_summary_empty").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tab_task_summary_empty", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test
@@ -271,7 +281,9 @@ class TabSummaryUiTest {
         )
         // Explicitly tapping the subtitle reveals the empty-state hint without scanning messages.
         composeRule.onNodeWithTag("top_bar_tab_subtitle").performClick()
-        composeRule.onNodeWithTag("tab_task_summary_empty").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("tab_task_summary_empty", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test
@@ -435,5 +447,154 @@ class TabSummaryUiTest {
 
         input.assertIsNotFocused()
         assertTrue("Switching tabs must hide the soft keyboard", hideCalls >= 1)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun tappingSummaryCardScrollsChatFeedToTopAndPreservesDismissAndTabSwitch() {
+        val tabAMessages =
+            (1..24).map { idx ->
+                ChatMessage(
+                    id = "a_$idx",
+                    tabId = tabA.id,
+                    role = if (idx % 2 == 1) MessageRole.USER else MessageRole.ASSISTANT,
+                    text =
+                        when (idx) {
+                            1 -> "FIRST_TAB_A_MESSAGE_MARKER"
+                            24 -> "LAST_TAB_A_MESSAGE_MARKER"
+                            else ->
+                                "Tab A message #$idx with enough body text to fill multiple " +
+                                    "lines in the chat feed viewport."
+                        },
+                    status = MessageStatus.COMPLETE,
+                )
+            }
+        val tabBMessages =
+            (1..24).map { idx ->
+                ChatMessage(
+                    id = "b_$idx",
+                    tabId = tabB.id,
+                    role = if (idx % 2 == 1) MessageRole.USER else MessageRole.ASSISTANT,
+                    text =
+                        when (idx) {
+                            1 -> "FIRST_TAB_B_MESSAGE_MARKER"
+                            24 -> "LAST_TAB_B_MESSAGE_MARKER"
+                            else ->
+                                "Tab B message #$idx with enough body text to fill multiple " +
+                                    "lines in the chat feed viewport."
+                        },
+                    status = MessageStatus.COMPLETE,
+                )
+            }
+
+        composeRule.setContent {
+            val parseDispatcher = remember { UnconfinedTestDispatcher() }
+            CompositionLocalProvider(LocalMarkdownParseDispatcher provides parseDispatcher) {
+                TestWorkspaceHost(
+                    tabs = listOf(tabA, tabB),
+                    initialSelectedId = tabA.id,
+                    messagesByTab = mapOf(tabA.id to tabAMessages, tabB.id to tabBMessages),
+                    initialSummaryTabId = tabA.id,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Starts pinned at the bottom of tab A's conversation.
+        composeRule.onNodeWithText("LAST_TAB_A_MESSAGE_MARKER").assertIsDisplayed()
+        assertTrue(
+            "First message should start off-screen above the viewport",
+            composeRule
+                .onAllNodesWithText("FIRST_TAB_A_MESSAGE_MARKER")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        // Summary card advertises the scroll-to-top click action label.
+        val summaryCardNode = composeRule.onNodeWithTag("tab_task_summary_card")
+        summaryCardNode.assertIsDisplayed()
+        assertEquals(
+            "Scroll to top",
+            summaryCardNode.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick)?.label,
+        )
+
+        // Tapping the summary card smoothly scrolls the feed to the top and reveals the bottom FAB.
+        summaryCardNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("FIRST_TAB_A_MESSAGE_MARKER").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
+
+        // Switching to tab B keeps tab B anchored at its bottom (no spurious scroll-to-top).
+        composeRule.onNodeWithTag("quick_tab_tab_b").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LAST_TAB_B_MESSAGE_MARKER").assertIsDisplayed()
+        assertTrue(
+            "Tab B should start at the bottom rather than inheriting tab A's scroll-to-top",
+            composeRule
+                .onAllNodesWithText("FIRST_TAB_B_MESSAGE_MARKER")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        // Tapping tab B's dismiss button dismisses the card without scrolling tab B to the top.
+        composeRule.onNodeWithTag("dismiss_task_summary_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithText("LAST_TAB_B_MESSAGE_MARKER").assertIsDisplayed()
+    }
+
+    @Test
+    fun summaryCardExpandAndDismissControlsDoNotTriggerScrollToTop() {
+        val longSummaryTab =
+            tabA.copy(
+                taskSummary =
+                    listOf(
+                            "Line 1: Implement scroll-to-top when tapping the task summary card.",
+                            "Line 2: Keep long task descriptions truncated to three lines by default.",
+                            "Line 3: Preserve an explicit Show more and Show less control underneath.",
+                            "Line 4: Ensure tapping Show more does not trigger scroll-to-top.",
+                            "Line 5: Ensure tapping the summary body scrolls the feed to the top.",
+                        )
+                        .joinToString("\n"),
+            )
+        var cardClicks = 0
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ActiveTabSummaryBanner(
+                    activeTab = longSummaryTab,
+                    showTaskSummary = true,
+                    showTaskSummaryWhenEmpty = false,
+                    imeVisible = false,
+                    activeTabFinished = false,
+                    onClick = { cardClicks++ },
+                    onDismiss = { dismissClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("toggle_task_summary_expand").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("Expanding summary must not trigger card scroll-to-top", 0, cardClicks)
+        composeRule
+            .onNodeWithTag("toggle_task_summary_expand")
+            .assertTextEquals("Show less")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("Collapsing summary must not trigger card scroll-to-top", 0, cardClicks)
+
+        composeRule.onNodeWithTag("tab_task_summary_card").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cardClicks)
+        assertEquals(0, dismissClicks)
+
+        composeRule.onNodeWithTag("dismiss_task_summary_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cardClicks)
+        assertEquals(1, dismissClicks)
     }
 }

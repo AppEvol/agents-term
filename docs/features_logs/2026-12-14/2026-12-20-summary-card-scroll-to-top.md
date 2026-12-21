@@ -1,0 +1,4 @@
+- **Tap task summary card to scroll active tab to top**:
+  - Added optional `onClick` and `onClickLabel` support to `ThemedSummaryCard` (`Surfaces.kt`) and wired `ActiveTabSummaryBanner` / `TabTaskSummaryCard` (`WorkspaceBanners.kt`) so tapping the task summary card scrolls the active tab to the top while keeping the dismiss button and `Show more`/`Show less` expand toggle independent.
+  - Added `ChatAutoScrollState.scrollToTop()` (`ChatAutoScrollState.kt`) and tab-scoped `scrollToTopNonce` dispatch (`WorkspaceChrome.kt`, `ChatScreen.kt`) to smoothly animate chat feeds to item `0`, unpin bottom auto-scroll during streaming, and no-op (preserving auto-scroll pin) when already at the top.
+  - Exposed `PtyTabSession.scrollToTop()` (`PtySessionSupport.kt`, `PtySessionManager.kt`, `PtyTerminalScreen.kt`) backed by `GhosttyTerminalEngine.scrollViewportTop()` so PTY shell tabs also scroll to top when tapping their summary card.
