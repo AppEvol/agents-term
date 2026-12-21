@@ -498,6 +498,10 @@ object AppTheme {
     val composer: ComposerChrome
         @Composable @ReadOnlyComposable get() = currentComposerChrome()
 
+    /** Semantic styling tokens for the chat feed's message bubble and inline cards. */
+    val chat: ChatChrome
+        @Composable @ReadOnlyComposable get() = currentChatChrome()
+
     /** Semantic styling tokens for the horizontal quick-tab strip. */
     val tabStrip: QuickTabStripChrome
         @Composable @ReadOnlyComposable get() = currentQuickTabStripChrome()

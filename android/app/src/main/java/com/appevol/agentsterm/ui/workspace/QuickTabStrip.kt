@@ -299,7 +299,8 @@ private fun QuickTabItem(
         }
     val borderStroke =
         when {
-            selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            selected ->
+                strip.selectedTabBorder ?: BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             finished -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f))
             else -> strip.unselectedTabBorder
         }
@@ -435,7 +436,7 @@ private fun QuickNotesTabItem(
         }
     val borderStroke =
         if (selected) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            strip.selectedTabBorder ?: BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         } else {
             strip.unselectedTabBorder
         }

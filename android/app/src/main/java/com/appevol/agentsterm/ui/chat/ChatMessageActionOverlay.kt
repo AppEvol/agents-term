@@ -76,6 +76,7 @@ import com.appevol.agentsterm.data.previewText
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownText
+import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedFloatingPanel
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.verticalFadingEdges
@@ -340,6 +341,7 @@ private fun UserMessagePreview(message: ChatMessage, agentLabel: String) {
         shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
         contentColor = contentColor,
+        border = AppTheme.chat.userBubbleBorder,
         shadowElevation = 8.dp,
         modifier =
             Modifier.widthIn(min = 96.dp, max = 320.dp)

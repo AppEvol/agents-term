@@ -105,7 +105,9 @@ internal fun ThinkingAccordionCard(
     Surface(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, AppTheme.colors.accent.copy(alpha = 0.35f)),
+        border =
+            AppTheme.chat.inlineCardBorder
+                ?: BorderStroke(1.dp, AppTheme.colors.accent.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
@@ -236,17 +238,23 @@ internal fun ToolCallRunCard(
             hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         }
-    val borderColor =
+    // A run that failed or was denied keeps its own colored outline in every theme.
+    val border =
         when {
-            hasError -> AppTheme.colors.danger.copy(alpha = 0.4f)
-            hasDenied -> AppTheme.colors.warning.copy(alpha = 0.45f)
-            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            hasError -> BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.4f))
+            hasDenied -> BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.45f))
+            else ->
+                AppTheme.chat.inlineCardBorder
+                    ?: BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
         }
 
     Surface(
         shape = themedCorner(12.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = border,
         modifier = if (isGroup) modifier.testTag("tool_run_group") else modifier,
     ) {
         // Avoid Modifier.animateContentSize() here: SizeAnimationModifierNode returns the prior

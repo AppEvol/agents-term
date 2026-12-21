@@ -287,9 +287,52 @@ internal fun currentComposerChrome(): ComposerChrome {
     }
 }
 
+/** Semantic styling tokens for the chat feed's message bubble and its inline cards. */
+@Immutable
+data class ChatChrome(
+    /** Outline of the user's message bubble, or null where the theme leaves it borderless. */
+    val userBubbleBorder: BorderStroke? = null,
+    /**
+     * Outline that replaces the tinted hairline of an inline card (reasoning, tool runs, the
+     * queued-message tray, a setup callout), or null to keep each card's own hairline.
+     */
+    val inlineCardBorder: BorderStroke? = null,
+)
+
+private val PlainChatChrome = ChatChrome()
+
+// A speech balloon and its caption boxes are inked like every other panel on the page.
+private val ComicChatChrome =
+    ChatChrome(
+        userBubbleBorder = BorderStroke(1.5.dp, ComicInk),
+        inlineCardBorder = BorderStroke(1.5.dp, ComicInk),
+    )
+
+// The steel-blue edge of a selected item, as on the retro look's selection rectangles.
+private val RetroChatChrome = ChatChrome(userBubbleBorder = BorderStroke(1.dp, RetroSelectionEdge))
+
+// A fine rosebud rim, like the painted edge of a china saucer.
+private val GardenTeaChatChrome =
+    ChatChrome(userBubbleBorder = BorderStroke(1.dp, GardenTeaRosebud.copy(alpha = 0.75f)))
+
+@Composable
+@ReadOnlyComposable
+internal fun currentChatChrome(): ChatChrome {
+    val chrome = AppTheme.chrome
+    return when (val panels = chrome.panels) {
+        PanelStyle.Retro -> RetroChatChrome
+        is PanelStyle.Inked ->
+            if (panels.inks.frame == PanelFrame.INK) ComicChatChrome else PlainChatChrome
+        PanelStyle.Material ->
+            if (chrome.backdrop is Backdrop.Botanical) GardenTeaChatChrome else PlainChatChrome
+    }
+}
+
 private val RetroTabIndicatorShape = RoundedCornerShape(bottomStart = 1.dp, bottomEnd = 1.dp)
 private val DefaultTabIndicatorShape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
 private val RetroTabBorderStroke = BorderStroke(1.dp, RetroTabBorder)
+private val ComicTabBorderStroke = BorderStroke(1.5.dp, ComicInk)
+private val ComicSelectedTabBorderStroke = BorderStroke(ComicInkWidth, ComicInk)
 
 /** Semantic styling tokens for the horizontal quick-tab strip docked below workspace content. */
 @Immutable
@@ -302,6 +345,8 @@ data class QuickTabStripChrome(
     val indicatorColor: Color,
     /** Optional 1dp outer edge drawn above [indicatorColor] (used by Retro's orange Luna cap). */
     val indicatorEdgeColor: Color? = null,
+    /** Outline of the selected tab, or null for the default outline in the primary color. */
+    val selectedTabBorder: BorderStroke? = null,
 )
 
 @Composable
@@ -319,16 +364,20 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                 indicatorColor = RetroTabCap,
                 indicatorEdgeColor = RetroTabCapEdge,
             )
-        is PanelStyle.Inked ->
+        is PanelStyle.Inked -> {
+            // Tabs on the printed page are small inked panels; brass ones keep a fine line.
+            val printed = panels.inks.frame == PanelFrame.INK
             QuickTabStripChrome(
                 background = Color.Transparent,
-                baselineColor =
-                    if (panels.inks.frame == PanelFrame.INK) panels.inks.ink
-                    else panels.inks.outline,
-                unselectedTabBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+                baselineColor = if (printed) panels.inks.ink else panels.inks.outline,
+                unselectedTabBorder =
+                    if (printed) ComicTabBorderStroke
+                    else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
                 indicatorShape = DefaultTabIndicatorShape,
                 indicatorColor = scheme.primary,
+                selectedTabBorder = if (printed) ComicSelectedTabBorderStroke else null,
             )
+        }
         PanelStyle.Material ->
             QuickTabStripChrome(
                 background = if (chrome.panesShowBackdrop) Color.Transparent else scheme.surface,
@@ -708,7 +757,9 @@ fun ThemedHeroCard(
                     modifier =
                         when {
                             panels is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
-                            isBotanical || halftone != null -> Modifier.fillMaxWidth(0.62f)
+                            // Wide enough for the title to stay on one line beside the rose arch.
+                            isBotanical -> Modifier.fillMaxWidth(0.7f)
+                            halftone != null -> Modifier.fillMaxWidth(0.62f)
                             panels is PanelStyle.Material &&
                                 (backdrop is Backdrop.Snowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)

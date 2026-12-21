@@ -317,7 +317,9 @@ private fun QueuedMessagesTray(
     Surface(
         shape = themedCorner(14.dp),
         color = trayColor,
-        border = BorderStroke(1.dp, AppTheme.colors.info.copy(alpha = 0.35f)),
+        border =
+            AppTheme.chat.inlineCardBorder
+                ?: BorderStroke(1.dp, AppTheme.colors.info.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth().testTag("queued_messages_tray"),
     ) {
         Column(
