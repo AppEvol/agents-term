@@ -16,7 +16,7 @@
 - The check also reports whether the Android emulator is set up. It is optional (it needs x86_64 with KVM) and does not fail the check. Use it to run the instrumented tests or to try an app change without the user's phone; see "Running the Emulator" in `docs/development.md`.
 - If the check passes but notes that `ANDROID_HOME` or `~/.cargo/bin` is not set in your shell, export them as the note says before running `gradle` or `cargo`.
 - The app's unit tests run on Java 21 even when the default JDK is older: Gradle picks an installed JDK 21 or downloads one into `~/.gradle/jdks` on the first run. Do not switch the default JDK or set `JAVA_HOME` to work around a test failure.
-- When CI starts using a different tool or version (`.github/workflows/ci.yml`), update the versions at the top of `install_deps.sh` in the same change.
+- When CI starts using a different tool or version (`.github/workflows/batch_submit_queue.yml` and `.github/workflows/main_release.yml`), update the versions at the top of `install_deps.sh` in the same change.
 
 ## Workflow
 
@@ -53,7 +53,7 @@
 ## Testing & CI
 
 - **Read `docs/testing.md` to understand our full testing landscape and philosophy.** It documents our core testing philosophy (prefer tests that catch real bugs; avoid brittle change-detector / guard-changing tests), every test layer across the Android app and Rust VM daemon (unit/UI, wire contracts, Markdown and chrome visual goldens, stateful property-based tests, TLA+ formal verification & trace validation, `cargo-fuzz` + corpus replay, crash-consistency fault injection, resource-leak soak tests, multi-distro Docker VM E2E, Android Emulator E2E, micro/macrobenchmarks), local commands, Allure 3 reporting, and CI gating.
-- Every test written in this repository must run in CI (`.github/workflows/ci.yml`) and hard-block PR merges into `main` (wire any new CI test job into the `ci-gate` / `All Required CI Checks` job). If a test is not valuable or reliable enough to run in CI and block PR merges, do not add or keep it.
+- Every test written in this repository must run in CI (`.github/workflows/batch_submit_queue.yml` and `.github/workflows/main_release.yml`) and hard-block PR merges into `main` (wire any new CI test job into the `ci-gate` / `All Required CI Checks` job). If a test is not valuable or reliable enough to run in CI and block PR merges, do not add or keep it.
 - Avoid running the full Android instrumented E2E suite (`android-e2e`, `python3 -m infra android-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents share the same VM space, Android emulator, ADB server, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` serializes runs VM-wide across worktrees. Reserve local instrumented runs for narrowly targeted single-test debugging when needed.
 - Put CI setup steps shared by several jobs in the composite actions under `.github/actions/`, and see `docs/testing.md` ("CI Timing Analysis") for investigating CI bottlenecks via `ci-timing` / `python3 -m infra ci-timing`.
 - A pull request that only changes documentation (`docs/` and top-level `*.md`, except `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which are embedded in the daemon binary) skips the Android build, unit test and emulator jobs. Keep documentation changes in their own pull request to get the fast path.

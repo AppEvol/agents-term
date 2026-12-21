@@ -2332,6 +2332,7 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertIn("name: baseline-profile", bp_merge_block)
         self.assertIn("actions/cache/save@", bp_merge_block)
         self.assertIn("baseline-profile-v1-", bp_merge_block)
+        self.assertIn("github.event_name == 'schedule'", bp_merge_block)
 
         matrix_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "android-macrobenchmark")
         self.assertIn("needs: [macrobenchmark-build]", matrix_block)
