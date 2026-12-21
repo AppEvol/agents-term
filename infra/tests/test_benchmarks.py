@@ -3235,3 +3235,37 @@ class SplitBaselineProfileRunnerTests(unittest.TestCase):
         baseline_text = (staged_dir / baseline_profile.BASELINE_PROFILE_FILENAME).read_text(encoding="utf-8")
         self.assertIn("StartupHelper0", baseline_text)
         self.assertIn("ChatItem0", baseline_text)
+
+    def test_scheduled_main_benchmarks_fetch_remote_history(self) -> None:
+        for kind, sample, history_file, fetched_name in (
+            ("micro", SAMPLE_JETPACK_JSON, "benchmark-history.jsonl", "benchmark-history.jsonl"),
+            ("macro", SAMPLE_MACRO_JSON, "macrobenchmark-history.jsonl", "macrobenchmark-history.jsonl"),
+        ):
+            with self.subTest(kind=kind):
+                in_dir = self.tmp / f"in-{kind}"
+                out_dir = self.tmp / f"out-{kind}"
+                in_dir.mkdir(parents=True)
+                (in_dir / "sample-benchmarkData.json").write_text(json.dumps(sample), encoding="utf-8")
+                prior_line = json.dumps({"commit": "0000000", "benchmarks": {}}, separators=(",", ":"))
+                with mock.patch.object(benchmarks, "fetch_remote_baseline", return_value=None), mock.patch.object(
+                    benchmarks, "fetch_remote_history_lines", return_value=[prior_line]
+                ) as mock_hist:
+                    rc = benchmarks.process_ci_benchmarks(
+                        env={
+                            "BENCHMARK_INPUT_DIR": str(in_dir),
+                            "BENCHMARK_OUTPUT_DIR": str(out_dir),
+                            "BENCHMARK_PAGES_URL": "https://appevol.github.io/agents-term",
+                            "GITHUB_REF": "refs/heads/main",
+                            "GITHUB_EVENT_NAME": "schedule",
+                            "GITHUB_SHA": "abcdef1234567890",
+                        },
+                        repo_root=self.tmp,
+                        kind=kind,
+                    )
+                self.assertEqual(rc, 0)
+                mock_hist.assert_called_once()
+                if kind == "macro":
+                    self.assertEqual(mock_hist.call_args.kwargs.get("filename"), fetched_name)
+                lines = (out_dir / history_file).read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), 2)
+                self.assertEqual(lines[0], prior_line)

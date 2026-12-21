@@ -2016,24 +2016,26 @@ class ChangeCheckTest(unittest.TestCase):
                 )
 
     def test_android_build_action_uploads_multi_module_lint_reports(self) -> None:
-        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        marker = "\n  android-lint:\n"
-        self.assertIn(marker, ci_yml)
-        after_marker = ci_yml.split(marker, 1)[1]
-        job_lines = []
-        for line in after_marker.splitlines():
-            if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
-                break
-            job_lines.append(line)
-        lint_job = "\n".join(job_lines)
-        self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
-        self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
+        for wf_name in ("batch_submit_queue.yml", "main_release.yml"):
+            with self.subTest(workflow=wf_name):
+                wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
+                marker = "\n  android-lint:\n"
+                self.assertIn(marker, wf_text)
+                after_marker = wf_text.split(marker, 1)[1]
+                job_lines = []
+                for line in after_marker.splitlines():
+                    if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
+                        break
+                    job_lines.append(line)
+                lint_job = "\n".join(job_lines)
+                self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
+                self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
 
     def test_release_job_guards_against_skipped_transitive_ancestors(self) -> None:
-        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        release_yml = (REPO_ROOT / ".github" / "workflows" / "main_release.yml").read_text(encoding="utf-8")
         marker = "\n  release:\n"
-        self.assertIn(marker, ci_yml)
-        after_marker = ci_yml.split(marker, 1)[1]
+        self.assertIn(marker, release_yml)
+        after_marker = release_yml.split(marker, 1)[1]
         job_lines = []
         for line in after_marker.splitlines():
             if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
@@ -2051,7 +2053,7 @@ class ChangeCheckTest(unittest.TestCase):
                 else:
                     break
         release_if = "\n".join(if_lines)
-        self.assertTrue(release_if, "Expected if: condition on release job in ci.yml")
+        self.assertTrue(release_if, "Expected if: condition on release job in main_release.yml")
         for expr in (
             "always() &&",
             "!cancelled() &&",

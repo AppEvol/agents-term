@@ -106,6 +106,8 @@ CACHE_KEY_FILE_RE = re.compile(
     r"daemon/Cargo\.lock|"
     r"rust-toolchain\.toml|"
     r"daemon/fuzz/Cargo\.lock|"
+    r"\.github/actions/setup-android/action\.yml|"
+    r"scripts/install-android-sdk\.sh|"
     r"\.github/actions/setup-rust-fuzz/action\.yml|"
     r"\.github/actions/setup-anneal/action\.yml|"
     r"scripts/run-anneal-checks\.sh|"
@@ -120,6 +122,7 @@ MERGE_GROUP_DEFAULT_POLL_INTERVAL_SECONDS = 5.0
 MERGE_GROUP_BRANCH_PREFIX = "gh-readonly-queue/main/"
 MERGE_GROUP_DISALLOWED_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "action_required"})
 CI_GATE_JOB_NAME = "All Required CI Checks"
+BASELINE_PROFILE_MERGE_JOB_NAME = "Android Benchmarks / Baseline Profile Merge"
 
 RUST_DAEMON_BUILD_JOB_NAME = "Rust VM Daemon (format, clippy, tests, static musl binaries)"
 RUST_DAEMON_MUSL_JOB_NAME = "Rust VM Daemon Static Musl Build"
@@ -682,6 +685,7 @@ def _check_merge_group_artifacts(
     artifacts: Sequence[Dict[str, object]],
     *,
     require_android_release_artifacts: bool,
+    expect_baseline_profile: bool = False,
 ) -> Tuple[bool, bool, str]:
     unexpired_names = [
         name for item in artifacts if not item.get("expired") and isinstance((name := item.get("name")), str) and name
@@ -694,6 +698,8 @@ def _check_merge_group_artifacts(
         missing.append("daemon-binaries")
     if not any(name.startswith("allure-results-") for name in unexpired_names):
         missing.append("allure-results-*")
+    if expect_baseline_profile and not has_baseline_profile:
+        missing.append("baseline-profile")
     if missing:
         return False, False, f"waiting for unexpired artifacts: {', '.join(missing)}"
     return True, has_baseline_profile, ""
@@ -783,9 +789,16 @@ def _evaluate_merge_group_reuse(
                     if artifacts is None:
                         last_reason = f"failed to fetch artifacts for merge_group run {run_id_str}"
                     else:
+                        bp_merge_job = jobs_by_name.get(BASELINE_PROFILE_MERGE_JOB_NAME)
+                        expect_baseline_profile = (
+                            bp_merge_job is not None
+                            and bp_merge_job.get("status") == "completed"
+                            and bp_merge_job.get("conclusion") == "success"
+                        )
                         ready, has_baseline_profile, artifact_reason = _check_merge_group_artifacts(
                             artifacts,
                             require_android_release_artifacts=True,
+                            expect_baseline_profile=expect_baseline_profile,
                         )
                         if ready:
                             return MergeGroupReuseDecision(

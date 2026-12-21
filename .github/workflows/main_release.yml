@@ -261,8 +261,8 @@ jobs:
       - name: Run Compose stability, unit tests and build debug APK
         uses: ./.github/actions/android-build-and-unit
         with:
-          publish-release: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
-          debug-keystore-base64: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
+          publish-release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+          debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
 
   android-lint:
     name: Android Lint
@@ -522,7 +522,7 @@ jobs:
     if: needs.change-check.outputs.run_android_benchmarks == 'true'
     uses: ./.github/workflows/_android-benchmarks.yml
     with:
-      capture_micro_traces: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      capture_micro_traces: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
       run_microbenchmarks: ${{ needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
 
   allure-report:

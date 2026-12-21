@@ -221,7 +221,7 @@ def carry_over_suites(
         if not isinstance(entry, dict):
             continue
         suite = str(entry.get("suite") or "")
-        if not suite or suite in have or "/" in suite or suite in (".", ".."):
+        if not suite or suite in have or "/" in suite or "\\" in suite or suite in (".", ".."):
             continue
         files: List[Dict[str, Any]] = []
         for item in entry.get("files") if isinstance(entry.get("files"), list) else []:

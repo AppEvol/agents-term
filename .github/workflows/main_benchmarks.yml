@@ -31,16 +31,15 @@ on:
         required: false
         default: true
 
-concurrency:
-  group: main_benchmarks
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
   android-benchmarks:
     name: Android Benchmarks
+    concurrency:
+      group: main_benchmarks
+      cancel-in-progress: true
     uses: ./.github/workflows/_android-benchmarks.yml
     with:
       capture_micro_traces: ${{ github.event_name != 'workflow_dispatch' || inputs.capture_micro_traces }}
@@ -49,7 +48,7 @@ jobs:
   publish-benchmark-pages:
     name: Publish Benchmark Results to GitHub Pages
     needs: [android-benchmarks]
-    if: success()
+    if: success() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

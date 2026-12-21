@@ -79,7 +79,7 @@ def download_and_unpack_pages_bundle(
             continue
         wf_run = art.get("workflow_run")
         branch = str(wf_run.get("head_branch") or "") if isinstance(wf_run, Mapping) else ""
-        if branch and branch != "main":
+        if branch != "main":
             continue
         candidate = art
         break
