@@ -163,6 +163,7 @@ def build_gradle_command(
     disable_utp_additional_test_output: bool = True,
     baseline_profile_dir: Optional[Path] = None,
     exclude_baseline_profile_generator: bool = True,
+    smoke: bool = False,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:macrobenchmark:connectedBenchmarkAndroidTest`."""
@@ -176,6 +177,9 @@ def build_gradle_command(
         cmd.append(f"-Pagentsterm.baselineProfileDir={baseline_profile_dir}")
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
+    if smoke:
+        cmd.append("-Pandroid.testInstrumentationRunnerArguments.agentsterm.benchmarkSmoke=true")
+        cmd.append("-Pandroid.testInstrumentationRunnerArguments.agentsterm.macrobenchmarkIterations=1")
     has_explicit_class_filter = any(arg.startswith(_RUNNER_CLASS_ARG_PREFIX) for arg in extra_gradle_args)
     if exclude_baseline_profile_generator and not has_explicit_class_filter:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.notClass={BASELINE_PROFILE_TEST_CLASS}")
@@ -467,6 +471,7 @@ def extract_runner_filter_args(
 def build_am_instrument_command(
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
+    smoke: bool = False,
     class_filter: Optional[str] = None,
     not_class_filter: Optional[str] = None,
 ) -> List[str]:
@@ -475,6 +480,9 @@ def build_am_instrument_command(
     cmd: List[str] = ["adb", "shell", "am", "instrument", "-w", "-r"]
     if suppress_errors:
         cmd.extend(["-e", "androidx.benchmark.suppressErrors", shlex.quote(suppress_errors)])
+    if smoke:
+        cmd.extend(["-e", "agentsterm.benchmarkSmoke", "true"])
+        cmd.extend(["-e", "agentsterm.macrobenchmarkIterations", "1"])
     if class_filter:
         cmd.extend(["-e", "class", shlex.quote(class_filter)])
     if not_class_filter:
@@ -604,6 +612,7 @@ def _run_prebuilt_phase(
     allure_dir: Path,
     diagnostics_dir: Path,
     repo_root: Path,
+    smoke: bool = False,
     phase_name: str = "macrobenchmark",
     pull_suffixes: Sequence[str] = BENCHMARK_OUTPUT_SUFFIXES,
     stream_instrument_fn: Optional[Callable[..., Tuple[int, str, InstrumentationParseResult]]] = None,
@@ -634,6 +643,7 @@ def _run_prebuilt_phase(
 
     cmd = build_am_instrument_command(
         suppress_errors=suppress_errors,
+        smoke=smoke,
         class_filter=class_filter,
         not_class_filter=not_class_filter,
     )
@@ -759,6 +769,7 @@ def _run_prebuilt_phase(
             case_name = f"{cls}.{method}"
             case_cmd = build_am_instrument_command(
                 suppress_errors=suppress_errors,
+                smoke=smoke,
                 class_filter=f"{cls}#{method}",
             )
             case_output_dir = additional_output_subdir / f"recovered-{case_idx}"
@@ -931,6 +942,7 @@ def run_android_macrobenchmark(
     keep_allure: bool = False,
     baseline_profile_dir: Optional[Path] = None,
     staged_profile_dir: Optional[Path] = None,
+    smoke: bool = False,
     app_apk: Optional[Path] = None,
     test_apk: Optional[Path] = None,
     class_filter: Optional[str] = None,
@@ -1127,6 +1139,7 @@ def run_android_macrobenchmark(
                 app_apk=app_apk,
                 test_apk=test_apk,
                 suppress_errors=suppress_errors,
+                smoke=smoke,
                 class_filter=resolved_class,
                 not_class_filter=resolved_not_class,
                 log_path=benchmark_log_path,
@@ -1143,6 +1156,7 @@ def run_android_macrobenchmark(
                 disable_utp_additional_test_output=disable_utp_additional_test_output,
                 baseline_profile_dir=active_profile_dir,
                 exclude_baseline_profile_generator=True,
+                smoke=smoke,
                 extra_gradle_args=extra_gradle_args,
             )
             code, baseline = _run_gradle_phase(
@@ -1270,6 +1284,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Comma-separated AndroidJUnitRunner class/method filter (used in prebuilt-APK mode).",
     )
     parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run macrobenchmarks in single-iteration smoke mode (verifies harness/metrics without full measurement).",
+    )
+    parser.add_argument(
         "--trace-dir",
         type=Path,
         default=None,
@@ -1288,6 +1307,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         keep_allure=args.keep_allure,
         baseline_profile_dir=args.baseline_profile_dir,
         staged_profile_dir=args.staged_profile_dir,
+        smoke=args.smoke,
         app_apk=args.app_apk,
         test_apk=args.test_apk,
         class_filter=args.class_filter,

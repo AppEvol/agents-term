@@ -63,7 +63,7 @@ class PtyTerminalMacrobenchmark {
                     ),
                 ),
             compilationMode = CompilationMode.None(),
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.WARM,
             setupBlock = {
                 launchPtyWorkspace()

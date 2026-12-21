@@ -29,7 +29,7 @@ class StartupMacrobenchmark {
             packageName = TARGET_PACKAGE_NAME,
             metrics = listOf(StartupTimingMetric()),
             compilationMode = compilationMode,
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.COLD,
             setupBlock = {
                 pressHome()

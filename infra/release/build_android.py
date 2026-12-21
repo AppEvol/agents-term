@@ -20,7 +20,7 @@ from typing import Dict, Mapping, Optional, Sequence
 from infra import REPO_ROOT
 from infra.gradle_retry import run_gradle_with_429_retry
 from infra.release import verify_apk
-from infra.release.version import format_app_version, read_app_major_minor
+from infra.release.version import format_app_version, read_app_major_minor, resolve_version_code
 
 SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official Release Builds' in docs/development.md"
 
@@ -141,7 +141,7 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
         stable_env = _stable_dev_env(raw_env)
         apk_env = dict(stable_env)
         if publish_release == "true":
-            version_code = _require_env(raw_env, "APP_VERSION_CODE")
+            version_code = resolve_version_code(_require_env(raw_env, "APP_VERSION_CODE"), env=raw_env)
             sha_full = _require_env(raw_env, "GITHUB_SHA_FULL")
             github_repo = _require_env(raw_env, "GITHUB_REPOSITORY", "when PUBLISH_RELEASE=true")
             app_version_name = format_app_version(major_minor, version_code, sha_full)
@@ -246,7 +246,7 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
     env = dict(os.environ)
     try:
         major_minor = read_app_major_minor(env=env)
-        version_code = _require_env(env, "APP_VERSION_CODE")
+        version_code = resolve_version_code(_require_env(env, "APP_VERSION_CODE"), env=env)
         sha_full = _require_env(env, "GITHUB_SHA_FULL")
         github_repo = _require_env(env, "GITHUB_REPOSITORY")
         runner_temp = _require_env(env, "RUNNER_TEMP")
@@ -278,6 +278,7 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
         app_version_name = format_app_version(major_minor, version_code, sha_full)
         release_tag = f"v{app_version_name}"
         env["KEYSTORE_PATH"] = str(keystore_path)
+        env["APP_VERSION_CODE"] = version_code
         env["APP_VERSION_NAME"] = app_version_name
         env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = f"https://github.com/{github_repo}/releases/download/{release_tag}"
         env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag

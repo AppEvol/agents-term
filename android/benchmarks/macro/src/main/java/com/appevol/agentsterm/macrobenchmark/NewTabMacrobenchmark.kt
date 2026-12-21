@@ -97,7 +97,7 @@ class NewTabMacrobenchmark {
                     ),
                 ),
             compilationMode = compilationMode,
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.WARM,
             setupBlock = {
                 launchSeededWorkspace()
@@ -105,7 +105,8 @@ class NewTabMacrobenchmark {
         ) {
             // Pass 1 exercises cold directory loading during the sheet slide-up; pass 2 exercises
             // warm cached directory chips + background revalidation (4 seeded + 2 created <= 10).
-            repeat(NEW_TAB_PASSES_PER_ITERATION) {
+            val passes = if (isBenchmarkSmokeMode()) 1 else NEW_TAB_PASSES_PER_ITERATION
+            repeat(passes) {
                 openNewTabSheetAndCreateTabStep()
             }
         }

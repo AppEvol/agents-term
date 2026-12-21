@@ -53,7 +53,7 @@ class StreamingReplyMacrobenchmark {
             packageName = TARGET_PACKAGE_NAME,
             metrics = streamingMetrics(includeFlushDeltas = includeFlushDeltas),
             compilationMode = CompilationMode.None(),
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.WARM,
             setupBlock = {
                 launchStreamingWorkspace(mode = mode)

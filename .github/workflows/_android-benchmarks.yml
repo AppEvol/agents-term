@@ -13,6 +13,14 @@ on:
         type: boolean
         required: false
         default: true
+      smoke_mode:
+        description: >-
+          Run fast single-iteration smoke checks (dryRunMode microbenchmarks in 1 shard and
+          1-iteration macrobenchmarks in 2 shards, skipping benchmark reports and trace uploads)
+          for PR and merge_group verification while main_benchmarks.yml tracks full perf metrics.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -65,7 +73,7 @@ jobs:
 
   android-microbenchmark:
     name: Microbenchmarks (${{ matrix.shard.label }})
-    if: inputs.run_microbenchmarks
+    if: inputs.run_microbenchmarks && !inputs.smoke_mode
     needs: [microbenchmark-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -109,9 +117,37 @@ jobs:
           raw-benchmark-path: android/benchmarks/micro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
           upload-app-traces: ${{ inputs.capture_micro_traces && 'true' || 'false' }}
 
+  android-microbenchmark-smoke:
+    name: Microbenchmarks (Smoke)
+    if: inputs.run_microbenchmarks && inputs.smoke_mode
+    needs: [microbenchmark-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Android Microbenchmarks smoke check (dryRunMode, all classes)
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: microbenchmark-smoke
+          allure-suite: android-microbenchmark
+          shard-id: smoke
+          skip-android-setup: 'true'
+          download-artifact-name: microbenchmark-apks
+          download-artifact-path: microbenchmark-apks
+          upload-app-traces: 'false'
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-microbenchmark
+            --smoke
+            --test-apk microbenchmark-apks/microbenchmark-release-androidTest.apk
+
   microbenchmark-report:
     name: Microbenchmarks Report
-    if: inputs.run_microbenchmarks
+    if: inputs.run_microbenchmarks && !inputs.smoke_mode
     runs-on: ubuntu-latest
     needs: [android-microbenchmark]
     timeout-minutes: 5
@@ -200,18 +236,12 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - id: startup
-            label: Startup
-            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStartupProfile
-          - id: chat-scroll-tab-switch
-            label: Chat Scroll & Tab Switch
-            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateChatScrollAndTabSwitchBaselineProfile
-          - id: new-tab-sheet
-            label: New Tab Sheet
-            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateNewTabSheetBaselineProfile
-          - id: streaming-reply
-            label: Streaming Reply
-            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStreamingReplyBaselineProfile
+          - id: startup-and-new-tab
+            label: Startup & New Tab Sheet
+            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStartupProfile,com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateNewTabSheetBaselineProfile
+          - id: chat-and-streaming
+            label: Chat Scroll, Tab Switch & Streaming
+            class_filter: com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateChatScrollAndTabSwitchBaselineProfile,com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator#generateStreamingReplyBaselineProfile
 
     steps:
       - name: Checkout repository
@@ -350,6 +380,7 @@ jobs:
 
   android-macrobenchmark:
     name: Macrobenchmarks (${{ matrix.shard.label }})
+    if: '!inputs.smoke_mode'
     needs: [macrobenchmark-build]
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -394,8 +425,50 @@ jobs:
           raw-benchmark-artifact-name: macrobenchmark-raw-${{ matrix.shard.id }}
           raw-benchmark-path: android/benchmarks/macro/build/outputs/connected_android_test_additional_output/**/*-benchmarkData.json
 
+  android-macrobenchmark-smoke:
+    name: Macrobenchmarks Smoke (${{ matrix.shard.label }})
+    if: inputs.smoke_mode
+    needs: [macrobenchmark-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - id: scroll-startup-pty-newtab
+            label: Scroll, Startup, PTY & New Tab
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+          - id: tab-switch-and-streaming
+            label: Tab Switch & Streaming
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Android Macrobenchmarks smoke shard (${{ matrix.shard.id }})
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: macrobenchmark-smoke-${{ matrix.shard.id }}
+          allure-suite: android-macrobenchmark
+          shard-id: smoke-${{ matrix.shard.id }}
+          skip-android-setup: 'true'
+          download-artifact-name: macrobenchmark-apks
+          download-artifact-path: macrobenchmark-apks
+          upload-app-traces: 'false'
+          script: >-
+            python3 -W error::ResourceWarning -m infra android-macrobenchmark
+            --smoke
+            --skip-profile-gen
+            --app-apk macrobenchmark-apks/app-benchmark.apk
+            --test-apk macrobenchmark-apks/macrobenchmark-benchmark.apk
+            --class-filter '${{ matrix.shard.class_filter }}'
+
   macrobenchmark-report:
     name: Macrobenchmarks Report
+    if: '!inputs.smoke_mode'
     runs-on: ubuntu-latest
     needs: [baseline-profile-merge, android-macrobenchmark]
     timeout-minutes: 5
