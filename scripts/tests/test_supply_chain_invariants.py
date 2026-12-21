@@ -159,11 +159,16 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                     f"setup-rust-fuzz/action.yml:{line_no} must not raw-cache unpruned daemon/fuzz/target",
                 )
 
-        # setup-android must keep Gradle caches read-only outside main and avoid
-        # letting Android-only callers save a partial ghostty-vt cache missing the host lib.
+        # setup-android must keep Gradle caches read-only outside main, run setup-gradle
+        # before any actions/cache step touching ~/.gradle (or setup-gradle skips restoring),
+        # and avoid letting Android-only callers save a partial ghostty-vt cache.
         setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", setup_android)
         self.assertIn("ghostty-vt-all-", setup_android)
+        setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
+        modules_cache_pos = setup_android.find("gradle-modules-v1-")
+        self.assertGreater(setup_gradle_pos, 0)
+        self.assertGreater(modules_cache_pos, setup_gradle_pos)
 
         # Composite actions must not reference steps.*.outputs.* in actions/cache@ path:
         # because post-job evaluation drops composite step outputs, silently skipping saves.

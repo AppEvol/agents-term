@@ -21,7 +21,9 @@ DEFAULT_MAX_DELAY_SECONDS = 60.0
 DEFAULT_JITTER_RATIO = 0.25
 
 _TRANSIENT_HTTP_429_RE = re.compile(
-    r"(?:received\s+status\s+code\s+429|status\s+code\s+429|http(?:/\d(?:\.\d)?)?\s+429\b|\b429\s+too\s+many\s+requests\b)",
+    r"(?:received\s+status\s+code\s+429|status\s+code\s+429|http(?:/\d(?:\.\d)?)?\s+429\b|"
+    r"\b429\s+too\s+many\s+requests\b|"
+    r"Plugin\s+Repositories\s+\(could\s+not\s+resolve\s+plugin\s+artifact\s+'[^']+'\))",
     re.IGNORECASE,
 )
 

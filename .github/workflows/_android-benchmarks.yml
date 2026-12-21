@@ -39,7 +39,10 @@ jobs:
           debug-keystore: 'true'
 
       - name: Assemble microbenchmark test APK once
-        run: gradle --console=plain --stacktrace :microbenchmark:assembleReleaseAndroidTest
+        run: >-
+          python3 -W error::ResourceWarning -c
+          'import sys; from infra.gradle_retry import run_gradle_with_429_retry;
+          sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", ":microbenchmark:assembleReleaseAndroidTest"])[0])'
 
       - name: Stage prebuilt microbenchmark APK
         run: |
@@ -164,9 +167,9 @@ jobs:
 
       - name: Assemble unobfuscated benchmarkProfile APKs once (x86_64 only)
         run: >-
-          gradle --console=plain --stacktrace
-          :app:assembleBenchmarkProfile :macrobenchmark:assembleBenchmarkProfile
-          -Pagentsterm.ghosttyVtAbis=x86_64
+          python3 -W error::ResourceWarning -c
+          'import sys; from infra.gradle_retry import run_gradle_with_429_retry;
+          sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", ":app:assembleBenchmarkProfile", ":macrobenchmark:assembleBenchmarkProfile", "-Pagentsterm.ghosttyVtAbis=x86_64"])[0])'
 
       - name: Stage prebuilt benchmarkProfile APKs
         run: |
@@ -321,8 +324,7 @@ jobs:
           else
             echo "::notice::No cached Baseline Profile found at ${profile_dir}/baseline-prof.txt; assembling benchmark APKs with library baseline profiles only (cold cache fallback)."
           fi
-          gradle --console=plain --stacktrace \
-            :app:assembleBenchmark :macrobenchmark:assembleBenchmark \
+          python3 -W error::ResourceWarning -c 'import sys; from infra.gradle_retry import run_gradle_with_429_retry; sys.exit(run_gradle_with_429_retry(["gradle", "--console=plain", "--stacktrace", ":app:assembleBenchmark", ":macrobenchmark:assembleBenchmark", *sys.argv[1:]])[0])' \
             "${extra_args[@]}" \
             -Pagentsterm.ghosttyVtAbis=x86_64
 
