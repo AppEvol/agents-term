@@ -2312,7 +2312,7 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertIn("--test-apk baseline-profile-apks/macrobenchmark-benchmarkProfile.apk", bp_gen_block)
         bp_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "baseline-profile-generate")
         expected_bp_methods = set(all_macro_tests[android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS])
-        self.assertEqual(len(bp_shards), 2, "Expected Baseline Profile generation to run across 2 balanced shards")
+        self.assertEqual(len(bp_shards), 3, "Expected Baseline Profile generation to run across 3 balanced shards")
         covered_bp_methods: List[str] = []
         for shard in bp_shards:
             raw_filter = shard.get("class_filter", "")
@@ -2469,7 +2469,7 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertIn("--smoke", macro_smoke_block)
 
         smoke_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark-smoke")
-        self.assertEqual(len(smoke_shards), 2, "Expected macrobenchmark smoke mode to run across 2 shards")
+        self.assertEqual(len(smoke_shards), 4, "Expected macrobenchmark smoke mode to run across 4 shards")
         covered_list: List[Tuple[str, str]] = []
         for shard in smoke_shards:
             raw_filter = shard.get("class_filter", "")

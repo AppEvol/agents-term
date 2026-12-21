@@ -1007,6 +1007,10 @@ class BuildAndroidTest(unittest.TestCase):
             ),
         )
         self.assertEqual(
+            build_android.GRADLE_DEBUG_APK_TASKS,
+            (":app:assembleDebug", "-Pagentsterm.composeCompilerReports=true", "--stacktrace"),
+        )
+        self.assertEqual(
             build_android.GRADLE_MICROBENCHMARK_HEALTH_TASKS,
             (":microbenchmark:projectHealth", "--stacktrace"),
         )
@@ -1074,6 +1078,7 @@ class BuildAndroidTest(unittest.TestCase):
                     self.assertIn(":app:testDebugUnitTest", invocations[2]["args"])
                     self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
                     self.assertEqual(invocations[3]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                    self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[3]["args"])
                     for captured in invocations[:3]:
                         self._assert_stable_dev_env(captured)
                     self._assert_release_pin_env(invocations[3])
@@ -1150,12 +1155,14 @@ class BuildAndroidTest(unittest.TestCase):
                     self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_COMPOSE_REPORT_TASKS))
                     self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
                     self.assertEqual(invocations[2]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                    self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[2]["args"])
                     self._assert_stable_dev_env(invocations[0])
                     self._assert_stable_dev_env(invocations[1])
                     self._assert_release_pin_env(invocations[2])
                 else:
                     self.assertEqual(len(invocations), 2)
-                    self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_DEBUG_APK_WITH_REPORTS_TASKS))
+                    self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                    self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[0]["args"])
                     self.assertIn(":app:testDebugUnitTest", invocations[1]["args"])
                     self._assert_stable_dev_env(invocations[0])
                     self._assert_stable_dev_env(invocations[1])
@@ -1201,6 +1208,7 @@ class BuildAndroidTest(unittest.TestCase):
                 ]
                 self.assertEqual(len(invocations), 1)
                 self.assertEqual(invocations[0]["args"], list(build_android.GRADLE_DEBUG_APK_TASKS))
+                self.assertIn("-Pagentsterm.composeCompilerReports=true", invocations[0]["args"])
                 if pub_rel == "true":
                     self._assert_release_pin_env(invocations[0])
                 else:

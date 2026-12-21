@@ -159,15 +159,27 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                     f"setup-rust-fuzz/action.yml:{line_no} must not raw-cache unpruned daemon/fuzz/target",
                 )
 
-        # setup-android must keep Gradle caches read-only outside main, run setup-gradle
-        # before any actions/cache step touching ~/.gradle (or setup-gradle skips restoring),
-        # and avoid letting Android-only callers save a partial ghostty-vt cache.
+        # setup-android must keep Gradle caches read-only outside main (or when
+        # cache-read-only is requested), exclude per-job modules-*/files-* from
+        # setup-gradle, run setup-gradle before any actions/cache step touching
+        # ~/.gradle (or setup-gradle skips restoring), configure the CI daemon
+        # heap after setup-gradle, and avoid letting Android-only callers save a
+        # partial ghostty-vt cache.
         setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
-        self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", setup_android)
+        self.assertIn(
+            "cache-read-only: ${{ inputs.cache-read-only == 'true' || github.ref != 'refs/heads/main' }}",
+            setup_android,
+        )
+        self.assertIn("gradle-home-cache-excludes: caches/modules-*/files-*", setup_android)
+        self.assertNotIn("gradle_modules_present", setup_android)
+        self.assertNotIn("cache-gradle-dependencies", setup_android)
+        self.assertIn("org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8", setup_android)
         self.assertIn("ghostty-vt-all-", setup_android)
         setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
+        heap_cfg_pos = setup_android.find("org.gradle.jvmargs=-Xmx8g")
         modules_cache_pos = setup_android.find("gradle-modules-v1-")
         self.assertGreater(setup_gradle_pos, 0)
+        self.assertGreater(heap_cfg_pos, setup_gradle_pos)
         self.assertGreater(modules_cache_pos, setup_gradle_pos)
 
         # Composite actions must not reference steps.*.outputs.* in actions/cache@ path:
@@ -289,7 +301,7 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         assert pkg_match is not None
         pkg_body = pkg_match.group("body")
         self.assertIn("cache-robolectric: 'false'", pkg_body)
-        self.assertIn("cache-gradle-dependencies: 'false'", pkg_body)
+        self.assertIn("cache-read-only: 'true'", pkg_body)
         self.assertIn("ghostty-vt-cache-profile: android", pkg_body)
         self.assertIn("build-android-unit --apk-only", pkg_body)
 
