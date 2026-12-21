@@ -1144,6 +1144,37 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
         self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
 
+    def test_release_job_guards_against_skipped_transitive_ancestors(self) -> None:
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        marker = "\n  release:\n"
+        self.assertIn(marker, ci_yml)
+        after_marker = ci_yml.split(marker, 1)[1]
+        job_lines = []
+        for line in after_marker.splitlines():
+            if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
+                break
+            job_lines.append(line)
+        if_lines = []
+        in_if = False
+        for line in job_lines:
+            if line.startswith("    if:"):
+                in_if = True
+                if_lines.append(line)
+            elif in_if:
+                if line.startswith("      "):
+                    if_lines.append(line)
+                else:
+                    break
+        release_if = "\n".join(if_lines)
+        self.assertTrue(release_if, "Expected if: condition on release job in ci.yml")
+        for expr in (
+            "always() &&",
+            "!cancelled() &&",
+            "needs.change-check.result == 'success'",
+            "needs.ci-gate.result == 'success'",
+        ):
+            self.assertIn(expr, release_if)
+
 
 if __name__ == "__main__":
     unittest.main()

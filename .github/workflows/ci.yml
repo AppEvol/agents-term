@@ -642,6 +642,9 @@ jobs:
     name: Release
     needs: [change-check, ci-gate]
     if: >-
+      always() &&
+      !cancelled() &&
+      needs.change-check.result == 'success' &&
       needs.change-check.outputs.run_android_build == 'true' &&
       needs.ci-gate.result == 'success' &&
       github.ref == 'refs/heads/main' &&
