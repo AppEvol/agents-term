@@ -264,6 +264,72 @@ class CiRuntimeTest(unittest.TestCase):
         ):
             self.assertEqual(classify_run_jobs([*fast_jobs, code_job]), "code_ci", msg=code_job)
 
+    def test_classify_and_render_reuse_publish_runs(self) -> None:
+        reuse_jobs = [
+            "Daemon Change Check (reuse verified binaries when unchanged)",
+            "Static Checks (lint, formatting, import order, dead code)",
+            "Package Signed Debug APK",
+            "Allure 3 Test Report",
+            "All Required CI Checks",
+        ]
+        self.assertEqual(classify_run_jobs(reuse_jobs), "reuse_publish")
+        self.assertEqual(classify_run_jobs([*reuse_jobs, "Build APK & Unit Tests"]), "code_ci")
+
+        runs = [
+            _summary_entry(3, 180.0, run_kind="reuse_publish", event="push", created_hour=10, title="Reuse push"),
+            _summary_entry(2, 720.0, run_kind="code_ci", event="merge_group", created_hour=9, title="MQ run"),
+            _summary_entry(1, 90.0, run_kind="fast_path", event="pull_request", created_hour=8, title="Docs PR"),
+        ]
+        report = build_runtime_report(runs, repo="AppEvol/agents-term", generated_at="2026-12-08T11:00:00Z")
+        self.assertEqual(report["code_runs_count"], 1)
+        self.assertEqual(report["fast_path_runs_count"], 1)
+        self.assertEqual(report["reuse_publish_runs_count"], 1)
+        self.assertEqual(report["avg_code_last_5_seconds"], 720.0)
+
+        page = render_runtime_html(report)
+        self.assertIn('<span class="badge b-mq">Reused MQ</span>', page)
+        self.assertIn("1 code CI · 1 reused MQ · 1 fast-path in history", page)
+        self.assertIn("Reused MQ · push", page)
+        self.assertIn('fill="var(--fast-fill)"', page)
+
+    def test_fetch_completed_runs_multi_workflow_404_dedupe_sort_and_all_fail(self) -> None:
+        def fake_gh(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            path = cmd[-1]
+            if "workflows/batch_submit_queue.yml/runs" in path:
+                payload = {
+                    "workflow_runs": [
+                        _make_run(10, created_at=_ts(8, 0)),
+                        _make_run(30, created_at=_ts(10, 0)),
+                    ]
+                }
+                return subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), "")
+            if "workflows/main_release.yml/runs" in path:
+                payload = {
+                    "workflow_runs": [
+                        _make_run(30, created_at=_ts(10, 0)),
+                        _make_run(20, created_at=_ts(9, 0)),
+                    ]
+                }
+                return subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), "")
+            if "workflows/ci.yml/runs" in path:
+                return subprocess.CompletedProcess(list(cmd), 1, "", "gh: Not Found (HTTP 404)")
+            return subprocess.CompletedProcess(list(cmd), 1, "", f"unexpected {path}")
+
+        runs = fetch_completed_runs(
+            "AppEvol/agents-term",
+            workflows=("batch_submit_queue.yml", "main_release.yml", "ci.yml"),
+            max_runs=2,
+            run_cmd=fake_gh,
+        )
+        self.assertEqual([r["id"] for r in runs], [30, 20])
+
+        with self.assertRaises(RuntimeError):
+            fetch_completed_runs(
+                "AppEvol/agents-term",
+                workflows=("a.yml", "b.yml"),
+                run_cmd=lambda cmd: subprocess.CompletedProcess(list(cmd), 1, "", "HTTP 404 Not Found"),
+            )
+
     def test_rolling_average_uses_last_5_code_runs_and_computes_trend(self) -> None:
         # 10 code_ci runs (older 5 slower at 1800s, newer 5 faster at 720s) + 2 fast_path runs at 90s.
         runs = [
@@ -445,6 +511,9 @@ class CiRuntimeTest(unittest.TestCase):
             self.assertEqual(data["runs"][0]["wall_seconds"], 720.0)  # excludes GitHub Pages job
             self.assertEqual(data["runs"][0]["run_kind"], "code_ci")
             self.assertEqual(data["runs"][2]["run_kind"], "fast_path")
+            self.assertIn("batch_submit_queue.yml", data["workflow"])
+            self.assertIn("main_release.yml", data["workflow"])
+            self.assertIn("ci.yml", data["workflow"])
             self.assertTrue((out_dir / "ci-runtime.svg").is_file())
             self.assertTrue((out_dir / "ci-runtime.html").is_file())
 

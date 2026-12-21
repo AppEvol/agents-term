@@ -95,6 +95,7 @@ def extract_run_outcomes(
     pr_number: Optional[int] = None,
     run_url: str = "",
     recorded_at: Optional[str] = None,
+    reused_from_run_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Build a compact per-run outcomes document from merged, retry-folded Allure results."""
     result_files = sorted(results_dir.glob("*-result.json")) if results_dir.is_dir() else []
@@ -191,7 +192,7 @@ def extract_run_outcomes(
     branch = head_ref or ref_name or ref
     timestamp = recorded_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    return {
+    payload: Dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "run_attempt": max(1, run_attempt),
@@ -210,6 +211,9 @@ def extract_run_outcomes(
         "recovered": recovered,
         "tests": tests,
     }
+    if isinstance(reused_from_run_id, int) and not isinstance(reused_from_run_id, bool) and reused_from_run_id > 0:
+        payload["reused_from_run_id"] = reused_from_run_id
+    return payload
 
 
 def extract_run_outcomes_from_env(results_dir: Path, env: Mapping[str, str]) -> Dict[str, Any]:
@@ -226,6 +230,8 @@ def extract_run_outcomes_from_env(results_dir: Path, env: Mapping[str, str]) -> 
     head_sha = env.get("HEAD_COMMIT_SHA") or merge_sha
     base_sha = env.get("BASE_SHA") or ""
     pr_number = parse_pr_number(env.get("PR_NUMBER") or "", ref_name=ref_name, ref=ref)
+    raw_reused = _parse_int(env.get("REUSED_FROM_RUN_ID"), 0)
+    reused_from_run_id = raw_reused if raw_reused > 0 else None
 
     return extract_run_outcomes(
         results_dir,
@@ -242,6 +248,7 @@ def extract_run_outcomes_from_env(results_dir: Path, env: Mapping[str, str]) -> 
         pr_number=pr_number,
         run_url=run_url,
         recorded_at=env.get("OUTCOMES_RECORDED_AT") or None,
+        reused_from_run_id=reused_from_run_id,
     )
 
 

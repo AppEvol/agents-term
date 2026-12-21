@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
+import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 from unittest import mock
 
-from infra.reporting.pages_site import main
+from infra import REPO_ROOT
+from infra.reporting import daemon_traces
+from infra.reporting.pages_site import main, overlay_pages_main
 
 
 class StagePagesSiteTest(unittest.TestCase):
@@ -352,6 +359,218 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("could not carry forward benchmarks.json", stderr)
             self.assertFalse((out_dir / "benchmarks.json").exists())
+
+
+def _make_pages_zip(entries: Dict[str, bytes]) -> bytes:
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+        for name, data in entries.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("artifact.tar", tar_buf.getvalue())
+    return zip_buf.getvalue()
+
+
+class OverlayPagesSiteTest(unittest.TestCase):
+    def test_overlay_returns_false_when_no_main_artifact_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gh_output = root / "gh_output.txt"
+            payload = {
+                "artifacts": [
+                    {
+                        "id": 1,
+                        "name": "github-pages",
+                        "expired": True,
+                        "workflow_run": {"head_branch": "main"},
+                    },
+                    {
+                        "id": 2,
+                        "name": "github-pages",
+                        "expired": False,
+                        "workflow_run": {"head_branch": "feat/other"},
+                    },
+                ]
+            }
+            rc = overlay_pages_main(
+                [
+                    "--repo",
+                    "AppEvol/agents-term",
+                    "--output-dir",
+                    str(root / "pages-site"),
+                    "--github-output",
+                    str(gh_output),
+                ],
+                run_cmd=lambda cmd: subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), ""),
+                run_bytes=lambda cmd: subprocess.CompletedProcess(list(cmd), 1, b"", b""),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(gh_output.read_text(encoding="utf-8"), "has_pages=false\n")
+
+    def test_overlay_updates_benchmarks_and_traces_preserving_existing_suites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            existing_traces_index = {
+                "schema_version": 1,
+                "suites": [
+                    {
+                        "suite": "rust-tests",
+                        "run_id": "100",
+                        "run_url": "https://github.com/AppEvol/agents-term/actions/runs/100",
+                        "commit": "1111111",
+                        "recorded_at": "2026-12-01T00:00:00Z",
+                        "files": [{"path": "daemon.pftrace", "bytes": 6}],
+                    },
+                    {
+                        "suite": "app-macrobenchmark",
+                        "run_id": "100",
+                        "files": [{"path": "old.perfetto-trace", "bytes": 3}],
+                    },
+                ],
+            }
+            pages_zip = _make_pages_zip(
+                {
+                    "index.html": b"<html>Allure Root</html>",
+                    "benchmarks.json": b'{"existing":"micro"}\n',
+                    "traces/index.json": json.dumps(existing_traces_index).encode("utf-8"),
+                    "traces/rust-tests/daemon.pftrace": b"daemon",
+                    "traces/app-macrobenchmark/old.perfetto-trace": b"old",
+                }
+            )
+            macro_dir = root / "macro"
+            macro_dir.mkdir()
+            (macro_dir / "macrobenchmarks.json").write_text('{"updated":"macro"}\n', encoding="utf-8")
+            (macro_dir / "macrobenchmark-history.jsonl").write_text('{"id":2}\n', encoding="utf-8")
+            (macro_dir / "macrobenchmarks.html").write_text("<html>Macro</html>", encoding="utf-8")
+            (macro_dir / "macrobenchmarks.svg").write_text("<svg>macro</svg>", encoding="utf-8")
+
+            traces_artifacts = root / "trace-artifacts"
+            macro_trace = traces_artifacts / "app-traces-macrobenchmark" / "macrobenchmark" / "new.perfetto-trace"
+            macro_trace.parent.mkdir(parents=True)
+            macro_trace.write_bytes(b"PK\x03\x04new-trace")
+
+            out_dir = root / "pages-site"
+            gh_output = root / "gh_output.txt"
+
+            def fake_run_text(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+                payload = {
+                    "artifacts": [
+                        {
+                            "id": 4242,
+                            "name": "github-pages",
+                            "expired": False,
+                            "workflow_run": {"head_branch": "main"},
+                        }
+                    ]
+                }
+                return subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), "")
+
+            def fake_run_bytes(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+                return subprocess.CompletedProcess(list(cmd), 0, pages_zip, b"")
+
+            def fail_fetch(_url: str) -> Optional[bytes]:
+                raise AssertionError("overlay-pages must carry over traces locally without HTTP fetches")
+
+            with mock.patch.object(daemon_traces, "fetch_url", side_effect=fail_fetch):
+                rc = overlay_pages_main(
+                    [
+                        "--repo",
+                        "AppEvol/agents-term",
+                        "--output-dir",
+                        str(out_dir),
+                        "--pages-url",
+                        "https://appevol.github.io/agents-term",
+                        "--macrobenchmark-results-dir",
+                        str(macro_dir),
+                        "--traces-artifacts-dir",
+                        str(traces_artifacts),
+                        "--recorded-at",
+                        "2026-12-20T00:00:00Z",
+                        "--source-run-id",
+                        "888",
+                        "--github-output",
+                        str(gh_output),
+                    ],
+                    run_cmd=fake_run_text,
+                    run_bytes=fake_run_bytes,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(gh_output.read_text(encoding="utf-8"), "has_pages=true\n")
+            self.assertEqual((out_dir / "index.html").read_text(encoding="utf-8"), "<html>Allure Root</html>")
+            self.assertTrue((out_dir / ".nojekyll").is_file())
+            # Existing microbenchmarks kept because no --microbenchmark-results-dir was passed.
+            self.assertEqual((out_dir / "benchmarks.json").read_text(encoding="utf-8"), '{"existing":"micro"}\n')
+            # Macrobenchmarks overlaid.
+            self.assertEqual((out_dir / "macrobenchmarks.json").read_text(encoding="utf-8"), '{"updated":"macro"}\n')
+            self.assertEqual(
+                (out_dir / "badges" / "macrobenchmarks.svg").read_text(encoding="utf-8"), "<svg>macro</svg>"
+            )
+            # Traces updated with new app-macrobenchmark and existing rust-tests preserved.
+            manifest = json.loads((out_dir / "traces" / "index.json").read_text(encoding="utf-8"))
+            by_suite = {s["suite"]: s for s in manifest["suites"]}
+            self.assertEqual(sorted(by_suite), ["app-macrobenchmark", "rust-tests"])
+            self.assertEqual(by_suite["app-macrobenchmark"]["run_id"], "888")
+            self.assertEqual(
+                by_suite["app-macrobenchmark"]["run_url"],
+                "https://github.com/AppEvol/agents-term/actions/runs/888",
+            )
+            self.assertEqual(by_suite["rust-tests"]["run_id"], "100")
+            self.assertEqual((out_dir / "traces" / "rust-tests" / "daemon.pftrace").read_bytes(), b"daemon")
+            self.assertFalse((out_dir / "traces" / "app-macrobenchmark" / "old.perfetto-trace").exists())
+            self.assertEqual(
+                (out_dir / "traces" / "app-macrobenchmark" / "new.perfetto-trace").read_bytes(),
+                b"PK\x03\x04new-trace",
+            )
+
+    def test_overlay_fails_when_artifact_missing_index_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad_zip = _make_pages_zip({"other.html": b"nope"})
+            payload = {
+                "artifacts": [
+                    {
+                        "id": 99,
+                        "name": "github-pages",
+                        "expired": False,
+                        "workflow_run": {"head_branch": "main"},
+                    }
+                ]
+            }
+            stderr_buf = io.StringIO()
+            with contextlib.redirect_stderr(stderr_buf):
+                rc = overlay_pages_main(
+                    ["--repo", "AppEvol/agents-term", "--output-dir", str(root / "out")],
+                    run_cmd=lambda cmd: subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), ""),
+                    run_bytes=lambda cmd: subprocess.CompletedProcess(list(cmd), 0, bad_zip, b""),
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("missing index.html", stderr_buf.getvalue())
+
+    def test_overlay_cli_subcommand_help(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-m", "infra", "overlay-pages", "--help"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        for flag in (
+            "--repo",
+            "--output-dir",
+            "--pages-url",
+            "--microbenchmark-results-dir",
+            "--macrobenchmark-results-dir",
+            "--traces-artifacts-dir",
+            "--recorded-at",
+            "--source-run-id",
+            "--github-output",
+        ):
+            self.assertIn(flag, proc.stdout)
 
 
 if __name__ == "__main__":

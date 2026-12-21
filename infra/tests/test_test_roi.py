@@ -213,6 +213,40 @@ class OutcomesExtractionTest(unittest.TestCase):
         self.assertEqual(out["suites"]["Android Unit Tests"]["failed"], 1)
         self.assertEqual(out["suites"]["Android Unit Tests"]["recovered"], 1)
 
+    def test_extract_run_outcomes_reused_from_run_id(self) -> None:
+        raw_dir = self.tmp / "reused"
+        write_result(
+            raw_dir,
+            build_result(
+                name="ok",
+                full_name="Suite#ok",
+                status="passed",
+                start_ms=100,
+                stop_ms=200,
+                labels=[{"name": "parentSuite", "value": "Android Unit Tests"}],
+            ),
+        )
+        default_out = extract_run_outcomes(raw_dir, run_id=10)
+        self.assertNotIn("reused_from_run_id", default_out)
+
+        reused_out = extract_run_outcomes(raw_dir, run_id=11, reused_from_run_id=999)
+        self.assertEqual(reused_out["reused_from_run_id"], 999)
+
+        from_env = write_run_outcomes(
+            raw_dir,
+            self.tmp / "env-reused" / OUTCOMES_FILENAME,
+            {"GITHUB_RUN_ID": "12", "GITHUB_EVENT_NAME": "push", "REUSED_FROM_RUN_ID": "12345"},
+        )
+        self.assertEqual(from_env["reused_from_run_id"], 12345)
+
+        for invalid in ("", "abc", "0", "-5"):
+            out = write_run_outcomes(
+                raw_dir,
+                self.tmp / f"env-invalid-{invalid or 'empty'}" / OUTCOMES_FILENAME,
+                {"GITHUB_RUN_ID": "13", "GITHUB_EVENT_NAME": "push", "REUSED_FROM_RUN_ID": invalid},
+            )
+            self.assertNotIn("reused_from_run_id", out, msg=f"invalid={invalid!r}")
+
     def test_ci_report_writes_outcomes_when_configured(self) -> None:
         raw_dir = self.tmp / "raw"
         write_result(
@@ -516,6 +550,121 @@ class TestRoiStateMachineTest(unittest.TestCase):
         self.assertIn("Merge queue", html_doc)
         self.assertIn("Filtered Suite Outages", html_doc)
 
+    def test_reused_main_run_marks_tests_on_main_without_double_counting(self) -> None:
+        state = empty_state()
+        mq_pass = _make_outcomes(
+            run_id=500,
+            recorded_at="2026-12-01T10:00:00Z",
+            event="merge_group",
+            pr_number=410,
+            head_sha="mq410",
+            tests=[["t_new_on_main", "Android Unit Tests", "Feat#works", "p", 400]],
+        )
+        reused_main = _make_outcomes(
+            run_id=501,
+            recorded_at="2026-12-01T10:10:00Z",
+            event="push",
+            pr_number=None,
+            branch="main",
+            head_sha="main410",
+            tests=[
+                ["t_new_on_main", "Android Unit Tests", "Feat#works", "p", 400],
+                ["t_other_main", "Rust VM Daemon", "daemon::other", "f", 900],
+            ],
+            failures=[
+                {
+                    "history_id": "t_other_main",
+                    "full_name": "daemon::other",
+                    "name": "other",
+                    "suite": "Rust VM Daemon",
+                    "sub_suite": "daemon",
+                    "status": "failed",
+                    "retry_count": 1,
+                    "duration_ms": 900,
+                    "message": "should not be counted",
+                }
+            ],
+        )
+        reused_main["reused_from_run_id"] = 500
+
+        # Also verify a reused non-main run skips stats/incidents and does not populate main_tests.
+        reused_other = _make_outcomes(
+            run_id=502,
+            recorded_at="2026-12-01T10:15:00Z",
+            event="pull_request",
+            pr_number=411,
+            head_sha="pr411",
+            tests=[["t_pr_only", "Android Unit Tests", "Other#case", "f", 300]],
+            failures=[
+                {
+                    "history_id": "t_pr_only",
+                    "full_name": "Other#case",
+                    "name": "case",
+                    "suite": "Android Unit Tests",
+                    "sub_suite": "Other",
+                    "status": "failed",
+                    "retry_count": 0,
+                    "duration_ms": 300,
+                    "message": "ignored",
+                }
+            ],
+        )
+        reused_other["reused_from_run_id"] = 499
+
+        # Subsequent PR breaks t_new_on_main and fixes it -> should count as a regression catch!
+        pr_fail = _make_outcomes(
+            run_id=503,
+            recorded_at="2026-12-01T11:00:00Z",
+            event="pull_request",
+            pr_number=412,
+            head_sha="bad412",
+            tests=[["t_new_on_main", "Android Unit Tests", "Feat#works", "f", 500]],
+            failures=[
+                {
+                    "history_id": "t_new_on_main",
+                    "full_name": "Feat#works",
+                    "name": "works",
+                    "suite": "Android Unit Tests",
+                    "sub_suite": "Feat",
+                    "status": "failed",
+                    "retry_count": 0,
+                    "duration_ms": 500,
+                    "message": "regression",
+                }
+            ],
+        )
+        pr_fix = _make_outcomes(
+            run_id=504,
+            recorded_at="2026-12-01T12:00:00Z",
+            event="pull_request",
+            pr_number=412,
+            head_sha="fix412",
+            tests=[["t_new_on_main", "Android Unit Tests", "Feat#works", "p", 400]],
+        )
+
+        self.assertEqual(ingest_outcomes(state, [mq_pass, reused_main, reused_other, pr_fail, pr_fix]), 5)
+        self.assertIn("501:1", state["ingested_runs"])
+        self.assertEqual(state["run_counts"]["main"], 1)
+        self.assertEqual(state["run_counts"]["total"], 5)
+        self.assertIn("t_new_on_main", state["main_tests"])
+        self.assertIn("t_other_main", state["main_tests"])
+        self.assertNotIn("t_pr_only", state["main_tests"])
+        self.assertTrue(state["test_stats"]["t_new_on_main"]["on_main"])
+        # Reused runs must NOT increment suite_stats or test_stats execution/duration counters.
+        self.assertEqual(state["suite_stats"]["Android Unit Tests"]["runs"], 3)
+        self.assertEqual(state["suite_stats"]["Android Unit Tests"]["executions"], 3)
+        self.assertEqual(state["suite_stats"]["Android Unit Tests"]["total_duration_ms"], 1300)
+        self.assertNotIn("Rust VM Daemon", state["suite_stats"])
+        self.assertEqual(state["test_stats"]["t_new_on_main"]["executions"], 3)
+        self.assertEqual(state["test_stats"]["t_new_on_main"]["total_duration_ms"], 1300)
+        self.assertNotIn("t_other_main", state["test_stats"])
+
+        report = build_roi_report(state)
+        self.assertEqual(report["summary"]["confirmed_pr_catches"], 1)
+        self.assertEqual(report["summary"]["regression_catches"], 1)
+        self.assertEqual(report["summary"]["new_test_catches"], 0)
+        self.assertEqual(report["summary"]["unconfirmed_pr_failures"], 0)
+
     def test_merge_group_same_sha_rerun_downgrades_to_rerun_flake(self) -> None:
         state = empty_state()
         mq_1 = _make_outcomes(
@@ -699,6 +848,8 @@ class SyncTestRoiCliTest(unittest.TestCase):
 
         def fake_run_text(cmd: Sequence[str]) -> subprocess.CompletedProcess:
             path = cmd[-1]
+            if "workflows/batch_submit_queue.yml/runs" in path or "workflows/main_release.yml/runs" in path:
+                return subprocess.CompletedProcess(list(cmd), 1, "", "gh: Not Found (HTTP 404)")
             if "workflows/ci.yml/runs" in path:
                 payload = {
                     "workflow_runs": [
@@ -802,6 +953,70 @@ class SyncTestRoiCliTest(unittest.TestCase):
         self.assertTrue((pages_dir / "badges" / BADGE_FILENAME).is_file())
         self.assertIn("has_pages=true", gh_output.read_text(encoding="utf-8"))
         self.assertIn("CI Test ROI", step_summary.read_text(encoding="utf-8"))
+
+    def test_multi_workflow_dedupes_sorts_ignores_404_and_fails_when_all_fail(self) -> None:
+        from infra.reporting.sync_test_roi import fetch_recent_runs, normalize_workflows
+
+        self.assertEqual(
+            normalize_workflows(workflows=["batch_submit_queue.yml,main_release.yml", "ci.yml", "ci.yml"]),
+            ("batch_submit_queue.yml", "main_release.yml", "ci.yml"),
+        )
+
+        def fake_multi(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            path = cmd[-1]
+            if "workflows/batch_submit_queue.yml/runs" in path:
+                payload = {
+                    "workflow_runs": [
+                        {
+                            "id": 10,
+                            "event": "merge_group",
+                            "conclusion": "success",
+                            "created_at": "2026-12-02T01:00:00Z",
+                        },
+                        {
+                            "id": 20,
+                            "event": "pull_request",
+                            "conclusion": "success",
+                            "created_at": "2026-12-02T03:00:00Z",
+                        },
+                    ]
+                }
+                return subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), "")
+            if "workflows/main_release.yml/runs" in path:
+                payload = {
+                    "workflow_runs": [
+                        {
+                            "id": 20,
+                            "event": "push",
+                            "conclusion": "success",
+                            "created_at": "2026-12-02T03:00:00Z",
+                        },
+                        {
+                            "id": 15,
+                            "event": "push",
+                            "conclusion": "success",
+                            "created_at": "2026-12-02T02:00:00Z",
+                        },
+                    ]
+                }
+                return subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), "")
+            if "workflows/ci.yml/runs" in path:
+                return subprocess.CompletedProcess(list(cmd), 1, "", "gh: Not Found (HTTP 404)")
+            return subprocess.CompletedProcess(list(cmd), 1, "", f"unexpected {path}")
+
+        runs = fetch_recent_runs(
+            "AppEvol/agents-term",
+            workflows=("batch_submit_queue.yml", "main_release.yml", "ci.yml"),
+            run_cmd=fake_multi,
+        )
+        self.assertEqual([r["id"] for r in runs], [20, 15, 10])
+
+        with self.assertRaises(RuntimeError):
+            fetch_recent_runs(
+                "AppEvol/agents-term",
+                workflows=("a.yml", "b.yml"),
+                run_cmd=lambda cmd: subprocess.CompletedProcess(list(cmd), 1, "", "HTTP 404 Not Found"),
+            )
 
     def test_overlay_returns_false_when_no_pages_artifact_exists(self) -> None:
         roi_dir = self.tmp / "roi"

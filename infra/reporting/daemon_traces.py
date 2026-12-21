@@ -90,6 +90,8 @@ def _strip_trace_suffix(name: str) -> str:
 
 def _safe_relative(path: str) -> Optional[Path]:
     """Return ``path`` as a relative trace path, or ``None`` if it could leave its folder."""
+    if "\\" in path:
+        return None
     candidate = Path(path)
     if candidate.is_absolute() or ".." in candidate.parts or not _is_trace_filename(candidate.name):
         return None
@@ -314,6 +316,52 @@ def render_index_html(suites: Sequence[Mapping[str, Any]], pages_url: str, curre
     return "".join(parts)
 
 
+def carry_over_local_suites(
+    previous: Optional[Mapping[str, Any]],
+    have: Sequence[str],
+    previous_traces_dir: Path,
+    output_dir: Path,
+) -> List[Dict[str, Any]]:
+    """Copy suites this run did not record from a local unpacked ``traces/`` directory."""
+    carried: List[Dict[str, Any]] = []
+    if not previous_traces_dir.is_dir():
+        return carried
+    base_dir = previous_traces_dir.resolve()
+    entries = previous.get("suites") if isinstance(previous, Mapping) else None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        suite = str(entry.get("suite") or "")
+        if not suite or suite in have or "/" in suite or "\\" in suite or suite in (".", ".."):
+            continue
+        files: List[Dict[str, Any]] = []
+        for item in entry.get("files") if isinstance(entry.get("files"), list) else []:
+            relative = _safe_relative(str(item.get("path") or "")) if isinstance(item, dict) else None
+            if relative is None:
+                continue
+            src = previous_traces_dir / suite / relative
+            if not src.is_file() or src.is_symlink():
+                continue
+            if not src.resolve().is_relative_to(base_dir):
+                continue
+            dst = output_dir / suite / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            files.append({"path": relative.as_posix(), "bytes": dst.stat().st_size})
+        if files:
+            carried.append(
+                {
+                    "suite": suite,
+                    "run_id": str(entry.get("run_id") or ""),
+                    "run_url": str(entry.get("run_url") or ""),
+                    "commit": str(entry.get("commit") or ""),
+                    "recorded_at": str(entry.get("recorded_at") or ""),
+                    "files": files,
+                }
+            )
+    return carried
+
+
 def stage_traces(
     artifacts_dir: Path,
     output_dir: Path,
@@ -321,22 +369,53 @@ def stage_traces(
     pages_url: str,
     run: Mapping[str, str],
     fetch: Fetcher = fetch_url,
+    previous_index_file: Optional[Path] = None,
+    previous_traces_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Build ``output_dir`` (the site's ``traces/`` folder) and return the manifest written to it."""
+    use_local_carry_over = previous_index_file is not None or previous_traces_dir is not None
+    local_traces_dir: Optional[Path] = None
+    if use_local_carry_over:
+        local_traces_dir = (
+            previous_traces_dir
+            if previous_traces_dir is not None
+            else (previous_index_file.parent if previous_index_file is not None else None)
+        )
+        if local_traces_dir is not None and local_traces_dir.resolve() == output_dir.resolve():
+            raise ValueError("previous_traces_dir must be distinct from output_dir")
+
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
     suites = collect_current_suites(artifacts_dir, output_dir, run)
+    have = [s["suite"] for s in suites]
+
     previous: Optional[Dict[str, Any]] = None
-    if pages_url:
-        index_url = f"{pages_url.rstrip('/')}/traces/{INDEX_JSON}"
-        raw = fetch_url(index_url, max_bytes=MAX_INDEX_JSON_BYTES) if fetch is fetch_url else fetch(index_url)
-        try:
-            parsed = json.loads(raw) if raw else None
-        except ValueError:
-            parsed = None
-        previous = parsed if isinstance(parsed, dict) else None
-    suites += carry_over_suites(previous, [s["suite"] for s in suites], output_dir, pages_url, fetch)
+    if use_local_carry_over:
+        index_path = (
+            previous_index_file
+            if previous_index_file is not None
+            else (local_traces_dir / INDEX_JSON if local_traces_dir is not None else None)
+        )
+        if index_path is not None and index_path.is_file():
+            try:
+                parsed = json.loads(index_path.read_text(encoding="utf-8"))
+            except ValueError:
+                parsed = None
+            previous = parsed if isinstance(parsed, dict) else None
+        if local_traces_dir is not None:
+            suites += carry_over_local_suites(previous, have, local_traces_dir, output_dir)
+    else:
+        if pages_url:
+            index_url = f"{pages_url.rstrip('/')}/traces/{INDEX_JSON}"
+            raw = fetch_url(index_url, max_bytes=MAX_INDEX_JSON_BYTES) if fetch is fetch_url else fetch(index_url)
+            try:
+                parsed = json.loads(raw) if raw else None
+            except ValueError:
+                parsed = None
+            previous = parsed if isinstance(parsed, dict) else None
+        suites += carry_over_suites(previous, have, output_dir, pages_url, fetch)
+
     suites.sort(key=lambda s: str(s["suite"]))
     manifest = {"schema_version": SCHEMA_VERSION, "suites": suites}
     (output_dir / INDEX_JSON).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -372,19 +451,48 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--output-dir", required=True, help="The traces/ folder of the GitHub Pages bundle.")
     parser.add_argument("--pages-url", required=True, help="Published GitHub Pages base URL.")
     parser.add_argument("--recorded-at", required=True, help="When this run's traces were recorded (UTC, ISO-8601).")
+    parser.add_argument(
+        "--source-run-id",
+        default="",
+        help="Optional workflow run ID that recorded these traces (overrides GITHUB_RUN_ID for run_id and run_url).",
+    )
+    parser.add_argument(
+        "--previous-index-file",
+        default="",
+        help="Optional local traces/index.json to carry over unrecorded suites from (disables HTTP carry-over).",
+    )
+    parser.add_argument(
+        "--previous-traces-dir",
+        default="",
+        help="Optional local traces directory matching --previous-index-file (defaults to its parent directory).",
+    )
     args = parser.parse_args(argv)
 
     env = os.environ
-    run_id = env.get("GITHUB_RUN_ID", "")
+    source_run_id = args.source_run_id.strip()
+    run_id = source_run_id or env.get("GITHUB_RUN_ID", "")
     repository = env.get("GITHUB_REPOSITORY", "")
-    server = env.get("GITHUB_SERVER_URL", "https://github.com")
+    server = env.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     run = {
         "run_id": run_id,
         "run_url": f"{server}/{repository}/actions/runs/{run_id}" if run_id and repository else "",
         "commit": env.get("GITHUB_SHA", ""),
         "recorded_at": args.recorded_at,
     }
-    manifest = stage_traces(Path(args.artifacts_dir), Path(args.output_dir), pages_url=args.pages_url, run=run)
+    previous_index = Path(args.previous_index_file) if args.previous_index_file else None
+    previous_traces = (
+        Path(args.previous_traces_dir)
+        if args.previous_traces_dir
+        else (previous_index.parent if previous_index is not None else None)
+    )
+    manifest = stage_traces(
+        Path(args.artifacts_dir),
+        Path(args.output_dir),
+        pages_url=args.pages_url,
+        run=run,
+        previous_index_file=previous_index,
+        previous_traces_dir=previous_traces,
+    )
     summary = render_summary(manifest, args.pages_url, run_id)
     print(summary)
     summary_path = env.get("GITHUB_STEP_SUMMARY")

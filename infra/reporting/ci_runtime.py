@@ -17,6 +17,7 @@ import argparse
 import html
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -25,13 +26,14 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from infra.reporting.badges import render_svg_badge
 from infra.reporting.ci_timing import critical_path, format_duration, parse_timestamp
 
 SCHEMA_VERSION = 1
 DEFAULT_WORKFLOW = "ci.yml"
+DEFAULT_WORKFLOWS: Tuple[str, ...] = ("batch_submit_queue.yml", "main_release.yml", "ci.yml")
 DEFAULT_OUTPUT_DIR = "ci-runtime-results"
 DEFAULT_MAX_RUNS = 30
 DEFAULT_MAX_JOB_FETCHES = 20
@@ -62,6 +64,7 @@ CODE_CI_JOB_MARKERS = (
     "rust vm daemon",
     "benchmark",
 )
+REUSE_PUBLISH_JOB_MARKERS = ("package signed debug apk",)
 
 CHART_WIDTH = 860
 CHART_HEIGHT = 264
@@ -216,47 +219,110 @@ def is_code_ci_job(job_name: str) -> bool:
     return any(marker in lowered for marker in CODE_CI_JOB_MARKERS)
 
 
+def is_reuse_publish_job(job_name: str) -> bool:
+    """Return True if ``job_name`` packages/publishes a debug APK reusing verified merge-queue CI."""
+    lowered = job_name.strip().lower()
+    if not lowered or is_post_gate_job(job_name):
+        return False
+    return any(marker in lowered for marker in REUSE_PUBLISH_JOB_MARKERS)
+
+
 def classify_run_jobs(ran_job_names: Sequence[str]) -> str:
-    """Classify a run as ``code_ci`` or ``fast_path`` based on its ran pre-gate jobs."""
-    return "code_ci" if any(is_code_ci_job(name) for name in ran_job_names) else "fast_path"
+    """Classify a run as ``code_ci``, ``reuse_publish``, or ``fast_path`` based on its ran pre-gate jobs."""
+    if any(is_code_ci_job(name) for name in ran_job_names):
+        return "code_ci"
+    if any(is_reuse_publish_job(name) for name in ran_job_names):
+        return "reuse_publish"
+    return "fast_path"
+
+
+def normalize_workflows(
+    *,
+    workflow: Optional[str] = None,
+    workflows: Optional[Sequence[str]] = None,
+) -> Tuple[str, ...]:
+    """Resolve repeatable/comma-separated workflow filenames, defaulting to ``DEFAULT_WORKFLOWS``."""
+    raw_items: Sequence[str]
+    if workflows is not None:
+        raw_items = workflows
+    elif workflow is not None:
+        raw_items = (workflow,)
+    else:
+        return DEFAULT_WORKFLOWS
+
+    resolved: List[str] = []
+    seen: Set[str] = set()
+    for item in raw_items:
+        for part in str(item).split(","):
+            name = part.strip()
+            if name and name not in seen:
+                seen.add(name)
+                resolved.append(name)
+    return tuple(resolved) if resolved else DEFAULT_WORKFLOWS
+
+
+def _is_not_found_error(detail: str) -> bool:
+    lowered = detail.lower()
+    return re.search(r"\b404\b", lowered) is not None or "not found" in lowered
 
 
 def fetch_completed_runs(
     repo: str,
     *,
     workflow: str = DEFAULT_WORKFLOW,
+    workflows: Optional[Sequence[str]] = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     exclude_run_id: str = "",
     run_cmd: CommandRunner = _default_run_command,
 ) -> List[Dict[str, Any]]:
     """Fetch recent completed workflow runs, excluding cancelled/skipped runs and ``exclude_run_id``."""
+    target_workflows = normalize_workflows(workflow=workflow, workflows=workflows)
     per_page = min(100, max(30, max_runs))
-    payload = _gh_json(
-        f"repos/{repo}/actions/workflows/{workflow}/runs?status=completed&per_page={per_page}",
-        run_cmd,
-    )
-    raw_runs = payload.get("workflow_runs") if isinstance(payload, Mapping) else None
-    if not isinstance(raw_runs, list):
-        return []
-
     excluded_id = str(exclude_run_id or "").strip()
     filtered: List[Dict[str, Any]] = []
-    for item in raw_runs:
-        if not isinstance(item, dict):
+    seen_ids: Set[int] = set()
+    errors: List[str] = []
+    succeeded = 0
+
+    for wf in target_workflows:
+        try:
+            payload = _gh_json(
+                f"repos/{repo}/actions/workflows/{wf}/runs?status=completed&per_page={per_page}",
+                run_cmd,
+            )
+        except RuntimeError as exc:
+            errors.append(f"{wf}: {exc}")
+            if not _is_not_found_error(str(exc)):
+                print(f"WARNING: failed fetching completed runs for workflow {wf}: {exc}", file=sys.stderr)
             continue
-        status = str(item.get("status") or "")
-        if status and status != "completed":
+        succeeded += 1
+        raw_runs = payload.get("workflow_runs") if isinstance(payload, Mapping) else None
+        if not isinstance(raw_runs, list):
             continue
-        conclusion = str(item.get("conclusion") or "").lower()
-        if conclusion in EXCLUDED_RUN_CONCLUSIONS:
-            continue
-        run_id = item.get("id")
-        if excluded_id and str(run_id) == excluded_id:
-            continue
-        filtered.append(item)
-        if len(filtered) >= max_runs:
-            break
-    return filtered
+        for item in raw_runs:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "")
+            if status and status != "completed":
+                continue
+            conclusion = str(item.get("conclusion") or "").lower()
+            if conclusion in EXCLUDED_RUN_CONCLUSIONS:
+                continue
+            run_id = item.get("id")
+            if excluded_id and str(run_id) == excluded_id:
+                continue
+            int_id = int(run_id or 0)
+            if int_id > 0:
+                if int_id in seen_ids:
+                    continue
+                seen_ids.add(int_id)
+            filtered.append(item)
+
+    if succeeded == 0 and errors:
+        raise RuntimeError(f"Failed fetching workflow runs for all configured workflows: {'; '.join(errors)}")
+
+    filtered.sort(key=lambda item: (str(item.get("created_at") or ""), int(item.get("id") or 0)), reverse=True)
+    return filtered[:max_runs]
 
 
 def fetch_run_jobs(
@@ -422,7 +488,8 @@ def build_runtime_report(
     )
     valid_runs = [r for r in ordered if r.get("wall_seconds") is not None]
     code_runs = [r for r in valid_runs if r.get("run_kind") == "code_ci"]
-    fast_runs = [r for r in valid_runs if r.get("run_kind") != "code_ci"]
+    reuse_runs = [r for r in valid_runs if r.get("run_kind") == "reuse_publish"]
+    fast_runs = [r for r in valid_runs if r.get("run_kind") == "fast_path"]
 
     if len(code_runs) >= window_size:
         headline_sample = code_runs[:window_size]
@@ -486,6 +553,7 @@ def build_runtime_report(
         "history_sample_kind": history_kind,
         "code_runs_count": len(code_runs),
         "fast_path_runs_count": len(fast_runs),
+        "reuse_publish_runs_count": len(reuse_runs),
         "trend": trend,
         "thresholds_seconds": {
             "green_max": int(GREEN_MAX_SECONDS),
@@ -637,7 +705,13 @@ def _render_runtime_svg_chart(runs: Sequence[Mapping[str, Any]], *, window_size:
         stroke_attr = ' stroke="var(--fast-stroke)" stroke-width="1"' if is_fast else ""
         run_num = run.get("run_number")
         x_label = f"#{run_num}" if isinstance(run_num, int) else f"#{idx + 1}"
-        kind_label = "Fast-path" if is_fast else "Code CI"
+        kind = str(run.get("run_kind") or "fast_path")
+        if kind == "code_ci":
+            kind_label = "Code CI"
+        elif kind == "reuse_publish":
+            kind_label = "Reused MQ"
+        else:
+            kind_label = "Fast-path"
         tooltip = (
             f"{x_label} · {kind_label} · {run.get('event') or ''} · "
             f"{format_duration(wall)} · {run.get('conclusion') or ''}"
@@ -713,6 +787,7 @@ def render_runtime_html(report: Mapping[str, Any]) -> str:
     avg_all_human = str(report.get("avg_all_last_5_human") or "n/a")
     code_count = int(report.get("code_runs_count") or 0)
     fast_count = int(report.get("fast_path_runs_count") or 0)
+    reuse_count = int(report.get("reuse_publish_runs_count") or 0)
 
     raw_trend = report.get("trend")
     trend: Mapping[str, Any] = raw_trend if isinstance(raw_trend, Mapping) else {}
@@ -740,7 +815,11 @@ def render_runtime_html(report: Mapping[str, Any]) -> str:
     minmax_sub = (
         f"Median {median_human} across {hist_count} {hist_label} run(s)" if hist_count > 0 else "No completed runs yet"
     )
-    all_runs_sub = f"{code_count} code CI · {fast_count} fast-path in history"
+    all_runs_sub = (
+        f"{code_count} code CI · {reuse_count} reused MQ · {fast_count} fast-path in history"
+        if reuse_count > 0
+        else f"{code_count} code CI · {fast_count} fast-path in history"
+    )
 
     kpis_html = (
         '<section class="kpis">'
@@ -769,7 +848,8 @@ def render_runtime_html(report: Mapping[str, Any]) -> str:
         '<span class="legend-item"><span class="swatch" style="background:var(--warn)"></span>Code CI (15-25m)</span>'
         '<span class="legend-item"><span class="swatch" style="background:var(--bad)"></span>Code CI (&gt;25m)</span>'
         '<span class="legend-item"><span class="swatch" '
-        'style="background:var(--fast-fill);border:1px solid var(--fast-stroke)"></span>Fast-path (docs/tooling)</span>'
+        'style="background:var(--fast-fill);border:1px solid var(--fast-stroke)"></span>'
+        "Fast-path / Reused MQ</span>"
         '<span class="legend-item"><span class="swatch-line"></span>15m target</span>'
         '<span class="legend-item"><span class="swatch-trend"></span>Rolling 5-run code avg</span>'
         "</div>"
@@ -789,12 +869,13 @@ def render_runtime_html(report: Mapping[str, Any]) -> str:
                 else f"<strong>{html.escape(run_label)}</strong>"
             )
             action_link = f'<a href="{html.escape(url, quote=True)}">Run ↗</a>' if url else "—"
-            is_code = run.get("run_kind") == "code_ci"
-            kind_badge = (
-                '<span class="badge b-code">Code CI</span>'
-                if is_code
-                else '<span class="badge b-fast">Fast-path</span>'
-            )
+            kind = str(run.get("run_kind") or "fast_path")
+            if kind == "code_ci":
+                kind_badge = '<span class="badge b-code">Code CI</span>'
+            elif kind == "reuse_publish":
+                kind_badge = '<span class="badge b-mq">Reused MQ</span>'
+            else:
+                kind_badge = '<span class="badge b-fast">Fast-path</span>'
             title = str(run.get("display_title") or "")
             branch = str(run.get("branch") or "")
             jobs_count = int(run.get("ran_jobs_count") or 0)
@@ -915,6 +996,7 @@ def collect_runtime_report(
     repo: str,
     *,
     workflow: str = DEFAULT_WORKFLOW,
+    workflows: Optional[Sequence[str]] = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     max_job_fetches: int = DEFAULT_MAX_JOB_FETCHES,
     window_size: int = DEFAULT_WINDOW_SIZE,
@@ -922,9 +1004,11 @@ def collect_runtime_report(
     run_cmd: CommandRunner = _default_run_command,
 ) -> Dict[str, Any]:
     """Fetch completed CI runs and their jobs, then build the aggregated runtime report."""
+    target_workflows = normalize_workflows(workflow=workflow, workflows=workflows)
     candidates = fetch_completed_runs(
         repo,
         workflow=workflow,
+        workflows=target_workflows,
         max_runs=max_runs,
         exclude_run_id=exclude_run_id,
         run_cmd=run_cmd,
@@ -950,7 +1034,7 @@ def collect_runtime_report(
     return build_runtime_report(
         summarized,
         repo=repo,
-        workflow=workflow,
+        workflow=", ".join(target_workflows),
         window_size=window_size,
     )
 
@@ -962,7 +1046,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("GITHUB_REPOSITORY") or GH_CURRENT_REPO,
         help="owner/repo (defaults to $GITHUB_REPOSITORY or current checkout).",
     )
-    parser.add_argument("--workflow", default=DEFAULT_WORKFLOW, help="Workflow filename (default: ci.yml).")
+    parser.add_argument(
+        "--workflow",
+        action="append",
+        default=None,
+        help=(
+            f"Workflow filename(s) to query (repeatable or comma-separated; default: {', '.join(DEFAULT_WORKFLOWS)})."
+        ),
+    )
     parser.add_argument(
         "--output-dir",
         default=DEFAULT_OUTPUT_DIR,
@@ -1016,7 +1107,7 @@ def main(
     try:
         report = collect_runtime_report(
             args.repo,
-            workflow=args.workflow,
+            workflows=normalize_workflows(workflows=args.workflow),
             max_runs=max(1, args.max_runs),
             max_job_fetches=max(1, args.max_job_fetches),
             window_size=max(1, args.window_size),
