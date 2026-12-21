@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -144,6 +145,8 @@ class MainViewModel(
         )
 
     val route: StateFlow<AppRoute> = _route.asStateFlow()
+
+    private val _isInForeground = MutableStateFlow(true)
 
     private val _isTestingConnection = MutableStateFlow(false)
     val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
@@ -240,14 +243,7 @@ class MainViewModel(
             saveAutoContinueEnabled = settings::saveAutoContinueInterruptedTabs,
             debugRecorder = debugRecorder,
             scope = viewModelScope,
-            isWorkspaceVisible =
-                _route
-                    .map { it == AppRoute.Workspace }
-                    .stateIn(
-                        scope = viewModelScope,
-                        started = SharingStarted.Eagerly,
-                        initialValue = _route.value == AppRoute.Workspace,
-                    ),
+            isWorkspaceVisible = workspaceVisibleFlow(_route, _isInForeground, viewModelScope),
         )
     val daemonUpdateController =
         DaemonUpdateController(api, repo, sshClient, debugRecorder, viewModelScope)
@@ -335,6 +331,7 @@ class MainViewModel(
     }
 
     fun onForegroundChanged(inForeground: Boolean) {
+        _isInForeground.value = inForeground
         ptySessions.onForegroundChanged(inForeground)
         desktop.stream.onForegroundChanged(inForeground)
         if (inForeground) {
@@ -1387,6 +1384,20 @@ class HostHealthDetailsController(
         internal const val OPEN_FRESHNESS_WINDOW_MS = 1_500L
     }
 }
+
+private fun workspaceVisibleFlow(
+    route: StateFlow<AppRoute>,
+    isInForeground: StateFlow<Boolean>,
+    scope: CoroutineScope,
+): StateFlow<Boolean> =
+    combine(route, isInForeground) { currentRoute, inForeground ->
+            currentRoute == AppRoute.Workspace && inForeground
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = route.value == AppRoute.Workspace && isInForeground.value,
+        )
 
 private fun observeNetworkConnectivity(
     scope: CoroutineScope,
