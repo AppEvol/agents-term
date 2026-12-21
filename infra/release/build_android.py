@@ -24,6 +24,12 @@ from infra.release.version import format_app_version, read_app_major_minor, reso
 
 SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official Release Builds' in docs/development.md"
 
+# Keep composeCompilerReports enabled across every debug compile/assemble/test invocation so
+# Compose library modules share one `compileDebugKotlin` Gradle build cache key (`full-v1`).
+# Report/metric flags only emit text files under `build/compose_compiler/debug/` and do not
+# alter packaged APK contents.
+COMPOSE_COMPILER_REPORTS_ARG = "-Pagentsterm.composeCompilerReports=true"
+
 # Exclude :microbenchmark here because its only source set is release androidTest, which requires
 # analyzing the release variant. CI runs :microbenchmark:projectHealth separately without ignoring
 # release so :app and the library modules avoid compiling release/benchmark/releaseE2e redundantly.
@@ -39,7 +45,7 @@ GRADLE_BUILD_AND_UNIT_TASKS = (
     ":app:assembleDebug",
     "buildHealthDebug",
     "-Pdependency.analysis.android.ignored.variants=release,releaseE2e,benchmark,benchmarkProfile",
-    "-Pagentsterm.composeCompilerReports=true",
+    COMPOSE_COMPILER_REPORTS_ARG,
     "--stacktrace",
 )
 
@@ -47,18 +53,13 @@ GRADLE_COMPOSE_REPORT_TASKS = (
     ":app:compileDebugKotlin",
     ":ui-markdown:compileDebugKotlin",
     ":feature-terminal:compileDebugKotlin",
-    "-Pagentsterm.composeCompilerReports=true",
+    COMPOSE_COMPILER_REPORTS_ARG,
     "--stacktrace",
 )
 
 GRADLE_DEBUG_APK_TASKS = (
     ":app:assembleDebug",
-    "--stacktrace",
-)
-
-GRADLE_DEBUG_APK_WITH_REPORTS_TASKS = (
-    ":app:assembleDebug",
-    "-Pagentsterm.composeCompilerReports=true",
+    COMPOSE_COMPILER_REPORTS_ARG,
     "--stacktrace",
 )
 
@@ -67,7 +68,7 @@ GRADLE_MICROBENCHMARK_HEALTH_TASKS = (
     "--stacktrace",
 )
 
-GRADLE_UNIT_TEST_ARGS = ("-Pagentsterm.composeCompilerReports=true",)
+GRADLE_UNIT_TEST_ARGS = (COMPOSE_COMPILER_REPORTS_ARG,)
 
 
 def _require_env(env: Mapping[str, str], name: str, hint: Optional[str] = None) -> str:
@@ -168,19 +169,14 @@ def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
     # Always run unit tests, lint (when enabled), and Compose stability under stable dev BuildConfig
     # defaults so main publish runs hit Gradle caches and populate PR-reusable cache entries.
     if args.skip_lint:
-        pre_tasks = GRADLE_COMPOSE_REPORT_TASKS if publish_release == "true" else GRADLE_DEBUG_APK_WITH_REPORTS_TASKS
-        gradle_code, _ = run_gradle_with_429_retry(["gradle", *pre_tasks], env=stable_env)
-        if gradle_code != 0:
-            return gradle_code
+        first_tasks = GRADLE_COMPOSE_REPORT_TASKS if publish_release == "true" else GRADLE_DEBUG_APK_TASKS
+    elif publish_release == "true":
+        first_tasks = (*GRADLE_LINT_AND_HEALTH_TASKS[:-1], *GRADLE_COMPOSE_REPORT_TASKS)
     else:
-        first_tasks = (
-            (*GRADLE_LINT_AND_HEALTH_TASKS[:-1], *GRADLE_COMPOSE_REPORT_TASKS)
-            if publish_release == "true"
-            else GRADLE_BUILD_AND_UNIT_TASKS
-        )
-        gradle_code, _ = run_gradle_with_429_retry(["gradle", *first_tasks], env=stable_env)
-        if gradle_code != 0:
-            return gradle_code
+        first_tasks = GRADLE_BUILD_AND_UNIT_TASKS
+    gradle_code, _ = run_gradle_with_429_retry(["gradle", *first_tasks], env=stable_env)
+    if gradle_code != 0:
+        return gradle_code
 
     compose_proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "check_compose_stability.py"), "--root", str(Path.cwd())],
