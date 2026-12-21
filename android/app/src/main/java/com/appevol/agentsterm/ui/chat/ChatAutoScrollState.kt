@@ -27,6 +27,7 @@ import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ToolCallStatus
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -113,6 +114,8 @@ internal class ChatAutoScrollState(
     var isProgrammaticScroll: Boolean = false
     var isAnimatingScrollToBottom by mutableStateOf(false)
     var sendGeneration: Int = 0
+    private var manualScrollJob: Job? = null
+    private var manualScrollGeneration: Int = 0
 
     internal val autoScrollChannel = Channel<Unit>(Channel.CONFLATED)
     internal var latestFeedItemCount: Int = initialFeedItemCount
@@ -331,20 +334,44 @@ internal class ChatAutoScrollState(
     }
 
     fun scrollToBottom() {
-        scope.launch {
-            val sentinelIndex = latestFeedItemCount
-            if (sentinelIndex > 0) {
-                autoScrollPinned = true
-                isProgrammaticScroll = true
-                isAnimatingScrollToBottom = true
-                try {
-                    listState.animateScrollToItem(sentinelIndex)
-                    if (autoScrollPinned && listState.canScrollForward) {
-                        listState.scrollToItem(latestFeedItemCount)
-                    }
-                } finally {
+        val sentinelIndex = latestFeedItemCount
+        if (sentinelIndex <= 0) return
+        val generation = ++manualScrollGeneration
+        manualScrollJob?.cancel()
+        manualScrollJob = scope.launch {
+            autoScrollPinned = true
+            isProgrammaticScroll = true
+            isAnimatingScrollToBottom = true
+            try {
+                listState.animateScrollToItem(sentinelIndex)
+                if (autoScrollPinned && listState.canScrollForward) {
+                    listState.scrollToItem(latestFeedItemCount)
+                }
+            } finally {
+                if (manualScrollGeneration == generation) {
                     isProgrammaticScroll = false
                     isAnimatingScrollToBottom = false
+                }
+            }
+        }
+    }
+
+    fun scrollToTop() {
+        if (latestFeedItemCount <= 0) return
+        if (!listState.canScrollBackward && !isAnimatingScrollToBottom) return
+        val generation = ++manualScrollGeneration
+        manualScrollJob?.cancel()
+        manualScrollJob = scope.launch {
+            autoScrollPinned = false
+            isAnimatingScrollToBottom = false
+            isProgrammaticScroll = true
+            try {
+                if (listState.canScrollBackward) {
+                    listState.animateScrollToItem(0)
+                }
+            } finally {
+                if (manualScrollGeneration == generation) {
+                    isProgrammaticScroll = false
                 }
             }
         }

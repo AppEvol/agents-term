@@ -297,6 +297,121 @@ class ChatAutoScrollStateTest {
         assertFalse("expected FAB hidden after onUserSentMessage()", autoScroll.showScrollToBottom)
         assertFalse("expected list at bottom after onUserSentMessage()", listState.canScrollForward)
     }
+
+    @Test
+    fun scrollToTopUnpinsStreamingFeedAndNoOpsWhenAlreadyAtTop() {
+        val seeded =
+            (1..24).map { i ->
+                ChatMessage(
+                    id = "m-$i",
+                    tabId = "tab-top",
+                    role = if (i % 2 == 0) MessageRole.ASSISTANT else MessageRole.USER,
+                    text = "Message $i",
+                    status = MessageStatus.COMPLETE,
+                )
+            }
+        var messages by
+            mutableStateOf(
+                seeded +
+                    ChatMessage(
+                        id = "stream-top",
+                        tabId = "tab-top",
+                        role = MessageRole.ASSISTANT,
+                        text = "Initial streaming line",
+                        status = MessageStatus.STREAMING,
+                    ),
+            )
+        var markdownCommitVersion by mutableLongStateOf(0L)
+        lateinit var listState: LazyListState
+        lateinit var autoScroll: ChatAutoScrollState
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                listState = rememberLazyListState()
+                autoScroll =
+                    rememberChatAutoScrollState(
+                        tabId = "tab-top",
+                        listState = listState,
+                        messages = messages,
+                        artifacts = emptyList(),
+                        feedItemCount = messages.size,
+                        markdownCommitVersion = markdownCommitVersion,
+                    )
+                LazyColumn(
+                    state = listState,
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .nestedScroll(autoScroll.nestedScrollConnection)
+                            .testTag("auto_scroll_list"),
+                ) {
+                    items(items = messages, key = { it.id }) { msg ->
+                        Text(
+                            text = msg.text,
+                            modifier = Modifier.fillMaxWidth().height(80.dp),
+                        )
+                    }
+                    item(key = "bottom_sentinel") { Spacer(Modifier.height(1.dp)) }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertTrue("expected initial list pinned at bottom", autoScroll.autoScrollPinned)
+        assertTrue("expected list scrolled past top", listState.canScrollBackward)
+
+        // scrollToTop() unpins auto-scroll and scrolls to the top item.
+        composeRule.runOnIdle { autoScroll.scrollToTop() }
+        composeRule.waitForIdle()
+
+        assertFalse("expected scrollToTop() to unpin auto-scroll", autoScroll.autoScrollPinned)
+        assertFalse("expected isProgrammaticScroll cleared", autoScroll.isProgrammaticScroll)
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+        assertTrue("expected FAB visible after scrolling to top", autoScroll.showScrollToBottom)
+
+        // Subsequent streaming deltas must not yank the viewport back down to the bottom.
+        messages =
+            seeded +
+                ChatMessage(
+                    id = "stream-top",
+                    tabId = "tab-top",
+                    role = MessageRole.ASSISTANT,
+                    text = "Initial streaming line\nMore tokens arrived",
+                    status = MessageStatus.STREAMING,
+                )
+        markdownCommitVersion = 1L
+        composeRule.waitForIdle()
+        assertFalse(
+            "streaming delta must not re-pin after scrollToTop()",
+            autoScroll.autoScrollPinned,
+        )
+        assertEquals(0, listState.firstVisibleItemIndex)
+
+        // On a short feed that fits on screen (already at top), scrollToTop() keeps
+        // autoScrollPinned.
+        messages =
+            listOf(
+                ChatMessage(
+                    id = "short-1",
+                    tabId = "tab-top",
+                    role = MessageRole.USER,
+                    text = "Short single message",
+                    status = MessageStatus.COMPLETE,
+                ),
+            )
+        markdownCommitVersion = 2L
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            autoScroll.autoScrollPinned = true
+            autoScroll.scrollToTop()
+        }
+        composeRule.waitForIdle()
+        assertFalse("short list cannot scroll backward", listState.canScrollBackward)
+        assertTrue(
+            "scrollToTop() when already at top must preserve autoScrollPinned",
+            autoScroll.autoScrollPinned,
+        )
+    }
 }
 
 @Composable

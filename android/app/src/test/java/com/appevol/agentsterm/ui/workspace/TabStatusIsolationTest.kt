@@ -240,6 +240,7 @@ class TabStatusIsolationTest {
             .onNode(
                 hasText("Running cargo test #9", substring = true) and
                     hasAnyAncestor(hasTestTag("tab_task_summary_card")),
+                useUnmergedTree = true,
             )
             .assertIsDisplayed()
 

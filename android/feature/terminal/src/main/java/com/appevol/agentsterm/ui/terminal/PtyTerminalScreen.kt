@@ -46,6 +46,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -190,6 +191,7 @@ fun PtyTerminalWorkspace(
     palette: TerminalThemePalette,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    scrollToTopNonce: Int = 0,
 ) {
     val chrome by session.chromeState.collectAsStateWithLifecycle()
     val frameState = session.frameState.collectAsStateWithLifecycle()
@@ -211,6 +213,13 @@ fun PtyTerminalWorkspace(
 
     LaunchedEffect(session) {
         session.ensureConnected()
+    }
+    var handledScrollToTopNonce by remember(tab.id) { mutableIntStateOf(scrollToTopNonce) }
+    LaunchedEffect(tab.id, scrollToTopNonce) {
+        if (scrollToTopNonce != handledScrollToTopNonce) {
+            handledScrollToTopNonce = scrollToTopNonce
+            session.scrollToTop()
+        }
     }
     LaunchedEffect(chrome.hasSelection) {
         if (!chrome.hasSelection) {

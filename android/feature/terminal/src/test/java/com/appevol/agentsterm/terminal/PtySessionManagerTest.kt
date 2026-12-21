@@ -835,6 +835,83 @@ class PtySessionManagerTest {
     }
 
     @Test
+    fun scrollToTopJumpsViewportToTopOfScrollbackAndScrollToBottomReturns() {
+        val opened = CountDownLatch(1)
+        var serverSocket: WebSocket? = null
+
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            val lines =
+                                (1..40).joinToString(separator = "\r\n", postfix = "\r\n") { i ->
+                                    "SCROLL_LINE_$i"
+                                }
+                            val len = lines.encodeToByteArray().size.toLong()
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_scroll","cols":40,"rows":10,""" +
+                                    """"baseSeq":0,"nextSeq":$len,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(packOutput(0L, lines))
+                            webSocket.send("""{"type":"replay_end","seq":$len}""")
+                            opened.countDown()
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
+        )
+
+        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_scroll_top",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 2L,
+            )
+
+        try {
+            session.connect()
+            assertTrue(opened.await(5, TimeUnit.SECONDS))
+            waitUntil {
+                val frame = session.frameState.value
+                frame != null &&
+                    frame.scrollbar.total > frame.scrollbar.len &&
+                    frame.scrollbar.isAtBottom
+            }
+
+            session.scrollToTop()
+            waitUntil {
+                val frame = session.frameState.value
+                frame != null &&
+                    frame.scrollbar.offset == 0 &&
+                    !frame.scrollbar.isAtBottom &&
+                    session.chromeState.value.showScrollToBottom
+            }
+            val topRowText =
+                session.frameState.value!!.grid.first().cells.joinToString("") { it.text }.trim()
+            assertEquals("SCROLL_LINE_1", topRowText)
+
+            session.scrollToBottom()
+            waitUntil {
+                val frame = session.frameState.value
+                frame != null &&
+                    frame.scrollbar.isAtBottom &&
+                    !session.chromeState.value.showScrollToBottom
+            }
+        } finally {
+            session.close()
+            serverSocket?.close(1000, null)
+        }
+    }
+
+    @Test
     fun unknownServerControlFrameIsIgnoredCleanly() {
         val opened = CountDownLatch(1)
         var serverSocket: WebSocket? = null

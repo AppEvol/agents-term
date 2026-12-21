@@ -1168,6 +1168,11 @@ class PtyTabSession(
         scrollRunner.enqueue(deltaLines)
     }
 
+    fun scrollToTop() {
+        if (isClosed || activeEngine == null) return
+        scrollRunner.scrollToTop()
+    }
+
     fun scrollToBottom() {
         if (isClosed || activeEngine == null) return
         scrollRunner.scrollToBottom()

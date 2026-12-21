@@ -204,6 +204,16 @@ internal class CoalescedScrollRunner(
         }
     }
 
+    fun scrollToTop() {
+        pendingDelta.set(0)
+        scope.launch {
+            if (isClosed()) return@launch
+            val eng = engineProvider() ?: return@launch
+            eng.scrollViewportTop()
+            onCaptured(eng)
+        }
+    }
+
     fun scrollToBottom() {
         pendingDelta.set(0)
         scope.launch {

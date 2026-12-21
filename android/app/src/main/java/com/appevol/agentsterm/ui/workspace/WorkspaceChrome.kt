@@ -298,6 +298,7 @@ internal fun WorkspaceScaffold(
     }
     val isImeVisible = WindowInsets.isImeVisible
     val showBottomTabStrip = !isExpanded && !isImeVisible
+    var scrollToTopNonce by remember(activeTab?.id) { mutableIntStateOf(0) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -336,6 +337,7 @@ internal fun WorkspaceScaffold(
                         activeTabFinished = activeTabFinished,
                         activeStatusDetailFlow = tabContent.liveStatusDetailFlow,
                         activeTabHistoryFlow = tabContent.history,
+                        onClick = { scrollToTopNonce++ },
                         onDismiss = actions.onDismissTaskSummary,
                     )
                     if (
@@ -402,6 +404,7 @@ internal fun WorkspaceScaffold(
                     palette = resolvedPtyPalette,
                     onShowMessage = actions.onShowMessage,
                     modifier = contentPaddingModifier,
+                    scrollToTopNonce = scrollToTopNonce,
                 )
             }
         } else {
@@ -447,6 +450,7 @@ internal fun WorkspaceScaffold(
                         attachments = composerAttachments,
                         skills = composerSkills,
                         searchControl = searchControl,
+                        scrollToTopNonce = scrollToTopNonce,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -480,6 +484,7 @@ private fun ActiveTabChatContent(
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
     searchControl: ChatSearchControl = ChatSearchControl(),
+    scrollToTopNonce: Int = 0,
 ) {
     val workspaceChatActions =
         remember(tab.agent, chatActions) {
@@ -547,6 +552,7 @@ private fun ActiveTabChatContent(
             replyTarget = replyTarget,
             forwardableTabs = forwardableTabs,
             searchControl = searchControl,
+            scrollToTopNonce = scrollToTopNonce,
         )
     } else {
         val messages by tabContent.messages.collectAsStateWithLifecycle()
@@ -575,6 +581,7 @@ private fun ActiveTabChatContent(
             replyTarget = replyTarget,
             forwardableTabs = forwardableTabs,
             searchControl = searchControl,
+            scrollToTopNonce = scrollToTopNonce,
         )
     }
 }

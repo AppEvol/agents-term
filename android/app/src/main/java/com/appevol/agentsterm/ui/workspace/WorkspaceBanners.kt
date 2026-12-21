@@ -482,6 +482,7 @@ internal fun ActiveTabSummaryBanner(
     activeTabFinished: Boolean,
     activeStatusDetailFlow: StateFlow<String?>? = null,
     activeTabHistoryFlow: StateFlow<com.appevol.agentsterm.data.TabHistoryUiState>? = null,
+    onClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val activeTaskSummary = remember(activeTab) { activeTab?.let(::resolveTabTaskSummary) }
@@ -515,6 +516,7 @@ internal fun ActiveTabSummaryBanner(
                 taskSummary = activeTaskSummary,
                 isTaskFinished = activeTabFinished,
                 isSyncingLatest = isSyncingLatest,
+                onClick = onClick,
                 onDismiss = onDismiss,
             )
         }
@@ -527,6 +529,7 @@ private fun TabTaskSummaryCard(
     taskSummary: String?,
     isTaskFinished: Boolean = false,
     isSyncingLatest: Boolean = false,
+    onClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var expanded by remember(tab.id, taskSummary) { mutableStateOf(false) }
@@ -567,6 +570,9 @@ private fun TabTaskSummaryCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         ThemedSummaryCard(
+            onClick = onClick,
+            onClickLabel =
+                if (onClick != null) stringResource(R.string.action_scroll_to_top) else null,
             modifier =
                 Modifier.fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -633,9 +639,6 @@ private fun TabTaskSummaryCard(
                         modifier =
                             Modifier.fillMaxWidth()
                                 .padding(end = 6.dp)
-                                .clickable(enabled = isOverflowing || expanded) {
-                                    expanded = !expanded
-                                }
                                 .testTag("tab_task_summary_text"),
                     )
                     if (isOverflowing || expanded) {

@@ -37,6 +37,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -325,6 +326,7 @@ fun ChatWorkspace(
     forwardableTabs: List<TabRecord> =
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
     searchControl: ChatSearchControl = ChatSearchControl(),
+    scrollToTopNonce: Int = 0,
 ) {
     val standaloneFeed =
         rememberStandaloneChatFeed(
@@ -357,6 +359,7 @@ fun ChatWorkspace(
         replyTarget = replyTarget,
         forwardableTabs = forwardableTabs,
         searchControl = searchControl,
+        scrollToTopNonce = scrollToTopNonce,
     )
 }
 
@@ -484,6 +487,7 @@ internal fun ChatWorkspaceContent(
     forwardableTabs: List<TabRecord> =
         remember(tab) { if (tab.isPtyShell) emptyList() else listOf(tab) },
     searchControl: ChatSearchControl = ChatSearchControl(),
+    scrollToTopNonce: Int = 0,
 ) {
     val effectiveReconnectNonce =
         LocalMediaReconnectNonce.current ?: rememberMediaReconnectNonce(isConnected = isConnected)
@@ -568,6 +572,13 @@ internal fun ChatWorkspaceContent(
             feedItemCount = headerItemCount + feedItems.size,
             markdownCommitVersion = feedSnapshot.commitVersion,
         )
+    var handledScrollToTopNonce by remember(tab.id) { mutableIntStateOf(scrollToTopNonce) }
+    LaunchedEffect(tab.id, scrollToTopNonce) {
+        if (scrollToTopNonce != handledScrollToTopNonce) {
+            handledScrollToTopNonce = scrollToTopNonce
+            autoScroll.scrollToTop()
+        }
+    }
 
     val messageUi = rememberChatMessageUiState(tab.id)
     val searchUi = remember(tab.id) { ChatSearchUiState() }
