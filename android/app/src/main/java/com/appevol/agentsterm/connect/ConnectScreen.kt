@@ -525,10 +525,11 @@ fun ConnectScreen(
                         shape = themedCorner(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border =
-                            BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            ),
+                            AppTheme.chat.inlineCardBorder
+                                ?: BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(

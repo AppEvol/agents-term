@@ -39,6 +39,8 @@ import kotlin.random.Random
 /** The width of the ink outline around comic panels and controls. */
 internal val ComicInkWidth = 2.dp
 
+private const val FLAT_PANEL_OUTLINE_ALPHA = 0.55f
+
 /** How far a comic panel's hard shadow falls, down and to the right. */
 internal val ComicShadowOffset = 3.dp
 
@@ -54,20 +56,25 @@ internal fun Modifier.inkPanel(
     fill: Color,
     pressed: Boolean = false,
     shadow: Dp = ComicShadowOffset,
+    flat: Boolean = false,
 ): Modifier =
     when (inks.frame) {
         PanelFrame.BRASS -> brassPanel(shape, fill, pressed, shadow)
-        PanelFrame.INK ->
+        PanelFrame.INK -> {
+            // A flat panel lies on the page: no shadow, and a pencilled outline instead of ink.
+            // It keeps the shadow's padding so that it is the same size as a raised one.
+            val line = if (flat) inks.inkMuted.copy(alpha = FLAT_PANEL_OUTLINE_ALPHA) else inks.ink
             padding(end = shadow, bottom = shadow)
                 .drawWithCache {
                     val outline = shape.createOutline(size, layoutDirection, this)
                     val offset = (if (pressed) shadow / 3 else shadow).toPx()
                     onDrawBehind {
-                        translate(offset, offset) { drawOutline(outline, inks.ink) }
+                        if (!flat) translate(offset, offset) { drawOutline(outline, inks.ink) }
                         drawOutline(outline, fill)
                     }
                 }
-                .border(ComicInkWidth, inks.ink, shape)
+                .border(ComicInkWidth, line, shape)
+        }
     }
 
 /**

@@ -1,0 +1,6 @@
+- **Visual polish for Retro Desktop, Garden Tea, and Comic** ([PR #549](https://github.com/AppEvol/agents-term/pull/549)):
+  - **Chat feed**: the user's message bubble gets an outline in each of the three themes (an ink line in `Comic`, a steel-blue selection edge in `Retro Desktop`, a fine rosebud rim in `Garden Tea`). In `Comic`, the reasoning card, tool-run card, queued-message tray, and the connect screen's setup callout are inked like the rest of the page instead of carrying faint tinted hairlines. New `AppTheme.chat` (`ChatChrome`) tokens hold these outlines.
+  - **Comic**: quick-tab chips are small inked panels (new `QuickTabStripChrome.selectedTabBorder`), and disabled buttons lie flat on the page with a pencilled outline and no hard shadow, so they no longer look pressable.
+  - **Garden Tea**: the connect hero's title stays on one line beside the rose arch, and disabled buttons use a biscuit fill with a fine border instead of a murky grey.
+  - **Text boxes (all themes with a filled outlined text box)**: removed the page-colored patch that showed behind a floating label, where the outline's notch also cut the box's fill.
+  - **Performance**: only static, prebuilt borders and one plain `drawBehind` rectangle behind labelled text boxes were added; no new layers, animations, or per-frame allocations.

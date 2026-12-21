@@ -196,7 +196,11 @@ private fun UserMessageBubble(
     val isFailed = item.deliveryState == OutgoingDeliveryState.FAILED
     val bubbleAlpha = if (isSending) 0.78f else 1f
     val bubbleBorder =
-        if (isFailed) BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.7f)) else null
+        if (isFailed) {
+            BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.7f))
+        } else {
+            AppTheme.chat.userBubbleBorder
+        }
     val hasTextBubble =
         message.text.isNotBlank() || message.attachments.isEmpty() || message.replyTo != null
     val timestampMs = resolveUserMessageTimestampMs(message)

@@ -156,6 +156,7 @@ private fun MaterialThemedButton(
     val isCyber = backdrop is Backdrop.CyberCircuit
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
+    val isBotanical = backdrop is Backdrop.Botanical
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
         when {
@@ -213,6 +214,11 @@ private fun MaterialThemedButton(
                     containerColor = halftone.selectedChipBg,
                     contentColor = halftone.selectedChipContent,
                 )
+            isBotanical ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = GardenTeaBiscuit,
+                    disabledContentColor = GardenTeaInkFaint,
+                )
             else -> colors
         }
     val border =
@@ -231,6 +237,7 @@ private fun MaterialThemedButton(
                     color = if (enabled) ChristmasOutline else ChristmasOutlineVariant,
                 )
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
+            isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
             halftone != null ->
                 BorderStroke(
                     width = 1.dp,
@@ -668,6 +675,7 @@ private fun FilledActionButton(
     val isCyber = backdrop is Backdrop.CyberCircuit
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
+    val isBotanical = backdrop is Backdrop.Botanical
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
     val colors =
         when {
@@ -692,6 +700,13 @@ private fun FilledActionButton(
                     disabledContainerColor = CyberpunkSurfaceContainer,
                     disabledContentColor = CyberpunkInkFaint,
                 )
+            isBotanical ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = GardenTeaBiscuit,
+                    disabledContentColor = GardenTeaInkFaint,
+                )
             else ->
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
@@ -704,6 +719,7 @@ private fun FilledActionButton(
                 isCyber && !enabled -> BorderStroke(1.dp, CyberpunkOutlineVariant)
                 isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
+                isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
                 else -> null
             }
     Button(
@@ -864,7 +880,14 @@ fun ThemedTextField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = modifier,
+            modifier =
+                if (label != null) {
+                    modifier.labelNotchBacking(
+                        outlinedColors.restingContainerColor(enabled, isError),
+                    )
+                } else {
+                    modifier
+                },
             enabled = enabled,
             readOnly = readOnly,
             textStyle = textStyle,
@@ -966,7 +989,14 @@ fun ThemedTextField(
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = modifier,
+            modifier =
+                if (label != null) {
+                    modifier.labelNotchBacking(
+                        outlinedColors.restingContainerColor(enabled, isError),
+                    )
+                } else {
+                    modifier
+                },
             enabled = enabled,
             readOnly = readOnly,
             textStyle = textStyle,
@@ -1036,6 +1066,42 @@ fun ThemedTextField(
         )
     }
 }
+
+private fun TextFieldColors.restingContainerColor(enabled: Boolean, isError: Boolean): Color =
+    when {
+        !enabled -> disabledContainerColor
+        isError -> errorContainerColor
+        else -> unfocusedContainerColor
+    }
+
+// The space an outlined text box leaves above its outline for a floating label, and how far in
+// from each end the label's notch can start.
+private val FieldLabelTopPadding = 8.dp
+private val FieldLabelNotchInset = 12.dp
+private val FieldLabelNotchDepth = 14.dp
+
+/**
+ * Fills in behind the floating label of an outlined text box. The notch that the box cuts in its
+ * outline for the label is cut out of its fill too, so on a page of another color the page shows
+ * through as a patch below the label. This paints the box's [color] there first. It draws nothing
+ * for a see-through fill, which has no patch to hide.
+ */
+private fun Modifier.labelNotchBacking(color: Color): Modifier =
+    if (color.alpha < 1f) {
+        this
+    } else {
+        drawBehind {
+            val inset = FieldLabelNotchInset.toPx()
+            val width = size.width - 2 * inset
+            if (width > 0f) {
+                drawRect(
+                    color = color,
+                    topLeft = Offset(inset, FieldLabelTopPadding.toPx()),
+                    size = Size(width, FieldLabelNotchDepth.toPx()),
+                )
+            }
+        }
+    }
 
 @Composable
 private fun effectiveFieldShape(shape: Shape): Shape {
@@ -1122,7 +1188,13 @@ private fun ComicButton(
         modifier =
             modifier
                 .then(if (enabled && pop && printed) Modifier.popStrokes(inks.pop) else Modifier)
-                .inkPanel(inks, ComicButtonShape, actualFill, pressed = pressed && enabled)
+                .inkPanel(
+                    inks,
+                    ComicButtonShape,
+                    actualFill,
+                    pressed = pressed && enabled,
+                    flat = !enabled,
+                )
                 .then(
                     if (enabled && halftone != null && printed) {
                         Modifier.clip(ComicButtonShape).halftoneEnds(halftone)
