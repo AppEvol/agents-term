@@ -1,0 +1,2 @@
+- **Removed the CI cache pruner** ([PR #555](https://github.com/AppEvol/agents-term/pull/555)):
+  - Deleted `cleanup-ci-caches.yml` and `infra prune-ci-caches`. With a single cache writer, GitHub's own eviction is enough.

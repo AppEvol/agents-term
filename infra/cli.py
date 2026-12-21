@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 
 from infra.github import wait_artifact_main
-from infra.policy.cache_prune import main as prune_ci_caches_main
 from infra.policy.change_check import main as change_check_main
 from infra.policy.ci_gate import main as ci_gate_main
 from infra.release.build_android import build_android_lint_main, build_android_unit_main, build_release_apk_main
@@ -272,7 +271,6 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
     # Policy & GitHub Actions plumbing
     "change-check": ("Detect daemon/test/docs changes and reuse verified cached binaries", change_check_main),
     "ci-gate": ("Enforce required CI workflow results for branch protection", ci_gate_main),
-    "prune-ci-caches": ("Prune redundant and stale GitHub Actions CI caches safely", prune_ci_caches_main),
     "wait-artifact": ("Wait for a GitHub Actions artifact to appear in the run API", wait_artifact_main),
     # Release & build automation
     "is-official-release": ("Check whether VERSION designates an official release build", is_official_release_main),
