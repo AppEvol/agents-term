@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra import REPO_ROOT
-from infra.release.version import format_app_version, is_official_release_build, read_app_major_minor
+from infra.release.version import (
+    format_app_version,
+    is_official_release_build,
+    read_app_major_minor,
+    resolve_version_code,
+)
 
 VERSIONED_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
 BUILD_HASH_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -283,7 +288,7 @@ def publish_releases(
         is_official = is_official_release_build(env=environ)
         github_sha = _require_env(environ, "GITHUB_SHA")
         github_run_id = _require_env(environ, "GITHUB_RUN_ID")
-        run_number_str = _require_env(environ, "GITHUB_RUN_NUMBER")
+        run_number_str = resolve_version_code(_require_env(environ, "GITHUB_RUN_NUMBER"), env=environ)
         github_repo = _require_env(environ, "GITHUB_REPOSITORY")
         _require_env(
             environ,

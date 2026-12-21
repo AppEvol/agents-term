@@ -102,6 +102,7 @@ def build_gradle_command(
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
     disable_utp_additional_test_output: bool = True,
+    smoke: bool = False,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:microbenchmark:connectedReleaseAndroidTest`."""
@@ -115,6 +116,8 @@ def build_gradle_command(
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR")
     if disable_profiling:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.profiling.mode=None")
+    if smoke:
+        cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dryRunMode.enable=true")
     cmd.extend(extra_gradle_args)
     return cmd
 
@@ -123,6 +126,7 @@ def build_am_instrument_command(
     *,
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
+    smoke: bool = False,
     class_filter: Optional[str] = None,
 ) -> List[str]:
     """Build ``adb shell am instrument -w -r`` for a prebuilt ``:microbenchmark`` test APK."""
@@ -131,6 +135,8 @@ def build_am_instrument_command(
         args["androidx.benchmark.suppressErrors"] = "EMULATOR"
     if disable_profiling:
         args["androidx.benchmark.profiling.mode"] = "None"
+    if smoke:
+        args["androidx.benchmark.dryRunMode.enable"] = "true"
     return build_instrument_command(
         MICROBENCHMARK_TEST_RUNNER,
         args=args,
@@ -158,6 +164,7 @@ def _run_prebuilt_microbenchmark(
     test_apk: Path,
     suppress_emulator_error: bool,
     disable_profiling: bool,
+    smoke: bool,
     class_filter: Optional[str],
     log_path: Path,
     junit_dir: Path,
@@ -190,6 +197,7 @@ def _run_prebuilt_microbenchmark(
     cmd = build_am_instrument_command(
         suppress_emulator_error=suppress_emulator_error,
         disable_profiling=disable_profiling,
+        smoke=smoke,
         class_filter=class_filter,
     )
     exit_code = 1
@@ -299,6 +307,7 @@ def _run_prebuilt_microbenchmark(
             case_cmd = build_am_instrument_command(
                 suppress_emulator_error=suppress_emulator_error,
                 disable_profiling=disable_profiling,
+                smoke=smoke,
                 class_filter=f"{cls}#{method}",
             )
             case_output_dir = additional_output_dir / f"recovered-{case_idx}"
@@ -377,30 +386,31 @@ def _run_prebuilt_microbenchmark(
         )
         return 1, baseline
 
-    pull_result = pull_benchmark_outputs(
-        MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-        additional_output_dir,
-        wait_fn=wait_for_device,
-    )
-    if pull_result.pulled:
-        print(f"Pulled {len(pull_result.pulled)} Jetpack Microbenchmark output file(s) via adb pull.")
     code = 0
-    if pull_result.failed:
-        for remote_path, detail in pull_result.failed:
-            print(f"ERROR: Failed to pull microbenchmark output {remote_path}: {detail}", file=sys.stderr)
-        capture_failure_diagnostics(
-            diagnostics_dir=diagnostics_dir,
-            suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
-            label="adb-pull-failure",
-            reason=f"Failed to pull {len(pull_result.failed)} microbenchmark output file(s) via adb pull",
-            baseline=baseline,
-            wait_timeout_seconds=15,
-            device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-            additional_output_dir=additional_output_dir,
-            gradle_log=log_path,
-            junit_dir=junit_dir,
+    if not smoke:
+        pull_result = pull_benchmark_outputs(
+            MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir,
+            wait_fn=wait_for_device,
         )
-        code = 1
+        if pull_result.pulled:
+            print(f"Pulled {len(pull_result.pulled)} Jetpack Microbenchmark output file(s) via adb pull.")
+        if pull_result.failed:
+            for remote_path, detail in pull_result.failed:
+                print(f"ERROR: Failed to pull microbenchmark output {remote_path}: {detail}", file=sys.stderr)
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                label="adb-pull-failure",
+                reason=f"Failed to pull {len(pull_result.failed)} microbenchmark output file(s) via adb pull",
+                baseline=baseline,
+                wait_timeout_seconds=15,
+                device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=additional_output_dir,
+                gradle_log=log_path,
+                junit_dir=junit_dir,
+            )
+            code = 1
 
     publish_junit_to_allure(
         junit_dir,
@@ -418,6 +428,7 @@ def run_android_microbenchmark(
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
     disable_utp_additional_test_output: bool = True,
+    smoke: bool = False,
     test_apk: Optional[Path] = None,
     class_filter: Optional[str] = None,
     trace_dir: Optional[Path] = None,
@@ -442,6 +453,7 @@ def run_android_microbenchmark(
                 test_apk=test_apk,
                 suppress_emulator_error=suppress_emulator_error,
                 disable_profiling=disable_profiling,
+                smoke=smoke,
                 class_filter=class_filter,
                 log_path=log_path,
                 junit_dir=junit_dir,
@@ -451,16 +463,22 @@ def run_android_microbenchmark(
                 repo_root=repo_root,
                 sleep_fn=sleep_fn,
             )
-            resolved_trace_dir = (
-                trace_dir
-                if trace_dir is not None
-                else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
-            )
-            traces = collect_benchmark_traces(additional_output_dir, resolved_trace_dir)
-            if traces:
-                print(f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}.")
+            if not smoke:
+                resolved_trace_dir = (
+                    trace_dir
+                    if trace_dir is not None
+                    else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
+                )
+                traces = collect_benchmark_traces(additional_output_dir, resolved_trace_dir)
+                if traces:
+                    print(
+                        f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}."
+                    )
             if code != 0:
                 return code
+            if smoke:
+                print("Microbenchmark smoke mode (dryRunMode=true) passed; skipping JSON output check.")
+                return 0
             json_files = find_benchmark_json_files(additional_output_dir)
             if not json_files:
                 capture_failure_diagnostics(
@@ -487,6 +505,7 @@ def run_android_microbenchmark(
             suppress_emulator_error=suppress_emulator_error,
             disable_profiling=disable_profiling,
             disable_utp_additional_test_output=disable_utp_additional_test_output,
+            smoke=smoke,
             extra_gradle_args=extra_gradle_args,
         )
         log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
@@ -585,7 +604,7 @@ def run_android_microbenchmark(
                 outputs_and_allure_handled = True
 
         if not outputs_and_allure_handled:
-            if code == 0 and disable_utp_additional_test_output:
+            if code == 0 and disable_utp_additional_test_output and not smoke:
                 pull_result = pull_benchmark_outputs(
                     MICROBENCHMARK_DEVICE_MEDIA_DIRS,
                     additional_output_dir,
@@ -621,19 +640,23 @@ def run_android_microbenchmark(
                 framework="android-junit",
                 tags=("android-microbenchmark",),
             )
-        resolved_trace_dir = (
-            trace_dir
-            if trace_dir is not None
-            else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
-        )
-        traces = collect_benchmark_traces(
-            additional_output_dir,
-            resolved_trace_dir,
-        )
-        if traces:
-            print(f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}.")
+        if not smoke:
+            resolved_trace_dir = (
+                trace_dir
+                if trace_dir is not None
+                else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
+            )
+            traces = collect_benchmark_traces(
+                additional_output_dir,
+                resolved_trace_dir,
+            )
+            if traces:
+                print(f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}.")
         if code != 0:
             return code
+        if smoke:
+            print("Microbenchmark smoke mode (dryRunMode=true) passed; skipping JSON output check.")
+            return 0
         json_files = find_benchmark_json_files(additional_output_dir)
         if not json_files:
             capture_failure_diagnostics(
@@ -686,6 +709,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Comma-separated AndroidJUnitRunner class filter (used in prebuilt-APK mode).",
     )
     parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help=(
+            "Run Jetpack Microbenchmark in single-iteration dryRunMode "
+            "(verifies correctness without timing/JSON output)."
+        ),
+    )
+    parser.add_argument(
         "--trace-dir",
         type=Path,
         default=None,
@@ -697,6 +728,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         suppress_emulator_error=not args.no_suppress_emulator,
         disable_profiling=not args.enable_profiling,
         disable_utp_additional_test_output=not args.use_utp_output_pull,
+        smoke=args.smoke,
         test_apk=args.test_apk,
         class_filter=args.class_filter,
         trace_dir=args.trace_dir,

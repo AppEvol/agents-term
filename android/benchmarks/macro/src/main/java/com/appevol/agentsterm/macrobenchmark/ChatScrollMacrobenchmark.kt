@@ -127,7 +127,7 @@ class ChatScrollMacrobenchmark {
                     ),
                 ),
             compilationMode = compilationMode,
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.WARM,
             setupBlock = {
                 launchSeededWorkspace()
@@ -194,7 +194,7 @@ class ChatScrollMacrobenchmark {
                     ),
                 ),
             compilationMode = CompilationMode.None(),
-            iterations = 3,
+            iterations = macrobenchmarkIterations(),
             startupMode = StartupMode.WARM,
             setupBlock = {
                 launchSeededWorkspace()

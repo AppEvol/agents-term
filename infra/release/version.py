@@ -109,6 +109,28 @@ def format_app_version(major_minor: str, version_code: str, sha: str) -> str:
     return f"{major_minor}.{version_code}-{sha[:7]}"
 
 
+def resolve_version_code(raw_number: str, env: Optional[Mapping[str, str]] = None) -> str:
+    """Resolve a monotonic Android ``versionCode`` by adding optional ``APP_VERSION_CODE_OFFSET``."""
+    try:
+        base = int(str(raw_number).strip(), 10)
+    except ValueError as exc:
+        raise ValueError(f"Invalid version code / run number {raw_number!r}") from exc
+    if base < 1:
+        raise ValueError(f"Version code / run number must be >= 1 (got {base})")
+
+    environ = os.environ if env is None else env
+    raw_offset = str(environ.get("APP_VERSION_CODE_OFFSET") or "").strip()
+    if not raw_offset:
+        return str(base)
+    try:
+        offset = int(raw_offset, 10)
+    except ValueError as exc:
+        raise ValueError(f"Invalid APP_VERSION_CODE_OFFSET {raw_offset!r}") from exc
+    if offset < 0:
+        raise ValueError(f"APP_VERSION_CODE_OFFSET must be >= 0 (got {offset})")
+    return str(base + offset)
+
+
 def _append_kv_file(path: Path, lines: Sequence[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:

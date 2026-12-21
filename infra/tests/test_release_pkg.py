@@ -1959,5 +1959,23 @@ class DockerVmRunnerTest(unittest.TestCase):
         self.assertLess(copy_idx, docker_log.index("rm -f agentsterm-ci-vm"))
 
 
+class VersionCodeOffsetTest(unittest.TestCase):
+    def test_resolve_version_code_adds_non_negative_offset_and_validates_inputs(self) -> None:
+        self.assertEqual(version.resolve_version_code("2", env={}), "2")
+        self.assertEqual(version.resolve_version_code("2", env={"APP_VERSION_CODE_OFFSET": "1400"}), "1402")
+        self.assertEqual(version.resolve_version_code("5", env={"APP_VERSION_CODE_OFFSET": "0"}), "5")
+        with self.assertRaises(ValueError):
+            version.resolve_version_code("0", env={})
+        with self.assertRaises(ValueError):
+            version.resolve_version_code("2", env={"APP_VERSION_CODE_OFFSET": "-1"})
+        with self.assertRaises(ValueError):
+            version.resolve_version_code("2", env={"APP_VERSION_CODE_OFFSET": "abc"})
+
+    def test_main_release_workflow_sets_consistent_version_code_offset(self) -> None:
+        main_rel = (REPO_ROOT / ".github" / "workflows" / "main_release.yml").read_text(encoding="utf-8")
+        self.assertIn("APP_VERSION_CODE_OFFSET: '1400'", main_rel)
+        self.assertIn("version_code_offset: '1400'", main_rel)
+
+
 if __name__ == "__main__":
     unittest.main()

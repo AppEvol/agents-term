@@ -479,6 +479,7 @@ jobs:
     with:
       capture_micro_traces: false
       run_microbenchmarks: ${{ needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
+      smoke_mode: true
 
   allure-report:
     name: Allure 3 Test Report

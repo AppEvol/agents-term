@@ -2312,7 +2312,7 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         self.assertIn("--test-apk baseline-profile-apks/macrobenchmark-benchmarkProfile.apk", bp_gen_block)
         bp_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "baseline-profile-generate")
         expected_bp_methods = set(all_macro_tests[android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS])
-        self.assertEqual(len(bp_shards), len(expected_bp_methods))
+        self.assertEqual(len(bp_shards), 2, "Expected Baseline Profile generation to run across 2 balanced shards")
         covered_bp_methods: List[str] = []
         for shard in bp_shards:
             raw_filter = shard.get("class_filter", "")
@@ -2445,6 +2445,131 @@ class BenchmarkWorkflowShardingTests(unittest.TestCase):
         extra = covered_set - expected_classes
         self.assertEqual(missing, set(), f"Microbenchmark class(es) missing from shards: {sorted(missing)}")
         self.assertEqual(extra, set(), f"Unknown microbenchmark class(es) in shards: {sorted(extra)}")
+
+    def test_smoke_mode_shards_cover_all_benchmarks_and_workflow_wiring(self) -> None:
+        all_macro_tests = _discover_kotlin_benchmark_tests(self.MACRO_SRC_DIR)
+        expected_macro: Set[Tuple[str, str]] = {
+            (cls, method)
+            for cls, methods in all_macro_tests.items()
+            if cls != android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS
+            for method in methods
+        }
+
+        micro_smoke_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "android-microbenchmark-smoke")
+        self.assertIn("if: inputs.run_microbenchmarks && inputs.smoke_mode", micro_smoke_block)
+        self.assertIn("needs: [microbenchmark-build]", micro_smoke_block)
+        self.assertIn("upload-app-traces: 'false'", micro_smoke_block)
+        self.assertIn("--smoke", micro_smoke_block)
+        self.assertNotIn("--class-filter", micro_smoke_block)
+
+        macro_smoke_block = _extract_workflow_job_block(self.WORKFLOW_PATH, "android-macrobenchmark-smoke")
+        self.assertIn("if: inputs.smoke_mode", macro_smoke_block)
+        self.assertIn("needs: [macrobenchmark-build]", macro_smoke_block)
+        self.assertIn("upload-app-traces: 'false'", macro_smoke_block)
+        self.assertIn("--smoke", macro_smoke_block)
+
+        smoke_shards = _parse_workflow_matrix_shards(self.WORKFLOW_PATH, "android-macrobenchmark-smoke")
+        self.assertEqual(len(smoke_shards), 2, "Expected macrobenchmark smoke mode to run across 2 shards")
+        covered_list: List[Tuple[str, str]] = []
+        for shard in smoke_shards:
+            raw_filter = shard.get("class_filter", "")
+            self.assertTrue(raw_filter)
+            for token in (part.strip() for part in raw_filter.split(",") if part.strip()):
+                self.assertNotEqual(token.split("#", 1)[0], android_macrobenchmark.BASELINE_PROFILE_TEST_CLASS)
+                if "#" in token:
+                    cls, method = token.split("#", 1)
+                    covered_list.append((cls, method))
+                else:
+                    for method in all_macro_tests[token]:
+                        covered_list.append((token, method))
+        duplicates = [case for case in covered_list if covered_list.count(case) > 1]
+        self.assertEqual(duplicates, [], f"Duplicate macrobenchmark smoke test(s): {sorted(set(duplicates))}")
+        self.assertEqual(set(covered_list), expected_macro)
+
+        micro_report = _extract_workflow_job_block(self.WORKFLOW_PATH, "microbenchmark-report")
+        self.assertIn("if: inputs.run_microbenchmarks && !inputs.smoke_mode", micro_report)
+        macro_report = _extract_workflow_job_block(self.WORKFLOW_PATH, "macrobenchmark-report")
+        self.assertIn("if: '!inputs.smoke_mode'", macro_report)
+
+        bsq_block = _extract_workflow_job_block(
+            REPO_ROOT / ".github" / "workflows" / "batch_submit_queue.yml", "android-benchmarks"
+        )
+        self.assertIn("smoke_mode: true", bsq_block)
+        main_bench_block = _extract_workflow_job_block(
+            REPO_ROOT / ".github" / "workflows" / "main_benchmarks.yml", "android-benchmarks"
+        )
+        self.assertIn("smoke_mode: false", main_bench_block)
+        main_rel_block = _extract_workflow_job_block(
+            REPO_ROOT / ".github" / "workflows" / "main_release.yml", "android-benchmarks"
+        )
+        self.assertIn("smoke_mode: false", main_rel_block)
+
+    def test_smoke_flags_emit_expected_instrumentation_arguments(self) -> None:
+        micro_am = android_microbenchmark.build_am_instrument_command(smoke=True)
+        self.assertIn("androidx.benchmark.dryRunMode.enable", micro_am)
+        self.assertIn("true", micro_am)
+        micro_gradle = android_microbenchmark.build_gradle_command(smoke=True)
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.dryRunMode.enable=true", micro_gradle
+        )
+
+        macro_am = android_macrobenchmark.build_am_instrument_command(smoke=True)
+        self.assertIn("agentsterm.benchmarkSmoke", macro_am)
+        self.assertIn("agentsterm.macrobenchmarkIterations", macro_am)
+        macro_gradle = android_macrobenchmark.build_gradle_command(smoke=True)
+        self.assertIn("-Pandroid.testInstrumentationRunnerArguments.agentsterm.benchmarkSmoke=true", macro_gradle)
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.agentsterm.macrobenchmarkIterations=1", macro_gradle
+        )
+
+    def test_prebuilt_microbenchmark_smoke_succeeds_without_json_and_publishes_allure(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentsterm-micro-smoke-") as tmp_str:
+            tmp_root = Path(tmp_str)
+            test_apk = tmp_root / "microbenchmark-release-androidTest.apk"
+            test_apk.write_bytes(b"fake-apk")
+            parsed = android_instrument.InstrumentationParseResult(
+                cases={
+                    (
+                        "com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark",
+                        "parseRichChatReply",
+                    ): android_benchmark_retries.BenchmarkCaseResult(
+                        case=("com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark", "parseRichChatReply"),
+                        status="passed",
+                        detail="",
+                    )
+                },
+                durations_seconds={
+                    ("com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark", "parseRichChatReply"): 0.2
+                },
+                in_flight=(),
+                final_code=-1,
+                result_summary="",
+            )
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_microbenchmark, "wait_for_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "install_microbenchmark_apk"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+                )
+                stream_mock = stack.enter_context(
+                    mock.patch.object(
+                        android_microbenchmark, "stream_instrument_command", return_value=(0, "OK", parsed)
+                    )
+                )
+                pull_mock = stack.enter_context(mock.patch.object(android_microbenchmark, "pull_benchmark_outputs"))
+                rc = android_microbenchmark.run_android_microbenchmark(
+                    smoke=True,
+                    test_apk=test_apk,
+                    repo_root=tmp_root,
+                )
+            self.assertEqual(rc, 0)
+            cmd = stream_mock.call_args.args[0]
+            self.assertIn("androidx.benchmark.dryRunMode.enable", cmd)
+            pull_mock.assert_not_called()
+            allure_files = list((tmp_root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
+            self.assertEqual(len(allure_files), 1)
 
     def test_fetch_remote_text_enforces_scheme_and_byte_cap(self) -> None:
         import http.server

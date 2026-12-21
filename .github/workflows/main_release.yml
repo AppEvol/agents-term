@@ -22,6 +22,11 @@ concurrency:
 permissions:
   contents: read
 
+# Keep Android versionCode and release tag numbers monotonically increasing above
+# the final legacy ci.yml run_number (1396) after splitting into main_release.yml.
+env:
+  APP_VERSION_CODE_OFFSET: '1400'
+
 jobs:
   # Keep static-checks ungated so static-checks-* and cargo-static caches stay
   # warm on main in parallel with change-check.
@@ -524,6 +529,7 @@ jobs:
     with:
       capture_micro_traces: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
       run_microbenchmarks: ${{ needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
+      smoke_mode: false
 
   allure-report:
     name: Allure 3 Test Report
@@ -725,6 +731,7 @@ jobs:
     with:
       source_run_id: ${{ needs.change-check.outputs.reuse_merge_group_run_id }}
       has_reused_baseline_profile: ${{ needs.change-check.outputs.has_reused_baseline_profile == 'true' }}
+      version_code_offset: '1400'
     secrets: inherit
 
   # Runs last so it sees every other job. Reporting only: not part of ci-gate,

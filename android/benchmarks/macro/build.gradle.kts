@@ -31,6 +31,7 @@ android {
 dependencies {
     implementation(libs.androidx.benchmark.macro.junit4)
     implementation(libs.androidx.junit)
+    implementation(libs.androidx.test.monitor)
     implementation(libs.androidx.uiautomator)
     implementation(libs.junit)
     runtimeOnly(libs.androidx.runner)

@@ -13,6 +13,11 @@ on:
         type: boolean
         required: false
         default: false
+      version_code_offset:
+        description: Optional non-negative integer offset added to github.run_number for monotonic Android versionCode/tags
+        type: string
+        required: false
+        default: '0'
     secrets:
       RELEASE_KEYSTORE_BASE64:
         description: Base64-encoded official release signing keystore
@@ -101,6 +106,7 @@ jobs:
         if: steps.official.outputs.official == 'true'
         env:
           APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_CODE_OFFSET: ${{ inputs.version_code_offset }}
           GITHUB_SHA_FULL: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AGENTSTERM_BASELINE_PROFILE_DIR: ${{ github.workspace }}/android/app/build/generated/ci-baseline-profile
@@ -189,5 +195,6 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          APP_VERSION_CODE_OFFSET: ${{ inputs.version_code_offset }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python3 -W error::ResourceWarning -m infra publish-releases
