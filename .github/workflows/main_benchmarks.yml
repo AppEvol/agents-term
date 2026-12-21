@@ -45,6 +45,7 @@ jobs:
       capture_micro_traces: ${{ github.event_name != 'workflow_dispatch' || inputs.capture_micro_traces }}
       run_microbenchmarks: ${{ github.event_name != 'workflow_dispatch' || inputs.run_microbenchmarks }}
       smoke_mode: false
+      cache_read_only: true
 
   publish-benchmark-pages:
     name: Publish Benchmark Results to GitHub Pages
