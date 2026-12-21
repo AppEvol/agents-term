@@ -133,10 +133,11 @@ class ChatScrollMacrobenchmark {
                 launchSeededWorkspace()
             },
         ) {
+            val smoke = isBenchmarkSmokeMode()
             val list = requireChatList()
             // Chat opens pinned at the bottom: fling UP toward earlier messages through dense
             // inline code chips, long bullet lists, tables, code blocks, and collapsed tool runs.
-            repeat(2) {
+            repeat(if (smoke) 1 else 2) {
                 list.fling(Direction.UP)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
@@ -146,10 +147,12 @@ class ChatScrollMacrobenchmark {
                 header.click()
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
-            list.fling(Direction.UP)
-            device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+            if (!smoke) {
+                list.fling(Direction.UP)
+                device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+            }
             // Fling back DOWN toward the latest turn.
-            repeat(2) {
+            repeat(if (smoke) 1 else 2) {
                 list.fling(Direction.DOWN)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
@@ -202,14 +205,19 @@ class ChatScrollMacrobenchmark {
         ) {
             // Switch across chat tabs AND through the interactive PTY tab (`bench-tab-pty`) back
             // to chat so Chat -> PTY -> Chat InlineTextCache invalidation (#324) is captured.
-            for (tabId in
-                listOf(
-                    "bench-tab-2",
-                    "bench-tab-pty",
-                    "bench-tab-1",
-                    "bench-tab-3",
-                    "bench-tab-1",
-                )) {
+            val tabSequence =
+                if (isBenchmarkSmokeMode()) {
+                    listOf("bench-tab-2", "bench-tab-pty", "bench-tab-1")
+                } else {
+                    listOf(
+                        "bench-tab-2",
+                        "bench-tab-pty",
+                        "bench-tab-1",
+                        "bench-tab-3",
+                        "bench-tab-1",
+                    )
+                }
+            for (tabId in tabSequence) {
                 val tabButton =
                     checkNotNull(findQuickTab(tabId, UI_WAIT_TIMEOUT_MS)) {
                         val stripB = device.findObject(By.res("quick_tab_strip"))?.visibleBounds

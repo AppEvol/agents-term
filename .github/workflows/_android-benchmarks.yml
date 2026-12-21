@@ -435,12 +435,12 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - id: baseline-profile-and-scroll
-            label: Scroll & Baseline Profile
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile
-          - id: tab-switch-stream-pty
-            label: Tab Switch, Stream, PTY & Startup
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+          - id: scroll-startup-pty-newtab
+            label: Scroll, Startup, PTY & New Tab
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartupWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScrollWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTabWithBaselineProfile,com.appevol.agentsterm.macrobenchmark.PtyTerminalMacrobenchmark,com.appevol.agentsterm.macrobenchmark.NewTabMacrobenchmark#openNewTabSheetAndCreateTab,com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark#coldStartup
+          - id: tab-switch-and-streaming
+            label: Tab Switch & Streaming
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark
 
     steps:
       - name: Checkout repository
