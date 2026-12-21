@@ -89,12 +89,34 @@ runs:
       shell: bash
       run: scripts/install-android-sdk.sh
 
+    # Run setup-gradle BEFORE any actions/cache step that writes inside ~/.gradle.
+    # setup-gradle skips restoring (and later saving) its entire Gradle User Home
+    # cache if ~/.gradle already exists on disk.
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      with:
+        gradle-version: 9.9.3
+        # Keep Gradle caches read-only on PRs and ephemeral merge_group refs.
+        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
     # Single shared Gradle dependency artifact cache saved only on main by the
     # canonical caller (cache-robolectric == 'true', i.e. android-build-and-unit)
-    # and restored read-only with restore-keys fallback by all other Android jobs.
-    # Placed before setup-gradle so modules-2/files-2.1 is already warm if
-    # setup-gradle's exact-key gradle-dependencies-v1 entry was evicted, and so
-    # setup-gradle's LIFO post-step cleans stale files before actions/cache saves.
+    # and restored read-only with restore-keys fallback by other Android jobs
+    # only when setup-gradle did not already restore modules-2/files-2.1.
+    - name: Check whether Gradle dependency modules are already restored
+      id: gradle_modules_present
+      if: >-
+        !(github.ref == 'refs/heads/main' &&
+          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true')))
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ -d "${HOME}/.gradle/caches/modules-2/files-2.1" ] && [ -n "$(ls -A "${HOME}/.gradle/caches/modules-2/files-2.1" 2>/dev/null)" ]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=false" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Cache Gradle dependency modules (shared fallback)
       if: >-
         github.ref == 'refs/heads/main' &&
@@ -109,20 +131,14 @@ runs:
     - name: Restore Gradle dependency modules (read-only fallback)
       if: >-
         !(github.ref == 'refs/heads/main' &&
-          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true')))
+          (inputs.cache-gradle-dependencies == 'true' || (inputs.cache-gradle-dependencies == '' && inputs.cache-robolectric == 'true'))) &&
+        steps.gradle_modules_present.outputs.present != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.gradle/caches/modules-2/files-2.1
         key: gradle-modules-v1-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'android/build-logic/settings.gradle.kts', 'android/**/build.gradle.kts') }}
         restore-keys: |
           gradle-modules-v1-${{ runner.os }}-
-
-    - name: Set up Gradle
-      uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
-      with:
-        gradle-version: 9.9.3
-        # Keep Gradle caches read-only on PRs and ephemeral merge_group refs.
-        cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
     - name: Cache Robolectric android-all jars
       if: inputs.cache-robolectric == 'true' && github.ref == 'refs/heads/main'

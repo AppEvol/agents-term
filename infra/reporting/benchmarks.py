@@ -766,7 +766,9 @@ def process_ci_benchmarks(
     should_fetch_history = cfg.get("BENCHMARK_FETCH_HISTORY") or ""
     if not should_fetch_history:
         should_fetch_history = (
-            "true" if (gh_ref == "refs/heads/main" and gh_event in ("push", "workflow_dispatch")) else "false"
+            "true"
+            if (gh_ref == "refs/heads/main" and gh_event in ("push", "workflow_dispatch", "schedule"))
+            else "false"
         )
 
     if is_macro:

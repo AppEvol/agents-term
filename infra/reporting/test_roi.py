@@ -198,6 +198,21 @@ def ingest_outcomes(state: Dict[str, Any], runs: Sequence[Mapping[str, Any]]) ->
             if not state["newest_run_at"] or recorded_at > state["newest_run_at"]:
                 state["newest_run_at"] = recorded_at
 
+        raw_reused = run.get("reused_from_run_id")
+        is_reused = isinstance(raw_reused, int) and not isinstance(raw_reused, bool) and raw_reused > 0
+        if is_reused:
+            if is_main:
+                for entry in _as_list(run.get("tests")):
+                    if not isinstance(entry, list) or len(entry) < 5:
+                        continue
+                    hid = str(entry[0])
+                    if not hid:
+                        continue
+                    main_tests[hid] = recorded_at or main_tests.get(hid, "")
+                    if hid in test_stats:
+                        test_stats[hid]["on_main"] = True
+            continue
+
         suites_map = _as_mapping(run.get("suites"))
         outage_suites = _suite_outages_in_run(suites_map)
 

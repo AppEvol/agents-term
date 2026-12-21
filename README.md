@@ -1,6 +1,6 @@
 # AgentsTerm
 
-[![AgentsTerm CI](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml)
+[![Main Release](https://github.com/AppEvol/agents-term/actions/workflows/main_release.yml/badge.svg?branch=main)](https://github.com/AppEvol/agents-term/actions/workflows/main_release.yml)
 [![CI Avg (5 runs)](https://appevol.github.io/agents-term/badges/ci-runtime.svg)](https://appevol.github.io/agents-term/ci-runtime.html)
 [![Tests](https://appevol.github.io/agents-term/badges/tests.svg)](https://appevol.github.io/agents-term/)
 [![Recovered on Retry](https://appevol.github.io/agents-term/badges/recovered.svg)](https://appevol.github.io/agents-term/flakiness.html)

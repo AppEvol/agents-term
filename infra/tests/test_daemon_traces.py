@@ -419,6 +419,117 @@ class StageDaemonTracesTest(unittest.TestCase):
             server.server_close()
             thread.join(timeout=5)
 
+    def test_cli_source_run_id_and_local_carry_over(self) -> None:
+        _write(self.artifacts / "daemon-traces-rust-tests" / "rust-tests" / "t" / "new.pftrace", b"new-data")
+        prev_dir = self.tmp / "prev-traces"
+        _write(prev_dir / "app-macrobenchmark" / "macro.perfetto-trace", b"prev-macro")
+        outside = self.tmp / "outside.pftrace"
+        _write(outside, b"secret")
+        link_path = prev_dir / "app-macrobenchmark" / "escape.pftrace"
+        link_path.symlink_to(outside)
+        prev_index = prev_dir / "index.json"
+        prev_index.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "suites": [
+                        {
+                            "suite": "app-macrobenchmark",
+                            "run_id": "100",
+                            "run_url": "https://github.com/o/r/actions/runs/100",
+                            "commit": "1111111",
+                            "recorded_at": "2026-11-29T10:00:00Z",
+                            "files": [
+                                {"path": "macro.perfetto-trace", "bytes": 10},
+                                {"path": "escape.pftrace", "bytes": 6},
+                                {"path": "../outside.pftrace", "bytes": 6},
+                            ],
+                        },
+                        {
+                            "suite": "rust-tests",
+                            "run_id": "100",
+                            "files": [{"path": "old.pftrace", "bytes": 3}],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        summary = self.tmp / "source-summary.md"
+        env = {
+            **os.environ,
+            "GITHUB_RUN_ID": "999",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": "abcdef1234567890",
+            "GITHUB_STEP_SUMMARY": str(summary),
+        }
+
+        def fail_fetch(_url: str) -> Optional[bytes]:
+            raise AssertionError("HTTP fetch must not be called when local carry-over is configured")
+
+        with mock.patch.object(daemon_traces, "fetch_url", side_effect=fail_fetch):
+            manifest = daemon_traces.stage_traces(
+                self.artifacts,
+                self.out,
+                pages_url=PAGES_URL,
+                run={**RUN, "run_id": "555", "run_url": "https://github.com/o/r/actions/runs/555"},
+                previous_index_file=prev_index,
+                previous_traces_dir=prev_dir,
+            )
+        by_suite = {s["suite"]: s for s in manifest["suites"]}
+        self.assertEqual(sorted(by_suite), ["app-macrobenchmark", "rust-tests"])
+        self.assertEqual(by_suite["rust-tests"]["run_id"], "555")
+        self.assertEqual(by_suite["app-macrobenchmark"]["run_id"], "100")
+        self.assertEqual([f["path"] for f in by_suite["app-macrobenchmark"]["files"]], ["macro.perfetto-trace"])
+        self.assertFalse((self.out / "app-macrobenchmark" / "escape.pftrace").exists())
+
+        with self.assertRaises(ValueError):
+            daemon_traces.stage_traces(
+                self.artifacts,
+                prev_dir,
+                pages_url=PAGES_URL,
+                run=RUN,
+                previous_index_file=prev_index,
+                previous_traces_dir=prev_dir,
+            )
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "infra",
+                "stage-perfetto-traces",
+                "--artifacts-dir",
+                str(self.artifacts),
+                "--output-dir",
+                str(self.out),
+                "--pages-url",
+                PAGES_URL,
+                "--recorded-at",
+                "2026-11-30T20:00:00Z",
+                "--source-run-id",
+                "555",
+                "--previous-index-file",
+                str(prev_index),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        cli_manifest = json.loads((self.out / "index.json").read_text(encoding="utf-8"))
+        cli_by_suite = {s["suite"]: s for s in cli_manifest["suites"]}
+        self.assertEqual(cli_by_suite["rust-tests"]["run_id"], "555")
+        self.assertEqual(cli_by_suite["rust-tests"]["run_url"], "https://github.com/o/r/actions/runs/555")
+        self.assertEqual(cli_by_suite["app-macrobenchmark"]["run_id"], "100")
+        summary_text = summary.read_text(encoding="utf-8")
+        self.assertIn("this run", summary_text)
+        self.assertIn("run 100", summary_text)
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/o/r/actions/runs/555", page)
+        self.assertEqual(page.count("carried over from an earlier run"), 1)
+
     def test_cli_entrypoint_creates_missing_parent_dir_for_step_summary(self) -> None:
         _write(self.artifacts / "daemon-traces-rust-tests" / "rust-tests" / "t" / "a.pftrace", b"abc")
         nested_summary = self.tmp / "nested" / "dir" / "summary.md"

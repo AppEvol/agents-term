@@ -90,6 +90,29 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
         allow_skipped=env.get("RUN_DAEMON_VM_E2E", "") == "false",
     )
 
+    # Fast debug APK packaging runs on `main` when reusing verified `merge_group` CI for an
+    # Android release push. Fail closed if reuse mode claims an Android release without
+    # enabling `package-debug-apk`, so both `android-build-and-unit` and `package-debug-apk`
+    # can never be skipped together.
+    run_debug_apk_package = env.get("RUN_DEBUG_APK_PACKAGE", "false")
+    if (
+        env.get("REUSE_VERIFIED_CI", "") == "true"
+        and env.get("PUBLISH_ANDROID_RELEASE", "") == "true"
+        and run_debug_apk_package != "true"
+    ):
+        failures.append(
+            "FAIL: package-debug-apk must run when REUSE_VERIFIED_CI=true and "
+            f"PUBLISH_ANDROID_RELEASE=true (RUN_DEBUG_APK_PACKAGE={run_debug_apk_package})"
+        )
+
+    if run_debug_apk_package == "true":
+        check("package-debug-apk", "PACKAGE_DEBUG_APK", allow_skipped=False)
+    elif run_debug_apk_package in ("false", ""):
+        if "PACKAGE_DEBUG_APK" in env:
+            check("package-debug-apk", "PACKAGE_DEBUG_APK", allow_skipped=True)
+    else:
+        check("package-debug-apk", "PACKAGE_DEBUG_APK", allow_skipped=False)
+
     return failures
 
 

@@ -34,7 +34,7 @@
 # The linters used by scripts/static-checks.sh are not installed here: that
 # script downloads its own pinned copies on first use.
 #
-# Keep the versions below in step with .github/workflows/ci.yml.
+# Keep the versions below in step with .github/workflows/batch_submit_queue.yml and main_release.yml.
 set -euo pipefail
 
 GRADLE_VERSION=9.9.3
@@ -44,7 +44,7 @@ ANDROID_BUILD_TOOLS="build-tools;36.0.0"
 ANDROID_NDK="ndk;29.0.14206865"
 ANDROID_CMDLINE_TOOLS_BUILD=13114758
 ANDROID_CMDLINE_TOOLS_SHA256=7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee
-# The image the emulator job in ci.yml runs (api-level, target, arch).
+# The image the emulator jobs in batch_submit_queue.yml and main_release.yml run (api-level, target, arch).
 ANDROID_EMULATOR_IMAGE="system-images;android-35;google_apis;x86_64"
 ANDROID_EMULATOR_AVD=agentsterm-api35
 ANDROID_EMULATOR_DEVICE=pixel_6

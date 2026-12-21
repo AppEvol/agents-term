@@ -7,10 +7,10 @@ import concurrent.futures
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.error
 import urllib.request
@@ -22,6 +22,7 @@ from infra.reporting.badges import render_svg_badge
 from infra.reporting.merger import merge_results
 from infra.reporting.metrics import format_duration_ms
 from infra.reporting.outcomes import OUTCOMES_FILENAME, extract_run_outcomes, parse_pr_number
+from infra.reporting.pages_site import download_and_unpack_pages_bundle
 from infra.reporting.test_roi import (
     build_roi_report,
     empty_state,
@@ -32,11 +33,11 @@ from infra.reporting.test_roi import (
 from infra.reporting.test_roi_page import write_test_roi_page
 
 DEFAULT_WORKFLOW = "ci.yml"
+DEFAULT_WORKFLOWS: Tuple[str, ...] = ("batch_submit_queue.yml", "main_release.yml", "ci.yml")
 DEFAULT_OUTPUT_DIR = "test-roi-results"
 DEFAULT_MAX_RUNS = 50
 DEFAULT_MAX_PAGES = 3
 OUTCOMES_ARTIFACT_NAME = "test-outcomes"
-PAGES_ARTIFACT_NAME = "github-pages"
 GH_CURRENT_REPO = "{owner}/{repo}"
 
 STATE_FILENAME = "test-roi-state.json"
@@ -122,33 +123,90 @@ def load_local_state(path: Optional[Path]) -> Dict[str, Any]:
     return normalize_state(parsed)
 
 
+def normalize_workflows(
+    *,
+    workflow: Optional[str] = None,
+    workflows: Optional[Sequence[str]] = None,
+) -> Tuple[str, ...]:
+    """Resolve repeatable/comma-separated workflow filenames, defaulting to ``DEFAULT_WORKFLOWS``."""
+    raw_items: Sequence[str]
+    if workflows is not None:
+        raw_items = workflows
+    elif workflow is not None:
+        raw_items = (workflow,)
+    else:
+        return DEFAULT_WORKFLOWS
+
+    resolved: List[str] = []
+    seen: Set[str] = set()
+    for item in raw_items:
+        for part in str(item).split(","):
+            name = part.strip()
+            if name and name not in seen:
+                seen.add(name)
+                resolved.append(name)
+    return tuple(resolved) if resolved else DEFAULT_WORKFLOWS
+
+
+def _is_not_found_error(detail: str) -> bool:
+    lowered = detail.lower()
+    return re.search(r"\b404\b", lowered) is not None or "not found" in lowered
+
+
 def fetch_recent_runs(
     repo: str,
     *,
     workflow: str = DEFAULT_WORKFLOW,
+    workflows: Optional[Sequence[str]] = None,
     max_pages: int = DEFAULT_MAX_PAGES,
     run_cmd: CommandRunner = _default_run_text,
 ) -> List[Dict[str, Any]]:
-    """Fetch recent completed workflow runs for ``workflow``."""
+    """Fetch recent completed workflow runs across one or more workflow files, deduped and sorted newest-first."""
+    target_workflows = normalize_workflows(workflow=workflow, workflows=workflows)
     runs: List[Dict[str, Any]] = []
-    for page in range(1, max(1, max_pages) + 1):
-        payload = _gh_json(
-            f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=100&status=completed&page={page}",
-            run_cmd,
-        )
-        batch = payload.get("workflow_runs") if isinstance(payload, Mapping) else None
-        if not isinstance(batch, list) or not batch:
-            break
-        for item in batch:
-            if not isinstance(item, dict):
-                continue
-            if item.get("event") not in TRACKED_EVENTS:
-                continue
-            if item.get("conclusion") in SKIPPED_CONCLUSIONS:
-                continue
+    seen_ids: Set[int] = set()
+    errors: List[str] = []
+    succeeded = 0
+
+    for wf in target_workflows:
+        wf_runs: List[Dict[str, Any]] = []
+        try:
+            for page in range(1, max(1, max_pages) + 1):
+                payload = _gh_json(
+                    f"repos/{repo}/actions/workflows/{wf}/runs?per_page=100&status=completed&page={page}",
+                    run_cmd,
+                )
+                batch = payload.get("workflow_runs") if isinstance(payload, Mapping) else None
+                if not isinstance(batch, list) or not batch:
+                    break
+                for item in batch:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("event") not in TRACKED_EVENTS:
+                        continue
+                    if item.get("conclusion") in SKIPPED_CONCLUSIONS:
+                        continue
+                    wf_runs.append(item)
+                if len(batch) < 100:
+                    break
+        except RuntimeError as exc:
+            errors.append(f"{wf}: {exc}")
+            if not _is_not_found_error(str(exc)):
+                print(f"Warning: failed fetching runs for workflow {wf}: {exc}", file=sys.stderr)
+            continue
+        succeeded += 1
+        for item in wf_runs:
+            run_id = int(item.get("id") or 0)
+            if run_id > 0:
+                if run_id in seen_ids:
+                    continue
+                seen_ids.add(run_id)
             runs.append(item)
-        if len(batch) < 100:
-            break
+
+    if succeeded == 0 and errors:
+        raise RuntimeError(f"Failed fetching workflow runs for all configured workflows: {'; '.join(errors)}")
+
+    runs.sort(key=lambda item: (str(item.get("created_at") or ""), int(item.get("id") or 0)), reverse=True)
     return runs
 
 
@@ -268,6 +326,7 @@ def fetch_unseen_outcomes(
     seen_keys: Set[str],
     *,
     workflow: str = DEFAULT_WORKFLOW,
+    workflows: Optional[Sequence[str]] = None,
     max_runs: int = DEFAULT_MAX_RUNS,
     max_pages: int = DEFAULT_MAX_PAGES,
     backfill_allure: bool = False,
@@ -275,7 +334,7 @@ def fetch_unseen_outcomes(
     run_bytes: BytesCommandRunner = _default_run_bytes,
 ) -> List[Dict[str, Any]]:
     """Fetch ``test-outcomes`` (or backfilled Allure) snapshots for completed runs not yet in ``seen_keys``."""
-    runs = fetch_recent_runs(repo, workflow=workflow, max_pages=max_pages, run_cmd=run_cmd)
+    runs = fetch_recent_runs(repo, workflow=workflow, workflows=workflows, max_pages=max_pages, run_cmd=run_cmd)
     collected: List[Dict[str, Any]] = []
     inspected = 0
 
@@ -432,45 +491,10 @@ def overlay_roi_into_pages_bundle(
     run_bytes: BytesCommandRunner = _default_run_bytes,
 ) -> bool:
     """Download the latest ``github-pages`` artifact from ``main`` and overlay ROI outputs onto it."""
-    payload = _gh_json(f"repos/{repo}/actions/artifacts?name={PAGES_ARTIFACT_NAME}&per_page=10", run_cmd)
-    artifacts = payload.get("artifacts") if isinstance(payload, Mapping) else None
-    candidate = None
-    for art in artifacts if isinstance(artifacts, list) else []:
-        if not isinstance(art, Mapping) or art.get("expired"):
-            continue
-        wf_run = art.get("workflow_run")
-        branch = str(wf_run.get("head_branch") or "") if isinstance(wf_run, Mapping) else ""
-        if branch and branch != "main":
-            continue
-        candidate = art
-        break
-
-    if candidate is None:
+    art_id = download_and_unpack_pages_bundle(repo, pages_out_dir, run_cmd=run_cmd, run_bytes=run_bytes)
+    if art_id is None:
         print("No existing non-expired github-pages artifact on main; skipping Pages overlay.")
         return False
-
-    art_id = int(candidate.get("id") or 0)
-    raw_zip = _gh_download_zip(repo, art_id, run_bytes)
-
-    if pages_out_dir.exists():
-        shutil.rmtree(pages_out_dir)
-    pages_out_dir.mkdir(parents=True, exist_ok=True)
-
-    with tempfile.TemporaryDirectory(prefix="agentsterm-pages-overlay-") as tmp:
-        unpack_dir = Path(tmp) / "zip"
-        unpack_dir.mkdir()
-        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
-            zf.extractall(unpack_dir)
-        tar_path = unpack_dir / "artifact.tar"
-        if tar_path.is_file():
-            with tarfile.open(tar_path, "r:*") as tf:
-                extract_kwargs: Dict[str, Any] = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
-                tf.extractall(pages_out_dir, **extract_kwargs)
-        else:
-            shutil.copytree(unpack_dir, pages_out_dir, dirs_exist_ok=True)
-
-    if not (pages_out_dir / "index.html").is_file():
-        raise RuntimeError(f"Downloaded github-pages artifact {art_id} is missing index.html")
 
     for filename in (STATE_FILENAME, REPORT_FILENAME, EVENTS_JSONL_FILENAME, HTML_FILENAME):
         src = roi_dir / filename
@@ -493,7 +517,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("GITHUB_REPOSITORY") or GH_CURRENT_REPO,
         help="owner/repo (defaults to $GITHUB_REPOSITORY or current checkout).",
     )
-    parser.add_argument("--workflow", default=DEFAULT_WORKFLOW, help="Workflow filename to query (default: ci.yml).")
+    parser.add_argument(
+        "--workflow",
+        action="append",
+        default=None,
+        help=(
+            f"Workflow filename(s) to query (repeatable or comma-separated; default: {', '.join(DEFAULT_WORKFLOWS)})."
+        ),
+    )
     parser.add_argument(
         "--pages-url",
         default=os.environ.get("TEST_ROI_PAGES_URL") or "",
@@ -574,7 +605,7 @@ def main(
             fetched = fetch_unseen_outcomes(
                 args.repo,
                 seen,
-                workflow=args.workflow,
+                workflows=normalize_workflows(workflows=args.workflow),
                 max_runs=args.max_runs,
                 max_pages=args.max_pages,
                 backfill_allure=args.backfill_allure,

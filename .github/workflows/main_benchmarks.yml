@@ -1,0 +1,120 @@
+name: Main Benchmarks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - 'gradle/**'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'scripts/build-libghostty-vt.sh'
+      - '.github/workflows/_android-benchmarks.yml'
+      - '.github/workflows/main_benchmarks.yml'
+      - '.github/actions/setup-android/**'
+      - '.github/actions/android-emulator-suite/**'
+      - '.github/actions/run-android-emulator/**'
+  schedule:
+    # Run 3x daily on main to track trends and keep baseline-profile caches warm.
+    - cron: '17 2,10,18 * * *'
+  workflow_dispatch:
+    inputs:
+      run_microbenchmarks:
+        description: 'Run the Android microbenchmark shards'
+        type: boolean
+        required: false
+        default: true
+      capture_micro_traces:
+        description: 'Upload microbenchmark Perfetto traces as CI artifacts for Pages publishing'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  android-benchmarks:
+    name: Android Benchmarks
+    concurrency:
+      group: main_benchmarks
+      cancel-in-progress: true
+    uses: ./.github/workflows/_android-benchmarks.yml
+    with:
+      capture_micro_traces: ${{ github.event_name != 'workflow_dispatch' || inputs.capture_micro_traces }}
+      run_microbenchmarks: ${{ github.event_name != 'workflow_dispatch' || inputs.run_microbenchmarks }}
+
+  publish-benchmark-pages:
+    name: Publish Benchmark Results to GitHub Pages
+    needs: [android-benchmarks]
+    if: success() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Download microbenchmark results
+        if: github.event_name != 'workflow_dispatch' || inputs.run_microbenchmarks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: microbenchmark-results
+          path: microbenchmark-results
+
+      - name: Download macrobenchmark results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macrobenchmark-results
+          path: macrobenchmark-results
+
+      - name: Download Android app Perfetto traces
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-traces-*
+          path: perfetto-trace-artifacts
+
+      - name: Overlay benchmarks and Perfetto traces onto latest GitHub Pages bundle
+        id: overlay
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_MICRO: ${{ github.event_name != 'workflow_dispatch' || inputs.run_microbenchmarks }}
+        run: |
+          set -euo pipefail
+          args=(
+            --pages-url https://appevol.github.io/agents-term
+            --macrobenchmark-results-dir macrobenchmark-results
+            --traces-artifacts-dir perfetto-trace-artifacts
+            --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            --output-dir pages-site
+          )
+          if [ "${RUN_MICRO}" = "true" ]; then
+            args+=(--microbenchmark-results-dir microbenchmark-results)
+          fi
+          python3 -W error::ResourceWarning -m infra overlay-pages "${args[@]}"
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        if: steps.overlay.outputs.has_pages == 'true'
+        uses: ./.github/actions/deploy-pages
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: pages-site

@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import shutil
 import stat
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 from unittest import mock
 
 from infra import REPO_ROOT
@@ -308,6 +310,98 @@ class CiGateTest(unittest.TestCase):
                     self.assertEqual(rc, 1)
                     self.assertIn(f"FAIL: {job} = {bad_state} (expected success or skipped)", stderr)
 
+    def test_package_debug_apk_and_reuse_mode_gating(self) -> None:
+        all_skipped_reuse = {
+            "BINARY_CHANGED": "false",
+            "VERIFICATION_AND_TOOLING": "skipped",
+            "RUST_DAEMON_BUILD": "skipped",
+            "RUST_DAEMON_MUSL_BUILD": "skipped",
+            "RUST_DAEMON_CHECKS": "skipped",
+            "RUST_DAEMON_VM_E2E": "skipped",
+            "ANDROID_BUILD_AND_UNIT": "skipped",
+            "ANDROID_LINT": "skipped",
+            "ANDROID_DEPENDENCY_HEALTH": "skipped",
+            "ANDROID_E2E_BUILD": "skipped",
+            "ANDROID_E2E": "skipped",
+            "ANDROID_E2E_REAL_VM": "skipped",
+            "RELEASE_APK_E2E_BUILD": "skipped",
+            "RELEASE_APK_E2E": "skipped",
+            "ANDROID_BENCHMARKS": "skipped",
+            "RUN_ANDROID_BUILD": "false",
+            "RUN_ANDROID_E2E": "false",
+            "RUN_ANDROID_BENCHMARKS": "false",
+            "RUN_RUST_DAEMON_BUILD": "false",
+            "RUN_RUST_DAEMON_FUZZ": "false",
+            "RUN_RUST_DAEMON_ANNEAL": "false",
+            "RUN_DAEMON_VM_E2E": "false",
+            "RUN_INSTALLER_TESTS": "false",
+            "RUN_TLA_VERIFICATION": "false",
+            "RUN_PYTHON_TOOLING_TESTS": "false",
+        }
+
+        rc_ok, stderr_ok = self._run_gate(
+            **all_skipped_reuse,
+            REUSE_VERIFIED_CI="true",
+            PUBLISH_ANDROID_RELEASE="true",
+            RUN_DEBUG_APK_PACKAGE="true",
+            PACKAGE_DEBUG_APK="success",
+        )
+        self.assertEqual(rc_ok, 0, msg=stderr_ok)
+
+        # Non-Android reuse push permits skipping package-debug-apk.
+        rc_non_android, stderr_non_android = self._run_gate(
+            **all_skipped_reuse,
+            REUSE_VERIFIED_CI="true",
+            PUBLISH_ANDROID_RELEASE="false",
+            RUN_DEBUG_APK_PACKAGE="false",
+            PACKAGE_DEBUG_APK="skipped",
+        )
+        self.assertEqual(rc_non_android, 0, msg=stderr_non_android)
+
+        # When RUN_DEBUG_APK_PACKAGE=true, package-debug-apk must succeed.
+        for bad_state in ("skipped", "failure", "cancelled", ""):
+            with self.subTest(run_true_state=bad_state):
+                rc_bad, stderr_bad = self._run_gate(
+                    **all_skipped_reuse,
+                    REUSE_VERIFIED_CI="true",
+                    PUBLISH_ANDROID_RELEASE="true",
+                    RUN_DEBUG_APK_PACKAGE="true",
+                    PACKAGE_DEBUG_APK=bad_state,
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn(f"FAIL: package-debug-apk = {bad_state} (expected success)", stderr_bad)
+
+        # Fail closed when reuse mode claims an Android release without enabling package-debug-apk.
+        for flag_val in ("false", ""):
+            with self.subTest(missing_pkg_flag=flag_val):
+                rc_bad, stderr_bad = self._run_gate(
+                    **all_skipped_reuse,
+                    REUSE_VERIFIED_CI="true",
+                    PUBLISH_ANDROID_RELEASE="true",
+                    RUN_DEBUG_APK_PACKAGE=flag_val,
+                    PACKAGE_DEBUG_APK="skipped",
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn("FAIL: package-debug-apk must run when REUSE_VERIFIED_CI=true", stderr_bad)
+
+        # Explicit PACKAGE_DEBUG_APK failures still block even when RUN_DEBUG_APK_PACKAGE=false.
+        for bad_state in ("failure", "cancelled", ""):
+            with self.subTest(run_false_state=bad_state):
+                rc_bad, stderr_bad = self._run_gate(
+                    RUN_DEBUG_APK_PACKAGE="false",
+                    PACKAGE_DEBUG_APK=bad_state,
+                )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn(f"FAIL: package-debug-apk = {bad_state} (expected success or skipped)", stderr_bad)
+
+        # Invalid RUN_DEBUG_APK_PACKAGE values fail closed.
+        rc_invalid, stderr_invalid = self._run_gate(
+            RUN_DEBUG_APK_PACKAGE="maybe",
+            PACKAGE_DEBUG_APK="skipped",
+        )
+        self.assertEqual(rc_invalid, 1)
+        self.assertIn("FAIL: package-debug-apk = skipped (expected success)", stderr_invalid)
+
 
 class ChangeCheckTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -439,6 +533,9 @@ class ChangeCheckTest(unittest.TestCase):
                 f"""\
                 #!/usr/bin/env bash
                 set -euo pipefail
+                if [ "${{1:-}}" != "release" ] || [ "${{2:-}}" != "download" ]; then
+                  exit 1
+                fi
                 dir="."
                 while [ $# -gt 0 ]; do
                   if [ "$1" = "--dir" ]; then
@@ -454,6 +551,16 @@ class ChangeCheckTest(unittest.TestCase):
         )
 
     def _run_check(self, **extra_env: str) -> Tuple[Dict[str, str], str]:
+        return self._run_check_with_hooks(extra_env=extra_env)
+
+    def _run_check_with_hooks(
+        self,
+        *,
+        api_fetch: Optional[Callable[[str], Optional[str]]] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        extra_env: Optional[Dict[str, str]] = None,
+    ) -> Tuple[Dict[str, str], str]:
         output_file = self.tmp / "github_output.txt"
         summary_file = self.tmp / "github_summary.md"
         output_file.write_text("", encoding="utf-8")
@@ -471,19 +578,30 @@ class ChangeCheckTest(unittest.TestCase):
         }
         for key in (
             "GITHUB_REF",
+            "GITHUB_SHA",
             "EVENT_NAME",
             "PR_BASE_SHA",
             "MERGE_GROUP_BASE_SHA",
             "PUSH_BEFORE_SHA",
             "FORCE_DAEMON_TESTS",
+            "MERGE_GROUP_WORKFLOWS",
+            "MERGE_GROUP_POLL_MAX_SECONDS",
+            "MERGE_GROUP_POLL_INTERVAL_SECONDS",
         ):
             env.pop(key, None)
-        env.update(extra_env)
+        if extra_env:
+            env.update(extra_env)
 
         stdout = io.StringIO()
         stderr = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            change_check.run_change_check(env, cwd=self.repo)
+            change_check.run_change_check(
+                env,
+                cwd=self.repo,
+                api_fetch=api_fetch,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+            )
         self.assertEqual(stderr.getvalue(), "")
         return _parse_kv_file(output_file), summary_file.read_text(encoding="utf-8")
 
@@ -508,6 +626,11 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_microbenchmarks": "false",
                 "run_tla_verification": "false",
                 "run_python_tooling_tests": "true",
+                "publish_android_release": "true",
+                "reuse_verified_ci": "false",
+                "reuse_merge_group_run_id": "",
+                "has_reused_baseline_profile": "false",
+                "run_debug_apk_package": "false",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -603,6 +726,11 @@ class ChangeCheckTest(unittest.TestCase):
                         "run_android_microbenchmarks": "false",
                         "run_tla_verification": "false",
                         "run_python_tooling_tests": "false",
+                        "publish_android_release": "false",
+                        "reuse_verified_ci": "false",
+                        "reuse_merge_group_run_id": "",
+                        "has_reused_baseline_profile": "false",
+                        "run_debug_apk_package": "false",
                     },
                 )
                 self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -857,6 +985,11 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_microbenchmarks": "true",
                 "run_tla_verification": "true",
                 "run_python_tooling_tests": "true",
+                "publish_android_release": "true",
+                "reuse_verified_ci": "false",
+                "reuse_merge_group_run_id": "",
+                "has_reused_baseline_profile": "false",
+                "run_debug_apk_package": "false",
             },
         )
         self.assertFalse((self.repo / "dist-daemon").exists())
@@ -886,6 +1019,11 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_microbenchmarks": "false",
                 "run_tla_verification": "false",
                 "run_python_tooling_tests": "true",
+                "publish_android_release": "true",
+                "reuse_verified_ci": "false",
+                "reuse_merge_group_run_id": "",
+                "has_reused_baseline_profile": "false",
+                "run_debug_apk_package": "false",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -1130,25 +1268,774 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(forced_out["run_tla_verification"], "true")
         self.assertEqual(forced_out["run_python_tooling_tests"], "true")
 
+    def _all_success_merge_group_jobs(self, *, omit: Tuple[str, ...] = ()) -> List[Dict[str, object]]:
+        names = [
+            change_check.CI_GATE_JOB_NAME,
+            change_check.RUST_DAEMON_BUILD_JOB_NAME,
+            change_check.RUST_DAEMON_MUSL_JOB_NAME,
+            change_check.RUST_DAEMON_FUZZ_JOB_NAME,
+            change_check.RUST_DAEMON_ANNEAL_JOB_NAME,
+            change_check.INSTALLER_TESTS_JOB_NAME,
+            *change_check.DAEMON_VM_E2E_JOB_NAMES,
+            *change_check.ANDROID_BUILD_JOB_NAMES,
+            *change_check.ANDROID_E2E_JOB_NAMES,
+            change_check.TLA_VERIFICATION_JOB_NAME,
+            change_check.PYTHON_TOOLING_TESTS_JOB_NAME,
+            "CI Timing Report (where the time went)",
+        ]
+        jobs: List[Dict[str, object]] = []
+        for idx, name in enumerate(names, start=1):
+            if name in omit:
+                continue
+            status = "in_progress" if name == "CI Timing Report (where the time went)" else "completed"
+            conclusion = None if status != "completed" else "success"
+            jobs.append({"id": idx, "name": name, "status": status, "conclusion": conclusion})
+        return jobs
+
+    def test_merge_group_reuse_succeeds_with_and_without_baseline_profile(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(42) }\n")
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        for has_bp in (True, False):
+            with self.subTest(has_baseline_profile=has_bp):
+                artifacts = [
+                    {"id": 1, "name": "daemon-binaries", "expired": False},
+                    {"id": 2, "name": "allure-results-android-unit", "expired": False},
+                ]
+                if has_bp:
+                    artifacts.append({"id": 3, "name": "baseline-profile", "expired": False})
+                else:
+                    artifacts.append({"id": 3, "name": "baseline-profile", "expired": True})
+
+                def fake_api(endpoint: str, artifacts_list=artifacts) -> Optional[str]:
+                    if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                        return json.dumps(
+                            {
+                                "workflow_runs": [
+                                    {
+                                        "id": 9001,
+                                        "event": "merge_group",
+                                        "head_sha": head_sha,
+                                        "head_branch": "gh-readonly-queue/main/pr-540-abc123",
+                                        "created_at": "2026-12-20T01:00:00Z",
+                                        "conclusion": "success",
+                                    }
+                                ]
+                            }
+                        )
+                    if "/actions/runs/9001/jobs" in endpoint:
+                        return json.dumps({"total_count": 20, "jobs": self._all_success_merge_group_jobs()})
+                    if "/actions/runs/9001/artifacts" in endpoint:
+                        return json.dumps({"total_count": len(artifacts_list), "artifacts": artifacts_list})
+                    return None
+
+                outputs, summary = self._run_check_with_hooks(
+                    api_fetch=fake_api,
+                    extra_env={
+                        "EVENT_NAME": "push",
+                        "GITHUB_REF": "refs/heads/main",
+                        "PUSH_BEFORE_SHA": self.base_sha,
+                    },
+                )
+                self.assertEqual(
+                    outputs,
+                    {
+                        "binary_changed": "false",
+                        "run_rust_daemon_build": "false",
+                        "run_rust_daemon_fuzz": "false",
+                        "run_rust_daemon_anneal": "false",
+                        "run_daemon_vm_e2e": "false",
+                        "run_installer_tests": "false",
+                        "docs_only": "false",
+                        "run_android_build": "false",
+                        "run_android_e2e": "false",
+                        "run_android_benchmarks": "false",
+                        "run_android_microbenchmarks": "false",
+                        "run_tla_verification": "false",
+                        "run_python_tooling_tests": "false",
+                        "publish_android_release": "true",
+                        "reuse_verified_ci": "true",
+                        "reuse_merge_group_run_id": "9001",
+                        "has_reused_baseline_profile": "true" if has_bp else "false",
+                        "run_debug_apk_package": "true",
+                    },
+                )
+                self.assertFalse((self.repo / "dist-daemon").exists())
+                self.assertIn("Reuse verified merge_group CI: `true`", summary)
+                self.assertIn("Reused merge_group run ID: `9001`", summary)
+
+    def test_merge_group_reuse_polls_pending_gate_and_aborts_immediately_on_failure(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(7) }\n")
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        now = [0.0]
+        sleeps: List[float] = []
+        job_calls = [0]
+
+        def sleep_fn(seconds: float) -> None:
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        def fake_api_pending_then_ok(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 1234,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-1",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": None,
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/1234/jobs" in endpoint:
+                job_calls[0] += 1
+                jobs = self._all_success_merge_group_jobs()
+                if job_calls[0] == 1:
+                    jobs[0] = {
+                        "id": 1,
+                        "name": change_check.CI_GATE_JOB_NAME,
+                        "status": "in_progress",
+                        "conclusion": None,
+                    }
+                return json.dumps({"total_count": len(jobs), "jobs": jobs})
+            if "/actions/runs/1234/artifacts" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 2,
+                        "artifacts": [
+                            {"id": 1, "name": "daemon-binaries", "expired": False},
+                            {"id": 2, "name": "allure-results-scripts", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        outputs, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_pending_then_ok,
+            sleep_fn=sleep_fn,
+            monotonic_fn=lambda: now[0],
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+                "MERGE_GROUP_POLL_MAX_SECONDS": "30",
+                "MERGE_GROUP_POLL_INTERVAL_SECONDS": "5",
+            },
+        )
+        self.assertEqual(outputs["reuse_verified_ci"], "true")
+        self.assertEqual(outputs["reuse_merge_group_run_id"], "1234")
+        self.assertEqual(sleeps, [5.0])
+
+        # Immediate abort when ci-gate fails (no sleeping).
+        fail_sleeps: List[float] = []
+
+        def fake_api_gate_failed(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 5678,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-2",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": None,
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/5678/jobs" in endpoint:
+                jobs = self._all_success_merge_group_jobs()
+                jobs[0] = {
+                    "id": 1,
+                    "name": change_check.CI_GATE_JOB_NAME,
+                    "status": "completed",
+                    "conclusion": "failure",
+                }
+                return json.dumps({"total_count": len(jobs), "jobs": jobs})
+            return None
+
+        failed_out, failed_summary = self._run_check_with_hooks(
+            api_fetch=fake_api_gate_failed,
+            sleep_fn=fail_sleeps.append,
+            monotonic_fn=lambda: 0.0,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(failed_out["reuse_verified_ci"], "false")
+        self.assertEqual(failed_out["run_android_build"], "true")
+        self.assertEqual(fail_sleeps, [])
+        self.assertIn("concluded with 'failure'", failed_summary)
+
+    def test_merge_group_reuse_waits_for_artifact_lag_and_fails_closed_on_timeout(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(8) }\n")
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        now = [0.0]
+        sleeps: List[float] = []
+        artifact_calls = [0]
+
+        def sleep_fn(seconds: float) -> None:
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        def fake_api_lag(endpoint: str) -> Optional[str]:
+            if "workflows/ci.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 777,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-lag",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/777/jobs" in endpoint:
+                return json.dumps({"total_count": 20, "jobs": self._all_success_merge_group_jobs()})
+            if "/actions/runs/777/artifacts" in endpoint:
+                artifact_calls[0] += 1
+                if artifact_calls[0] == 1:
+                    items = [{"id": 1, "name": "allure-results-unit", "expired": False}]
+                elif artifact_calls[0] == 2:
+                    items = [{"id": 1, "name": "daemon-binaries", "expired": False}]
+                else:
+                    items = [
+                        {"id": 1, "name": "daemon-binaries", "expired": False},
+                        {"id": 2, "name": "allure-results-unit", "expired": False},
+                    ]
+                return json.dumps({"total_count": len(items), "artifacts": items})
+            return None
+
+        ok_out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_lag,
+            sleep_fn=sleep_fn,
+            monotonic_fn=lambda: now[0],
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+                "MERGE_GROUP_POLL_MAX_SECONDS": "20",
+                "MERGE_GROUP_POLL_INTERVAL_SECONDS": "4",
+            },
+        )
+        self.assertEqual(ok_out["reuse_verified_ci"], "true")
+        self.assertEqual(ok_out["reuse_merge_group_run_id"], "777")
+        self.assertEqual(sleeps, [4.0, 4.0])
+
+        # Timeout while artifacts remain missing/expired must fail closed.
+        timeout_now = [0.0]
+        timeout_sleeps: List[float] = []
+
+        def timeout_sleep(seconds: float) -> None:
+            timeout_sleeps.append(seconds)
+            timeout_now[0] += seconds
+
+        def fake_api_missing_artifacts(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 778,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-timeout",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/778/jobs" in endpoint:
+                return json.dumps({"total_count": 20, "jobs": self._all_success_merge_group_jobs()})
+            if "/actions/runs/778/artifacts" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 2,
+                        "artifacts": [
+                            {"id": 1, "name": "daemon-binaries", "expired": True},
+                            {"id": 2, "name": "allure-results-unit", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        timeout_out, timeout_summary = self._run_check_with_hooks(
+            api_fetch=fake_api_missing_artifacts,
+            sleep_fn=timeout_sleep,
+            monotonic_fn=lambda: timeout_now[0],
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+                "MERGE_GROUP_POLL_MAX_SECONDS": "10",
+                "MERGE_GROUP_POLL_INTERVAL_SECONDS": "4",
+            },
+        )
+        self.assertEqual(timeout_out["reuse_verified_ci"], "false")
+        self.assertEqual(timeout_out["run_android_build"], "true")
+        self.assertEqual(timeout_out["run_debug_apk_package"], "false")
+        self.assertEqual(timeout_sleeps, [4.0, 4.0, 2.0])
+        self.assertIn("waiting for unexpired artifacts: daemon-binaries", timeout_summary)
+
+    def test_merge_group_reuse_validates_candidate_runs_and_events(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(9) }\n")
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        def fake_api_invalid_candidates(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 100,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "main",
+                                "created_at": "2026-12-20T01:05:00Z",
+                                "conclusion": "success",
+                            },
+                            {
+                                "id": 101,
+                                "event": "merge_group",
+                                "head_sha": "f" * 40,
+                                "head_branch": "gh-readonly-queue/main/pr-wrong-sha",
+                                "created_at": "2026-12-20T01:05:00Z",
+                                "conclusion": "success",
+                            },
+                            {
+                                "id": 102,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-failed",
+                                "created_at": "2026-12-20T01:06:00Z",
+                                "conclusion": "cancelled",
+                            },
+                        ]
+                    }
+                )
+            return None
+
+        rejected_out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_invalid_candidates,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(rejected_out["reuse_verified_ci"], "false")
+
+        # Picks newest valid run across configured MERGE_GROUP_WORKFLOWS.
+        def fake_api_newest(endpoint: str) -> Optional[str]:
+            if "workflows/first.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 200,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-older",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "workflows/second.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 201,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-newer",
+                                "created_at": "2026-12-20T02:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/201/jobs" in endpoint:
+                return json.dumps({"total_count": 20, "jobs": self._all_success_merge_group_jobs()})
+            if "/actions/runs/201/artifacts" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 2,
+                        "artifacts": [
+                            {"id": 1, "name": "daemon-binaries", "expired": False},
+                            {"id": 2, "name": "allure-results-android-unit", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        newest_out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_newest,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+                "MERGE_GROUP_WORKFLOWS": "first.yml, second.yml",
+            },
+        )
+        self.assertEqual(newest_out["reuse_verified_ci"], "true")
+        self.assertEqual(newest_out["reuse_merge_group_run_id"], "201")
+
+        # Non-push-main events never call api_fetch.
+        api_called = []
+
+        def forbid_api(endpoint: str) -> Optional[str]:
+            api_called.append(endpoint)
+            return None
+
+        for label, extra in (
+            ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
+            ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
+            ("workflow_dispatch", {"EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}),
+            ("schedule", {"EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"}),
+            (
+                "push_feature",
+                {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/feat/x", "PUSH_BEFORE_SHA": self.base_sha},
+            ),
+            (
+                "push_empty_diff",
+                {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": change_check.ZERO_SHA},
+            ),
+        ):
+            with self.subTest(event=label):
+                out, _ = self._run_check_with_hooks(api_fetch=forbid_api, extra_env=extra)
+                self.assertEqual(out["reuse_verified_ci"], "false")
+        self.assertEqual(api_called, [])
+
+    def test_schedule_event_forces_fresh_daemon_and_full_verification(self) -> None:
+        self.assertTrue(change_check.requires_fresh_daemon_build("schedule", "refs/heads/main"))
+        self.assertFalse(change_check.requires_fresh_daemon_build("schedule", "refs/heads/feat/x"))
+
+        gh_log = self.tmp / "gh-called-schedule"
+        _write_executable(
+            self.fake_bin / "gh",
+            f'#!/usr/bin/env bash\necho "$@" >> "{gh_log}"\nexit 99\n',
+        )
+        outputs, summary = self._run_check(EVENT_NAME="schedule", GITHUB_REF="refs/heads/main")
+        self.assertEqual(outputs["binary_changed"], "true")
+        self.assertEqual(outputs["run_rust_daemon_build"], "true")
+        self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
+        self.assertEqual(outputs["run_rust_daemon_anneal"], "true")
+        self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
+        self.assertEqual(outputs["run_installer_tests"], "true")
+        self.assertEqual(outputs["run_android_build"], "true")
+        self.assertEqual(outputs["run_android_e2e"], "true")
+        self.assertEqual(outputs["run_android_benchmarks"], "true")
+        self.assertEqual(outputs["run_android_microbenchmarks"], "true")
+        self.assertEqual(outputs["run_tla_verification"], "true")
+        self.assertEqual(outputs["run_python_tooling_tests"], "true")
+        self.assertEqual(outputs["publish_android_release"], "true")
+        self.assertEqual(outputs["reuse_verified_ci"], "false")
+        self.assertFalse(gh_log.exists())
+        self.assertIn("skipped (scheduled main build)", summary)
+
+    def test_merge_group_reuse_rejects_skipped_required_jobs_and_allows_daemon_only(self) -> None:
+        # Case 1: Daemon binary changed, Rust VM Daemon Static Musl Build was skipped -> fail closed.
+        self._install_fake_gh(published_hash="b" * 40)
+        self._commit_change("daemon/src/main.rs", "// daemon change\n")
+        daemon_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        for skipped_job in (change_check.RUST_DAEMON_MUSL_JOB_NAME, change_check.ANDROID_BUILD_JOB_NAMES[0]):
+            with self.subTest(skipped_job=skipped_job):
+                sleeps: List[float] = []
+
+                def fake_api_skipped(endpoint: str, target=skipped_job) -> Optional[str]:
+                    if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                        return json.dumps(
+                            {
+                                "workflow_runs": [
+                                    {
+                                        "id": 300,
+                                        "event": "merge_group",
+                                        "head_sha": daemon_sha,
+                                        "head_branch": "gh-readonly-queue/main/pr-batch",
+                                        "created_at": "2026-12-20T01:00:00Z",
+                                        "conclusion": "success",
+                                    }
+                                ]
+                            }
+                        )
+                    if "/actions/runs/300/jobs" in endpoint:
+                        jobs = self._all_success_merge_group_jobs()
+                        for job in jobs:
+                            if job["name"] == target:
+                                job["conclusion"] = "skipped"
+                        return json.dumps({"total_count": len(jobs), "jobs": jobs})
+                    return None
+
+                out, summary = self._run_check_with_hooks(
+                    api_fetch=fake_api_skipped,
+                    sleep_fn=sleeps.append,
+                    monotonic_fn=lambda: 0.0,
+                    extra_env={
+                        "EVENT_NAME": "push",
+                        "GITHUB_REF": "refs/heads/main",
+                        "PUSH_BEFORE_SHA": self.base_sha,
+                    },
+                )
+                self.assertEqual(out["reuse_verified_ci"], "false")
+                self.assertEqual(out["run_rust_daemon_build"], "true")
+                self.assertEqual(sleeps, [])
+                self.assertIn(f"{skipped_job} (skipped)", summary)
+
+        # Case 2: Daemon-only PR reuse succeeds without benchmarks or baseline-profile.
+        def fake_api_daemon_only(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 301,
+                                "event": "merge_group",
+                                "head_sha": daemon_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-daemon",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/301/jobs" in endpoint:
+                return json.dumps({"total_count": 20, "jobs": self._all_success_merge_group_jobs()})
+            if "/actions/runs/301/artifacts" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 2,
+                        "artifacts": [
+                            {"id": 1, "name": "daemon-binaries", "expired": False},
+                            {"id": 2, "name": "allure-results-docker-vm-vm-ubuntu-2404", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        daemon_ok, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_daemon_only,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(daemon_ok["reuse_verified_ci"], "true")
+        self.assertEqual(daemon_ok["reuse_merge_group_run_id"], "301")
+        self.assertEqual(daemon_ok["publish_android_release"], "true")
+        self.assertEqual(daemon_ok["run_debug_apk_package"], "true")
+        self.assertEqual(daemon_ok["has_reused_baseline_profile"], "false")
+
+        # Case 3: Non-Android tooling push succeeds without requiring Android release artifacts.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("scripts/tests/test_example.py", "# test\n")
+        tooling_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        def fake_api_tooling(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 302,
+                                "event": "merge_group",
+                                "head_sha": tooling_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-tooling",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/302/jobs" in endpoint:
+                jobs = [
+                    {"id": 1, "name": change_check.CI_GATE_JOB_NAME, "status": "completed", "conclusion": "success"},
+                    {
+                        "id": 2,
+                        "name": change_check.PYTHON_TOOLING_TESTS_JOB_NAME,
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                ]
+                return json.dumps({"total_count": 2, "jobs": jobs})
+            if "/artifacts" in endpoint:
+                raise AssertionError(f"Unexpected artifacts call for non-Android push: {endpoint}")
+            return None
+
+        tooling_ok, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_tooling,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(tooling_ok["reuse_verified_ci"], "true")
+        self.assertEqual(tooling_ok["publish_android_release"], "false")
+        self.assertEqual(tooling_ok["run_debug_apk_package"], "false")
+        self.assertEqual(tooling_ok["has_reused_baseline_profile"], "false")
+
+    def test_merge_group_reuse_bypassed_for_cache_key_files(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        cache_key_paths = (
+            "scripts/build-libghostty-vt.sh",
+            "gradle/libs.versions.toml",
+            "gradle/wrapper/gradle-wrapper.properties",
+            "settings.gradle.kts",
+            "build.gradle.kts",
+            "android/build-logic/settings.gradle.kts",
+            "android/app/build.gradle.kts",
+            "daemon/Cargo.lock",
+            "rust-toolchain.toml",
+            "daemon/fuzz/Cargo.lock",
+            ".github/actions/setup-rust-fuzz/action.yml",
+            ".github/actions/setup-anneal/action.yml",
+            "scripts/run-anneal-checks.sh",
+            ".github/actions/run-android-emulator/action.yml",
+            "scripts/run-tla-checks.sh",
+            "scripts/static-checks.sh",
+        )
+        api_calls: List[str] = []
+
+        def forbid_api(endpoint: str) -> Optional[str]:
+            api_calls.append(endpoint)
+            return None
+
+        for path in cache_key_paths:
+            with self.subTest(path=path):
+                self._git("reset", "--hard", "-q", self.base_sha)
+                self._commit_change(path, "# cache key change\n")
+                out, summary = self._run_check_with_hooks(
+                    api_fetch=forbid_api,
+                    extra_env={
+                        "EVENT_NAME": "push",
+                        "GITHUB_REF": "refs/heads/main",
+                        "PUSH_BEFORE_SHA": self.base_sha,
+                    },
+                )
+                self.assertEqual(out["reuse_verified_ci"], "false")
+                self.assertIn(f"cache-key files changed: {path}", summary)
+        self.assertEqual(api_calls, [])
+
+    def test_merge_group_reuse_paginates_jobs_and_artifacts(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(100) }\n")
+        head_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        def fake_api_paginated(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 404,
+                                "event": "merge_group",
+                                "head_sha": head_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-paged",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/404/jobs?per_page=100&page=1" in endpoint:
+                filler = [
+                    {"id": i, "name": f"extra-{i}", "status": "completed", "conclusion": "success"}
+                    for i in range(1, 101)
+                ]
+                return json.dumps({"total_count": 120, "jobs": filler})
+            if "/actions/runs/404/jobs?per_page=100&page=2" in endpoint:
+                return json.dumps({"total_count": 120, "jobs": self._all_success_merge_group_jobs()})
+            if "/actions/runs/404/artifacts?per_page=100&page=1" in endpoint:
+                filler = [{"id": i, "name": f"other-{i}", "expired": False} for i in range(1, 101)]
+                return json.dumps({"total_count": 103, "artifacts": filler})
+            if "/actions/runs/404/artifacts?per_page=100&page=2" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 103,
+                        "artifacts": [
+                            {"id": 101, "name": "daemon-binaries", "expired": False},
+                            {"id": 102, "name": "allure-results-android-e2e", "expired": False},
+                            {"id": 103, "name": "baseline-profile", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_paginated,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+                "GITHUB_SHA": head_sha,
+            },
+        )
+        self.assertEqual(out["reuse_verified_ci"], "true")
+        self.assertEqual(out["reuse_merge_group_run_id"], "404")
+        self.assertEqual(out["has_reused_baseline_profile"], "true")
+
+    def test_merge_group_poll_env_validation(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change("android/app/Main.kt", "fun main() { println(101) }\n")
+        for key, bad_val in (
+            ("MERGE_GROUP_POLL_MAX_SECONDS", "-1"),
+            ("MERGE_GROUP_POLL_MAX_SECONDS", "nan"),
+            ("MERGE_GROUP_POLL_INTERVAL_SECONDS", "abc"),
+        ):
+            with self.subTest(key=key, bad_val=bad_val), self.assertRaises(ValueError):
+                self._run_check(
+                    EVENT_NAME="push",
+                    GITHUB_REF="refs/heads/main",
+                    PUSH_BEFORE_SHA=self.base_sha,
+                    **{key: bad_val},
+                )
+
     def test_android_build_action_uploads_multi_module_lint_reports(self) -> None:
-        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        marker = "\n  android-lint:\n"
-        self.assertIn(marker, ci_yml)
-        after_marker = ci_yml.split(marker, 1)[1]
-        job_lines = []
-        for line in after_marker.splitlines():
-            if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
-                break
-            job_lines.append(line)
-        lint_job = "\n".join(job_lines)
-        self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
-        self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
+        for wf_name in ("batch_submit_queue.yml", "main_release.yml"):
+            with self.subTest(workflow=wf_name):
+                wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")
+                marker = "\n  android-lint:\n"
+                self.assertIn(marker, wf_text)
+                after_marker = wf_text.split(marker, 1)[1]
+                job_lines = []
+                for line in after_marker.splitlines():
+                    if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
+                        break
+                    job_lines.append(line)
+                lint_job = "\n".join(job_lines)
+                self.assertIn("path: android/**/build/reports/lint-results-debug.*", lint_job)
+                self.assertNotIn("path: android/app/build/reports/lint-results-debug.*", lint_job)
 
     def test_release_job_guards_against_skipped_transitive_ancestors(self) -> None:
-        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        release_yml = (REPO_ROOT / ".github" / "workflows" / "main_release.yml").read_text(encoding="utf-8")
         marker = "\n  release:\n"
-        self.assertIn(marker, ci_yml)
-        after_marker = ci_yml.split(marker, 1)[1]
+        self.assertIn(marker, release_yml)
+        after_marker = release_yml.split(marker, 1)[1]
         job_lines = []
         for line in after_marker.splitlines():
             if line.startswith("  ") and not line.startswith("    ") and line.endswith(":"):
@@ -1166,7 +2053,7 @@ class ChangeCheckTest(unittest.TestCase):
                 else:
                     break
         release_if = "\n".join(if_lines)
-        self.assertTrue(release_if, "Expected if: condition on release job in ci.yml")
+        self.assertTrue(release_if, "Expected if: condition on release job in main_release.yml")
         for expr in (
             "always() &&",
             "!cancelled() &&",

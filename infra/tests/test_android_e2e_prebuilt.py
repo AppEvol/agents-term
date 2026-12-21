@@ -263,43 +263,52 @@ class AndroidE2EPrebuiltTests(unittest.TestCase):
 
 
 class AndroidE2EWorkflowPartitionTests(unittest.TestCase):
-    CI_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    WORKFLOW_PATHS = (
+        REPO_ROOT / ".github" / "workflows" / "batch_submit_queue.yml",
+        REPO_ROOT / ".github" / "workflows" / "main_release.yml",
+    )
     ANDROID_TEST_SRC_DIR = REPO_ROOT / "android" / "app" / "src" / "androidTest" / "java"
 
-    def test_ci_workflow_partitions_android_test_cleanly_with_prebuilt_apks(self) -> None:
-        build_block = _extract_workflow_job_block(self.CI_WORKFLOW_PATH, "android-e2e-build")
-        self.assertTrue(build_block, "Expected android-e2e-build job in ci.yml")
-        self.assertIn("android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64", build_block)
-        self.assertIn("name: android-e2e-apks", build_block)
-        self.assertIn("app-debug.apk", build_block)
-        self.assertIn("app-debug-androidTest.apk", build_block)
-
-        e2e_block = _extract_workflow_job_block(self.CI_WORKFLOW_PATH, "android-e2e")
-        self.assertIn("needs: [change-check, android-e2e-build]", e2e_block)
-        self.assertIn("skip-android-setup: 'true'", e2e_block)
-        self.assertIn("--app-apk android-e2e-apks/app-debug.apk", e2e_block)
-        self.assertIn("--test-apk android-e2e-apks/app-debug-androidTest.apk", e2e_block)
-        self.assertNotIn("--class-filter", e2e_block)
-        not_class_match = re.search(r"--not-class-filter\s+([^\s'\"]+)", e2e_block)
-        self.assertIsNotNone(not_class_match, "android-e2e must specify --not-class-filter")
-        assert not_class_match is not None
-
-        real_vm_block = _extract_workflow_job_block(self.CI_WORKFLOW_PATH, "android-e2e-real-vm")
-        self.assertIn("needs: [change-check, android-e2e-build, rust-daemon-musl-build]", real_vm_block)
-        self.assertIn("skip-android-setup: 'true'", real_vm_block)
-        self.assertIn("--app-apk android-e2e-apks/app-debug.apk", real_vm_block)
-        self.assertIn("--test-apk android-e2e-apks/app-debug-androidTest.apk", real_vm_block)
-        self.assertIn("--trace-filename android-e2e-real-vm.pftrace", real_vm_block)
-        self.assertNotIn("--not-class-filter", real_vm_block)
-        class_match = re.search(r"--class-filter\s+([^\s'\"]+)", real_vm_block)
-        self.assertIsNotNone(class_match, "android-e2e-real-vm must specify --class-filter")
-        assert class_match is not None
-
+    def test_ci_workflows_partition_android_test_cleanly_with_prebuilt_apks(self) -> None:
         expected_real_vm_cls = "com.appevol.agentsterm.RealVmDockerE2ETest"
-        self.assertEqual(not_class_match.group(1), expected_real_vm_cls)
-        self.assertEqual(class_match.group(1), expected_real_vm_cls)
-
         all_android_tests = _discover_kotlin_benchmark_tests(self.ANDROID_TEST_SRC_DIR)
         self.assertIn(expected_real_vm_cls, all_android_tests)
         remaining_tests = set(all_android_tests) - {expected_real_vm_cls}
         self.assertTrue(remaining_tests, "Expected at least one non-RealVm androidTest class")
+
+        for workflow_path in self.WORKFLOW_PATHS:
+            with self.subTest(workflow=workflow_path.name):
+                build_block = _extract_workflow_job_block(workflow_path, "android-e2e-build")
+                self.assertTrue(build_block, f"Expected android-e2e-build job in {workflow_path.name}")
+                self.assertIn("android-e2e --build-only -Pagentsterm.ghosttyVtAbis=x86_64", build_block)
+                self.assertIn("name: android-e2e-apks", build_block)
+                self.assertIn("app-debug.apk", build_block)
+                self.assertIn("app-debug-androidTest.apk", build_block)
+
+                e2e_block = _extract_workflow_job_block(workflow_path, "android-e2e")
+                self.assertIn("needs: [change-check, android-e2e-build]", e2e_block)
+                self.assertIn("skip-android-setup: 'true'", e2e_block)
+                self.assertIn("--app-apk android-e2e-apks/app-debug.apk", e2e_block)
+                self.assertIn("--test-apk android-e2e-apks/app-debug-androidTest.apk", e2e_block)
+                self.assertNotIn("--class-filter", e2e_block)
+                not_class_match = re.search(r"--not-class-filter\s+([^\s'\"]+)", e2e_block)
+                self.assertIsNotNone(
+                    not_class_match, f"android-e2e must specify --not-class-filter in {workflow_path.name}"
+                )
+                assert not_class_match is not None
+
+                real_vm_block = _extract_workflow_job_block(workflow_path, "android-e2e-real-vm")
+                self.assertIn("needs: [change-check, android-e2e-build, rust-daemon-musl-build]", real_vm_block)
+                self.assertIn("skip-android-setup: 'true'", real_vm_block)
+                self.assertIn("--app-apk android-e2e-apks/app-debug.apk", real_vm_block)
+                self.assertIn("--test-apk android-e2e-apks/app-debug-androidTest.apk", real_vm_block)
+                self.assertIn("--trace-filename android-e2e-real-vm.pftrace", real_vm_block)
+                self.assertNotIn("--not-class-filter", real_vm_block)
+                class_match = re.search(r"--class-filter\s+([^\s'\"]+)", real_vm_block)
+                self.assertIsNotNone(
+                    class_match, f"android-e2e-real-vm must specify --class-filter in {workflow_path.name}"
+                )
+                assert class_match is not None
+
+                self.assertEqual(not_class_match.group(1), expected_real_vm_cls)
+                self.assertEqual(class_match.group(1), expected_real_vm_cls)

@@ -30,6 +30,7 @@ from infra.reporting.markdown import build_markdown_summary, write_summary_outpu
 from infra.reporting.merger import merge_results
 from infra.reporting.outcomes import OUTCOMES_FILENAME, write_run_outcomes
 from infra.reporting.pages_site import main as stage_pages_site_main
+from infra.reporting.pages_site import overlay_pages_main
 from infra.reporting.sync_test_roi import main as sync_test_roi_main
 from infra.runners.android_e2e import main as android_e2e_main
 from infra.runners.android_macrobenchmark import main as android_macrobenchmark_main
@@ -313,6 +314,10 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
     "stage-pages-site": (
         "Stage unified GitHub Pages site bundle (Allure, benchmarks, ROI, viewer)",
         stage_pages_site_main,
+    ),
+    "overlay-pages": (
+        "Download the latest main github-pages bundle and overlay benchmarks and/or traces",
+        overlay_pages_main,
     ),
     "stage-perfetto-traces": ("Stage daemon and Android Perfetto traces for GitHub Pages", daemon_traces_main),
     "test-roi": ("Sync CI test outcomes and build Test ROI ledger and HTML dashboard", _run_test_roi_cmd),

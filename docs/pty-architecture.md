@@ -273,7 +273,7 @@ Client                                                    Daemon
 
 ## Testing & CI Coverage
 
-All PTY tests run in GitHub Actions (`.github/workflows/ci.yml`) and are required by the `All Required CI Checks` (`ci-gate`) merge gate:
+All PTY tests run in GitHub Actions (`.github/workflows/batch_submit_queue.yml` and `.github/workflows/main_release.yml`) and are required by the `All Required CI Checks` (`ci-gate`) merge gate:
 
 | Layer | Suite / File | What It Verifies | CI Job |
 | :--- | :--- | :--- | :--- |

@@ -159,11 +159,16 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                     f"setup-rust-fuzz/action.yml:{line_no} must not raw-cache unpruned daemon/fuzz/target",
                 )
 
-        # setup-android must keep Gradle caches read-only outside main and avoid
-        # letting Android-only callers save a partial ghostty-vt cache missing the host lib.
+        # setup-android must keep Gradle caches read-only outside main, run setup-gradle
+        # before any actions/cache step touching ~/.gradle (or setup-gradle skips restoring),
+        # and avoid letting Android-only callers save a partial ghostty-vt cache.
         setup_android = (ACTIONS_DIR / "setup-android" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("cache-read-only: ${{ github.ref != 'refs/heads/main' }}", setup_android)
         self.assertIn("ghostty-vt-all-", setup_android)
+        setup_gradle_pos = setup_android.find("gradle/actions/setup-gradle@")
+        modules_cache_pos = setup_android.find("gradle-modules-v1-")
+        self.assertGreater(setup_gradle_pos, 0)
+        self.assertGreater(modules_cache_pos, setup_gradle_pos)
 
         # Composite actions must not reference steps.*.outputs.* in actions/cache@ path:
         # because post-job evaluation drops composite step outputs, silently skipping saves.
@@ -244,8 +249,8 @@ class SupplyChainInvariantsTest(unittest.TestCase):
             r"if \$with_docker;\s*then[\s\S]*?usermod -aG docker",
         )
 
-    def test_branch_protection_required_checks_stay_top_level_in_ci_yml(self) -> None:
-        ci_text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
+    def test_branch_protection_required_checks_stay_top_level_in_batch_submit_queue(self) -> None:
+        batch_text = (WORKFLOWS_DIR / "batch_submit_queue.yml").read_text(encoding="utf-8")
         # main branch protection requires these exact unprefixed check names; moving any
         # of them inside a reusable workflow would add a `<caller> / ` prefix and block merges.
         required_check_names = (
@@ -257,7 +262,52 @@ class SupplyChainInvariantsTest(unittest.TestCase):
             "All Required CI Checks",
         )
         for name in required_check_names:
-            self.assertIn(f"    name: {name}\n", ci_text)
+            self.assertIn(f"    name: {name}\n", batch_text)
+
+        # static-checks must remain ungated (no needs:) in batch_submit_queue.yml and main_release.yml.
+        for wf_name in ("batch_submit_queue.yml", "main_release.yml"):
+            wf_text = (WORKFLOWS_DIR / wf_name).read_text(encoding="utf-8")
+            m = re.search(r"^  static-checks:\n(?P<body>(?:    .*\n|\n)*)", wf_text, re.MULTILINE)
+            self.assertIsNotNone(m, f"Expected static-checks job in {wf_name}")
+            assert m is not None
+            self.assertNotIn("\n    needs:", m.group("body"), f"static-checks must stay ungated in {wf_name}")
+
+    def test_main_release_and_benchmarks_workflow_invariants(self) -> None:
+        main_release = (WORKFLOWS_DIR / "main_release.yml").read_text(encoding="utf-8")
+        release_match = re.search(r"^  release:\n(?P<body>(?:    .*\n|\n)*)", main_release, re.MULTILINE)
+        self.assertIsNotNone(release_match, "Expected release job in main_release.yml")
+        assert release_match is not None
+        release_body = release_match.group("body")
+        self.assertIn("always() &&", release_body)
+        self.assertIn("!cancelled() &&", release_body)
+        self.assertIn("needs.change-check.result == 'success'", release_body)
+        self.assertIn("needs.change-check.outputs.publish_android_release == 'true'", release_body)
+        self.assertIn("needs.ci-gate.result == 'success'", release_body)
+
+        pkg_match = re.search(r"^  package-debug-apk:\n(?P<body>(?:    .*\n|\n)*)", main_release, re.MULTILINE)
+        self.assertIsNotNone(pkg_match, "Expected package-debug-apk job in main_release.yml")
+        assert pkg_match is not None
+        pkg_body = pkg_match.group("body")
+        self.assertIn("cache-robolectric: 'false'", pkg_body)
+        self.assertIn("cache-gradle-dependencies: 'false'", pkg_body)
+        self.assertIn("ghostty-vt-cache-profile: android", pkg_body)
+        self.assertIn("build-android-unit --apk-only", pkg_body)
+
+        main_benchmarks = (WORKFLOWS_DIR / "main_benchmarks.yml").read_text(encoding="utf-8")
+        self.assertIn("cancel-in-progress: true", main_benchmarks)
+        self.assertIn("infra overlay-pages", main_benchmarks)
+
+        release_reusable = (WORKFLOWS_DIR / "_release.yml").read_text(encoding="utf-8")
+        # Reused baseline profiles must be saved and restored using the exact same path
+        # as _android-benchmarks.yml so cache archives unpack where macrobenchmark-build looks.
+        self.assertEqual(
+            release_reusable.count("path: android/app/build/generated/ci-baseline-profile"),
+            4,
+        )
+        self.assertIn(
+            "AGENTSTERM_BASELINE_PROFILE_DIR: ${{ github.workspace }}/android/app/build/generated/ci-baseline-profile",
+            release_reusable,
+        )
 
     def test_docker_vm_base_images_are_pinned_by_sha256_digest(self) -> None:
         dockerfile = (REPO_ROOT / "e2e" / "docker-vm" / "Dockerfile").read_text(encoding="utf-8")

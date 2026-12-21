@@ -304,6 +304,12 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         )
         self.assertTrue(gradle_retry.is_transient_gradle_http_429("HTTP/1.1 429 Too Many Requests"))
         self.assertTrue(gradle_retry.is_transient_gradle_http_429("Could not GET resource: HTTP 429"))
+        self.assertTrue(
+            gradle_retry.is_transient_gradle_http_429(
+                "- Plugin Repositories (could not resolve plugin artifact "
+                "'org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:2.5.0')"
+            )
+        )
         self.assertFalse(gradle_retry.is_transient_gradle_http_429("Foo.kt:429: error: unresolved reference"))
         self.assertFalse(gradle_retry.is_transient_gradle_http_429("BUILD FAILED in 12s (exit 429)"))
         self.assertFalse(gradle_retry.is_transient_gradle_http_429("artifact-429-1.0.jar checksum mismatch"))
