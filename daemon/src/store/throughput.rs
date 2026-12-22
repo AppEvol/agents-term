@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
 const RETENTION_MS: i64 = 48 * 60 * 60 * 1000;
 
@@ -173,9 +173,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_legacy_unversioned_format() {
+    fn rejects_legacy_unversioned_and_v2_formats() {
         let legacy = r#"{"claude":{"m":[{"at":1000,"tokens":10,"duration_ms":600000}]}}"#;
         assert!(serde_json::from_str::<Throughput>(legacy).is_err());
+
+        let v2 = r#"{"version":2,"samples":{"claude":{"m":[{"at":1000,"tokens":100,"duration_ms":2000000}]}}}"#;
+        assert!(serde_json::from_str::<Throughput>(v2).is_err());
 
         let mut t = Throughput::default();
         t.record("claude", "m", 1000, 100, 2000);

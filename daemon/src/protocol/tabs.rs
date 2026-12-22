@@ -79,7 +79,8 @@ pub struct QueuedMessage {
 }
 
 /// Persisted cumulative usage counters for harnesses whose CLI reports session-cumulative
-/// totals across resumed turns (e.g. Codex token counters, Claude `total_cost_usd`).
+/// totals across resumed turns (e.g. Codex token counters, Claude `total_cost_usd` and
+/// `duration_api_ms`).
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,9 +98,13 @@ pub struct SessionUsageBaseline {
     /// remains `Eq` while computing exact per-message cost deltas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd_nanos: Option<u64>,
+    /// Cumulative Claude CLI `duration_api_ms` across the session (`cost-state.totalAPIDuration`)
+    /// so consecutive resumed turns compute per-turn API generation duration for throughput.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_api_ms: Option<u64>,
     /// False when an intervening turn on this session ended without reporting usage, so the
-    /// next cumulative report includes unattributed tokens/cost and must not emit a throughput
-    /// sample or per-message cost delta.
+    /// next cumulative report includes unattributed tokens/cost/API time and must not emit a
+    /// throughput sample or per-message cost delta.
     #[serde(default = "default_true")]
     pub valid: bool,
 }
