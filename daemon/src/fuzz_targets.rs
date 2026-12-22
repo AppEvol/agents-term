@@ -94,6 +94,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         thinking_tokens: Some(50),
         cached_input_tokens: Some(400),
         cost_usd_nanos: Some(50_000_000),
+        duration_api_ms: Some(5_000),
         valid: (mode_byte & 16) == 0,
     });
     let tab = TabRecord {

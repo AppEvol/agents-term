@@ -314,10 +314,14 @@ impl TurnParser for ClaudeTurn {
                     &mut self.usage.duration_ms,
                     value_as_u64(obj.get("duration_ms")),
                 );
-                add_opt_u64(
-                    &mut self.usage.duration_api_ms,
-                    value_as_u64(obj.get("duration_api_ms")),
-                );
+            }
+            if let Some(api_ms) = value_as_u64(obj.get("duration_api_ms")) {
+                // Claude CLI reports cumulative duration_api_ms across multi-result runs and
+                // across resumed sessions (matching cost-state.totalAPIDuration).
+                self.usage.duration_api_ms = Some(match self.usage.duration_api_ms {
+                    Some(prev) => prev.max(api_ms),
+                    None => api_ms,
+                });
             }
             if let Some(cost) = obj
                 .get("total_cost_usd")
@@ -355,39 +359,46 @@ impl TurnParser for ClaudeTurn {
             .as_ref()
             .filter(|b| Some(b.session_id.as_str()) == session_id.as_deref());
 
-        let (per_message_cost, session_cost, session_usage) =
-            if let Some(raw_cost) = self.usage.total_cost_usd {
-                let raw_nanos = usd_to_nanos(raw_cost);
-                let per_message = match (matching_prior, raw_nanos) {
-                    (Some(prior), Some(raw_n)) if prior.valid => prior
-                        .cost_usd_nanos
-                        .filter(|&prior_n| raw_n >= prior_n)
-                        .map(|prior_n| nanos_to_usd(raw_n - prior_n)),
-                    (None, _) if !self.is_resume => Some(raw_cost),
-                    _ => None,
-                };
-                let updated_baseline = session_id.map(|sid| SessionUsageBaseline {
-                    session_id: sid,
-                    input_tokens: None,
-                    output_tokens: None,
-                    thinking_tokens: None,
-                    cached_input_tokens: None,
-                    cost_usd_nanos: raw_nanos,
-                    valid: raw_nanos.is_some(),
-                });
-                (per_message, Some(raw_cost), updated_baseline)
-            } else {
-                let invalidated = session_id.map(|sid| SessionUsageBaseline {
-                    session_id: sid,
-                    input_tokens: matching_prior.and_then(|p| p.input_tokens),
-                    output_tokens: matching_prior.and_then(|p| p.output_tokens),
-                    thinking_tokens: matching_prior.and_then(|p| p.thinking_tokens),
-                    cached_input_tokens: matching_prior.and_then(|p| p.cached_input_tokens),
-                    cost_usd_nanos: matching_prior.and_then(|p| p.cost_usd_nanos),
-                    valid: false,
-                });
-                (None, None, invalidated)
+        let raw_cost_nanos = self.usage.total_cost_usd.and_then(usd_to_nanos);
+        let (per_message_cost, session_cost) = if let Some(raw_cost) = self.usage.total_cost_usd {
+            let per_message = match (matching_prior, raw_cost_nanos) {
+                (Some(prior), Some(raw_n)) if prior.valid => prior
+                    .cost_usd_nanos
+                    .filter(|&prior_n| raw_n >= prior_n)
+                    .map(|prior_n| nanos_to_usd(raw_n - prior_n)),
+                (None, _) if !self.is_resume => Some(raw_cost),
+                _ => None,
             };
+            (per_message, Some(raw_cost))
+        } else {
+            (None, None)
+        };
+
+        let raw_api_ms = self.usage.duration_api_ms;
+        let has_baseline_counters = raw_cost_nanos.is_some() || raw_api_ms.is_some();
+        let session_usage = if has_baseline_counters {
+            session_id.map(|sid| SessionUsageBaseline {
+                session_id: sid,
+                input_tokens: None,
+                output_tokens: None,
+                thinking_tokens: None,
+                cached_input_tokens: None,
+                cost_usd_nanos: raw_cost_nanos,
+                duration_api_ms: raw_api_ms,
+                valid: true,
+            })
+        } else {
+            session_id.map(|sid| SessionUsageBaseline {
+                session_id: sid,
+                input_tokens: matching_prior.and_then(|p| p.input_tokens),
+                output_tokens: matching_prior.and_then(|p| p.output_tokens),
+                thinking_tokens: matching_prior.and_then(|p| p.thinking_tokens),
+                cached_input_tokens: matching_prior.and_then(|p| p.cached_input_tokens),
+                cost_usd_nanos: matching_prior.and_then(|p| p.cost_usd_nanos),
+                duration_api_ms: matching_prior.and_then(|p| p.duration_api_ms),
+                valid: false,
+            })
+        };
 
         let usage = self.usage.seen_usage.then(|| UsageStats {
             input_tokens: self.usage.input_tokens,
@@ -407,7 +418,17 @@ impl TurnParser for ClaudeTurn {
             .output_tokens
             .filter(|&tokens| tokens > 0)
             .and_then(|output_tokens| {
-                let api_ms = self.usage.duration_api_ms.filter(|&d| d > 0).or_else(|| {
+                let api_ms = if let Some(raw_api) = raw_api_ms {
+                    let delta = match matching_prior {
+                        Some(prior) if prior.valid => prior
+                            .duration_api_ms
+                            .filter(|&prior_api| raw_api >= prior_api)
+                            .map(|prior_api| raw_api - prior_api),
+                        None if !self.is_resume => Some(raw_api),
+                        _ => None,
+                    };
+                    delta.filter(|&d| d > 0)?
+                } else {
                     let base_ms = self
                         .usage
                         .duration_ms
@@ -415,8 +436,8 @@ impl TurnParser for ClaudeTurn {
                     let tool_ms =
                         union_interval_ms(&self.tool_intervals, self.started_at, finished_at);
                     let active_ms = base_ms.saturating_sub(tool_ms);
-                    (active_ms > 0).then_some(active_ms)
-                })?;
+                    (active_ms > 0).then_some(active_ms)?
+                };
                 Some(GenerationSample {
                     output_tokens,
                     duration_ms: api_ms,
@@ -561,10 +582,10 @@ mod tests {
             r#"{"type":"result","session_id":"s1","duration_ms":1200000,"duration_api_ms":25000,"total_cost_usd":0.75,"usage":{"input_tokens":10,"output_tokens":2000,"output_tokens_details":{"thinking_tokens":400}}}"#,
             &env.sink,
         );
-        // Second sub-turn (e.g. after ScheduleWakeup): 4s wall time, 3s API time, 240 output tokens.
-        // total_cost_usd in Claude CLI is cumulative for the invocation.
+        // Second sub-turn (e.g. after ScheduleWakeup): 4s wall time, +3s API time, 240 output tokens.
+        // Both total_cost_usd and duration_api_ms in Claude CLI are cumulative for the session.
         turn.parser.handle_line(
-            r#"{"type":"result","session_id":"s1","duration_ms":4000,"duration_api_ms":3000,"total_cost_usd":0.92,"usage":{"input_tokens":6,"output_tokens":240,"output_tokens_details":{"thinking_tokens":50}}}"#,
+            r#"{"type":"result","session_id":"s1","duration_ms":4000,"duration_api_ms":28000,"total_cost_usd":0.92,"usage":{"input_tokens":6,"output_tokens":240,"output_tokens_details":{"thinking_tokens":50}}}"#,
             &env.sink,
         );
         let outcome = turn.parser.finish();
@@ -581,6 +602,9 @@ mod tests {
                 duration_ms: 28_000,
             })
         );
+        let baseline = outcome.session_usage.expect("baseline");
+        assert_eq!(baseline.duration_api_ms, Some(28_000));
+        assert!(baseline.valid);
     }
 
     #[test]
@@ -754,15 +778,16 @@ mod tests {
             thinking_tokens: None,
             cached_input_tokens: None,
             cost_usd_nanos: Some(100_000_000), // $0.10
+            duration_api_ms: Some(567_039),
             valid: true,
         });
         let mut turn = prepare_turn(req);
         turn.parser.handle_line(
-            r#"{"type":"result","session_id":"s1","duration_ms":1000,"total_cost_usd":0.15,"usage":{"input_tokens":4,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":100}}"#,
+            r#"{"type":"result","session_id":"s1","duration_ms":1000,"duration_api_ms":660000,"total_cost_usd":0.15,"usage":{"input_tokens":4,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":100}}"#,
             &env.sink,
         );
         turn.parser.handle_line(
-            r#"{"type":"result","session_id":"s1","duration_ms":1500,"total_cost_usd":0.22,"usage":{"input_tokens":6,"cache_read_input_tokens":1500,"output_tokens":150}}"#,
+            r#"{"type":"result","session_id":"s1","duration_ms":1500,"duration_api_ms":681048,"total_cost_usd":0.22,"usage":{"input_tokens":6,"cache_read_input_tokens":1500,"output_tokens":150}}"#,
             &env.sink,
         );
         let outcome = turn.parser.finish();
@@ -771,6 +796,167 @@ mod tests {
         assert_eq!(usage.cached_input_tokens, Some(2700));
         assert_eq!(usage.cost_usd, Some(0.12));
         assert_eq!(usage.session_cost_usd, Some(0.22));
+        assert_eq!(
+            outcome.throughput,
+            Some(GenerationSample {
+                output_tokens: 250,
+                duration_ms: 681_048 - 567_039,
+            })
+        );
+        assert_eq!(
+            outcome.session_usage.expect("baseline").duration_api_ms,
+            Some(681_048)
+        );
+    }
+
+    #[test]
+    fn consecutive_resumed_turns_subtract_cumulative_api_duration_and_handle_missing_or_invalid_baselines(
+    ) {
+        let env = TestTurnEnv::new("claude");
+
+        // Turn 1: fresh session with zero initial API duration (e.g. fast non-token result).
+        let mut turn1 = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
+        turn1.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":2700,"duration_api_ms":0,"total_cost_usd":0.01,"usage":{"input_tokens":0,"output_tokens":0}}"#,
+            &env.sink,
+        );
+        let outcome1 = turn1.parser.finish();
+        assert_eq!(outcome1.throughput, None);
+        let baseline1 = outcome1.session_usage.expect("turn 1 baseline");
+        assert_eq!(baseline1.duration_api_ms, Some(0));
+        assert!(baseline1.valid);
+
+        // Turn 2: resumed with valid baseline 0 -> delta is full 10_000ms.
+        let mut req2 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req2.prior_session_usage = Some(baseline1);
+        let mut turn2 = prepare_turn(req2);
+        turn2.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":12000,"duration_api_ms":10000,"total_cost_usd":0.10,"usage":{"input_tokens":10,"output_tokens":1000}}"#,
+            &env.sink,
+        );
+        let outcome2 = turn2.parser.finish();
+        assert_eq!(
+            outcome2.throughput,
+            Some(GenerationSample {
+                output_tokens: 1000,
+                duration_ms: 10_000,
+            })
+        );
+        let baseline2 = outcome2.session_usage.expect("turn 2 baseline");
+        assert_eq!(baseline2.duration_api_ms, Some(10_000));
+
+        // Turn 3: resumed with cumulative 19_500ms -> delta is 9_500ms.
+        let mut req3 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req3.prior_session_usage = Some(baseline2);
+        let mut turn3 = prepare_turn(req3);
+        turn3.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":9600,"duration_api_ms":19500,"total_cost_usd":0.19,"usage":{"input_tokens":2,"output_tokens":950}}"#,
+            &env.sink,
+        );
+        let outcome3 = turn3.parser.finish();
+        assert_eq!(
+            outcome3.throughput,
+            Some(GenerationSample {
+                output_tokens: 950,
+                duration_ms: 9_500,
+            })
+        );
+        let baseline3 = outcome3.session_usage.expect("turn 3 baseline");
+        assert_eq!(baseline3.duration_api_ms, Some(19_500));
+
+        // Turn 4: aborted turn invalidates baseline while preserving prior counters.
+        let mut req4 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req4.prior_session_usage = Some(baseline3);
+        let aborted = prepare_turn(req4).parser.finish();
+        assert_eq!(aborted.throughput, None);
+        let invalidated = aborted.session_usage.expect("invalidated baseline");
+        assert!(!invalidated.valid);
+        assert_eq!(invalidated.duration_api_ms, Some(19_500));
+
+        // Turn 5: resumed after invalidation withholds throughput and recovers baseline.
+        let mut req5 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req5.prior_session_usage = Some(invalidated);
+        let mut turn5 = prepare_turn(req5);
+        turn5.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":8000,"duration_api_ms":45000,"total_cost_usd":0.40,"usage":{"input_tokens":5,"output_tokens":800}}"#,
+            &env.sink,
+        );
+        let outcome5 = turn5.parser.finish();
+        assert_eq!(outcome5.throughput, None);
+        let recovered = outcome5.session_usage.expect("recovered baseline");
+        assert!(recovered.valid);
+        assert_eq!(recovered.duration_api_ms, Some(45_000));
+
+        // Turn 6: resumed with a legacy baseline that has cost but no duration_api_ms
+        // withholds throughput rather than dividing by cumulative session API time.
+        let mut req6 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req6.prior_session_usage = Some(SessionUsageBaseline {
+            session_id: "s1".to_string(),
+            input_tokens: None,
+            output_tokens: None,
+            thinking_tokens: None,
+            cached_input_tokens: None,
+            cost_usd_nanos: Some(400_000_000),
+            duration_api_ms: None,
+            valid: true,
+        });
+        let mut turn6 = prepare_turn(req6);
+        turn6.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":5000,"duration_api_ms":50000,"total_cost_usd":0.45,"usage":{"input_tokens":5,"output_tokens":500}}"#,
+            &env.sink,
+        );
+        let outcome6 = turn6.parser.finish();
+        assert_eq!(outcome6.throughput, None);
+        assert_eq!(
+            outcome6.session_usage.expect("updated").duration_api_ms,
+            Some(50_000)
+        );
+
+        // Turn 7: counter regression (raw < prior) withholds throughput and updates baseline.
+        let mut req7 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
+        req7.prior_session_usage = Some(recovered);
+        let mut turn7 = prepare_turn(req7);
+        turn7.parser.handle_line(
+            r#"{"type":"result","session_id":"s1","duration_ms":5000,"duration_api_ms":40000,"total_cost_usd":0.50,"usage":{"input_tokens":5,"output_tokens":500}}"#,
+            &env.sink,
+        );
+        let outcome7 = turn7.parser.finish();
+        assert_eq!(outcome7.throughput, None);
+        assert_eq!(
+            outcome7
+                .session_usage
+                .expect("reset baseline")
+                .duration_api_ms,
+            Some(40_000)
+        );
     }
 
     #[test]

@@ -1645,9 +1645,11 @@ fn usage_and_session_baseline_handle_legacy_json_and_omit_none_new_fields() {
     assert_eq!(legacy_baseline.session_id, "sess-old");
     assert_eq!(legacy_baseline.cached_input_tokens, None);
     assert_eq!(legacy_baseline.cost_usd_nanos, None);
+    assert_eq!(legacy_baseline.duration_api_ms, None);
     let serialized_baseline = serde_json::to_value(&legacy_baseline).expect("serialize baseline");
     assert!(serialized_baseline.get("cachedInputTokens").is_none());
     assert!(serialized_baseline.get("costUsdNanos").is_none());
+    assert!(serialized_baseline.get("durationApiMs").is_none());
 
     let legacy_usage: UsageStats = serde_json::from_value(json!({
         "inputTokens": 12,

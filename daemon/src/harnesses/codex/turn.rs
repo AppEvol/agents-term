@@ -329,6 +329,7 @@ impl TurnParser for CodexTurn {
                 thinking_tokens: raw.thinking_tokens,
                 cached_input_tokens: raw.cached_input_tokens,
                 cost_usd_nanos: None,
+                duration_api_ms: None,
                 valid: true,
             });
             (usage, throughput, updated_baseline)
@@ -340,6 +341,7 @@ impl TurnParser for CodexTurn {
                 thinking_tokens: matching_prior.and_then(|p| p.thinking_tokens),
                 cached_input_tokens: matching_prior.and_then(|p| p.cached_input_tokens),
                 cost_usd_nanos: matching_prior.and_then(|p| p.cost_usd_nanos),
+                duration_api_ms: matching_prior.and_then(|p| p.duration_api_ms),
                 valid: false,
             });
             (None, None, invalidated)
@@ -537,6 +539,7 @@ mod tests {
                 thinking_tokens: Some(200),
                 cached_input_tokens: Some(8_000),
                 cost_usd_nanos: None,
+                duration_api_ms: None,
                 valid: true,
             }),
             raw_usage: None,
@@ -592,6 +595,7 @@ mod tests {
                 thinking_tokens: None,
                 cached_input_tokens: None,
                 cost_usd_nanos: None,
+                duration_api_ms: None,
                 valid: false,
             }),
             raw_usage: None,
@@ -652,6 +656,7 @@ mod tests {
             thinking_tokens: None,
             cached_input_tokens: None,
             cost_usd_nanos: None,
+            duration_api_ms: None,
             valid: true,
         });
         let mut turn = prepare_turn(req);
