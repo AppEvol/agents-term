@@ -14,6 +14,7 @@ internal fun MathLayoutEngine.layoutAccent(node: MathNode.Accent, level: Int): M
             MathAccentKind.WideHat,
             MathAccentKind.WideTilde,
             MathAccentKind.Bar -> max(base.width * 0.92f, fontSize * 0.45f)
+            MathAccentKind.Overline -> base.width
             MathAccentKind.Vec -> max(base.width * 0.95f, fontSize * 0.56f)
             MathAccentKind.Hat,
             MathAccentKind.Tilde ->
@@ -48,7 +49,8 @@ private fun buildAccentBox(
         MathAccentKind.Hat,
         MathAccentKind.WideHat ->
             buildHatAccentBox(kind == MathAccentKind.WideHat, width, fontSize, stroke)
-        MathAccentKind.Bar ->
+        MathAccentKind.Bar,
+        MathAccentKind.Overline ->
             MathBox.HorizontalRule(width, stroke, yOffsetFromBaseline = -stroke * 0.5f)
         MathAccentKind.Tilde,
         MathAccentKind.WideTilde -> buildTildeAccentBox(width, fontSize, stroke)

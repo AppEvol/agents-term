@@ -153,7 +153,8 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         measurePaint.getTextBounds(text, 0, text.length, boundsScratch)
         val italicCorrection =
             if (font == MathPaintFont.SerifItalic && text.isNotEmpty()) {
-                textSizePx * ITALIC_CORRECTION_RATIO
+                // Slanted glyphs such as `f` can lean well past their advance width.
+                max(textSizePx * ITALIC_CORRECTION_RATIO, boundsScratch.right - advance)
             } else {
                 0f
             }
@@ -328,18 +329,19 @@ internal class MathLayoutEngine(private val baseFontSizePx: Float) {
         var subBaselineY = 0f
 
         if (sup != null) {
-            val tallBaseTop = base.ascent - fontSize * 0.25f
+            // Ink bounds, not font line metrics, so scripts hug single glyphs as in TeX.
+            val tallBaseTop = base.visualAscent - fontSize * 0.25f
             val normalShift = fontSize * 0.44f
             supBaselineY = -max(normalShift, tallBaseTop - sup.descent * 0.4f)
         }
         if (sub != null) {
-            val tallBaseBottom = base.descent + fontSize * 0.18f
+            val tallBaseBottom = base.visualDescent + fontSize * 0.05f
             val normalShift = fontSize * 0.24f
             subBaselineY = max(normalShift, tallBaseBottom)
         }
         if (sup != null && sub != null) {
-            val supBottom = supBaselineY + sup.descent
-            val subTop = subBaselineY - sub.ascent
+            val supBottom = supBaselineY + sup.visualDescent
+            val subTop = subBaselineY - sub.visualAscent
             val minGap = fontSize * 0.12f
             if (subTop - supBottom < minGap) {
                 val delta = (minGap - (subTop - supBottom)) * 0.5f

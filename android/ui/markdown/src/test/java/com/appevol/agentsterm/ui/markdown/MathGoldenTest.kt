@@ -92,6 +92,10 @@ class MathGoldenTest(private val sample: String, private val viewport: Viewport)
                 "math_limits_matrices",
                 "math_issue_525",
                 "math_edge_cases",
+                "math_stress_inline_display",
+                "math_stress_environments",
+                "math_stress_contexts",
+                "math_scripts_primes_roots",
             )
 
         private val viewports =
