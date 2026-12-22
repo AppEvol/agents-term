@@ -15,7 +15,7 @@ import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi

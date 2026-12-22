@@ -13,7 +13,8 @@ use crate::pty::shell::PersistentShell;
 use crate::pty::{PtyManager, PtyServerEvent, PtySession};
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::server::resident_memory_bytes_async;
-use crate::store::{validate_working_dir_async, StateStore};
+use crate::store::StateStore;
+use crate::sys::working_dir::validate_working_dir_async;
 
 pub struct BenchPtyManager(PtyManager);
 

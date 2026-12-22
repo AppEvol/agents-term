@@ -23,8 +23,8 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.data.toClosedTabSummary
-import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.RecentlyClosedTabsContent
 import com.appevol.agentsterm.ui.workspace.TabSidebarBody

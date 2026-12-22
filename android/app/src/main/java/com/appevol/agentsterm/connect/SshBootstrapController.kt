@@ -1,8 +1,8 @@
 package com.appevol.agentsterm.connect
 
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.debug.sanitizeDebugText
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.storage.SshPreferences
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CancellationException

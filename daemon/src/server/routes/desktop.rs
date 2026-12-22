@@ -1,3 +1,6 @@
+//! REST handlers that report, start and stop the virtual desktop. The picture stream is
+//! `server/desktop_ws.rs`.
+
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;

@@ -1,3 +1,6 @@
+//! REST handlers for a tab's messages, tool call details, attachments and inline images. Queue,
+//! interrupt and stdin handlers are in `tabs.rs`.
+
 use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};

@@ -8,8 +8,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ToolCallItem
-import com.appevol.agentsterm.ui.markdown.MdBlock
-import com.appevol.agentsterm.ui.markdown.MdListItem
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdListItem
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
 import com.appevol.agentsterm.ui.markdown.VirtualizedTableRowSpec
 import com.appevol.agentsterm.ui.markdown.contentType

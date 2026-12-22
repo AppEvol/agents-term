@@ -1,3 +1,5 @@
+//! REST handlers for a tab's HTML artifacts. Storage is in `content/artifacts.rs`.
+
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};

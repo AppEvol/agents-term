@@ -30,6 +30,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.markdown.MdAlign
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdInline
+import com.appevol.agentsterm.markdown.MdTableRow
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.theme.themedCornerRadius

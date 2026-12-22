@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.markdown.MdBlock
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

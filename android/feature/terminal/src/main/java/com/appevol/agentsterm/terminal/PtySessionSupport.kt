@@ -3,8 +3,14 @@ package com.appevol.agentsterm.terminal
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.PtyClientCommand
 import com.appevol.agentsterm.data.PtyServerControl
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.terminal.model.GhosttyKey
+import com.appevol.agentsterm.terminal.model.GhosttyKeyAction
+import com.appevol.agentsterm.terminal.model.GhosttyMods
+import com.appevol.agentsterm.terminal.model.TerminalFrame
+import com.appevol.agentsterm.terminal.model.TerminalLinkDetector
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope

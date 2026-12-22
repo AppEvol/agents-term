@@ -1,3 +1,7 @@
+//! Declarative table of the phone CLI's commands and flags, used for dispatch and help text.
+//! Add or change a command here first; handlers are in `inspect.rs`, `control.rs` and
+//! `capture.rs`.
+
 use std::fmt::Write as _;
 
 use super::args::CommandCtx;

@@ -39,9 +39,9 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.derivePinnedMessages
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.ui.chat.ChatFeedInput

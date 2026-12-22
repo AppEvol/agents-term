@@ -1,3 +1,7 @@
+//! Crate-wide property tests for security boundaries: hosts, paths and ids, HTTP request heads,
+//! and systemd, cron and curl escaping. CLI argument injection is covered in
+//! `harnesses/security_pbt_tests.rs`.
+
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Component, Path};

@@ -1,3 +1,6 @@
+//! REST handlers that are not about one tab: server info, health, updates, agent models and usage,
+//! folders, debug dumps, traces and phone commands (`/api/app`).
+
 use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -6,9 +9,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::app_state::DEFAULT_COMMAND_TIMEOUT_MS;
 use crate::harnesses::models::get_agent_models;
 use crate::harnesses::usage::get_agent_usage;
+use crate::phone_bridge::DEFAULT_COMMAND_TIMEOUT_MS;
 use crate::protocol::{
     AppCommandErrorResponse, AppCommandRequest, DaemonRollbackRequest, DaemonUpdateRequest,
     DebugDumpUploadRequest, ErrorResponse, OkResponse, StartTraceRequest,
@@ -153,8 +156,8 @@ pub(in crate::server) async fn post_dumps(headers: HeaderMap, body: axum::body::
 }
 
 pub(in crate::server) async fn get_app_status(State(st): State<Arc<AppState>>) -> Response {
-    st.app_state.wait_for_hello().await;
-    json_status(StatusCode::OK, st.app_state.status())
+    st.phone_bridge.wait_for_hello().await;
+    json_status(StatusCode::OK, st.phone_bridge.status())
 }
 
 pub(in crate::server) async fn post_app_command(
@@ -176,7 +179,7 @@ pub(in crate::server) async fn post_app_command(
     let preferred_id = req_id.as_ref().map(|Extension(r)| r.0.as_str());
 
     match st
-        .app_state
+        .phone_bridge
         .request_with_id(command, args, timeout_ms, preferred_id)
         .await
     {

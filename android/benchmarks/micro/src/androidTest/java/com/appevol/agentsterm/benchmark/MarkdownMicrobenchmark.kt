@@ -5,8 +5,8 @@ import androidx.benchmark.MicrobenchmarkConfig
 import androidx.benchmark.junit4.BenchmarkRule
 import androidx.benchmark.junit4.measureRepeated
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.appevol.agentsterm.ui.markdown.MarkdownParser
-import com.appevol.agentsterm.ui.markdown.StreamingMarkdownState
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.StreamingMarkdownState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

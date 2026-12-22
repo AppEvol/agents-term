@@ -49,16 +49,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.appevol.agentsterm.core.ui.R as CoreUiR
-import com.appevol.agentsterm.terminal.GhosttyCellWide
-import com.appevol.agentsterm.terminal.GhosttyCursorStyle
-import com.appevol.agentsterm.terminal.GhosttyStyleFlags
 import com.appevol.agentsterm.terminal.PtyTabSession
-import com.appevol.agentsterm.terminal.TerminalCellPoint
-import com.appevol.agentsterm.terminal.TerminalFrame
-import com.appevol.agentsterm.terminal.TerminalLinkDetector
-import com.appevol.agentsterm.terminal.TerminalLinkMatch
-import com.appevol.agentsterm.terminal.TerminalRow
-import com.appevol.agentsterm.terminal.TerminalSelection
+import com.appevol.agentsterm.terminal.model.GhosttyCellWide
+import com.appevol.agentsterm.terminal.model.GhosttyCursorStyle
+import com.appevol.agentsterm.terminal.model.GhosttyStyleFlags
+import com.appevol.agentsterm.terminal.model.TerminalCellPoint
+import com.appevol.agentsterm.terminal.model.TerminalFrame
+import com.appevol.agentsterm.terminal.model.TerminalLinkDetector
+import com.appevol.agentsterm.terminal.model.TerminalLinkMatch
+import com.appevol.agentsterm.terminal.model.TerminalRow
+import com.appevol.agentsterm.terminal.model.TerminalSelection
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import kotlin.math.abs

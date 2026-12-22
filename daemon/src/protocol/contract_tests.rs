@@ -1,3 +1,7 @@
+//! Checks the wire types against the JSON fixtures in `contracts/wire-v1/`. Set
+//! `UPDATE_CONTRACT_FIXTURES=1` to regenerate them; the Kotlin models come from
+//! `kotlin_codegen.rs`.
+
 use super::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;

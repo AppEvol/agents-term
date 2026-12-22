@@ -1,3 +1,7 @@
+//! Wire types for `/api/info` (`ServerInfo`, capabilities, self-update status), agent models and
+//! usage, plus the skill and HTML artifact records. The app reads `ServerInfo` and
+//! `DaemonUpdateStatus` from older daemons, so those two must stay compatible.
+
 use serde::{Deserialize, Serialize};
 
 use super::{default_true, deserialize_opt_lenient_enum, AgentKind, DaemonUpdatePhase, WhenBusy};

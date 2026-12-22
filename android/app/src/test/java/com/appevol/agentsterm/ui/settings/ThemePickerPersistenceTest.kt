@@ -17,7 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.storage.SettingsStore
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId

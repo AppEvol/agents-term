@@ -19,6 +19,8 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
 import com.appevol.agentsterm.testing.RepoTestInput
 import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.markdown.MarkdownGoldenTest.Viewport
@@ -42,7 +44,7 @@ import org.robolectric.annotation.GraphicsMode
  *
  * To record new golden images after an intentional visual change:
  *
- *     gradle :app:testDebugUnitTest --tests '*VirtualizedMarkdownGoldenTest*' -Pgoldens=record
+ *     gradle :ui-markdown:testDebugUnitTest --tests '*VirtualizedMarkdownGoldenTest*' -Pgoldens=record
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

@@ -1,3 +1,6 @@
+//! Daemon config file, every path under `$AGENTSTERM_HOME`, id and host validation, atomic file
+//! writes and the daemon lock. Also holds the version constants and embedded agent guides.
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde_json::{json, Map, Value};

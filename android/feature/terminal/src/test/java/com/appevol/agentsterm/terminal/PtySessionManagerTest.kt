@@ -6,7 +6,9 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.terminal.model.GhosttyMods
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream

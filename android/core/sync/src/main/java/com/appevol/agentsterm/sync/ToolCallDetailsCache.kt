@@ -4,7 +4,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

@@ -78,16 +78,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.feature.terminal.R
-import com.appevol.agentsterm.terminal.GhosttyKey
-import com.appevol.agentsterm.terminal.GhosttyMods
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyPasteOutcome
 import com.appevol.agentsterm.terminal.PtyTabChromeState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.PtyTabUiState
-import com.appevol.agentsterm.terminal.TerminalFrame
-import com.appevol.agentsterm.terminal.TerminalLinkDetector
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.GhosttyKey
+import com.appevol.agentsterm.terminal.model.GhosttyMods
+import com.appevol.agentsterm.terminal.model.TerminalFrame
+import com.appevol.agentsterm.terminal.model.TerminalLinkDetector
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.terminal.toChromeState
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme

@@ -4,11 +4,11 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.markdown.CompiledTextSearch
-import com.appevol.agentsterm.ui.markdown.MarkdownParser
-import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.TextSearchOptions
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
 import com.appevol.agentsterm.ui.markdown.VirtualizedTableRowSpec

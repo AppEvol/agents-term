@@ -5,6 +5,9 @@ import com.appevol.agentsterm.data.AgentsTermMoshi
 import com.appevol.agentsterm.data.AppHelloReporter
 import com.appevol.agentsterm.data.RawJson
 import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.debug.AppStateRequestHandler
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import kotlinx.coroutines.CancellationException
 

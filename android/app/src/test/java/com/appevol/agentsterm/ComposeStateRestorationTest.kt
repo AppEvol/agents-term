@@ -29,7 +29,7 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySocketClient
 import com.appevol.agentsterm.terminal.PtyTabSession
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.EditMessageOverlayContent
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace

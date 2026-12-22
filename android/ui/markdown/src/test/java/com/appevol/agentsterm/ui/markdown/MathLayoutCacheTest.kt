@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue

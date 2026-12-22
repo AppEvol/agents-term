@@ -1,3 +1,6 @@
+//! Update steps on disk: download, stage, back up, swap and restore the daemon binary, pending
+//! update records, and starting the rollback watchdog.
+
 use serde_json::Value;
 use std::collections::HashSet;
 use std::env;

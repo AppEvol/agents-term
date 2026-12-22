@@ -27,7 +27,7 @@ import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.derivePinnedMessages
 import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.prependOlderMessages
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.MESSAGES_PAGE_SIZE

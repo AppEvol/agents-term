@@ -1,3 +1,8 @@
+//! Command-mode shell turns: the per-tab session pool, running one command as a turn, and stdin.
+//!
+//! The bash process itself is [`PersistentShell`] in `pty/shell.rs`. Interactive PTY tabs do not go
+//! through the runner; they are served by [`crate::pty`].
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -6,9 +11,9 @@ use std::time::Duration;
 
 use crate::protocol::TabRecord;
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
-use crate::store::validate_working_dir_async;
 use crate::sys::trace;
 use crate::sys::util::{lock_or_recover, now_ms, truncate, MutexExt};
+use crate::sys::working_dir::validate_working_dir_async;
 
 use super::lifecycle::TurnOutcome;
 use super::stream::{

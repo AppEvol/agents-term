@@ -96,13 +96,13 @@ Limits:
 
 Timestamps use `CLOCK_BOOTTIME`, Perfetto's default clock, so a system trace recorded on the same VM at the same time (for example with Perfetto's `tracebox`) lines up with the daemon trace when both are opened together.
 
-To trace more code, add a probe from `daemon/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
+To trace more code, add a probe from `daemon/src/sys/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
 
 For CI-recorded daemon and Android Perfetto trace artifacts and one-click viewing at <https://appevol.github.io/agents-term/traces/>, see [Perfetto Traces from CI Tests](testing.md#perfetto-traces-from-ci-tests).
 
 ## Tracing the Android App (Perfetto)
 
-The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`android/core/markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing`) and `ReportDrawnWhen` for time-to-full-display.
+The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`android/core/trace/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing`) and `ReportDrawnWhen` for time-to-full-display.
 
 Instrumented hot paths (static names only, no user content):
 

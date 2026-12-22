@@ -32,9 +32,7 @@
       ],
       "max_lines": 2000,
       "tighten_slack": 50,
-      "ratchets": {
-        "daemon/src/store/mod.rs": 2219
-      }
+      "ratchets": {}
     }
   ]
 }

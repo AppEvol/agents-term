@@ -1,3 +1,6 @@
+//! The `update`, `rollback` and rollback-watchdog subcommands. Updates requested by the app go
+//! through `manager.rs`.
+
 use serde_json::Value;
 use std::env;
 use std::fs;

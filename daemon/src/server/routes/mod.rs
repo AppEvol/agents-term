@@ -1,3 +1,6 @@
+//! REST handlers grouped by resource, and the validation and error helpers they share. Paths are
+//! bound to handlers in `build_router` in `server/mod.rs`.
+
 mod artifacts;
 mod desktop;
 mod messages;

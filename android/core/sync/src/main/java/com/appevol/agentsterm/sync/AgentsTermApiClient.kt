@@ -62,10 +62,10 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WhenBusy
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
 import com.appevol.agentsterm.trace.appTrace

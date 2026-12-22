@@ -18,12 +18,12 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.formatIsoUtc
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.debug.formatIsoUtc
-import com.appevol.agentsterm.debug.sanitizeDebugText
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher

@@ -1,3 +1,5 @@
+//! Throttling and coalescing of per-tab `tab_status` broadcasts.
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

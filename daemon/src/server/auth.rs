@@ -1,3 +1,6 @@
+//! Bearer token and browser-origin guards, plus the JSON request and response helpers the route
+//! handlers share.
+
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;

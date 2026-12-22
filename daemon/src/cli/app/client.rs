@@ -1,3 +1,6 @@
+//! HTTP client for the phone CLI: resolves the daemon address and token, sends app commands, and
+//! follows logs. Commands reach the phone through the daemon, never directly.
+
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::env;

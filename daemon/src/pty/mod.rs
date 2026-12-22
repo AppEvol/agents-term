@@ -1,3 +1,7 @@
+//! Interactive terminal sessions on a real Linux PTY, with a replay buffer for reconnects.
+//! Shell tabs in the default `command` mode use pipes instead: see `shell.rs`. The WebSocket
+//! side is `server/pty_ws.rs`.
+
 mod ring_math;
 pub(crate) mod shell;
 

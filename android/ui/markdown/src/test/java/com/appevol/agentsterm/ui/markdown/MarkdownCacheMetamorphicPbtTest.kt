@@ -30,6 +30,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdAlign
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdEmphasis
+import com.appevol.agentsterm.markdown.MdInline
+import com.appevol.agentsterm.markdown.MdTableRow
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals

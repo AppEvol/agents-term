@@ -17,7 +17,7 @@ import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.ui.chat.ChatFeedInput
 import com.appevol.agentsterm.ui.chat.ChatFeedItem
 import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline

@@ -7,8 +7,8 @@ import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
  * Central registry of built-in skills shipped with AgentsTerm.
  *
  * Adding a new built-in skill requires only creating a skill folder/file under
- * `app/src/main/java/com/appevol/agentsterm/skills/` implementing [BuiltInSkill] and listing it in
- * [all].
+ * `android/app/src/main/java/com/appevol/agentsterm/skills/` implementing [BuiltInSkill] and
+ * listing it in [all].
  */
 object SkillRegistry {
     val all: List<BuiltInSkill> =

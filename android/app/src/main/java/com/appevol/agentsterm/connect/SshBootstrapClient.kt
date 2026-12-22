@@ -1,7 +1,7 @@
 package com.appevol.agentsterm.connect
 
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.storage.SshPreferences
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.HostKey

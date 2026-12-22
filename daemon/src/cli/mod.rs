@@ -1,3 +1,7 @@
+//! Entry point of the `agentsterm-daemon` binary: dispatches subcommands, and runs the phone CLI
+//! when invoked as `agents_term_app_cli`. Subcommands with their own argument parsing live next
+//! to their subsystem (`update/cli.rs`, `reminders/cli.rs`, `desktop/cli.rs`).
+
 pub(crate) mod app;
 
 use std::env;

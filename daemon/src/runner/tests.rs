@@ -1,9 +1,11 @@
+//! Scenario tests for [`AgentRunner`] and its submodules.
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::harness::{
+use super::harness_process::{
     poll_parser_idle_file, SpawnHarnessRequest, StartTurnRequest, StdoutIdlePoll,
 };
 use super::lifecycle::TurnOutcome;
@@ -2499,7 +2501,7 @@ printf '%s\n' '{"event":"step_update","conversation_id":"conv-hol-e2e","step_upd
 
 #[test]
 fn effective_system_prompt_appends_background_task_guardrail_only_for_agy() {
-    use super::stream::{effective_system_prompt, AGY_BACKGROUND_TASK_INSTRUCTION};
+    use super::prompt::{effective_system_prompt, AGY_BACKGROUND_TASK_INSTRUCTION};
 
     let env = ScratchRunner::new();
     let agy_tab = env

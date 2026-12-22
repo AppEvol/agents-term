@@ -18,18 +18,18 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.data.toClosedTabSummary
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.markdown.MdInline
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.chat.ChatFeedInput
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.markdown.InlineTextCache
 import com.appevol.agentsterm.ui.markdown.InlineTextStyle
-import com.appevol.agentsterm.ui.markdown.MdInline
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -598,7 +598,7 @@ class ResourceLeakSoakTest {
     fun reconnectWatchdogAndTabSwitchSoakLeaksZeroWatchdogTimers() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = SoakApiClient()
-        val recorder = com.appevol.agentsterm.debug.DebugRecorder()
+        val recorder = com.appevol.agentsterm.data.debug.DebugRecorder()
         val repo =
             AgentsTermRepository(
                 api = api,

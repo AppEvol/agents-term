@@ -20,11 +20,11 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.AppStateRequestHandler
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.decodeWsServerEvent
-import com.appevol.agentsterm.debug.AppStateRequestHandler
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi

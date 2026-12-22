@@ -1,3 +1,6 @@
+//! Request and response bodies of the REST API that have no topic file of their own. WebSocket
+//! messages are in `ws.rs`, and the tab and message records in `tabs.rs`.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

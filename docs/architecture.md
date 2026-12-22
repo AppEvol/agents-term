@@ -13,7 +13,7 @@ Android App ──HTTP/WS (Tailscale)──▶ agentsterm-daemon (Rust) ──sp
                                      agents_term_app_cli (read/control bridge)
 ```
 
-- **Android client (`android/app/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an opt-in interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
+- **Android client (`android/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an opt-in interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
 - **VM daemon (`daemon/`):** Single static Rust binary (`agentsterm-daemon`) that owns tab lifecycle, message persistence, agent process execution, interactive Linux PTY sessions, the [virtual desktop](virtual-desktop.md), uploaded debug dumps, and the app-inspection/control bridge.
 - **VM CLI (`agents_term_app_cli`):** Symlink to `agentsterm-daemon` (dispatched via `argv[0]`) so agents running on the VM can inspect or drive the connected Android app through the daemon without duplicating binaries.
 
@@ -26,35 +26,76 @@ Top-level directories separate runtime code, cross-component contracts and forma
 ```text
 .
 ├── android/                  # Multi-module Android client (Gradle + Kotlin + Jetpack Compose)
-│   ├── app/                  # Application module (UI, ViewModels, sync repository, Robolectric/E2E tests)
+│   ├── app/                  # :app — screens, MainViewModel, connect/SSH setup, settings storage, app inspection, updates, E2E tests
 │   ├── core/                 # Reusable Kotlin/Android library modules
-│   │   ├── data/             # Domain models, streaming delta buffer, message presentation + unit tests
-│   │   ├── markdown/         # CommonMark parser and incremental streaming Markdown state + unit tests
-│   │   ├── terminal/         # PTY terminal frame model, decoder, constants, and link detection + unit tests
-│   │   └── trace/            # Lightweight Android Perfetto trace helpers + unit tests
+│   │   ├── attachments/      # :core-attachments — image/file attachment preparation, upload and VM inline images
+│   │   ├── data/             # :core-data — generated wire models, WorkspaceStore, streaming delta buffer, UI tree model
+│   │   ├── markdown/         # :core-markdown — CommonMark + TeX parsing and incremental streaming state (no UI)
+│   │   ├── sync/             # :core-sync — AgentsTermRepository, REST/WebSocket client, reconnect, tab history sync
+│   │   ├── terminal/         # :core-terminal — PTY terminal frame model, decoder, constants, link detection
+│   │   ├── testing/          # :core-testing — shared unit-test helpers
+│   │   ├── trace/            # :core-trace — `appTrace` Perfetto sections
+│   │   └── ui/               # :core-ui — themes, themed controls, icons, fonts
+│   ├── ui/
+│   │   └── markdown/         # :ui-markdown — Compose rendering of parsed Markdown, tables, code and math; Markdown goldens
+│   ├── feature/              # Self-contained features used by :app
+│   │   ├── desktop/          # :feature-desktop — virtual desktop stream and viewer
+│   │   ├── reminders/        # :feature-reminders — notes, reminders and alarms
+│   │   └── terminal/         # :feature-terminal — PTY sessions, libghostty-vt JNI bridge, terminal UI
 │   ├── benchmarks/           # Jetpack performance benchmarks
-│   │   ├── micro/            # Microbenchmarks (:microbenchmark) for core-markdown & core-data
-│   │   └── macro/            # Macrobenchmarks (:macrobenchmark) & Baseline Profile generator
-│   ├── release-e2e/          # Self-instrumenting UiAutomator helper (:release-e2e) for R8 release APK E2E
+│   │   ├── micro/            # :microbenchmark — core-markdown & core-data microbenchmarks
+│   │   └── macro/            # :macrobenchmark — macrobenchmarks & Baseline Profile generator
+│   ├── release-e2e/          # :release-e2e — self-instrumenting UiAutomator helper for R8 release APK E2E
 │   └── build-logic/          # Included Gradle build for shared Android convention plugins & build tasks
 ├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), benchmarks, cargo-fuzz, & POSIX installer
-│   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `desktop/`, `harnesses/`, `bench_support/`, ...)
-│   ├── benches/              # Micro/stress benchmarks (`streaming_perf`, `tab_status_broadcast`, `runtime_blocking`)
+│   ├── src/
+│   │   ├── phone_bridge.rs   # PhoneBridge: relays `agents_term_app_cli` commands to the connected phone
+│   │   ├── cli/              # Subcommand dispatch; `cli/app/` is `agents_term_app_cli`
+│   │   ├── content/          # Attachments, HTML artifacts, inline images, replies, skills
+│   │   ├── desktop/          # Virtual desktop processes and RFB client
+│   │   ├── harnesses/        # What differs per agent CLI (`agy`, `claude`, `codex`): arguments, output parsing, models, usage, sign-in
+│   │   ├── protocol/         # Wire types, and the generator for the Kotlin models and fixtures
+│   │   ├── pty/              # Interactive PTY sessions; `shell.rs` is the command-mode persistent shell
+│   │   ├── reminders/        # Notes & reminders store, schedules, conflicts, CLI
+│   │   ├── runner/           # Runs turns: `control.rs` (submit, edit, interrupt, shutdown), `queue.rs` (queued prompts), `lifecycle.rs` (start, finalize), `harness_process.rs` (agent CLI process), `prompt.rs` (system prompt)
+│   │   ├── server/           # axum HTTP/WebSocket server; REST handlers in `routes/`
+│   │   ├── store/            # Tab state: `tabs.rs`, `messages.rs`, `mutations.rs` (send dedup), `queue.rs`, `message_loader.rs` (startup load & recovery), `persistence.rs`
+│   │   ├── sys/              # Paths & config, logging, tracing, service install, working-directory checks, utilities
+│   │   ├── update/           # Self-update, verification, rollback
+│   │   └── bench_support/    # Entry points for `daemon/benches/`
+│   ├── benches/              # Micro/stress benchmarks (`streaming_perf`, `tab_status_broadcast`, `runtime_blocking`, `ui_tree_perf`)
 │   ├── fuzz/                 # Standalone `cargo-fuzz` libFuzzer + ASan targets and seed corpus
 │   ├── installer/            # POSIX shell installer (`install.sh`) and its Python unit tests
 │   └── tests/                # Integration (`daemon_integration/`), CLI, self-update, soak, security, & corpus replay tests
 ├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures generated from the daemon's Rust types, verified by app & daemon)
-├── specs/                    # Formal verification specifications (`tla/` TLA+ models & TLC configs)
+├── specs/                    # Formal verification specs (`tla/` TLA+ protocol models, `anneal/` Lean 4 proofs of pure daemon logic)
 ├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro VM & `release-apk/` R8 E2E)
 ├── infra/                    # Stdlib-only Python 3 CLI (`python3 -m infra`) for CI automation, retries, & reporting
 ├── scripts/                  # Executable shell scripts, git hooks, and standalone non-infra Python helpers
-├── config/                   # Shared tool configuration (`allure/allurerc.json`, `detekt/detekt.yml`)
+├── config/                   # Shared tool configuration (Allure, detekt, dependency rules, file-size ratchets, Compose stability)
+├── expected_golden_themes/   # Theme design mockups to aim for; not test goldens (those are in `src/test/snapshots/`)
 ├── artifact-viewer/          # Self-contained static HTML artifact viewer deployed to GitHub Pages (`/view/`)
 └── docs/                     # Architecture, testing, API, PTY, development, live-debugging, and feature logs
 ```
 
 - **Why `specs/tla/` stays at the repository root next to `contracts/`:** Both `contracts/` and `specs/` express cross-component protocol truths that govern interactions between the Android client (`android/`) and the Rust VM daemon (`daemon/`). Keeping `specs/tla/` at the root alongside `contracts/` makes formal protocol invariants a first-class, language-neutral specification rather than burying them under a single client or server directory, while allowing both the standalone TLC CI job (`scripts/run-tla-checks.sh`) and Kotlin trace validation (`TabHistorySyncVerificationTest`) to reference one canonical path.
 - **Root configuration files:** Gradle build root (`build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`), `VERSION` (single source of truth for app/daemon release series), `rust-toolchain.toml`, `pyproject.toml`, `.editorconfig`, `install_deps.sh`, and `AGENTS.md`.
+
+---
+
+### Commonly Confused Names
+
+- **`PhoneBridge` vs `AppState` (daemon):** `phone_bridge.rs` relays inspection and control commands to the phone. `AppState` in `server/mod.rs` is the server's shared state, passed to every route.
+- **`harnesses/` vs `runner/harness_process.rs`:** the first defines each agent CLI, the second spawns and streams whichever CLI a turn uses. Change one agent's behavior in `harnesses/<agent>/`.
+- **`runner/queue.rs` vs `store/queue.rs`:** the first decides when queued prompts run, the second edits the stored queue. Submit and interrupt are in `runner/control.rs`.
+- **`runner/shell.rs` vs `pty/shell.rs` vs `pty/mod.rs`:** turns of command-mode shell tabs, the persistent shell process they use, and interactive PTY terminals.
+- **`server/ws.rs` vs `server/pty_ws.rs` vs `server/desktop_ws.rs`:** the workspace/chat, terminal and desktop sockets. `protocol/ws.rs` holds the message types.
+- **Notes vs reminders:** one feature. The app shows "Notes"; the code, API and CLI say `reminder`. `store/notes.rs` only tracks which notes are attached to a tab.
+- **`:core-markdown` vs `:ui-markdown`:** package `com.appevol.agentsterm.markdown` parses, `com.appevol.agentsterm.ui.markdown` draws.
+- **`:core-terminal` vs `:feature-terminal`:** package `terminal.model` is the frame model; `terminal` and `ui.terminal` are the sessions, JNI bridge and UI. The JNI function names contain `GhosttyVtNative`'s package, so it cannot move freely.
+- **`data.debug` and `data.settings` vs `debug` and `storage`:** interfaces and models in `:core-data`, and their implementations in `:app`.
+- **Two TeX pipelines:** `UnicodeMathRenderer` and `UnicodeMathLayout` turn math into Unicode text (inline math and fallbacks). `TexMathAstParser` builds a `MathNode` tree that `MathLayoutEngine` (`:ui-markdown`) measures and draws (display equations).
+- **`WorkspaceStore` vs `WorkspaceState`:** the live store behind the UI, and an immutable snapshot for diagnostics, tests and benchmarks.
 
 ---
 
@@ -201,7 +242,7 @@ GitHub Actions orchestration is split into three clean layers with strict owners
    - `infra/reporting/` — Allure 3 JSON result model (`allure_model.py`), JUnit XML + Roborazzi golden diff converter (`junit_converter.py`), shard merger + retry folding (`merger.py`), Markdown step summaries (`markdown.py`), suite/retry metrics & SVG badges (`metrics.py`, `badges.py`), trend history & flakiness HTML (`history.py`, `flakiness.py`), compact run outcomes & Test ROI ledger/dashboard (`outcomes.py`, `test_roi.py`, `sync_test_roi.py`, `test_roi_page.py`), benchmark processing & HTML dashboard (`benchmarks.py`, `benchmarks_page.py`), Perfetto trace staging (`daemon_traces.py`), GitHub Pages bundle staging (`pages_site.py`), Allure 3 CLI report builder (`allure_cli.py`, `allure-cli/`, `ci_report.py`), CI workflow Gantt timing analysis (`ci_timing.py`), and rolling 5-run CI runtime badge & dashboard (`ci_runtime.py`).
    - `infra/tests/` — Unit tests for `infra`, executed in CI via `python-tooling-tests` and required by `ci-gate`.
 3. **`scripts/` — Local developer scripts, git hooks, and cross-language standalone tools:**
-   - `scripts/static-checks.sh` — Runs `ruff`, `ty`, `vulture`, `ktfmt`, `detekt`, `rustfmt`, `clippy`, `shellcheck`, and `actionlint` using pinned cached binaries.
+   - `scripts/static-checks.sh` — Runs `ruff`, `ty`, `vulture`, `ktfmt`, `detekt`, `rustfmt`, `clippy`, `shellcheck`, and `actionlint` using pinned cached binaries, plus the repository's own checks (dependency rules, file sizes, doc links).
    - `scripts/run-tla-checks.sh` — Downloads/verifies pinned `tla2tools.jar` and runs exhaustive TLC checks against `specs/tla/`.
    - `scripts/check_commit_attribution.py` — Enforces commit/PR attribution policy in git hooks and CI.
    - `scripts/daemon_build_hash.py` — Computes the 40-character `AGENTSTERM_BUILD_HASH` matching `daemon/build.rs` (shared by Gradle, Kotlin/Rust tests, and `infra`).

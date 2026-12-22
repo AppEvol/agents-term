@@ -57,11 +57,11 @@ import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
+import com.appevol.agentsterm.markdown.MdBlock
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.MarkdownBlocks
 import com.appevol.agentsterm.ui.markdown.MarkdownSelectionContainer
 import com.appevol.agentsterm.ui.markdown.MarkdownStyle
-import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.rememberParsedMarkdownBlocks
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton

@@ -1,9 +1,9 @@
 package com.appevol.agentsterm.artifacts
 
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.debug.AppStateCommandException
 import com.appevol.agentsterm.debug.AppStateReporter
 import com.appevol.agentsterm.debug.AppStateSources
-import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

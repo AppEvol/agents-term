@@ -8,9 +8,9 @@ import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasServerHistory
-import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

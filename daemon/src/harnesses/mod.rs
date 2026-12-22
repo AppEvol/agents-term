@@ -99,9 +99,9 @@ mod tests {
         assert!(get("unknown").is_none());
         for harness in all() {
             assert_eq!(
-                crate::store::default_agent_label(harness.kind()),
+                crate::protocol::AgentKind::default_label(harness.kind()),
                 harness.label(),
-                "store::default_agent_label drifted from harness label for {}",
+                "AgentKind::default_label drifted from harness label for {}",
                 harness.kind()
             );
         }

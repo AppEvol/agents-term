@@ -2,12 +2,12 @@ package com.appevol.agentsterm.pbt
 
 import com.appevol.agentsterm.artifacts.ArtifactWebViewPolicy
 import com.appevol.agentsterm.artifacts.HtmlArtifactCodec
-import com.appevol.agentsterm.terminal.GhosttyKey
-import com.appevol.agentsterm.terminal.GhosttyKeyAction
-import com.appevol.agentsterm.terminal.GhosttyMods
 import com.appevol.agentsterm.terminal.GhosttyTerminalEngine
-import com.appevol.agentsterm.terminal.TerminalLinkDetector
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.GhosttyKey
+import com.appevol.agentsterm.terminal.model.GhosttyKeyAction
+import com.appevol.agentsterm.terminal.model.GhosttyMods
+import com.appevol.agentsterm.terminal.model.TerminalLinkDetector
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.net.URI
 import java.util.Locale
 import org.junit.Assert.assertEquals

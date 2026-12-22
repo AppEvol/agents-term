@@ -1,3 +1,6 @@
+//! Disk side of the store: file paths ([`StoreFiles`]), atomic writes and log appends
+//! ([`StoreIo`]), the background writer thread ([`run_writer`]) and saving dirty state.
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;

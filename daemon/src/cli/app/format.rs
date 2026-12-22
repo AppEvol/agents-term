@@ -1,3 +1,5 @@
+//! Text output for the phone CLI: JSON printing, the `ui --brief` tree and UI diffs.
+
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::io::{self, Write};

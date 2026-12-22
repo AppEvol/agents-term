@@ -9,6 +9,12 @@
   - Do not modify `user.name` or `user.email` in git config.
   - Do not add `Co-Authored-By:` trailers, "Generated with ..." notices, or any other agent attribution lines.
 
+## Finding Code
+
+- Read "Repository Folder Structure" and "Commonly Confused Names" in `docs/architecture.md` before searching: they map every Gradle module and daemon directory, and tell apart names that look alike.
+- Gradle modules are named after their directory: `android/core/sync` is `:core-sync`. Run a test in the module that contains it, not in `:app`.
+- When you move or rename a file, update the docs that mention it; `scripts/check_doc_links.py` checks them.
+
 ## Toolchain Dependencies
 
 - Before starting work in this repository, run `./install_deps.sh --check` from the repository root. It needs no root, changes nothing, and exits non-zero when a required toolchain (JDK, Rust with the musl targets, Gradle, Android SDK, and the base tools) is missing.
@@ -62,12 +68,12 @@
 ## Static Checks
 
 - Run `scripts/static-checks.sh` before pushing (`--fix` applies automatic fixes); CI runs the same script and blocks merges on it. Also run `gradle lintAllDebug` when changing Android code. See `docs/testing.md` ("Static Checks & Android Lint") for the full tool list.
-- Fix findings instead of silencing them. Both detekt and Android Lint baselines have been burned down to zero and removed — do not reintroduce `config/detekt/baseline.xml` or `android/app/lint-baseline.xml`. Suppress a single finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`, `tools:ignore="..."`) only with a reason in a comment.
+- Fix findings instead of silencing them. Both detekt and Android Lint baselines have been burned down to zero and removed — do not reintroduce a detekt `baseline.xml` or an Android `lint-baseline.xml`. Suppress a single finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`, `tools:ignore="..."`) only with a reason in a comment.
 
-## Markdown Rendering (`android/app/src/main/java/com/appevol/agentsterm/ui/markdown/`)
+## Markdown Rendering (`android/core/markdown/`, `android/ui/markdown/`)
 
-- Chat Markdown is parsed by commonmark-java (`MarkdownParser`) into an immutable block tree, then drawn by the composables in that package. Change syntax handling in the parser, not with string matching in the UI.
-- When a rendering change is intended, re-record Markdown visual goldens **on Linux** (`gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record`), inspect every changed PNG, and commit them with the change. See `docs/testing.md` ("Markdown Visual Golden Tests") for failure diffs (`*_compare.png`) and adding samples.
+- Chat Markdown is parsed by commonmark-java (`MarkdownParser` in `:core-markdown`) into an immutable block tree, then drawn by the composables in `:ui-markdown`. Change syntax handling in the parser, not with string matching in the UI.
+- When a rendering change is intended, re-record Markdown visual goldens **on Linux** (`gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record`), inspect every changed PNG, and commit them with the change. See `docs/testing.md` ("Markdown Visual Golden Tests") for failure diffs (`*_compare.png`) and adding samples.
 - `ChromeGoldenTest` holds the same kind of goldens for the theme-dependent app chrome (drawer, bars, composer, connect screen, themed controls, dialogs) in every theme. A theme refactor must leave them unchanged; when a change to the chrome's look is intended, re-record them with `--tests '*ChromeGoldenTest*' -Pgoldens=record` (see "Chrome Visual Golden Tests" in `docs/testing.md`).
 
 ## Debugging the Live App
@@ -97,7 +103,7 @@
 ## Feature Change Logs (`docs/features_logs/`)
 
 - Record notable feature changes (added, modified, removed) in `docs/features_logs/` so future retrospectives can easily track how the product evolved.
-- Put each feature change in its own new Markdown file under the week's directory, named with the Monday of that week (`YYYY-MM-DD`) and a dated kebab-case slug: `docs/features_logs/<monday-YYYY-MM-DD>/<YYYY-MM-DD>-<short-slug>.md` (e.g., `docs/features_logs/2026-11-23/2026-11-26-copyable-tab-id.md`).
+- Put each feature change in its own new Markdown file under the week's directory, named with the Monday of that week (`YYYY-MM-DD`) and a dated kebab-case slug: `docs/features_logs/<monday-YYYY-MM-DD>/<YYYY-MM-DD>-<short-slug>.md` (e.g., `docs/features_logs/2026-12-14/2026-12-18-cyberpunk-theme.md`).
 - Do **not** append to a shared weekly `.md` file (such as legacy `docs/features_logs/2026-11-23.md`). Separate per-PR fragment files prevent parallel pull requests in the same week from colliding in the merge queue.
 - Keep each fragment brief and organized as concise bullet points so entries stay scannable (see `docs/features_logs/README.md` for the template).
 - Include a link to the pull request or issue (e.g., `[PR #123](https://github.com/AppEvol/agents-term/pull/123)` or `[#97](https://github.com/AppEvol/agents-term/issues/97)`).

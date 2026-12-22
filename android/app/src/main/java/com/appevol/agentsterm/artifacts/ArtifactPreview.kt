@@ -19,8 +19,8 @@ import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.appevol.agentsterm.connect.encodeBase64
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.debug.AppStateCommandException
-import com.appevol.agentsterm.debug.sanitizeDebugText
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt

@@ -1,6 +1,22 @@
+//! Runs agent and command-mode shell turns for tabs. [`AgentRunner`] is the entry point; its
+//! methods are split across the submodules:
+//!
+//! - `control`: submit, edit and restart, interrupt, stop for sign-in, kill, shut down
+//! - `lifecycle`: start and finalize one turn, and the `/model` command
+//! - `queue`: prompts waiting for the running turn (stored by `store/queue.rs`)
+//! - `harness_process`: runs an agent CLI process (the agents are defined in [`crate::harnesses`])
+//! - `shell`: runs command-mode shell turns (the bash process is `pty/shell.rs`)
+//! - `prompt`: system prompt and attachment folder for harness turns
+//! - `events`: stores and broadcasts updates from a running turn
+//! - `status`: throttles `tab_status` broadcasts
+//! - `stream`: size limits and buffering for process output
+//! - `turns`: registry of active turns and their stream filters
+
+mod control;
 mod events;
-mod harness;
+mod harness_process;
 mod lifecycle;
+mod prompt;
 mod queue;
 mod shell;
 mod status;

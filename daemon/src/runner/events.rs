@@ -1,3 +1,8 @@
+//! Applies updates from a running turn to the store and broadcasts them to clients: text deltas,
+//! tool calls, status details, and session references.
+//!
+//! Harness parsers reach these methods through [`crate::harnesses::turn::TurnSink`].
+
 use serde_json::Value;
 use std::collections::HashMap;
 

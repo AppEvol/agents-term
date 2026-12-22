@@ -13,9 +13,9 @@ import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.ReminderNote
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.debug.AndroidDebugPlatform
 import com.appevol.agentsterm.debug.DebugPlatform
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.desktop.DesktopController
 import com.appevol.agentsterm.desktop.DesktopStreamSession

@@ -1,3 +1,5 @@
+//! Release checks: URLs, version tags, checksums, Ed25519 signatures and embedded build hashes.
+
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
 use regex::Regex;

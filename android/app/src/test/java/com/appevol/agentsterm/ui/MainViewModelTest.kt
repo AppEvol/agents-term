@@ -46,6 +46,7 @@ import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.savedVmHostKey
 import com.appevol.agentsterm.debug.AppUiDriver
@@ -54,7 +55,6 @@ import com.appevol.agentsterm.debug.CrashLogPlatform
 import com.appevol.agentsterm.debug.DebugController
 import com.appevol.agentsterm.debug.DebugDumpUploadState
 import com.appevol.agentsterm.debug.DebugPlatform
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.debug.ScreenRecorder
@@ -77,7 +77,7 @@ import com.appevol.agentsterm.sync.NetworkConnectivityMonitor
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.theme.AppThemeId

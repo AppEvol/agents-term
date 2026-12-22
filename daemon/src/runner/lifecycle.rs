@@ -1,4 +1,12 @@
+//! The life of one turn: `start_turn*` records the user and assistant messages and launches the
+//! harness or shell, and `finalize_turn` stores the outcome and drains the queue. Also answers the
+//! `/model` command, which never starts a process.
+//!
+//! Requests that act on a turn from outside (submit, edit, interrupt, kill) live in `control.rs`.
+
+use regex::Regex;
 use std::sync::atomic::Ordering;
+use std::sync::OnceLock;
 
 use crate::content::attachments::{attachments_label, prompt_with_attachments};
 use crate::content::replies::{
@@ -25,10 +33,19 @@ use crate::sys::util::{
     truncate, MutexExt,
 };
 
-use super::harness::StartTurnRequest;
-use super::stream::{model_cmd_re, model_reset_re};
+use super::harness_process::StartTurnRequest;
 use super::turns::{TakeTurnResult, TurnStreamFilters};
 use super::AgentRunner;
+
+fn model_cmd_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| crate::sys::util::compile_static_regex(r"(?i)^/model(?:\s+(.*))?$"))
+}
+
+fn model_reset_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| crate::sys::util::compile_static_regex(r"(?i)^(?:default|reset|auto)$"))
+}
 
 /// Outcome data handed to [`AgentRunner::finalize_turn`] when a turn completes or is interrupted.
 #[derive(Default)]

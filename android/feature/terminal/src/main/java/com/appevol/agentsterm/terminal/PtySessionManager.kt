@@ -8,10 +8,13 @@ import com.appevol.agentsterm.data.PtyScrollbarTelemetry
 import com.appevol.agentsterm.data.PtyServerControl
 import com.appevol.agentsterm.data.PtySessionTelemetry
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodePtyServerControl
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isPtyShell
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.terminal.model.GhosttyMods
+import com.appevol.agentsterm.terminal.model.TerminalFrame
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
 import com.appevol.agentsterm.trace.generateRequestId
 import java.nio.ByteBuffer

@@ -22,13 +22,13 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.isPtyShell
+import com.appevol.agentsterm.markdown.MdBlock
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.markdown.AsyncMarkdownSession
 import com.appevol.agentsterm.ui.markdown.DEFAULT_STREAMING_SYNC_PARSE_THRESHOLD_CHARS
 import com.appevol.agentsterm.ui.markdown.DEFAULT_SYNC_PARSE_THRESHOLD_CHARS
 import com.appevol.agentsterm.ui.markdown.MarkdownRenderCache
-import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.TabMarkdownParseStore
 import com.appevol.agentsterm.ui.workspace.formatThroughputLabels
 import java.util.LinkedHashMap

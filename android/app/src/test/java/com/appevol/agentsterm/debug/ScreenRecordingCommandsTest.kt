@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.debug
 
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.squareup.moshi.Moshi
 import java.util.Base64
 import kotlinx.coroutines.test.runTest

@@ -1,3 +1,5 @@
+//! Wire types for host CPU, memory and process health. Sampling is in `server/health.rs`.
+
 use serde::{Deserialize, Serialize};
 
 /// Health severity bucket for host CPU or memory utilization.

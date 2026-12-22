@@ -1,3 +1,5 @@
+//! Property-based tests that check random store operations against a simple model.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
@@ -6,7 +8,10 @@ use proptest::prelude::*;
 
 use super::throughput::Throughput;
 use super::*;
-use crate::protocol::{HtmlArtifact, MessageRole, MessageSkillInput, ToolCallStatus};
+use crate::protocol::{
+    HtmlArtifact, MessageRole, MessageSegment, MessageSkillInput, MessageStatus, PermissionMode,
+    TabPatch, ToolCallItem, ToolCallStatus,
+};
 
 const THROUGHPUT_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
 const THROUGHPUT_RETENTION_MS: i64 = 48 * 60 * 60 * 1000;

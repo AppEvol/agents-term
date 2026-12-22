@@ -1,3 +1,6 @@
+//! Argument parsing shared by the phone CLI commands: global options, element selectors and
+//! post-action capture flags. The flags themselves are declared in `spec.rs`.
+
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 

@@ -1,3 +1,5 @@
+//! Saves, lists and prunes the debug bundles the phone uploads to `debug-dumps/`.
+
 use base64::Engine;
 use jiff::Timestamp;
 use regex::Regex;

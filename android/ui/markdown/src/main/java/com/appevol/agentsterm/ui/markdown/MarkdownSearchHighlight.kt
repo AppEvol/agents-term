@@ -6,6 +6,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdInline
+import com.appevol.agentsterm.markdown.MdListItem
+import com.appevol.agentsterm.markdown.MdTableRow
 import java.util.regex.PatternSyntaxException
 
 /**

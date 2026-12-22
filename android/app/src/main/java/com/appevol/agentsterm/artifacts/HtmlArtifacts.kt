@@ -20,7 +20,7 @@ import androidx.core.content.FileProvider
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import java.io.ByteArrayInputStream
 import java.io.File

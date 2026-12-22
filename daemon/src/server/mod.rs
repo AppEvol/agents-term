@@ -1,3 +1,7 @@
+//! HTTP and WebSocket server: shared `AppState`, the router, request logging, event broadcast and
+//! daemon startup and shutdown. REST handlers are in `routes/`, sockets in `ws.rs`, `pty_ws.rs`
+//! and `desktop_ws.rs`.
+
 pub(crate) mod auth;
 mod compression;
 pub(crate) mod debug_dumps;
@@ -25,10 +29,10 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 
-use crate::app_state::AppStateBroker;
 use crate::content::artifacts::list_artifacts_async;
 use crate::desktop::DesktopManager;
 use crate::harnesses::models::warm_agent_models_cache;
+use crate::phone_bridge::PhoneBridge;
 use crate::protocol::{HtmlArtifact, WsServerEvent};
 use crate::pty::PtyManager;
 use crate::reminders::ReminderStore;
@@ -172,12 +176,16 @@ enum WsBroadcastTarget<'a> {
     HostHealth,
 }
 
+/// Shared state of the daemon's HTTP/WebSocket server, handed to every axum handler.
+///
+/// "App" means the axum application here, not the Android app: commands to the connected phone go
+/// through the `phone_bridge` field ([`PhoneBridge`]).
 pub(super) struct AppState {
     host: String,
     pub(super) token_hash: Option<[u8; 32]>,
     pub(super) store: StateStore,
     pub(super) reminders: ReminderStore,
-    app_state: AppStateBroker,
+    phone_bridge: PhoneBridge,
     pub(super) runner: AgentRunner,
     pty: PtyManager,
     pub(super) desktop: DesktopManager,
@@ -244,7 +252,7 @@ impl AppState {
             });
         }
         for id in dropped {
-            self.app_state.remove_socket(id);
+            self.phone_bridge.remove_socket(id);
         }
     }
 
@@ -631,7 +639,7 @@ pub async fn run_daemon(
 
     let store = StateStore::new();
     let reminders = ReminderStore::load(&store.open_tab_ids());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (restart_tx, restart_rx) = tokio::sync::oneshot::channel::<RestartPlan>();
     let (ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let restart_tx_cell = Mutex::new(Some(restart_tx));
@@ -669,7 +677,7 @@ pub async fn run_daemon(
             token_hash: token_digest(&token),
             store: store.clone(),
             reminders: reminders.clone(),
-            app_state: app_state.clone(),
+            phone_bridge: phone_bridge.clone(),
             runner,
             pty: PtyManager::new(),
             desktop,

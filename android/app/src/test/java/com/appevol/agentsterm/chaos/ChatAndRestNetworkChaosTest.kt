@@ -15,8 +15,8 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import java.io.IOException
