@@ -1,0 +1,2 @@
+- **Daily CI cache pruning** ([PR #558](https://github.com/AppEvol/agents-term/pull/558)):
+  - `warm-caches.yml` now deletes caches unused for 48 hours after each successful warm run, replacing the larger pruner removed in #555.

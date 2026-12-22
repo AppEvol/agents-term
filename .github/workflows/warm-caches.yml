@@ -268,3 +268,38 @@ jobs:
 
       - name: Run static checks
         run: scripts/static-checks.sh
+
+  # GitHub's own eviction waits 7 days, and a shorter retention needs a paid
+  # setting. Runs only after every job above passed, so each cache still in use
+  # was read minutes ago and anything idle for 48 hours is superseded.
+  prune:
+    name: Prune idle caches
+    runs-on: ubuntu-latest
+    needs: [gradle, cargo, fuzz, anneal, tools]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: write
+    timeout-minutes: 5
+
+    steps:
+      - name: Delete caches unused for 48 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # rust-mutants.yml runs weekly, so its binary is always idle.
+          idle="$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" --jq '
+            .actions_caches[]
+            | select((.last_accessed_at | sub("\\.[0-9]+"; "") | fromdate) < now - 48 * 3600)
+            | select(.key | startswith("cargo-mutants-") | not)
+            | "\(.id) \(.size_in_bytes / 1048576 | floor)MiB \(.key)"')"
+          while read -r id label; do
+            [ -n "$id" ] || continue
+            echo "Deleting $label"
+            gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" ||
+              echo "::warning::Could not delete cache $id"
+          done <<< "$idle"
+          gh api "repos/$GH_REPO/actions/cache/usage" \
+            --jq '"Caches after pruning: \(.active_caches_count), \(.active_caches_size_in_bytes / 1048576 | floor) MiB"' |
+            tee -a "$GITHUB_STEP_SUMMARY"
