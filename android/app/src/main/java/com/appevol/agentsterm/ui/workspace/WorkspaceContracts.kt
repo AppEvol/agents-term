@@ -168,6 +168,7 @@ internal data class WorkspaceActions(
     val onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     val onToggleTaskDone: (TabRecord, Boolean) -> Unit = { _, _ -> },
     val onDeleteTab: (String) -> Unit = {},
+    val onConfirmDeleteTab: (String) -> Unit = {},
     val onCloseFinishedTabs: () -> Unit = {},
     val onOpenRecentlyClosed: () -> Unit = {},
     val onReviveClosedTab: (String) -> Unit = {},

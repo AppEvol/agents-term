@@ -7,12 +7,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -25,18 +30,24 @@ import com.appevol.agentsterm.data.HostHealthLevel
 import com.appevol.agentsterm.data.HostProcessInfo
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.debug.DebugSharingSettings
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.TestAppContainer
 import com.appevol.agentsterm.ui.WorkspaceModal
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.updates.AppUpdateUiState
+import com.appevol.agentsterm.updates.DaemonUpdateActions
+import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -356,5 +367,148 @@ class WorkspaceModalIsolationTest {
         }
         composeRule.waitForIdle()
         assertNull(activeModalState.value)
+
+        composeRule.runOnIdle {
+            activeModalState.value = WorkspaceModal.ConfirmCloseWorkingTab("missing_tab")
+        }
+        composeRule.waitForIdle()
+        assertNull(activeModalState.value)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w900dp-h800dp")
+    fun closingWorkingAgentTabPromptsBeforeDeletingWhileIdleAndShellTabsCloseImmediately() {
+        val config = ConnectionConfig(host = "vm.ts.net", port = 7501, token = "tok-1")
+        val container =
+            TestAppContainer(
+                dispatcher = Dispatchers.Unconfined,
+                artifactCacheDir = tempFolder.root,
+                initialConfig = config,
+            )
+        val store = ViewModelStore()
+        openStores += store
+        val viewModel =
+            ViewModelProvider(store, MainViewModel.Factory(container))[MainViewModel::class.java]
+
+        val workingAgentTab =
+            TabRecord(
+                id = "tab_working_agent",
+                title = "Claude · swarm",
+                agent = AgentKind.Claude,
+                cwd = "/home/ned/repo",
+                status = TabStatus.WORKING,
+                statusDetail = "Running Bash: ./gradlew test",
+            )
+        val idleAgentTab =
+            TabRecord(
+                id = "tab_idle_agent",
+                title = "Claude · idle",
+                agent = AgentKind.Claude,
+                cwd = "/home/ned/repo",
+                status = TabStatus.IDLE,
+            )
+        val workingShellTab =
+            TabRecord(
+                id = "tab_working_shell",
+                title = "Shell · build",
+                agent = AgentKind.Shell,
+                cwd = "/home/ned/repo",
+                status = TabStatus.WORKING,
+            )
+        val socket = container.fakeApi.openedSockets.single()
+        socket.deliverOpen()
+        socket.deliverEvent(
+            WsServerEvent.Snapshot(
+                tabs = listOf(workingAgentTab, idleAgentTab, workingShellTab),
+                activeTabId = workingAgentTab.id,
+            ),
+        )
+
+        composeRule.setContent {
+            val chromeState = viewModel.chromeState.collectAsStateWithLifecycle().value
+            val tabDrafts = rememberTabDrafts(chromeState)
+            AgentsTermTheme {
+                WorkspaceScreen(
+                    viewModel = viewModel,
+                    state = chromeState,
+                    debugSettings = DebugSharingSettings(),
+                    ptyPalette = TerminalThemePalette.Dark,
+                    appUpdateState = AppUpdateUiState(),
+                    sshProfile = SshProfile(),
+                    daemonUpdateUiState = DaemonUpdateUiState(),
+                    daemonUpdateActions = DaemonUpdateActions(),
+                    tabDrafts = tabDrafts,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1) Closing a WORKING agent tab from the drawer prompts and does not delete on cancel.
+        composeRule.onNodeWithTag("delete_tab_${workingAgentTab.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_close_working_tab_dialog").assertIsDisplayed()
+        assertTrue(container.fakeApi.deletedTabIds.isEmpty())
+
+        composeRule.onNodeWithTag("confirm_close_working_tab_cancel_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("confirm_close_working_tab_dialog")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertTrue(container.fakeApi.deletedTabIds.isEmpty())
+
+        // 2) Closing an IDLE agent tab deletes immediately with no confirmation dialog.
+        composeRule.onNodeWithTag("delete_tab_${idleAgentTab.id}").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("confirm_close_working_tab_dialog")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertEquals(listOf(idleAgentTab.id), container.fakeApi.deletedTabIds)
+
+        // 3) Closing a WORKING shell tab deletes immediately with no confirmation dialog.
+        composeRule.onNodeWithTag("delete_tab_${workingShellTab.id}").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("confirm_close_working_tab_dialog")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertEquals(
+            listOf(idleAgentTab.id, workingShellTab.id),
+            container.fakeApi.deletedTabIds,
+        )
+
+        // 4) Closing the WORKING agent tab from TabOptionsSheet transitions to the confirmation
+        // dialog and deletes once confirmed.
+        composeRule
+            .onNodeWithTag("drawer_tab_${workingAgentTab.id}")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_option_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_close_working_tab_dialog").assertIsDisplayed()
+        assertEquals(
+            listOf(idleAgentTab.id, workingShellTab.id),
+            container.fakeApi.deletedTabIds,
+        )
+
+        composeRule.onNodeWithTag("confirm_close_working_tab_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("confirm_close_working_tab_dialog")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertEquals(
+            listOf(idleAgentTab.id, workingShellTab.id, workingAgentTab.id),
+            container.fakeApi.deletedTabIds,
+        )
     }
 }

@@ -1,0 +1,4 @@
+- **Confirm before closing a working agent tab** ([PR #564](https://github.com/AppEvol/agents-term/pull/564)):
+  - Added a themed confirmation dialog (`ConfirmCloseWorkingTabDialog`) when closing a tab with an active working agent from either the tab drawer or the long-press tab options sheet.
+  - The dialog shows the tab's live status detail, clarifies that switching tabs or leaving the app keeps the agent running in the background while closing stops it immediately, and updates if the agent finishes before confirmation.
+  - Idle, finished, and shell tabs continue to close immediately with the existing Undo snackbar.
