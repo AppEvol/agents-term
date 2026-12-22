@@ -55,7 +55,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.sdk.outputs.dir }}/system-images/android-35/google_apis/x86_64
-        # Bump the suffix here and in warm-caches.yml when changing api-level,
+        # Bump the suffix here and in _warm-caches.yml when changing api-level,
         # target, or arch below.
         key: android-sysimg-${{ runner.os }}-api35-google_apis-x86_64-v1
 

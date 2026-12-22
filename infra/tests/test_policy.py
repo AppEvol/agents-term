@@ -96,6 +96,18 @@ class CiGateTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, msg=stderr)
 
+    def test_cache_warming_trial_blocks_only_when_it_ran_or_was_required(self) -> None:
+        for result, flag, expected_rc in (
+            ("success", "true", 0),
+            ("skipped", "false", 0),
+            ("failure", "true", 1),
+            ("skipped", "true", 1),
+            ("skipped", "", 1),
+        ):
+            with self.subTest(result=result, flag=flag):
+                rc, _stderr = self._run_gate(CACHE_WARMING=result, RUN_CACHE_WARMING=flag)
+                self.assertEqual(rc, expected_rc)
+
     def test_rust_daemon_skipped_rejected_when_build_flag_not_false(self) -> None:
         for flag_val in ("true", ""):
             with self.subTest(flag_val=flag_val):
@@ -631,6 +643,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "reuse_merge_group_run_id": "",
                 "has_reused_baseline_profile": "false",
                 "run_debug_apk_package": "false",
+                "run_cache_warming": "false",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -731,6 +744,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "reuse_merge_group_run_id": "",
                         "has_reused_baseline_profile": "false",
                         "run_debug_apk_package": "false",
+                        "run_cache_warming": "false",
                     },
                 )
                 self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -990,6 +1004,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "reuse_merge_group_run_id": "",
                 "has_reused_baseline_profile": "false",
                 "run_debug_apk_package": "false",
+                "run_cache_warming": "false",
             },
         )
         self.assertFalse((self.repo / "dist-daemon").exists())
@@ -1024,6 +1039,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "reuse_merge_group_run_id": "",
                 "has_reused_baseline_profile": "false",
                 "run_debug_apk_package": "false",
+                "run_cache_warming": "false",
             },
         )
         self.assertTrue((self.repo / "dist-daemon" / "agentsterm-daemon-linux-x86_64").is_file())
@@ -1359,6 +1375,7 @@ class ChangeCheckTest(unittest.TestCase):
                         "reuse_merge_group_run_id": "9001",
                         "has_reused_baseline_profile": "true" if has_bp else "false",
                         "run_debug_apk_package": "true",
+                        "run_cache_warming": "false",
                     },
                 )
                 self.assertFalse((self.repo / "dist-daemon").exists())
@@ -1898,6 +1915,25 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(tooling_ok["publish_android_release"], "false")
         self.assertEqual(tooling_ok["run_debug_apk_package"], "false")
         self.assertEqual(tooling_ok["has_reused_baseline_profile"], "false")
+
+    def test_cache_warming_trial_runs_only_on_pull_requests_that_change_warming(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        for path, event, expected in (
+            (".github/workflows/_warm-caches.yml", "pull_request", "true"),
+            (".github/workflows/warm-caches.yml", "pull_request", "true"),
+            (".github/actions/setup-android/action.yml", "pull_request", "true"),
+            (".github/actions/cache-cargo/action.yml", "pull_request", "true"),
+            (".github/workflows/_warm-caches.yml", "merge_group", "false"),
+            (".github/workflows/warm-caches-watch.yml", "pull_request", "false"),
+            ("android/app/Main.kt", "pull_request", "false"),
+        ):
+            with self.subTest(path=path, event=event):
+                self._git("reset", "--hard", "-q", self.base_sha)
+                self._commit_change(path, "changed\n")
+                outputs, _summary = self._run_check(
+                    EVENT_NAME=event, PR_BASE_SHA=self.base_sha, MERGE_GROUP_BASE_SHA=self.base_sha
+                )
+                self.assertEqual(outputs["run_cache_warming"], expected)
 
     def test_merge_group_reuse_paginates_jobs_and_artifacts(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)

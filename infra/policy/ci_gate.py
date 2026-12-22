@@ -90,6 +90,11 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
         allow_skipped=env.get("RUN_DAEMON_VM_E2E", "") == "false",
     )
 
+    # The cache warming trial exists only in batch_submit_queue.yml and may only be skipped when
+    # RUN_CACHE_WARMING is explicitly "false".
+    if "CACHE_WARMING" in env:
+        check("cache-warming", "CACHE_WARMING", allow_skipped=env.get("RUN_CACHE_WARMING", "") == "false")
+
     # Fast debug APK packaging runs on `main` when reusing verified `merge_group` CI for an
     # Android release push. Fail closed if reuse mode claims an Android release without
     # enabling `package-debug-apk`, so both `android-build-and-unit` and `package-debug-apk`

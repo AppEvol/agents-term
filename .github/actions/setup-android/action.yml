@@ -18,12 +18,12 @@ inputs:
     default: 'false'
   cache-write:
     description: >-
-      Save caches ('true' only in warm-caches.yml, the single cache writer).
+      Save caches ('true' only in _warm-caches.yml, the single cache writer).
       Every other caller restores read-only.
     required: false
     default: 'false'
 
-# warm-caches.yml saves with these keys, so each key is defined only once.
+# _warm-caches.yml saves with these keys, so each key is defined only once.
 outputs:
   gradle-modules-key:
     value: ${{ steps.gradle_modules.outputs.cache-primary-key }}
@@ -59,7 +59,7 @@ runs:
     # cache if ~/.gradle/caches already exists on disk.
     #
     # All jobs share one entry (the key overrides below replace setup-gradle's
-    # default per-job keys), written only by warm-caches.yml. Dependency jars
+    # default per-job keys), written only by _warm-caches.yml. Dependency jars
     # (caches/modules-*/files-*) live in the gradle-modules cache below, and
     # Gradle/AGP transforms are excluded because they are large and cheap to redo.
     - name: Set up Gradle
