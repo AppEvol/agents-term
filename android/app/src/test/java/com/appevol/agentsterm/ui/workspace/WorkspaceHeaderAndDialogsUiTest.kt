@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -36,6 +37,7 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -233,6 +235,89 @@ class WorkspaceHeaderAndDialogsUiTest {
         composeRule.waitForIdle()
         assertEquals(listOf("Header Polish", "Header Polish"), saved)
         assertEquals(0, dismissCount)
+    }
+
+    @Test
+    fun shouldConfirmCloseTabPromptsOnlyForWorkingAgentTabs() {
+        for (agent in listOf(AgentKind.Claude, AgentKind.Agy, AgentKind.Codex)) {
+            val base = TabRecord(id = "t_${agent.wireValue}", title = "Tab", agent = agent)
+            assertTrue(shouldConfirmCloseTab(base.copy(status = TabStatus.WORKING)))
+            for (nonWorking in TabStatus.entries.filter { it != TabStatus.WORKING }) {
+                assertFalse(shouldConfirmCloseTab(base.copy(status = nonWorking)))
+            }
+        }
+        val shell = TabRecord(id = "t_shell", title = "Shell", agent = AgentKind.Shell)
+        assertFalse(shouldConfirmCloseTab(shell.copy(status = TabStatus.WORKING)))
+        assertFalse(shouldConfirmCloseTab(shell.copy(status = TabStatus.IDLE)))
+    }
+
+    @Test
+    fun confirmCloseWorkingTabDialogWarnsUpdatesWhenFinishedAndHandlesActions() {
+        var tab by
+            mutableStateOf(
+                TabRecord(
+                    id = "tab_busy",
+                    title = "Claude · danang-sandbox",
+                    agent = AgentKind.Claude,
+                    cwd = "/home/ned/projects/danang-sandbox",
+                    status = TabStatus.WORKING,
+                    statusDetail = "Running Bash: npm test",
+                ),
+            )
+        var confirmClicks = 0
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ConfirmCloseWorkingTabDialog(
+                    tab = tab,
+                    onConfirmClose = { confirmClicks += 1 },
+                    onDismiss = { dismissClicks += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("confirm_close_working_tab_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Close active tab?").assertIsDisplayed()
+        composeRule.onNodeWithText("Claude · danang-sandbox", substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("keeps it running in the background", substring = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("confirm_close_working_tab_status_detail")
+            .assertIsDisplayed()
+            .assertTextEquals("Running Bash: npm test")
+        composeRule
+            .onNodeWithTag("confirm_close_working_tab_confirm_button")
+            .assertIsDisplayed()
+            .assertTextContains("Stop & close")
+        composeRule
+            .onNodeWithTag("confirm_close_working_tab_cancel_button")
+            .assertIsDisplayed()
+            .assertTextContains("Keep open")
+
+        composeRule.onNodeWithTag("confirm_close_working_tab_cancel_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissClicks)
+        assertEquals(0, confirmClicks)
+
+        // If the agent finishes while the dialog is open, the copy updates cleanly.
+        tab = tab.copy(status = TabStatus.DONE, statusDetail = "Task finished")
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("confirm_close_working_tab_status_detail")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        composeRule.onNodeWithText("has finished running", substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("confirm_close_working_tab_confirm_button")
+            .assertTextContains("Close tab")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, confirmClicks)
+        assertEquals(1, dismissClicks)
     }
 
     @Test

@@ -119,6 +119,11 @@
     <string name="action_allow_full_access">Allow Full Access &amp; Retry</string>
     <string name="dialog_rename_title">Rename Tab</string>
     <string name="dialog_rename_label">Tab title</string>
+    <string name="dialog_close_working_tab_title">Close active tab?</string>
+    <string name="dialog_close_working_tab_body">\"%1$s\" still has an active agent running. Closing this tab stops the agent immediately.\n\nSwitching tabs or leaving the app keeps it running in the background.</string>
+    <string name="dialog_close_working_tab_finished_body">The agent in \"%1$s\" has finished running. Close this tab?</string>
+    <string name="action_keep_tab_open">Keep open</string>
+    <string name="action_stop_and_close_tab">Stop &amp; close</string>
     <string name="dialog_permission_title">Tool Permission Mode</string>
     <string name="drawer_persistent_tabs">PERSISTENT TABS (%1$d)</string>
     <string name="drawer_search_tabs_placeholder">Search all tabs…</string>

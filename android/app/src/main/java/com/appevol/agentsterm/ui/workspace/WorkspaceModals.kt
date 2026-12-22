@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
@@ -373,6 +374,22 @@ internal fun WorkspaceModalHost(
             }
         }
 
+        is WorkspaceModal.ConfirmCloseWorkingTab -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
+                ConfirmCloseWorkingTabDialog(
+                    tab = current,
+                    onConfirmClose = {
+                        onDismiss()
+                        actions.onConfirmDeleteTab(current.id)
+                    },
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+
         is WorkspaceModal.PermissionMode -> {
             val current = state.tabs.firstOrNull { it.id == modal.tabId }
             if (current == null) {
@@ -676,6 +693,89 @@ internal fun RenameTabDialog(
                 modifier = Modifier.testTag("rename_tab_cancel_button"),
             ) {
                 Text(stringResource(CoreUiR.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ConfirmCloseWorkingTabDialog(
+    tab: TabRecord,
+    onConfirmClose: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isStillWorking = shouldConfirmCloseTab(tab)
+    val statusDetail =
+        if (isStillWorking) {
+            tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    ThemedAlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("confirm_close_working_tab_dialog"),
+        title = { Text(stringResource(R.string.dialog_close_working_tab_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text =
+                        stringResource(
+                            if (isStillWorking) {
+                                R.string.dialog_close_working_tab_body
+                            } else {
+                                R.string.dialog_close_working_tab_finished_body
+                            },
+                            tab.title,
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (statusDetail != null) {
+                    Surface(
+                        shape = themedCorner(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = statusDetail,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = MonoFontFamily,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .testTag("confirm_close_working_tab_status_detail"),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            ThemedTextButton(
+                onClick = onConfirmClose,
+                modifier = Modifier.testTag("confirm_close_working_tab_confirm_button"),
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            if (isStillWorking) {
+                                R.string.action_stop_and_close_tab
+                            } else {
+                                R.string.action_close_tab
+                            },
+                        ),
+                    color = AppTheme.colors.danger,
+                )
+            }
+        },
+        dismissButton = {
+            ThemedTextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("confirm_close_working_tab_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_keep_tab_open))
             }
         },
     )

@@ -485,7 +485,8 @@ private fun buildWorkspaceActions(
         onChangeModel = openModelPickerForActiveTab,
         onTogglePinTab = { tab, pin -> handleTogglePinTab(viewModel, env, tab, pin) },
         onToggleTaskDone = { tab, markDone -> handleToggleTaskDone(viewModel, env, tab, markDone) },
-        onDeleteTab = { tabId -> handleDeleteTab(viewModel, env, tabId) },
+        onDeleteTab = { tabId -> handleRequestDeleteTab(viewModel, env, transientUi, tabId) },
+        onConfirmDeleteTab = { tabId -> handleDeleteTab(viewModel, env, tabId) },
         onCloseFinishedTabs = { handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosed) },
         onOpenRecentlyClosed = ::openRecentlyClosed,
         onReviveClosedTab = { tabId -> handleReviveClosedTab(viewModel, env, tabId) },
@@ -739,6 +740,24 @@ private fun handleToggleTaskDone(
                 if (markDone) "Tab marked as done" else "Tab marked as active",
             )
         }
+    }
+}
+
+internal fun shouldConfirmCloseTab(tab: TabRecord): Boolean =
+    !tab.agent.isShell && tab.status == TabStatus.WORKING
+
+private fun handleRequestDeleteTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+    tabId: String,
+) {
+    val tab = viewModel.chromeState.value.tabs.firstOrNull { it.id == tabId }
+    if (tab != null && shouldConfirmCloseTab(tab)) {
+        env.dismissKeyboard()
+        transientUi.activeModal.value = WorkspaceModal.ConfirmCloseWorkingTab(tab.id)
+    } else {
+        handleDeleteTab(viewModel, env, tabId)
     }
 }
 
