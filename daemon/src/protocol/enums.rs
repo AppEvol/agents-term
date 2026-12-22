@@ -627,6 +627,19 @@ impl AgentKind {
         Self(kind.into())
     }
 
+    /// Default tab label for an agent kind; unknown kinds are shown as they are. Lives here rather
+    /// than in `harnesses` because the store needs it and may not depend on them; a test in
+    /// `harnesses` keeps it equal to each `Harness::label`.
+    pub fn default_label(agent: &str) -> &str {
+        match agent {
+            Self::CLAUDE => "Claude",
+            Self::CODEX => "Codex",
+            Self::AGY => "Antigravity",
+            Self::SHELL => "Shell",
+            other => other,
+        }
+    }
+
     pub fn agy() -> Self {
         Self(Self::AGY.to_string())
     }

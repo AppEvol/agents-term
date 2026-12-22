@@ -1,5 +1,7 @@
+//! Crash-consistency tests: injected write failures, torn files and restarts in the middle of a save.
+
 use super::*;
-use crate::protocol::MessageRole;
+use crate::protocol::{MessageRole, MessageStatus, TabPatch};
 use crate::sys::config::{tab_dir_under, write_atomic_file};
 use crate::sys::failpoint::{self, FailAction};
 use std::path::{Path, PathBuf};

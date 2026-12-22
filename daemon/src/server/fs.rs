@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::protocol::{FsDirectoryEntry, FsListResponse};
-use crate::store::resolve_abs_path;
 use crate::sys::config::home_dir;
+use crate::sys::working_dir::resolve_abs_path;
 
 /// Default cap on subdirectories returned by `GET /api/fs` so large directories like `/tmp`
 /// never transfer thousands of entries in a single response.

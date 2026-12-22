@@ -1,3 +1,9 @@
+//! In-memory message state of each tab: the message list with its sequence numbers and dirty
+//! tracking ([`TabMessageState`]), the per-tab locks around it ([`TabMessageSlot`]) and the registry
+//! of all tabs ([`TabMessageRegistry`]).
+//!
+//! The `StateStore` methods callers use to read and write messages are in `messages`.
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

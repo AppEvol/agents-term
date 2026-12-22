@@ -1,3 +1,9 @@
+//! Loads one tab's messages from disk at startup.
+//!
+//! This is the path every start takes: it parses `messages.jsonl`, quarantines corrupt records and
+//! closes messages left streaming by a restart. It also reads the v1 `messages.json` format, which
+//! the first save then replaces.
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::{fs, io};

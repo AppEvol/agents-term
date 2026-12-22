@@ -1,3 +1,5 @@
+//! Cuts a tab's history from an edited message onward so the conversation can restart there.
+
 use crate::content::replies::{latest_assistant_preview, message_preview_text, message_reply_ref};
 use crate::protocol::{
     ChatMessage, MessageAttachment, MessageReplyRef, MessageRole, PinnedMessageSummary, TabRecord,

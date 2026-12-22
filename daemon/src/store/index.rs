@@ -1,14 +1,16 @@
+//! In-memory tab index ([`WorkspaceIndex`]: open and closed tab records, the active tab), its
+//! debounced dirty tracking, closed-tab pruning, and normalization of loaded tab fields.
+//!
+//! Messages are not here; see `tab_messages`.
+
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::time::{Duration, Instant};
 
 use crate::content::attachments::normalize_attachments;
 use crate::content::replies::normalize_persisted_reply_ref;
 use crate::content::skills::normalize_persisted_skills;
-use crate::protocol::{
-    AgentKind, ChatMessage, MessageRole, MessageSkillInput, QueuedMessage, TabRecord,
-};
-use crate::sys::config::{home_dir, is_safe_note_id};
+use crate::protocol::{ChatMessage, MessageRole, MessageSkillInput, QueuedMessage, TabRecord};
+use crate::sys::config::is_safe_note_id;
 use crate::sys::util::{is_model_slash_command, now_ms, summarize_task_prompt};
 
 use super::{CLOSED_TAB_RETENTION_MS, MAX_CLOSED_TABS, SAVE_DEBOUNCE};
@@ -48,64 +50,6 @@ pub(super) fn derive_task_summary_from_messages(
         }
     }
     None
-}
-
-pub fn default_agent_label(agent: &str) -> &str {
-    match agent {
-        AgentKind::CLAUDE => "Claude",
-        AgentKind::CODEX => "Codex",
-        AgentKind::AGY => "Antigravity",
-        AgentKind::SHELL => "Shell",
-        other => other,
-    }
-}
-
-pub fn resolve_abs_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let expanded = if trimmed == "~" {
-        home_dir()
-    } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        home_dir().join(rest)
-    } else {
-        std::path::PathBuf::from(trimmed)
-    };
-    let joined = if expanded.is_absolute() {
-        expanded
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| home_dir())
-            .join(expanded)
-    };
-    let mut normalized = std::path::PathBuf::new();
-    for comp in joined.components() {
-        match comp {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        "/".to_string()
-    } else {
-        normalized.to_string_lossy().to_string()
-    }
-}
-
-pub fn validate_working_dir(raw: &str) -> Result<String, String> {
-    let resolved = resolve_abs_path(raw);
-    match fs::metadata(&resolved) {
-        Ok(meta) if meta.is_dir() => Ok(resolved),
-        Ok(_) => Err(format!("Working directory is not a directory: {resolved}")),
-        Err(_) => Err(format!("Working directory does not exist: {resolved}")),
-    }
-}
-
-pub async fn validate_working_dir_async(raw: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || validate_working_dir(&raw))
-        .await
-        .map_err(|e| format!("Failed to validate working directory: {e}"))?
 }
 
 pub(super) fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {

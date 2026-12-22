@@ -1,3 +1,6 @@
+//! Model throughput samples (tokens and duration per agent and model) and their saved form,
+//! `model-throughput.json`.
+
 use super::index::{finish_dirty_slot, take_if_due, touch_dirty, DirtyState};
 use super::SAVE_DEBOUNCE;
 use crate::protocol::{AgentKind, ModelThroughput};

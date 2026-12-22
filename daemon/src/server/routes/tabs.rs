@@ -16,10 +16,11 @@ use crate::protocol::{
 use crate::reminders::ReminderStoreError;
 use crate::runner::InterruptRequest;
 use crate::store::{
-    validate_working_dir_async, CreateTabError, MutationOutcome, ReviveTabError, StateStore,
-    TabPublishLock, UpdateQueuedMessageError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
+    CreateTabError, MutationOutcome, ReviveTabError, StateStore, TabPublishLock,
+    UpdateQueuedMessageError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
 };
 use crate::sys::log::log_warn;
+use crate::sys::working_dir::validate_working_dir_async;
 
 use super::super::auth::{
     error_status, json_status, parse_optional_json, reject_non_json_content_type,
