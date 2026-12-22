@@ -7,8 +7,8 @@
 #
 # Profiles target pure / high-risk daemon modules with fast `--lib` unit tests:
 #   security    src/server/auth.rs, src/update/verify.rs
-#   parsers     src/runner/stream.rs, src/content/skills.rs, src/content/replies.rs, src/protocol/http.rs
-#   queue-sync  src/runner/queue.rs, src/store/tab_messages.rs
+#   parsers     src/runner/stream.rs, src/runner/prompt.rs, src/content/skills.rs, src/content/replies.rs, src/protocol/http.rs
+#   queue-sync  src/runner/queue.rs, src/runner/control.rs, src/store/tab_messages.rs
 #   all         union of security, parsers, and queue-sync
 set -euo pipefail
 
@@ -153,6 +153,7 @@ case "$profile" in
   parsers)
     files=(
       "src/runner/stream.rs"
+      "src/runner/prompt.rs"
       "src/content/skills.rs"
       "src/content/replies.rs"
       "src/protocol/http.rs"
@@ -161,6 +162,7 @@ case "$profile" in
   queue-sync)
     files=(
       "src/runner/queue.rs"
+      "src/runner/control.rs"
       "src/store/tab_messages.rs"
     )
     ;;
@@ -169,10 +171,12 @@ case "$profile" in
       "src/server/auth.rs"
       "src/update/verify.rs"
       "src/runner/stream.rs"
+      "src/runner/prompt.rs"
       "src/content/skills.rs"
       "src/content/replies.rs"
       "src/protocol/http.rs"
       "src/runner/queue.rs"
+      "src/runner/control.rs"
       "src/store/tab_messages.rs"
     )
     ;;

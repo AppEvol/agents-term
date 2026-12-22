@@ -1,3 +1,9 @@
+//! Runs a coding-agent CLI as a child process for one turn: spawning, pumping stdout and stderr,
+//! reaping, and feeding JSONL lines to the harness's parser.
+//!
+//! Nothing here is specific to one agent. Each agent's CLI arguments, output parser and sign-in
+//! detection are defined in [`crate::harnesses`].
+
 use std::future::Future;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -20,9 +26,10 @@ use crate::sys::trace;
 use crate::sys::util::{lock_or_recover, now_ms, open_pidfd, MutexExt};
 
 use super::lifecycle::TurnOutcome;
+use super::prompt::{effective_system_prompt, existing_attachments_dir};
 use super::stream::{
-    effective_system_prompt, existing_attachments_dir, push_capped_tail, BoundedLineSplitter,
-    MAX_HARNESS_STDERR_LINE_BYTES, MAX_HARNESS_STDOUT_LINE_BYTES, MAX_STDERR_SUMMARY_BYTES,
+    push_capped_tail, BoundedLineSplitter, MAX_HARNESS_STDERR_LINE_BYTES,
+    MAX_HARNESS_STDOUT_LINE_BYTES, MAX_STDERR_SUMMARY_BYTES,
 };
 use super::turns::{ActiveTurn, TurnStreamFilters};
 use super::AgentRunner;

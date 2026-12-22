@@ -1,3 +1,6 @@
+//! In-memory state of running turns: [`ActiveTurn`], its stream filters, and the
+//! [`TurnRegistry`] that maps each tab to its active turn.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 

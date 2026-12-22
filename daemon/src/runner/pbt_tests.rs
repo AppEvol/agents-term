@@ -1,3 +1,5 @@
+//! Property-based tests for the turn and queue state machine and the per-turn stream filters.
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
