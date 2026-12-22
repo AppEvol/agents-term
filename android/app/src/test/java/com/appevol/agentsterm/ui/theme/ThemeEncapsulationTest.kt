@@ -51,7 +51,7 @@ class ThemeEncapsulationTest {
                 name = "Fully-qualified ui.theme internal symbol",
                 regex =
                     Regex(
-                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
+                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|gildedSnowFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
                     ),
             ),
             Rule(

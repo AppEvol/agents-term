@@ -121,8 +121,8 @@ fun ThemedAlertDialog(
                 when (backdrop) {
                     is Backdrop.CyberCircuit,
                     is Backdrop.Botanical,
+                    is Backdrop.Snowfall,
                     is Backdrop.HalftoneJellyfish -> null
-                    is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.45f))
                     is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
                     Backdrop.Plain,
                     is Backdrop.Paper,
@@ -137,6 +137,7 @@ fun ThemedAlertDialog(
                     is Backdrop.CyberCircuit ->
                         Modifier.cyberpunkHudFrame(cut = 12.dp, showTicks = false)
                     is Backdrop.Botanical -> Modifier.porcelainFrame(20.dp)
+                    is Backdrop.Snowfall -> Modifier.gildedSnowFrame(20.dp)
                     is Backdrop.HalftoneJellyfish ->
                         Modifier.halftoneCardFrame(
                             cornerRadius = themedCornerRadius(16.dp),

@@ -1,0 +1,6 @@
+- **Christmas theme art redrawn** ([PR #557](https://github.com/AppEvol/agents-term/pull/557)):
+  - **Connect hero**: a moonlit scene with a trimmed fir, presents, and a snowed-in log cabin with lit windows replaces the flat triangle trees. The tree lights twinkle and the falling snow has depth.
+  - **Title bars**: an evergreen garland with holly and fairy lights hangs along the bar's bottom edge, clear of the title. The drawer's VM card gets a smaller one along its top.
+  - **Card frames**: the summary card, dialogs, the drawer's VM card, the connect hero and the setup card get a burnished gold edge. The hero and setup card also have snow settled on top.
+  - **Page backdrop**: large, faint frost crystals along the edges and a finer snowfall replace the grey specks.
+  - **Performance**: the hero is painted once per size into a bitmap, so only the snow and the twinkling lights are drawn each frame. The garland's needles and leaves are a few merged paths.

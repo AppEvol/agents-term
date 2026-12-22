@@ -196,6 +196,7 @@ fun ThemedPanelHeaderCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape =
@@ -224,7 +225,7 @@ fun ThemedPanelHeaderCard(
             when {
                 panels is PanelStyle.Inked -> null
                 panels is PanelStyle.Retro -> RetroWindowBorderStroke
-                isBotanical || isCyber || halftone != null -> null
+                isBotanical || isSnowfall || isCyber || halftone != null -> null
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -242,6 +243,7 @@ fun ThemedPanelHeaderCard(
                 .then(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
+                        isSnowfall -> Modifier.gildedSnowFrame(16.dp)
                         isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                         halftone != null ->
                             Modifier.halftoneCardFrame(themedCornerRadius(16.dp), halftone)

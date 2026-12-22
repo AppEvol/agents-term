@@ -460,7 +460,11 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
  */
 @Composable
 fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
-    if (AppTheme.chrome.backdrop is Backdrop.Botanical) porcelainFrame(cornerRadius) else this
+    when (AppTheme.chrome.backdrop) {
+        is Backdrop.Botanical -> porcelainFrame(cornerRadius)
+        is Backdrop.Snowfall -> gildedSnowFrame(cornerRadius, snowCap = true)
+        else -> this
+    }
 
 /** Framed card container for collapsible workspace summaries (e.g. active task summary). */
 @Composable
@@ -473,6 +477,7 @@ fun ThemedSummaryCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = themedCorner(14.dp)
@@ -480,7 +485,7 @@ fun ThemedSummaryCard(
     val border =
         when {
             panels is PanelStyle.Inked -> inkBorder(panels.inks)
-            isBotanical || isCyber || halftone != null -> null
+            isBotanical || isSnowfall || isCyber || halftone != null -> null
             else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         }
     val cardModifier =
@@ -492,6 +497,7 @@ fun ThemedSummaryCard(
                         .background(surfaceColor)
                         .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
                 isBotanical -> Modifier.porcelainFrame(14.dp)
+                isSnowfall -> Modifier.gildedSnowFrame(14.dp)
                 isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
                 else -> Modifier
@@ -542,6 +548,7 @@ fun ThemedHeroCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val heroShape = themedCorner(22.dp)
@@ -557,7 +564,7 @@ fun ThemedHeroCard(
         border =
             when {
                 panels is PanelStyle.Inked -> inkBorder(panels.inks)
-                isBotanical || isCyber || halftone != null -> null
+                isBotanical || isSnowfall || isCyber || halftone != null -> null
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -565,6 +572,7 @@ fun ThemedHeroCard(
                 when {
                     panels is PanelStyle.Inked -> Modifier.brassOuterRim(panels.inks, heroShape)
                     isBotanical -> Modifier.porcelainFrame(22.dp)
+                    isSnowfall -> Modifier.gildedSnowFrame(22.dp, snowCap = true)
                     isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                     halftone != null ->
                         Modifier.halftoneCardFrame(
@@ -628,7 +636,6 @@ fun ThemedHeroCard(
                             )
                     }
                     if (!isBotanical) {
-                        val isSnowfall = backdrop is Backdrop.Snowfall
                         val isCodeRain = backdrop is Backdrop.CodeRain
                         val scrimBase =
                             when {
@@ -679,7 +686,6 @@ fun ThemedHeroCard(
                     is PanelStyle.Inked -> HeroBanner(text = bannerText, inks = panels.inks)
                     PanelStyle.Material,
                     PanelStyle.Retro -> {
-                        val isSnowfall = backdrop is Backdrop.Snowfall
                         val isCodeRain = backdrop is Backdrop.CodeRain
                         val isRetro = panels is PanelStyle.Retro
                         val badgeContainer =
@@ -767,8 +773,7 @@ fun ThemedHeroCard(
                             // Wide enough for the title to stay on one line beside the rose arch.
                             isBotanical -> Modifier.fillMaxWidth(0.7f)
                             halftone != null -> Modifier.fillMaxWidth(0.62f)
-                            panels is PanelStyle.Material &&
-                                (backdrop is Backdrop.Snowfall || isCyber) ->
+                            panels is PanelStyle.Material && (isSnowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)
                             else -> Modifier
                         },
