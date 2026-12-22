@@ -2,11 +2,11 @@
 (*
  * Formal TLA+ specification of AgentsTerm's 3-plane Codex-inspired sequenced
  * chat sync protocol (#387):
- *   - daemon/src/store/mod.rs (per-tab monotonic seq + per-message updated_seq)
+ *   - daemon/src/store/messages.rs, tab_messages.rs (per-tab monotonic seq + per-message updated_seq)
  *   - daemon/src/server/ws.rs (atomic tab_subscribe -> tab_sync on WS FIFO)
- *   - android/app/src/main/java/com/appevol/agentsterm/sync/TabMessageSyncTracker.kt
+ *   - android/core/sync/src/main/java/com/appevol/agentsterm/sync/TabMessageSyncTracker.kt
  *   - android/core/data/src/main/java/com/appevol/agentsterm/data/PendingDeltaBuffer.kt
- *   - android/app/src/main/java/com/appevol/agentsterm/sync/AgentsTermRepository.kt
+ *   - android/core/sync/src/main/java/com/appevol/agentsterm/sync/AgentsTermRepository.kt
  *
  * Models:
  *   1. Workspace Plane: tab_created, tab_deleted, reconnect snapshot.

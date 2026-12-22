@@ -93,7 +93,7 @@ Input travels the other way on the same socket, as binary messages of six bytes 
 
 `DesktopStatus` (`state`: `unavailable`, `stopped`, `starting` or `running`; `detail`, `width`, `height`, `display`, `xauthority`, `browserDebugUrl`) is part of the workspace socket's `snapshot` and is broadcast as `desktop_status` on every change. The app follows those events only, so it shows the same state whether the user, an agent or another device changed it.
 
-### App (`android/app/.../desktop/`, `.../ui/desktop/`)
+### App (`android/feature/desktop/`)
 
 - `DesktopStreamSession` owns the socket. It decodes tiles off the main thread, draws each finished update into one bitmap, and then acknowledges it. It connects only while a desktop runs, something watches it and the app is in the foreground, and it reconnects with backoff.
 - `DesktopPane` and `DesktopViewerDialog` draw that bitmap in the draw phase, so a new picture never recomposes the chat around it.

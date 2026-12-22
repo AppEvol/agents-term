@@ -16,6 +16,7 @@
 #            cargo-deny (licenses, bans, sources)
 #   Arch     check_dependencies.py (Rust, Android, Python layering rules),
 #            check_file_sizes.py (production file-size ratchets)
+#   Docs     check_doc_links.py (links and repository paths in Markdown)
 #   Shell    shellcheck
 #   CI       actionlint (workflow syntax + embedded shell)
 #
@@ -302,6 +303,7 @@ fi
 run "dependency rules (Rust, Android, Python)" python3 scripts/check_dependencies.py
 run "unit test I/O sandbox (Kotlin, Gradle inputs)" python3 scripts/check_unit_test_io.py
 run "file-size ratchets (Kotlin, Rust)" python3 scripts/check_file_sizes.py
+run "doc links (Markdown)" python3 scripts/check_doc_links.py
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"
 

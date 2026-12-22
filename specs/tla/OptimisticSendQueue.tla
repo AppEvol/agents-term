@@ -2,7 +2,8 @@
 (*
  * Formal TLA+ specification of AgentsTerm's Turn Queue & Optimistic Send
  * Reconciliation protocol (#450 Track 6C):
- *   - daemon/src/runner/queue.rs (submit_message, interrupt_request, drain_and_start_queued)
+ *   - daemon/src/runner/control.rs (submit_message, interrupt_request)
+ *   - daemon/src/runner/queue.rs (drain_and_start_queued)
  *   - daemon/src/store/tab_messages.rs (TabMutationDedup, merged_client_mutation_ids)
  *   - android/core/data/src/main/java/com/appevol/agentsterm/data/PendingOutgoingMessage.kt
  *   - android/core/sync/src/main/java/com/appevol/agentsterm/sync/AgentsTermRepository.kt
