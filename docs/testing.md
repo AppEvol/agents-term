@@ -439,7 +439,7 @@ GitHub Actions orchestration is split into four top-level workflows — [`.githu
 - **After a dependency bump:** until the warm run finishes (or if it fails), other runs use the previous Gradle entry and download only the difference. Exact-key caches (Cargo, pinned tools) are rebuilt or downloaded in each job instead.
 - **Failures:** a failed warm run does not block merges, because stale caches make builds slower, not wrong. `warm-caches-watch.yml` retries it once, opens an issue if the retry fails, and closes the issue after the next success. Pull requests that change the warming workflows or the setup actions they use must pass a trial run that saves nothing (`cache-warming` in `batch_submit_queue.yml`).
 - **Adding a cache:** restore it with `actions/cache/restore` where it is used and save it from `_warm-caches.yml` with the same key and path. `scripts/tests/test_supply_chain_invariants.py` enforces both rules.
-- **Pruning:** after a successful warm run, the `prune` job in `warm-caches.yml` deletes caches unused for 48 hours. As a backstop, GitHub removes entries unused for 7 days and, above the repository's 10 GB limit, the least recently used ones. Check the total with `gh api repos/AppEvol/agents-term/actions/cache/usage`.
+- **Pruning:** after a successful warm run, the `prune` job in `warm-caches.yml` deletes caches unused for 24 hours. As a backstop, GitHub removes entries unused for 7 days and, above the repository's 10 GB limit, the least recently used ones. Check the total with `gh api repos/AppEvol/agents-term/actions/cache/usage`.
 
 ### Isolated Retry Policy
 
