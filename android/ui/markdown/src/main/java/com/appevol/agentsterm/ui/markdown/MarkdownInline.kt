@@ -23,6 +23,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
+import com.appevol.agentsterm.markdown.MdEmphasis
+import com.appevol.agentsterm.markdown.MdInline
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import java.net.URLDecoder

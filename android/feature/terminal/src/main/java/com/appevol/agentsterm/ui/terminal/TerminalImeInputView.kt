@@ -26,8 +26,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import com.appevol.agentsterm.terminal.GhosttyKey
-import com.appevol.agentsterm.terminal.GhosttyMods
+import com.appevol.agentsterm.terminal.model.GhosttyKey
+import com.appevol.agentsterm.terminal.model.GhosttyMods
 
 @Composable
 internal fun TerminalImeInputAnchor(

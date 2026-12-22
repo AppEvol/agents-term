@@ -30,7 +30,7 @@ import com.appevol.agentsterm.connect.parseDirectConnectPort
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.WorkspaceChromeState
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme

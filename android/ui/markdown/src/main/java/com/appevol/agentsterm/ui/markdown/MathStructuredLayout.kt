@@ -1,6 +1,11 @@
 package com.appevol.agentsterm.ui.markdown
 
 import android.graphics.Path
+import com.appevol.agentsterm.markdown.MathAccentKind
+import com.appevol.agentsterm.markdown.MathAlignment
+import com.appevol.agentsterm.markdown.MathDelimiterKind
+import com.appevol.agentsterm.markdown.MathNode
+import com.appevol.agentsterm.markdown.MathUnderOverKind
 import kotlin.math.max
 
 internal fun MathLayoutEngine.layoutAccent(node: MathNode.Accent, level: Int): MathBox {

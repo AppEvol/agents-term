@@ -77,8 +77,8 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.core.ui.R as CoreUiR
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.SavedVmHost
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.savedVmHostKey
-import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.ui.SecureWindowEffect
 import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons

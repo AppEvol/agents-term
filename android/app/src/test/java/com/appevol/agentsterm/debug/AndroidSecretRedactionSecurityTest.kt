@@ -35,8 +35,10 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.decodeAgentsTermJson
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository

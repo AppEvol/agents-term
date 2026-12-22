@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdInline
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import kotlin.math.abs

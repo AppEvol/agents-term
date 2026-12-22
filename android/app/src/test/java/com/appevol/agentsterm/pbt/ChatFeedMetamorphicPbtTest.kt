@@ -26,12 +26,12 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.isPtyShell
+import com.appevol.agentsterm.markdown.MarkdownParser
 import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
 import com.appevol.agentsterm.ui.chat.ChatFeedInput
 import com.appevol.agentsterm.ui.chat.ChatFeedSnapshot
 import com.appevol.agentsterm.ui.chat.ChatFeedStore
 import com.appevol.agentsterm.ui.chat.ChatTabFeedPipeline
-import com.appevol.agentsterm.ui.markdown.MarkdownParser
 import com.appevol.agentsterm.ui.markdown.VIRTUALIZED_CODE_BLOCK_THRESHOLD_LINES
 import com.appevol.agentsterm.ui.workspace.formatThroughputLabels
 import kotlinx.coroutines.CoroutineScope

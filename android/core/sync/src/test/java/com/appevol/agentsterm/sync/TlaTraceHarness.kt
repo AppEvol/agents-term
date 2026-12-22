@@ -13,7 +13,7 @@ import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.testing.RepoTestInput
 import com.appevol.agentsterm.testing.TestIo
 import com.appevol.agentsterm.testing.TestSandbox

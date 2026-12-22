@@ -16,7 +16,7 @@ import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyTabChromeState
-import com.appevol.agentsterm.terminal.TerminalFrame
+import com.appevol.agentsterm.terminal.model.TerminalFrame
 import com.appevol.agentsterm.ui.chat.AgentKeyboard
 import com.appevol.agentsterm.ui.chat.ChatComposer
 import com.appevol.agentsterm.ui.chat.ChatComposerActions

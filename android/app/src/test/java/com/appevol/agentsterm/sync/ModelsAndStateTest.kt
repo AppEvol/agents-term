@@ -16,13 +16,13 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.buildSanitizedWorkspaceJson
 import com.appevol.agentsterm.debug.isDifferentVmHost
-import com.appevol.agentsterm.debug.sanitizeDebugText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

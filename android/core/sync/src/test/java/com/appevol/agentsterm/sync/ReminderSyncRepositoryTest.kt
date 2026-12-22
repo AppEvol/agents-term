@@ -22,7 +22,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.UpcomingRemindersResponse
 import com.appevol.agentsterm.data.UpdateReminderRequest
 import com.appevol.agentsterm.data.WsServerEvent
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest

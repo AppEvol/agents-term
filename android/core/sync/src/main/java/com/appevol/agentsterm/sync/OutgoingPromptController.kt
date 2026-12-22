@@ -12,11 +12,11 @@ import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceStore
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.markPendingOutgoingItemFailed
 import com.appevol.agentsterm.data.removePendingOutgoingItem
 import com.appevol.agentsterm.data.upsertPendingOutgoingItem
-import com.appevol.agentsterm.debug.DebugRecorder
 import java.util.UUID
 
 /**

@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.sync.NetworkConnectivityEvent
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

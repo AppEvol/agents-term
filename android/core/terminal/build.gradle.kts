@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.dependency.analysis)
 }
 
-android { namespace = "com.appevol.agentsterm.terminal" }
+android { namespace = "com.appevol.agentsterm.terminal.model" }
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))

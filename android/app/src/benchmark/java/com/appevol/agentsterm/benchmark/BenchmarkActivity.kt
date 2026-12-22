@@ -30,7 +30,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.appevol.agentsterm.data.MessageStatus
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages

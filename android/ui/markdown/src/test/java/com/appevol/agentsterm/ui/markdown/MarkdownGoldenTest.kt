@@ -38,7 +38,7 @@ import org.robolectric.annotation.GraphicsMode
  *
  * When a rendering change is intended, record new images and review them like code:
  *
- *     gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record
+ *     gradle :ui-markdown:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record
  *
  * When a test fails, `app/build/outputs/roborazzi` has an image for each failure that shows the
  * golden, the new rendering and their difference side by side.

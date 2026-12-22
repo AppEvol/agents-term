@@ -9,9 +9,9 @@ import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.markdown.MdBlock
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
-import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
 import com.appevol.agentsterm.ui.markdown.VirtualizedTableRowSpec
 import com.appevol.agentsterm.ui.markdown.splitCodeBlockIntoChunks

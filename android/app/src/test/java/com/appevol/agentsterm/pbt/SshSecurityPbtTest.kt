@@ -12,7 +12,7 @@ import com.appevol.agentsterm.connect.SshBootstrapResult
 import com.appevol.agentsterm.connect.cleanHost
 import com.appevol.agentsterm.connect.isTailscaleHost
 import com.appevol.agentsterm.connect.shouldAllowSilentTofu
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository

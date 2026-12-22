@@ -19,9 +19,9 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WorkspaceStore
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdInline
 import com.appevol.agentsterm.ui.markdown.InlineTextStyle
-import com.appevol.agentsterm.ui.markdown.MdBlock
-import com.appevol.agentsterm.ui.markdown.MdInline
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher

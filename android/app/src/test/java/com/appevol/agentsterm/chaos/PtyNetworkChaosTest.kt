@@ -4,7 +4,7 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyTabSession
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList

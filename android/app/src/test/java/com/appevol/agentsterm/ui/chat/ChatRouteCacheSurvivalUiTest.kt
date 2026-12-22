@@ -40,13 +40,13 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.debug.AppUiDriver
 import com.appevol.agentsterm.debug.BackOutcome
 import com.appevol.agentsterm.debug.CrashLogPlatform
 import com.appevol.agentsterm.debug.DebugDumpUploadState
 import com.appevol.agentsterm.debug.DebugPlatform
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.debug.ScreenRecorder

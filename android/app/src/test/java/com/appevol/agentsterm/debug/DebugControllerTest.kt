@@ -20,6 +20,7 @@ import com.appevol.agentsterm.data.PtySessionTelemetry
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.storage.CachedAppUpdateState
 import com.appevol.agentsterm.sync.AgentsTermApiClient

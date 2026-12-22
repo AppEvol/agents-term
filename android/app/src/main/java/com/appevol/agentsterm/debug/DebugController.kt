@@ -9,6 +9,9 @@ import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugEvent
 import com.appevol.agentsterm.data.PtySessionTelemetry
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.generateDebugDumpId
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.storage.AppSettings
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import java.io.File

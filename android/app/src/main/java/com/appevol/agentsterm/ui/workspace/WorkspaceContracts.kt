@@ -30,7 +30,7 @@ import com.appevol.agentsterm.data.appendDraftText
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.chat.ActiveChatFeedState
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.desktop.DesktopUiSource

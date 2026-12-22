@@ -10,7 +10,7 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.ui.NewTabController
 import com.appevol.agentsterm.ui.chat.shouldShowAssistantErrorBanner
 import kotlinx.coroutines.CompletableDeferred

@@ -9,6 +9,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.StreamingMarkdownState
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import java.util.concurrent.atomic.AtomicLong

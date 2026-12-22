@@ -5,7 +5,7 @@ import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtySessionManager
 import com.appevol.agentsterm.terminal.PtySocketClient
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

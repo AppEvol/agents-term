@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.debug
 
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

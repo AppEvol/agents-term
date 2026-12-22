@@ -5,7 +5,7 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WsServerEvent
-import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.DebugRecorder
 
 /**
  * Keeps WebSocket telemetry from flooding the [DebugRecorder] ring buffer (#33, #188).

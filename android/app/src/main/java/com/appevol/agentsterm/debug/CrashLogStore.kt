@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.debug
 
 import android.content.Context
+import com.appevol.agentsterm.data.debug.formatIsoUtc
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter

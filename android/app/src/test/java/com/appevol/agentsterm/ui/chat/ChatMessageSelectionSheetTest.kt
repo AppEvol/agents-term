@@ -47,9 +47,9 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.markdown.MdBlock
+import com.appevol.agentsterm.markdown.MdInline
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
-import com.appevol.agentsterm.ui.markdown.MdBlock
-import com.appevol.agentsterm.ui.markdown.MdInline
 import com.appevol.agentsterm.ui.markdown.NoMagnifier
 import com.appevol.agentsterm.ui.markdown.SelectionToolbarTestHarness
 import com.appevol.agentsterm.ui.markdown.VIRTUALIZED_CODE_BLOCK_THRESHOLD_LINES

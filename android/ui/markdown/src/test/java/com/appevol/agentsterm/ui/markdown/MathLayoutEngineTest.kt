@@ -2,6 +2,8 @@ package com.appevol.agentsterm.ui.markdown
 
 import android.graphics.Paint
 import android.graphics.Rect
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

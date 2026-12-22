@@ -1101,7 +1101,7 @@ class ChangeCheckTest(unittest.TestCase):
                 self.assertEqual(main_out["run_android_microbenchmarks"], "false")
 
         for rel_path in (
-            "android/core/markdown/src/main/java/com/appevol/agentsterm/ui/markdown/MarkdownParser.kt",
+            "android/core/markdown/src/main/java/com/appevol/agentsterm/markdown/MarkdownParser.kt",
             "android/core/data/src/main/java/com/appevol/agentsterm/data/WorkspaceStore.kt",
             "android/benchmarks/micro/src/androidTest/java/Micro.kt",
             "gradle/libs.versions.toml",

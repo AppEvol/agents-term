@@ -6,8 +6,8 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.isShell
-import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

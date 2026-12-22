@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
+import com.appevol.agentsterm.markdown.MarkdownParser
+import com.appevol.agentsterm.markdown.MdBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue

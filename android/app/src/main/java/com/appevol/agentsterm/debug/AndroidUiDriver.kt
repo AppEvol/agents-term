@@ -37,6 +37,7 @@ import com.appevol.agentsterm.data.UiProgressInfo
 import com.appevol.agentsterm.data.UiScrollAxis
 import com.appevol.agentsterm.data.UiScrollInfo
 import com.appevol.agentsterm.data.computeWindowVisibility
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.pruneSemanticsTree
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt

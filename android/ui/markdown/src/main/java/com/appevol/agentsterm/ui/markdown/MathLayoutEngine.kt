@@ -3,6 +3,10 @@ package com.appevol.agentsterm.ui.markdown
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import com.appevol.agentsterm.markdown.MathNode
+import com.appevol.agentsterm.markdown.MathSpacingKind
+import com.appevol.agentsterm.markdown.MathTextStyle
+import com.appevol.agentsterm.markdown.MdBlock
 import java.util.LinkedHashMap
 import kotlin.math.max
 

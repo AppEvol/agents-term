@@ -10,7 +10,7 @@
 # ==============================================================================
 # libghostty-vt JNI bindings
 # ==============================================================================
-# `app/src/main/jni/ghostty_vt_jni.c` exports static JNI symbol names
+# `android/feature/terminal/src/main/jni/ghostty_vt_jni.c` exports static JNI symbol names
 # `Java_com_appevol_agentsterm_terminal_GhosttyVtNative_*` and
 # `Java_com_appevol_agentsterm_terminal_GhosttyVtSelectionNative_*`.
 # Keep both class names and all native method signatures intact.

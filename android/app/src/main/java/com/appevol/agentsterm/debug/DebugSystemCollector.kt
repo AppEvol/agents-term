@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File

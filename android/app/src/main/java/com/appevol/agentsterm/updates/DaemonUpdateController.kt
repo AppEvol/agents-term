@@ -10,11 +10,11 @@ import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.WhenBusy
+import com.appevol.agentsterm.data.debug.DebugRecorder
+import com.appevol.agentsterm.data.debug.sanitizeDebugText
 import com.appevol.agentsterm.data.isDismissibleTerminal
 import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.data.isUpToDate
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CancellationException

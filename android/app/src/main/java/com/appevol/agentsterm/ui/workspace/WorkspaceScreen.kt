@@ -77,7 +77,7 @@ import com.appevol.agentsterm.reminders.ui.countDueOrSnoozedNotes
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.SkillRegistry
 import com.appevol.agentsterm.skills.skillsEnabledForTab
-import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.NoteFullModeTarget
 import com.appevol.agentsterm.ui.WorkspaceModal

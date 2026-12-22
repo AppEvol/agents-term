@@ -8,6 +8,7 @@ import com.appevol.agentsterm.data.MAX_SAVED_VM_HOSTS
 import com.appevol.agentsterm.data.SavedVmHost
 import com.appevol.agentsterm.data.normalizeVmHost
 import com.appevol.agentsterm.data.savedVmHostKey
+import com.appevol.agentsterm.data.settings.SavedVmSettings
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject

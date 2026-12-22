@@ -53,12 +53,12 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.debug.AppStateRequestHandler
+import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.normalizeFsPath
+import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.data.toTabRecord
-import com.appevol.agentsterm.debug.AppStateRequestHandler
-import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import java.util.UUID

@@ -11,6 +11,8 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.normalizeVmHost
 import com.appevol.agentsterm.data.savedVmHostKey
+import com.appevol.agentsterm.data.settings.ConnectionSettings
+import com.appevol.agentsterm.data.settings.SavedVmSettings
 import com.appevol.agentsterm.debug.DebugDumpUploadState
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.ui.theme.AppThemeId
