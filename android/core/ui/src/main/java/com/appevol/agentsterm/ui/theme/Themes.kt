@@ -1037,9 +1037,8 @@ internal val ChristmasTheme =
                             ),
                         garland =
                             GarlandTrim(
-                                wire = ChristmasGarlandWire,
                                 bulbs = ChristmasGarlandBulbs,
-                                accentEdge = ChristmasGold.copy(alpha = 0.30f),
+                                accentEdge = ChristmasGold.copy(alpha = 0.45f),
                             ),
                     ),
                 panelHeader =
@@ -1050,7 +1049,6 @@ internal val ChristmasTheme =
                             ),
                         garland =
                             GarlandTrim(
-                                wire = ChristmasGarlandWire,
                                 bulbs = ChristmasGarlandBulbs,
                                 accentEdge = Color.Transparent,
                                 subtle = true,

@@ -60,7 +60,8 @@ internal data class BarStyle(
      */
     val sky: SkyTrim? = null,
     /**
-     * When set, the bar is trimmed with draped fairy lights and an accent edge. See Christmas.kt.
+     * When set, the bar is trimmed with an evergreen garland of holly and fairy lights. See
+     * Christmas.kt.
      */
     val garland: GarlandTrim? = null,
     /**
@@ -122,12 +123,11 @@ internal data class BotanicalTrim(
 )
 
 /**
- * Draped holiday fairy lights along the top edge of a bar, with a thin [accentEdge] line at the
- * bottom. See Christmas.kt.
+ * An evergreen garland with holly and fairy lights in the colors of [bulbs], hung along a bar's
+ * bottom edge over a thin [accentEdge] line, or along the top when [subtle]. See Christmas.kt.
  */
 @Immutable
 internal data class GarlandTrim(
-    val wire: Color,
     val bulbs: List<Color>,
     val accentEdge: Color,
     val subtle: Boolean = false,
