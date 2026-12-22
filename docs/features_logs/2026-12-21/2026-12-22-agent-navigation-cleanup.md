@@ -1,4 +1,4 @@
-- **Easier code navigation for agents** ([PR #PR_NUMBER](https://github.com/AppEvol/agents-term/pull/PR_NUMBER)):
+- **Easier code navigation for agents** ([PR #563](https://github.com/AppEvol/agents-term/pull/563)):
   - Corrected wrong paths and commands in `AGENTS.md` and `docs/`, completed the module map in `docs/architecture.md`, and added a "Commonly Confused Names" list.
   - Renamed and split misleading daemon modules (such as `app_state.rs` to `phone_bridge.rs`), and gave daemon files a header that says what they do.
   - Gave each Kotlin module its own package, and moved tests into the module they test.
