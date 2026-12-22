@@ -144,6 +144,7 @@ internal class TexMathParser(
                 MathLayout.text(" ")
             }
             ch.isISOControl() -> null
+            ch == '\'' -> MathLayout.text(MATH_PRIME)
             else -> MathLayout.text(ch.toString())
         }
     }
@@ -238,6 +239,8 @@ internal class TexMathParser(
             "vec",
             "dot",
             "ddot" -> renderAccent(name)
+
+            "overline" -> renderOverline()
 
             "mathrm" -> argument()
             "mathbf" -> renderStyledInline(InlineMathStyle.Bold)
@@ -345,10 +348,39 @@ internal class TexMathParser(
     }
 
     private fun renderSqrt(): MathLayout? {
-        if (remaining.trimStart().startsWith('[')) return null
+        remaining = remaining.trimStart()
+        val radical =
+            if (remaining.startsWith('[')) {
+                take()
+                val index = sequence(SequenceEnd.Bracket) ?: return null
+                indexedRadical(index) ?: return null
+            } else {
+                MathLayout.text("√")
+            }
         val radicand = compactArgument() ?: return null
         if (radicand.single() == null) return null
-        return MathLayout.text("√(").join(radicand)?.join(MathLayout.text(")"))
+        return radical.join(MathLayout.text("("))?.join(radicand)?.join(MathLayout.text(")"))
+    }
+
+    private fun indexedRadical(index: MathLayout): MathLayout? =
+        when (index.single()?.trim()) {
+            null -> null
+            "" -> MathLayout.text("√")
+            "3" -> MathLayout.text("∛")
+            "4" -> MathLayout.text("∜")
+            // The thin space keeps the index from reading as an exponent of the preceding atom.
+            else ->
+                scriptLayoutFor(index, marker = '^')
+                    ?.let { MathLayout.text("\u2009").join(it) }
+                    ?.join(MathLayout.text("√"))
+        }
+
+    private fun renderOverline(): MathLayout? {
+        val arg = argument() ?: return null
+        // Combining marks cannot span styled runs such as raised scripts.
+        if (arg.spans != null) return null
+        val text = arg.single() ?: return null
+        return if (text.isBlank()) null else MathLayout.text(texOverline(text))
     }
 
     private fun renderAccent(name: String): MathLayout? {
@@ -410,6 +442,7 @@ internal class TexMathParser(
     }
 
     companion object {
+        private val RADICALS = setOf('√', '∛', '∜')
         private val INVALID_RAW_CHARS = setOf('}', '$', '%', '#', '&', '`')
         private val INVALID_TEXT_CHARS = setOf('{', '$', '%', '#', '&')
         private val TEXT_ESCAPABLE_CHARS = setOf('$', '%', '&', '_', '#', '{', '}')
@@ -461,7 +494,12 @@ internal class TexMathParser(
         private fun isSimpleFractionAtom(text: String): Boolean {
             if (text.isEmpty()) return false
             if (isNumberLiteral(text) || isWrappedByBalancedParens(text)) return true
-            if (text.startsWith("√(") && isWrappedByBalancedParens(text.substring(1))) return true
+            if (
+                text.first() in RADICALS &&
+                    text.startsWith("(", startIndex = 1) &&
+                    isWrappedByBalancedParens(text.substring(1))
+            )
+                return true
             val iterator = BreakIterator.getCharacterInstance()
             iterator.setText(text)
             val firstEnd = iterator.next()

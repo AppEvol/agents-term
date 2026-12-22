@@ -27,6 +27,9 @@ enum class MathAccentKind {
     Hat,
     WideHat,
     Bar,
+
+    /** Rule spanning the whole base (`\overline{AB}`). */
+    Overline,
     Tilde,
     WideTilde,
     Vec,
@@ -228,11 +231,16 @@ private fun appendScriptPart(part: MathNode, superscript: Boolean, sb: StringBui
 
 private fun appendAccentPlainText(node: MathNode.Accent, sb: StringBuilder) {
     val baseText = mathNodeToPlainText(node.base)
+    if (node.kind == MathAccentKind.Overline) {
+        sb.append(texOverline(baseText))
+        return
+    }
     val combining =
         when (node.kind) {
             MathAccentKind.Hat,
             MathAccentKind.WideHat -> '\u0302'
             MathAccentKind.Bar -> '\u0304'
+            MathAccentKind.Overline -> COMBINING_OVERLINE
             MathAccentKind.Tilde,
             MathAccentKind.WideTilde -> '\u0303'
             MathAccentKind.Vec -> '\u20D7'

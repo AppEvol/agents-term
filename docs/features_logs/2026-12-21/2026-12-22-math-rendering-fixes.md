@@ -1,0 +1,6 @@
+- **Math rendering fixes** ([PR #562](https://github.com/AppEvol/agents-term/pull/562)):
+  - Closed ` ```math ` fences render as display math; open or unsupported ones stay code blocks.
+  - `\overline` is supported, and inline roots accept an index (`\sqrt[3]{x}`), instead of showing raw TeX.
+  - Apostrophes in math draw as primes (`f′`), clear of the hook of an italic `f`.
+  - Display superscripts and subscripts sit next to their base instead of floating away from it.
+  - New `math_stress_*` and `math_scripts_primes_roots` golden samples cover these cases.

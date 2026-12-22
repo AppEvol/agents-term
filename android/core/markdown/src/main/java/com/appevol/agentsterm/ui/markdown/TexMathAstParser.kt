@@ -275,6 +275,7 @@ internal class MathAstParserState(internal val input: String) {
                     MathNode.Text("−", MathTextStyle.Upright)
                 }
             '*' -> MathNode.Text("*", MathTextStyle.Upright)
+            '\'' -> MathNode.Text(MATH_PRIME, MathTextStyle.Upright)
             else -> {
                 val style =
                     styleOverride
@@ -357,6 +358,7 @@ internal class MathAstParserState(internal val input: String) {
             "hat" -> parseAccent(MathAccentKind.Hat)
             "widehat" -> parseAccent(MathAccentKind.WideHat)
             "bar" -> parseAccent(MathAccentKind.Bar)
+            "overline" -> parseAccent(MathAccentKind.Overline)
             "tilde" -> parseAccent(MathAccentKind.Tilde)
             "widetilde" -> parseAccent(MathAccentKind.WideTilde)
             "vec" -> parseAccent(MathAccentKind.Vec)

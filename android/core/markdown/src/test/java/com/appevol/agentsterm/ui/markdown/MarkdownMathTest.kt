@@ -372,8 +372,8 @@ After the model: \(\alpha^2\)."""
                 "{a+b}^2",
                 "{x^2}^3",
                 """\frac{a}{b}^2""",
-                """\sqrt[3]{x}""",
-                """\sqrt [3]{x}""",
+                """\sqrt[3{x}""",
+                """\overline{}""",
                 """\left x""",
                 """\left\alpha x\right\rangle""",
                 """\left\ """,
@@ -395,6 +395,40 @@ After the model: \(\alpha^2\)."""
                 """\sqrt""".repeat(100) + "x",
             )) {
             assertNull(TexMathRenderer.render(oversized, MathMode.Inline))
+        }
+    }
+
+    @Test
+    fun inlineIndexedRootsOverlinesAndPrimes() {
+        val cases =
+            mapOf(
+                """\sqrt[3]{x+1}""" to "∛(x+1)",
+                """\sqrt [4]{x}""" to "∜(x)",
+                """2\sqrt[n]{x}""" to "2\u2009ⁿ√(x)",
+                """\frac{1}{\sqrt[3]{x}}""" to "1/∛(x)",
+                """\overline{AB}""" to "A\u0305B\u0305",
+                "f''(x)" to "f′′(x)",
+            )
+        for ((source, expected) in cases) {
+            assertEquals(source, expected, plain("""\($source\)"""))
+        }
+    }
+
+    @Test
+    fun closedMathFenceRendersAsDisplayMathWhileOpenOrUnsupportedStaysCode() {
+        val closed = "```math\n\\frac{a}{b}\n```"
+        assertEquals("(a)/(b)", (MarkdownParser.parse(closed).single() as MathBlock).text)
+        val stillCode =
+            listOf("```math\n\\frac{a}{b}", "```math\n\\unknown{x}\n```", "```tex\nx\n```")
+        for (source in stillCode) {
+            assertTrue(source, MarkdownParser.parse(source).single() is MdBlock.CodeBlock)
+        }
+
+        val doc = "Before\n\n$closed\n\nAfter"
+        val state = StreamingMarkdownState()
+        for (end in 1..doc.length) {
+            val prefix = doc.substring(0, end)
+            assertEquals(MarkdownParser.parse(prefix), state.update(prefix, isStreaming = true))
         }
     }
 

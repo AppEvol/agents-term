@@ -216,6 +216,17 @@ object MarkdownParser {
         val footnoteDefs: LinkedHashMap<String, String> = LinkedHashMap()
     }
 
+    /**
+     * Converts a closed ` ```math ` fence into display math. An open (still streaming) fence or
+     * unsupported TeX returns `null` and stays a code block.
+     */
+    private fun parseMathFence(fence: FencedCodeBlock): MdBlock.MathBlock? {
+        if (fence.closingFenceLength == null) return null
+        if (!extractLanguage(fence.info).equals("math", ignoreCase = true)) return null
+        val node = TexMathAstParser.parse(fence.literal) ?: return null
+        return MdBlock.MathBlock(node = node, text = mathNodeToPlainText(node))
+    }
+
     private fun extractOpenFenceInfo(
         source: String,
         fence: FencedCodeBlock,
@@ -308,10 +319,11 @@ object MarkdownParser {
             is Heading -> MdBlock.Heading(node.level, inlines(node))
 
             is FencedCodeBlock ->
-                MdBlock.CodeBlock(
-                    language = extractLanguage(node.info),
-                    code = trimTrailingNewlines(node.literal),
-                )
+                parseMathFence(node)
+                    ?: MdBlock.CodeBlock(
+                        language = extractLanguage(node.info),
+                        code = trimTrailingNewlines(node.literal),
+                    )
 
             is IndentedCodeBlock -> MdBlock.CodeBlock("", trimTrailingNewlines(node.literal))
 

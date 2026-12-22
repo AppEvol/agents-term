@@ -2,6 +2,9 @@ package com.appevol.agentsterm.ui.markdown
 
 import java.text.BreakIterator
 
+/** U+2032, which TeX draws for an apostrophe in math mode. */
+internal const val MATH_PRIME = "′"
+
 internal const val MAX_MATH_ROWS = 16
 internal const val MAX_MATH_COLUMNS = 256
 internal const val MAX_MATH_DEPTH = 32

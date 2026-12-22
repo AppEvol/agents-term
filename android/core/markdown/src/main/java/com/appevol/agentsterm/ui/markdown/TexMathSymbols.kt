@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import java.text.BreakIterator
+
 private const val SUPERSCRIPT_PLAIN = "0123456789+-=()abcdefghijklmnoprstuvwxyz"
 private const val SUPERSCRIPT_GLYPHS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"
 
@@ -281,6 +283,23 @@ internal fun texAccentChar(name: String): Char? =
         "ddot" -> '\u0308'
         else -> null
     }
+
+internal const val COMBINING_OVERLINE = '\u0305'
+
+/** Overlines every grapheme of [text] so the combining marks join into one continuous rule. */
+internal fun texOverline(text: String): String {
+    val iterator = BreakIterator.getCharacterInstance()
+    iterator.setText(text)
+    val sb = StringBuilder(text.length * 2)
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        sb.append(text, start, end).append(COMBINING_OVERLINE)
+        start = end
+        end = iterator.next()
+    }
+    return sb.toString()
+}
 
 internal fun texCalligraphic(text: String): String? {
     if (text.isEmpty()) return ""
