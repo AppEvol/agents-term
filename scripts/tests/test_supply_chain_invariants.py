@@ -154,7 +154,7 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         }
         writers = set()
         for path in sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml")):
-            if path.name == "warm-caches.yml":
+            if path.name == "_warm-caches.yml":
                 continue
             self.assertNotRegex(
                 path.read_text(encoding="utf-8"), r"cache-write: '?true", f"{path} must not write caches"
@@ -186,14 +186,14 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         readers = {
             cache_id(block)
             for path in sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml"))
-            if path.name != "warm-caches.yml"
+            if path.name != "_warm-caches.yml"
             for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(path)
             if target.startswith("actions/cache/restore@")
         }
         reader_paths = {path for path, _key in readers}
         written = [
             cache_id(block)
-            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(WORKFLOWS_DIR / "warm-caches.yml")
+            for _line_no, target, _comment, block in _iter_yaml_steps_with_uses(WORKFLOWS_DIR / "_warm-caches.yml")
             if target.startswith(("actions/cache@", "actions/cache/save@"))
         ]
         self.assertTrue(written)

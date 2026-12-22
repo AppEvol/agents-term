@@ -53,6 +53,11 @@ TLA_VERIFICATION_RE = re.compile(
     r"^(specs/tla/|scripts/run-tla-checks\.sh$|\.github/workflows/_verification-and-tooling\.yml$|infra/policy/)"
 )
 
+# Cache warming runs only on main, so pull requests that change how it works try it out first.
+CACHE_WARMING_RE = re.compile(
+    r"^\.github/(workflows/_?warm-caches\.yml$|actions/(cache-cargo|setup-(android|anneal|python|rust|rust-fuzz))/)"
+)
+
 # Scripts, TLA+ trace specs, and infra tests directly exercised by Android build/unit/E2E/benchmark jobs.
 ANDROID_SCRIPT_RE = re.compile(
     r"^scripts/(build-libghostty-vt\.sh|check_compose_stability\.py|ensure-debug-keystore\.sh|"
@@ -191,6 +196,7 @@ class ChangeCheckResult:
     reuse_reason: str = ""
     has_reused_baseline_profile: bool = False
     run_debug_apk_package: bool = False
+    run_cache_warming: bool = False
 
     def to_github_outputs(self) -> Dict[str, str]:
         return {
@@ -212,6 +218,7 @@ class ChangeCheckResult:
             "reuse_merge_group_run_id": self.reuse_merge_group_run_id,
             "has_reused_baseline_profile": _bool_str(self.has_reused_baseline_profile),
             "run_debug_apk_package": _bool_str(self.run_debug_apk_package),
+            "run_cache_warming": _bool_str(self.run_cache_warming),
         }
 
     def to_markdown_summary(self) -> str:
@@ -236,6 +243,7 @@ class ChangeCheckResult:
             f"- Reuse verified merge_group CI: `{_bool_str(self.reuse_verified_ci)}`",
             f"- Has reused Baseline Profile: `{_bool_str(self.has_reused_baseline_profile)}`",
             f"- Run debug APK package: `{_bool_str(self.run_debug_apk_package)}`",
+            f"- Try out cache warming: `{_bool_str(self.run_cache_warming)}`",
         ]
         if self.reuse_merge_group_run_id:
             lines.append(f"- Reused merge_group run ID: `{self.reuse_merge_group_run_id}`")
@@ -1040,6 +1048,7 @@ def run_change_check(
         reuse_reason=reuse_decision.reason,
         has_reused_baseline_profile=reuse_decision.has_baseline_profile,
         run_debug_apk_package=run_debug_apk_package,
+        run_cache_warming=event_name == "pull_request" and any(CACHE_WARMING_RE.search(rel) for rel in changed_files),
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))

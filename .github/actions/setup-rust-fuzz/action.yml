@@ -5,7 +5,7 @@ description: >-
 
 inputs:
   cache-write:
-    description: Save the cache ('true' only in warm-caches.yml, the single cache writer).
+    description: Save the cache ('true' only in _warm-caches.yml, the single cache writer).
     required: false
     default: 'false'
 

@@ -1,0 +1,58 @@
+name: Watch CI Cache Warming
+
+# A failed warm run only slows other runs down, so it does not block merges.
+# This makes sure somebody notices: it retries a failed run once, opens an issue
+# if that fails too, and closes the issue after the next successful run.
+on:
+  workflow_run:
+    workflows: ['Warm CI Caches']
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Retry or report
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      issues: write
+    timeout-minutes: 120
+
+    steps:
+      - name: Retry a failed run once, then open or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          TITLE: CI cache warming is failing
+        run: |
+          set -euo pipefail
+          failed() { case "$1" in failure | timed_out | startup_failure) ;; *) return 1 ;; esac; }
+
+          # Waits here because a run retried with GITHUB_TOKEN may not trigger this workflow again.
+          if failed "$CONCLUSION" && [ "$ATTEMPT" = 1 ] && gh run rerun "$RUN_ID" --failed; then
+            sleep 30
+            gh run watch -i 60 "$RUN_ID" > /dev/null || true
+            CONCLUSION="$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)"
+          fi
+          echo "Conclusion: $CONCLUSION"
+
+          issue="$(gh issue list --state open --limit 200 --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")"
+          if failed "$CONCLUSION" && [ -z "$issue" ]; then
+            gh issue create --title "$TITLE" --label bug --body "[This run]($RUN_URL) of \`warm-caches.yml\` failed, and so did one retry.
+
+          Merges are not blocked and builds stay correct, but they get slower as the caches go stale, and extra downloads can hit rate limits. This issue closes itself after the next successful run."
+          elif [ "$CONCLUSION" = success ] && [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Cache warming works again: $RUN_URL"
+          fi

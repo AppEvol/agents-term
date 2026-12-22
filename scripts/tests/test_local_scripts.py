@@ -16,7 +16,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENSURE_KEYSTORE = REPO_ROOT / "scripts" / "ensure-debug-keystore.sh"
@@ -950,6 +950,41 @@ PY
                 )
                 self.assertEqual(proc.returncode, 2, msg=f"abis={bad_spec!r} stderr={proc.stderr}")
                 self.assertIn("GHOSTTY_VT_ANDROID_ABIS", proc.stderr)
+
+    def _run_cache_warming_watch(self, *, conclusion: str, attempt: str, retried: str, open_issue: str) -> List[str]:
+        """Run the warm-caches-watch.yml script with a fake `gh` and return the commands it ran."""
+        workflow = (REPO_ROOT / ".github" / "workflows" / "warm-caches-watch.yml").read_text(encoding="utf-8")
+        script = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
+        log = self.tmp / "gh.log"
+        log.write_text("", encoding="utf-8")
+        _write_executable(self.fake_bin / "sleep", "#!/usr/bin/env bash\n")
+        _write_executable(
+            self.fake_bin / "gh",
+            "#!/usr/bin/env bash\n"
+            f'echo "$1 $2 $3" >> "{log}"\n'
+            f'case "$1 $2" in "run view") echo "{retried}" ;; "issue list") echo "{open_issue}" ;; esac\n',
+        )
+        env = self._base_env(CONCLUSION=conclusion, ATTEMPT=attempt, RUN_ID="7", RUN_URL="url", TITLE="t")
+        subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True, text=True, timeout=15)
+        return [line for line in log.read_text(encoding="utf-8").splitlines() if not line.startswith("issue list")]
+
+    def test_cache_warming_watch_retries_then_reports(self) -> None:
+        retry = ["run rerun 7", "run watch -i", "run view 7"]
+        create, close = "issue create --title", "issue close 12"
+        for conclusion, attempt, retried, open_issue, expected in (
+            ("success", "1", "", "", []),
+            ("success", "1", "", "12", [close]),
+            ("failure", "1", "success", "", retry),
+            ("failure", "1", "failure", "", [*retry, create]),
+            ("failure", "1", "failure", "12", retry),
+            ("failure", "2", "", "", [create]),
+            ("cancelled", "1", "", "12", []),
+        ):
+            with self.subTest(conclusion=conclusion, attempt=attempt, retried=retried, open_issue=open_issue):
+                ran = self._run_cache_warming_watch(
+                    conclusion=conclusion, attempt=attempt, retried=retried, open_issue=open_issue
+                )
+                self.assertEqual(ran, expected)
 
 
 if __name__ == "__main__":

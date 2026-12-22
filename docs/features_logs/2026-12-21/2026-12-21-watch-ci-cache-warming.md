@@ -1,0 +1,3 @@
+- **CI cache warming failures get noticed** ([PR #559](https://github.com/AppEvol/agents-term/pull/559)):
+  - A failed warm run is retried once. If it fails again, an issue is opened, and it closes itself after the next success. Merges are not blocked.
+  - Pull requests that change the warming workflows or setup actions must pass a trial warm run that saves nothing.

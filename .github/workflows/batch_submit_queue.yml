@@ -80,6 +80,7 @@ jobs:
       has_reused_baseline_profile: ${{ steps.detect.outputs.has_reused_baseline_profile }}
       run_debug_apk_package: ${{ steps.detect.outputs.run_debug_apk_package }}
       publish_android_release: ${{ steps.detect.outputs.publish_android_release }}
+      run_cache_warming: ${{ steps.detect.outputs.run_cache_warming }}
 
     steps:
       - name: Checkout repository
@@ -472,6 +473,14 @@ jobs:
       run_microbenchmarks: ${{ needs.change-check.outputs.run_android_microbenchmarks == 'true' }}
       smoke_mode: true
 
+  cache-warming:
+    name: Cache Warming Trial
+    needs: [change-check]
+    if: needs.change-check.outputs.run_cache_warming == 'true'
+    uses: ./.github/workflows/_warm-caches.yml
+    with:
+      save: false
+
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
@@ -567,6 +576,7 @@ jobs:
       - release-apk-e2e-build
       - release-apk-e2e
       - android-benchmarks
+      - cache-warming
     if: always()
     timeout-minutes: 5
 
@@ -608,6 +618,8 @@ jobs:
           RUN_INSTALLER_TESTS: ${{ needs.change-check.outputs.run_installer_tests }}
           RUN_TLA_VERIFICATION: ${{ needs.change-check.outputs.run_tla_verification }}
           RUN_PYTHON_TOOLING_TESTS: ${{ needs.change-check.outputs.run_python_tooling_tests }}
+          CACHE_WARMING: ${{ needs.cache-warming.result }}
+          RUN_CACHE_WARMING: ${{ needs.change-check.outputs.run_cache_warming }}
         run: python3 -W error::ResourceWarning -m infra ci-gate
 
   # Runs last so it sees every other job. Reporting only: not part of ci-gate,
@@ -632,6 +644,7 @@ jobs:
       - release-apk-e2e-build
       - release-apk-e2e
       - android-benchmarks
+      - cache-warming
       - allure-report
       - ci-gate
     if: always()
