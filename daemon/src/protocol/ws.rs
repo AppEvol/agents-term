@@ -1,3 +1,6 @@
+//! WebSocket messages: `/ws` server events and client messages, and the PTY socket's control
+//! frames. The handlers are in `server/ws.rs` and `server/pty_ws.rs`.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -1,3 +1,6 @@
+//! Read-only phone CLI commands: `status`, `ping`, `state`, `logs`, `logcat`, `crash`, `dump`,
+//! `ui` and `raw`. Commands that act on the app are in `control.rs`.
+
 use serde_json::{json, Map, Value};
 use std::io;
 

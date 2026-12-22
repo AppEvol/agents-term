@@ -1,3 +1,6 @@
+//! `UpdateManager`: runs app-requested updates and rollbacks inside the daemon and reports their
+//! status. The file operations are in `staging.rs`, release checks in `verify.rs`.
+
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};

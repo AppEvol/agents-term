@@ -12,7 +12,7 @@
       "protocol": [
         "sys"
       ],
-      "app_state": [
+      "phone_bridge": [
         "protocol",
         "sys"
       ],
@@ -59,7 +59,7 @@
         "sys"
       ],
       "server": [
-        "app_state",
+        "phone_bridge",
         "content",
         "desktop",
         "harnesses",

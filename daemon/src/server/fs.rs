@@ -1,3 +1,5 @@
+//! Directory listing behind the app's folder picker (`GET /api/fs`).
+
 use std::fs;
 use std::path::Path;
 

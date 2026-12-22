@@ -1,3 +1,6 @@
+//! Phone CLI commands that act on the app: `tap`, `long-press`, `swipe`, `scroll`, `type`, `key`
+//! and `wait`. Read-only commands are in `inspect.rs`.
+
 use serde_json::{json, Map, Value};
 use std::thread;
 use std::time::{Duration, Instant};

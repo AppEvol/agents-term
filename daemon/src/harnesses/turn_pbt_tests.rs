@@ -1,3 +1,6 @@
+//! Property tests that feed generated CLI event streams to the Claude, Codex and Antigravity turn
+//! parsers.
+
 use std::collections::HashSet;
 
 use proptest::prelude::*;

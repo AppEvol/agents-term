@@ -1,3 +1,6 @@
+//! Small shared helpers: mutex recovery, randomness, time, JSON and string formatting, and the
+//! task-summary and work-done markers in agent replies.
+
 use regex::Regex;
 use serde_json::Value;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};

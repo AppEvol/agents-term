@@ -1,3 +1,5 @@
+//! Leveled logfmt logging and request ids. Performance tracing is in `trace.rs`.
+
 use jiff::Timestamp;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU8, Ordering};

@@ -1,3 +1,6 @@
+//! `PersistentShell`: the long-lived shell behind `command`-mode shell tabs, driven over pipes and
+//! FIFOs rather than a PTY. Sessions are pooled per tab in `runner/shell.rs`.
+
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};

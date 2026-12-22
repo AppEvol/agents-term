@@ -1,3 +1,6 @@
+//! REST handlers for the tab lifecycle, plus queued messages, sign-in, interrupt, stdin and read
+//! state. Sending and reading messages is in `messages.rs`.
+
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -642,8 +645,8 @@ pub(in crate::server) async fn post_tab_read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_state::AppStateBroker;
     use crate::desktop::DesktopManager;
+    use crate::phone_bridge::PhoneBridge;
     use crate::pty::PtyManager;
     use crate::reminders::ReminderStore;
     use crate::runner::{AgentRunner, BroadcastFn};
@@ -663,7 +666,7 @@ mod tests {
     async fn patch_tab_queue_item_updates_in_place_validates_and_broadcasts() {
         let tmp = TempDirGuard::new("agentsterm-patch-queue-http-test");
         let store = StateStore::open_in(tmp.0.clone());
-        let app_state = AppStateBroker::new();
+        let phone_bridge = PhoneBridge::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
         let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -685,7 +688,7 @@ mod tests {
             token_hash: None,
             store: store.clone(),
             reminders: ReminderStore::load_in(tmp.0.clone(), &HashSet::new()),
-            app_state,
+            phone_bridge,
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -853,7 +856,7 @@ mod tests {
     async fn post_tabs_checkout_failure_discards_tab_without_ghost_closed_entry() {
         let tmp = TempDirGuard::new("agentsterm-post-tabs-discard-test");
         let store = StateStore::open_in(tmp.0.clone());
-        let app_state = AppStateBroker::new();
+        let phone_bridge = PhoneBridge::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
         let runner = AgentRunner::new(store.clone(), Arc::new(|_| {}));
@@ -870,7 +873,7 @@ mod tests {
             token_hash: None,
             store: store.clone(),
             reminders: ReminderStore::load_in(tmp.0.clone(), &HashSet::new()),
-            app_state,
+            phone_bridge,
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),

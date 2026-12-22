@@ -1,3 +1,6 @@
+//! Unit tests for the server's guards, broadcast, caches and route handlers. Tests against a
+//! running daemon are in `daemon/tests/daemon_integration/`.
+
 use super::auth::*;
 use super::debug_dumps::prune_old_debug_dumps;
 use super::*;
@@ -152,7 +155,7 @@ use crate::sys::util::TempDirGuard;
 async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
     let tmp = TempDirGuard::new("agentsterm-ws-bound-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -173,7 +176,7 @@ async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
             tmp.0.join("reminders"),
             &std::collections::HashSet::new(),
         ),
-        app_state: app_state.clone(),
+        phone_bridge: phone_bridge.clone(),
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -189,7 +192,7 @@ async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
     let (slow_tx, _slow_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
     let slow_evicted = Arc::new(AtomicBool::new(false));
     let slow_disconnect = Arc::new(Notify::new());
-    let slow_id = app_state.add_socket(slow_tx.clone());
+    let slow_id = phone_bridge.add_socket(slow_tx.clone());
     lock_or_recover(&state.ws_clients).insert(
         slow_id,
         WsClientHandle {
@@ -205,7 +208,7 @@ async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
     let (fast_tx, mut fast_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
     let fast_evicted = Arc::new(AtomicBool::new(false));
     let fast_disconnect = Arc::new(Notify::new());
-    let fast_id = app_state.add_socket(fast_tx.clone());
+    let fast_id = phone_bridge.add_socket(fast_tx.clone());
     lock_or_recover(&state.ws_clients).insert(
         fast_id,
         WsClientHandle {
@@ -242,7 +245,7 @@ async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
     assert!(!fast_evicted.load(Ordering::Acquire));
     assert!(!lock_or_recover(&state.ws_clients).contains_key(&slow_id));
     assert!(lock_or_recover(&state.ws_clients).contains_key(&fast_id));
-    assert_eq!(app_state.status().connected_clients, 1);
+    assert_eq!(phone_bridge.status().connected_clients, 1);
     assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
 }
 
@@ -320,7 +323,7 @@ fn tab_artifacts_cache_hits_invalidates_and_rejects_stale_scans() {
 async fn tab_create_and_patch_validate_model_names() {
     let tmp = TempDirGuard::new("agentsterm-model-val-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -341,7 +344,7 @@ async fn tab_create_and_patch_validate_model_names() {
             tmp.0.join("reminders"),
             &std::collections::HashSet::new(),
         ),
-        app_state,
+        phone_bridge,
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -510,7 +513,7 @@ async fn post_tab_messages_and_interrupt_validate_and_deduplicate_client_mutatio
 
     let tmp = TempDirGuard::new("agentsterm-mut-http-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -531,7 +534,7 @@ async fn post_tab_messages_and_interrupt_validate_and_deduplicate_client_mutatio
             tmp.0.join("reminders"),
             &std::collections::HashSet::new(),
         ),
-        app_state,
+        phone_bridge,
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -681,7 +684,7 @@ async fn post_tab_message_edit_validates_truncates_broadcasts_and_deduplicates()
 
     let tmp = TempDirGuard::new("agentsterm-edit-msg-http-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -703,7 +706,7 @@ async fn post_tab_message_edit_validates_truncates_broadcasts_and_deduplicates()
         token_hash: None,
         store: store.clone(),
         reminders: ReminderStore::load_in(tmp.0.clone(), &std::collections::HashSet::new()),
-        app_state,
+        phone_bridge,
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -875,7 +878,7 @@ async fn observe_http_request_echoes_and_validates_request_id() {
 
     let tmp = TempDirGuard::new("agentsterm-reqid-http-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -896,7 +899,7 @@ async fn observe_http_request_echoes_and_validates_request_id() {
             tmp.0.join("reminders"),
             &std::collections::HashSet::new(),
         ),
-        app_state,
+        phone_bridge,
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -994,7 +997,7 @@ async fn bearer_auth_origin_and_required_json_middleware_enforce_guards() {
 
     let tmp = TempDirGuard::new("agentsterm-auth-mw-test");
     let store = StateStore::open_in(tmp.0.clone());
-    let app_state = AppStateBroker::new();
+    let phone_bridge = PhoneBridge::new();
     let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
     let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
     let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -1015,7 +1018,7 @@ async fn bearer_auth_origin_and_required_json_middleware_enforce_guards() {
             tmp.0.join("reminders"),
             &std::collections::HashSet::new(),
         ),
-        app_state,
+        phone_bridge,
         runner,
         pty: PtyManager::new(),
         desktop: DesktopManager::new(Arc::new(|_| {})),
@@ -1114,7 +1117,7 @@ fn file_attachments_stage_download_and_set_safe_headers() {
         let shell_tab = store
             .create_tab("shell", Some("Shell"), None, None, None, None, None)
             .unwrap();
-        let app_state = AppStateBroker::new();
+        let phone_bridge = PhoneBridge::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
         let noop_broadcast: BroadcastFn = Arc::new(|_| {});
@@ -1135,7 +1138,7 @@ fn file_attachments_stage_download_and_set_safe_headers() {
                 tmp.0.join("reminders"),
                 &std::collections::HashSet::new(),
             ),
-            app_state,
+            phone_bridge,
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),

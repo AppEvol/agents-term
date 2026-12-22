@@ -1,3 +1,7 @@
+//! Property tests that adversarial models, sessions and paths cannot inject CLI arguments through
+//! any harness's `prepare_turn`. Tests of other security boundaries are in
+//! `daemon/src/security_pbt_tests.rs`.
+
 use std::sync::{Arc, Mutex};
 
 use proptest::prelude::*;

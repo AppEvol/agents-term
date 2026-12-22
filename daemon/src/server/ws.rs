@@ -1,3 +1,6 @@
+//! `/ws` WebSocket: the app's main event stream, with tab and host-health subscriptions. Replies
+//! to phone commands are passed on to `crate::phone_bridge`; terminals use `pty_ws.rs`.
+
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -144,7 +147,7 @@ async fn register_ws_client(
     let snapshot_text = serde_json::to_string(&snapshot).ok()?;
     tx.try_send(snapshot_text).ok()?;
 
-    let client_id = st.app_state.add_socket(tx.clone());
+    let client_id = st.phone_bridge.add_socket(tx.clone());
     lock_or_recover(&st.ws_clients).insert(
         client_id,
         WsClientHandle {
@@ -163,7 +166,7 @@ async fn handle_inbound_ws_frame(st: &Arc<AppState>, client_id: u64, frame: Fram
         OpCode::Text => {
             if let Ok(text) = std::str::from_utf8(frame.payload()) {
                 if let Ok(msg) = serde_json::from_str::<WsClientMessage>(text) {
-                    if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
+                    if let Some(unhandled) = st.phone_bridge.handle_parsed_message(client_id, msg) {
                         handle_ws_client_message(st, client_id, unhandled).await;
                     }
                 }
@@ -259,7 +262,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
     }
     lock_or_recover(&st.ws_clients).remove(&client_id);
     st.host_health.notify_subscriber_change();
-    st.app_state.remove_socket(client_id);
+    st.phone_bridge.remove_socket(client_id);
     log_debug_fields(
         "ws disconnected",
         &[
@@ -371,7 +374,7 @@ async fn handle_host_health_subscribe(st: &Arc<AppState>, client_id: u64, enable
         }
     };
     if evicted {
-        st.app_state.remove_socket(client_id);
+        st.phone_bridge.remove_socket(client_id);
     }
 }
 
@@ -495,7 +498,7 @@ async fn handle_tab_subscribe(
             }
         };
         if evicted_client {
-            st.app_state.remove_socket(client_id);
+            st.phone_bridge.remove_socket(client_id);
         }
         return;
     }

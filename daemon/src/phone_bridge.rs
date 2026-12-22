@@ -1,3 +1,8 @@
+//! Request/response bridge from the daemon to the connected Android app: tracks each phone's
+//! `app_hello`, forwards inspection and control commands over `/ws`, and matches the replies.
+//! The server's own shared state is `AppState` in `server/mod.rs`; the CLI that sends these
+//! commands is in `cli/app/`.
+
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -25,13 +30,13 @@ fn command_name_re() -> &'static Regex {
 
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{message}")]
-pub struct AppStateError {
+pub struct PhoneBridgeError {
     pub code: &'static str,
     pub message: String,
     pub http_status: u16,
 }
 
-impl AppStateError {
+impl PhoneBridgeError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         let http_status = match code {
             "no_app_connected" | "app_disconnected" => 503,
@@ -117,21 +122,21 @@ struct PendingRequest {
     client_id: String,
     command: String,
     started_at: i64,
-    tx: oneshot::Sender<Result<AppCommandSuccessResponse, AppStateError>>,
+    tx: oneshot::Sender<Result<AppCommandSuccessResponse, PhoneBridgeError>>,
 }
 
 type RegisteredAppRequest = (
     String,
-    oneshot::Receiver<Result<AppCommandSuccessResponse, AppStateError>>,
+    oneshot::Receiver<Result<AppCommandSuccessResponse, PhoneBridgeError>>,
     mpsc::Sender<String>,
 );
 
 struct PendingPhoneNotesRequest {
     client_id: String,
-    tx: oneshot::Sender<Result<Vec<ReminderNote>, AppStateError>>,
+    tx: oneshot::Sender<Result<Vec<ReminderNote>, PhoneBridgeError>>,
 }
 
-struct BrokerInner {
+struct BridgeInner {
     next_seq: u64,
     clients: HashMap<u64, ClientEntry>,
     pending: HashMap<String, PendingRequest>,
@@ -139,14 +144,14 @@ struct BrokerInner {
 }
 
 #[derive(Clone)]
-pub struct AppStateBroker {
-    inner: Arc<Mutex<BrokerInner>>,
+pub struct PhoneBridge {
+    inner: Arc<Mutex<BridgeInner>>,
     /// Signalled when a client says hello or disconnects.
     clients_changed: Arc<Notify>,
     hello_grace_ms: u64,
 }
 
-impl AppStateBroker {
+impl PhoneBridge {
     pub fn new() -> Self {
         Self::with_hello_grace(HELLO_GRACE_MS)
     }
@@ -155,7 +160,7 @@ impl AppStateBroker {
         Self {
             clients_changed: Arc::new(Notify::new()),
             hello_grace_ms,
-            inner: Arc::new(Mutex::new(BrokerInner {
+            inner: Arc::new(Mutex::new(BridgeInner {
                 next_seq: 1,
                 clients: HashMap::new(),
                 pending: HashMap::new(),
@@ -215,13 +220,13 @@ impl AppStateBroker {
             }
         }
         for req in to_fail {
-            let _ = req.tx.send(Err(AppStateError::new(
+            let _ = req.tx.send(Err(PhoneBridgeError::new(
                 "app_disconnected",
                 format!("App disconnected before answering '{}'", req.command),
             )));
         }
         for req in notes_to_fail {
-            let _ = req.tx.send(Err(AppStateError::new(
+            let _ = req.tx.send(Err(PhoneBridgeError::new(
                 "app_disconnected",
                 "App disconnected before returning notes snapshot",
             )));
@@ -236,7 +241,7 @@ impl AppStateBroker {
         self.handle_parsed_message(id, msg).is_none()
     }
 
-    /// Handles an already-parsed WebSocket client message if it belongs to the app-state broker.
+    /// Handles an already-parsed WebSocket client message if it belongs to the phone bridge.
     /// Returns `None` when consumed, or `Some(msg)` so the caller can dispatch other message types
     /// without parsing the JSON frame a second time.
     pub fn handle_parsed_message(&self, id: u64, msg: WsClientMessage) -> Option<WsClientMessage> {
@@ -293,7 +298,9 @@ impl AppStateBroker {
                             "timeout" => "timeout",
                             _ => "app_error",
                         };
-                        let _ = req.tx.send(Err(AppStateError::new(code_static, err_msg)));
+                        let _ = req
+                            .tx
+                            .send(Err(PhoneBridgeError::new(code_static, err_msg)));
                     }
                 }
                 None
@@ -408,7 +415,7 @@ impl AppStateBroker {
         command: &str,
         args: Value,
         timeout_ms: u64,
-    ) -> Result<AppCommandSuccessResponse, AppStateError> {
+    ) -> Result<AppCommandSuccessResponse, PhoneBridgeError> {
         self.request_with_id(command, args, timeout_ms, None).await
     }
 
@@ -416,7 +423,7 @@ impl AppStateBroker {
         &self,
         command: &str,
         preferred_request_id: Option<&str>,
-    ) -> Result<RegisteredAppRequest, AppStateError> {
+    ) -> Result<RegisteredAppRequest, PhoneBridgeError> {
         let candidate_id = preferred_request_id
             .filter(|id| crate::sys::log::is_valid_request_id(id))
             .map(ToOwned::to_owned);
@@ -429,7 +436,7 @@ impl AppStateBroker {
         clients.sort_by_key(|c| c.seq);
 
         if clients.is_empty() {
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "no_app_connected",
                 "No AgentsTerm app is connected to this daemon",
             ));
@@ -440,7 +447,7 @@ impl AppStateBroker {
             .filter(|c| c.hello.is_some())
             .collect();
         if with_hello.is_empty() {
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "unsupported_app",
                 "Connected app build does not support remote state reporting; update the app",
             ));
@@ -455,14 +462,14 @@ impl AppStateBroker {
             .copied()
             .and_then(|c| c.hello.as_ref().map(|h| (c, h)))
         else {
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "inspection_disabled",
                 "Remote inspection is turned off in the app (Settings > Debug sharing > Allow VM agents to inspect the app)",
             ));
         };
         let is_control_cmd = hello.control_commands.iter().any(|c| c == command);
         if is_control_cmd && !hello.control_enabled {
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "control_disabled",
                 "Remote UI control is turned off in the app (Settings > Debug sharing > Allow VM agents to control the app)",
             ));
@@ -489,9 +496,9 @@ impl AppStateBroker {
         args: Value,
         timeout_ms: u64,
         preferred_request_id: Option<&str>,
-    ) -> Result<AppCommandSuccessResponse, AppStateError> {
+    ) -> Result<AppCommandSuccessResponse, PhoneBridgeError> {
         if !command_name_re().is_match(command) {
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "bad_request",
                 "command must be a lowercase identifier (e.g. 'state', 'logs', 'screenshot')",
             ));
@@ -510,7 +517,7 @@ impl AppStateBroker {
         if tx_ws.try_send(frame_text).is_err() {
             let mut inner = lock_or_recover(&self.inner);
             inner.pending.remove(&request_id);
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "app_disconnected",
                 format!("App disconnected before receiving '{command}'"),
             ));
@@ -518,14 +525,14 @@ impl AppStateBroker {
 
         match tokio::time::timeout(Duration::from_millis(clamped_ms), rx).await {
             Ok(Ok(res)) => res,
-            Ok(Err(_)) => Err(AppStateError::new(
+            Ok(Err(_)) => Err(PhoneBridgeError::new(
                 "app_disconnected",
                 format!("App disconnected before answering '{command}'"),
             )),
             Err(_) => {
                 let mut inner = lock_or_recover(&self.inner);
                 inner.pending.remove(&request_id);
-                Err(AppStateError::new(
+                Err(PhoneBridgeError::new(
                     "timeout",
                     format!(
                         "Timed out after {clamped_ms}ms waiting for app response to '{command}'"
@@ -540,7 +547,7 @@ impl AppStateBroker {
     pub async fn request_phone_notes(
         &self,
         timeout_ms: u64,
-    ) -> Result<Vec<ReminderNote>, AppStateError> {
+    ) -> Result<Vec<ReminderNote>, PhoneBridgeError> {
         let clamped_ms = timeout_ms.clamp(500, 15_000);
         let (request_id, rx, tx_ws) = {
             let mut inner = lock_or_recover(&self.inner);
@@ -550,7 +557,7 @@ impl AppStateBroker {
                 .filter(|c| c.hello.is_some())
                 .max_by_key(|c| c.seq);
             let Some(target) = target else {
-                return Err(AppStateError::new(
+                return Err(PhoneBridgeError::new(
                     "no_app_connected",
                     "No AgentsTerm app is connected to this daemon",
                 ));
@@ -573,7 +580,7 @@ impl AppStateBroker {
         if tx_ws.try_send(frame_text).is_err() {
             let mut inner = lock_or_recover(&self.inner);
             inner.pending_phone_notes.remove(&request_id);
-            return Err(AppStateError::new(
+            return Err(PhoneBridgeError::new(
                 "app_disconnected",
                 "App disconnected before receiving notes request",
             ));
@@ -581,14 +588,14 @@ impl AppStateBroker {
 
         match tokio::time::timeout(Duration::from_millis(clamped_ms), rx).await {
             Ok(Ok(res)) => res,
-            Ok(Err(_)) => Err(AppStateError::new(
+            Ok(Err(_)) => Err(PhoneBridgeError::new(
                 "app_disconnected",
                 "App disconnected before returning notes snapshot",
             )),
             Err(_) => {
                 let mut inner = lock_or_recover(&self.inner);
                 inner.pending_phone_notes.remove(&request_id);
-                Err(AppStateError::new(
+                Err(PhoneBridgeError::new(
                     "timeout",
                     format!("Timed out after {clamped_ms}ms waiting for phone notes snapshot"),
                 ))
@@ -606,7 +613,7 @@ mod tests {
     const HELLO: &str = r#"{"type":"app_hello","reporter":{"enabled":true,"commands":["state"]}}"#;
 
     /// Answers the next request the daemon sends down `rx`, as the app would.
-    async fn answer_next(broker: &AppStateBroker, id: u64, rx: &mut mpsc::Receiver<String>) {
+    async fn answer_next(bridge: &PhoneBridge, id: u64, rx: &mut mpsc::Receiver<String>) {
         let frame: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
         let reply = json!({
             "type": "app_state_response",
@@ -614,16 +621,16 @@ mod tests {
             "ok": true,
             "result": {"screen": "chat"},
         });
-        assert!(broker.handle_message(id, &reply.to_string()));
+        assert!(bridge.handle_message(id, &reply.to_string()));
     }
 
     #[tokio::test]
     async fn request_waits_for_the_hello_of_a_client_that_just_connected() {
-        let broker = AppStateBroker::with_hello_grace(5_000);
+        let bridge = PhoneBridge::with_hello_grace(5_000);
         let (tx, mut rx) = mpsc::channel(32);
-        let id = broker.add_socket(tx);
+        let id = bridge.add_socket(tx);
 
-        let app = broker.clone();
+        let app = bridge.clone();
         let app_task = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert!(app.handle_message(id, HELLO));
@@ -631,7 +638,7 @@ mod tests {
         });
 
         let started = Instant::now();
-        let res = broker.request("state", json!({}), 5_000).await.unwrap();
+        let res = bridge.request("state", json!({}), 5_000).await.unwrap();
         assert_eq!(res.result["screen"], json!("chat"));
         // It went on as soon as the hello arrived, not at the end of the grace period.
         assert!(started.elapsed() < Duration::from_millis(4_000));
@@ -640,12 +647,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_app_can_refuse_a_command_because_recording_is_off() {
-        let broker = AppStateBroker::with_hello_grace(5_000);
+        let bridge = PhoneBridge::with_hello_grace(5_000);
         let (tx, mut rx) = mpsc::channel(32);
-        let id = broker.add_socket(tx);
-        assert!(broker.handle_message(id, HELLO));
+        let id = bridge.add_socket(tx);
+        assert!(bridge.handle_message(id, HELLO));
         assert!(
-            !broker
+            !bridge
                 .status()
                 .active_client
                 .as_ref()
@@ -653,7 +660,7 @@ mod tests {
                 .recording_enabled
         );
 
-        let app = broker.clone();
+        let app = bridge.clone();
         let app_task = tokio::spawn(async move {
             let frame: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
             let reply = json!({
@@ -665,7 +672,7 @@ mod tests {
             });
             assert!(app.handle_message(id, &reply.to_string()));
         });
-        let err = broker
+        let err = bridge
             .request("record_start", json!({}), 5_000)
             .await
             .unwrap_err();
@@ -674,9 +681,9 @@ mod tests {
         app_task.await.unwrap();
 
         let hello = r#"{"type":"app_hello","reporter":{"enabled":true,"recordingEnabled":true}}"#;
-        assert!(broker.handle_message(id, hello));
+        assert!(bridge.handle_message(id, hello));
         assert!(
-            broker
+            bridge
                 .status()
                 .active_client
                 .as_ref()
@@ -687,100 +694,100 @@ mod tests {
 
     #[tokio::test]
     async fn status_is_ready_after_waiting_for_the_hello() {
-        let broker = AppStateBroker::with_hello_grace(5_000);
+        let bridge = PhoneBridge::with_hello_grace(5_000);
         let (tx, _rx) = mpsc::channel(32);
-        let id = broker.add_socket(tx);
+        let id = bridge.add_socket(tx);
         // Before the hello the client is indistinguishable from an old app.
-        assert_eq!(broker.status().reason.as_deref(), Some("unsupported_app"));
+        assert_eq!(bridge.status().reason.as_deref(), Some("unsupported_app"));
 
-        let app = broker.clone();
+        let app = bridge.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
             app.handle_message(id, HELLO);
         });
-        broker.wait_for_hello().await;
-        let status = broker.status();
+        bridge.wait_for_hello().await;
+        let status = bridge.status();
         assert!(status.ready);
         assert_eq!(status.reason, None);
     }
 
     #[tokio::test]
     async fn a_client_that_never_says_hello_is_unsupported_once_the_grace_period_ends() {
-        let broker = AppStateBroker::with_hello_grace(150);
+        let bridge = PhoneBridge::with_hello_grace(150);
         let (tx, _rx) = mpsc::channel(32);
-        broker.add_socket(tx);
+        bridge.add_socket(tx);
 
         let started = Instant::now();
-        let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
+        let err = bridge.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "unsupported_app");
         assert!(started.elapsed() >= Duration::from_millis(100));
 
         // The grace period is over: later calls do not wait again.
         let started = Instant::now();
-        broker.wait_for_hello().await;
-        let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
+        bridge.wait_for_hello().await;
+        let err = bridge.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "unsupported_app");
         assert!(started.elapsed() < Duration::from_millis(100));
-        assert_eq!(broker.status().reason.as_deref(), Some("unsupported_app"));
+        assert_eq!(bridge.status().reason.as_deref(), Some("unsupported_app"));
     }
 
     #[tokio::test]
     async fn waiting_ends_when_the_connecting_client_disconnects() {
-        let broker = AppStateBroker::with_hello_grace(5_000);
+        let bridge = PhoneBridge::with_hello_grace(5_000);
         let (tx, _rx) = mpsc::channel(32);
-        let id = broker.add_socket(tx);
+        let id = bridge.add_socket(tx);
 
-        let app = broker.clone();
+        let app = bridge.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
             app.remove_socket(id);
         });
         let started = Instant::now();
-        let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
+        let err = bridge.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "no_app_connected");
         assert!(started.elapsed() < Duration::from_millis(4_000));
     }
 
     #[tokio::test]
     async fn nothing_waits_without_clients_or_once_a_client_has_said_hello() {
-        let broker = AppStateBroker::with_hello_grace(5_000);
+        let bridge = PhoneBridge::with_hello_grace(5_000);
         let started = Instant::now();
-        let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
+        let err = bridge.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "no_app_connected");
 
         // A client with inspection off has said hello; a second one still connecting
         // does not hold the answer back.
         let (tx, _rx) = mpsc::channel(32);
-        let id = broker.add_socket(tx);
-        broker.handle_message(id, r#"{"type":"app_hello","reporter":{"enabled":false}}"#);
+        let id = bridge.add_socket(tx);
+        bridge.handle_message(id, r#"{"type":"app_hello","reporter":{"enabled":false}}"#);
         let (tx2, _rx2) = mpsc::channel(32);
-        broker.add_socket(tx2);
-        let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
+        bridge.add_socket(tx2);
+        let err = bridge.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "inspection_disabled");
         assert!(started.elapsed() < Duration::from_millis(4_000));
     }
 
     #[tokio::test]
     async fn status_control_ready_tracks_active_ready_client() {
-        let broker = AppStateBroker::with_hello_grace(0);
+        let bridge = PhoneBridge::with_hello_grace(0);
         let (tx1, _rx1) = mpsc::channel(32);
-        let id1 = broker.add_socket(tx1);
-        broker.handle_message(
+        let id1 = bridge.add_socket(tx1);
+        bridge.handle_message(
             id1,
             r#"{"type":"app_hello","reporter":{"enabled":true,"controlEnabled":true,"controlCommands":["tap"]}}"#,
         );
         let (tx2, _rx2) = mpsc::channel(32);
-        let id2 = broker.add_socket(tx2);
-        broker.handle_message(
+        let id2 = bridge.add_socket(tx2);
+        bridge.handle_message(
             id2,
             r#"{"type":"app_hello","reporter":{"enabled":true,"controlEnabled":false,"controlCommands":["tap"]}}"#,
         );
 
-        let status = broker.status();
+        let status = bridge.status();
         assert!(status.ready);
         assert!(!status.control_ready);
         assert_eq!(status.control_reason.as_deref(), Some("control_disabled"));
-        let err = broker.request("tap", json!({}), 1_000).await.unwrap_err();
+        let err = bridge.request("tap", json!({}), 1_000).await.unwrap_err();
         assert_eq!(err.code, "control_disabled");
     }
 }

@@ -1,3 +1,6 @@
+//! `/api/tabs/{id}/pty` WebSocket: attaches a client to a terminal session, replays missed output
+//! and batches new output. The PTY itself is `crate::pty`; chat events are in `ws.rs`.
+
 use axum::extract::{Extension, Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};

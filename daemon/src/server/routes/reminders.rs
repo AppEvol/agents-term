@@ -1,3 +1,6 @@
+//! REST handlers for notes and reminders (one record type, `ReminderNote`), their media, and
+//! attaching notes to tabs. Storage is in `crate::reminders`.
+
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -37,7 +40,7 @@ const PHONE_NOTES_RPC_TIMEOUT_MS: u64 = 5_000;
 /// with `phone_offline = true` when no phone is connected.
 pub(super) async fn resolve_all_notes(st: &AppState) -> (Vec<ReminderNote>, bool) {
     match st
-        .app_state
+        .phone_bridge
         .request_phone_notes(PHONE_NOTES_RPC_TIMEOUT_MS)
         .await
     {
@@ -936,8 +939,8 @@ pub(in crate::server) async fn delete_tab_note(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_state::AppStateBroker;
     use crate::desktop::DesktopManager;
+    use crate::phone_bridge::PhoneBridge;
     use crate::protocol::{PatchOption, ReminderSchedule, ScheduleRule};
     use crate::pty::PtyManager;
     use crate::runner::AgentRunner;
@@ -1002,7 +1005,7 @@ mod tests {
             token_hash: None,
             store,
             reminders: ReminderStore::load_in(tmp.join("reminders"), &HashSet::new()),
-            app_state: AppStateBroker::new(),
+            phone_bridge: PhoneBridge::new(),
             runner,
             pty: PtyManager::new(),
             desktop: DesktopManager::new(Arc::new(|_| {})),

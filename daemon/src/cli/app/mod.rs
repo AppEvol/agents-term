@@ -1,3 +1,7 @@
+//! `agents_term_app_cli` (also `agentsterm-daemon app`): inspects and drives the connected phone
+//! through the running daemon. Commands are declared in `spec`; the daemon side is
+//! `crate::phone_bridge`.
+
 mod args;
 mod capture;
 mod client;

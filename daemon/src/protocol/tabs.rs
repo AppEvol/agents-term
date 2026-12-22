@@ -1,3 +1,5 @@
+//! Tab and chat message records, used both on the wire and in the files `crate::store` writes.
+
 use serde::{Deserialize, Serialize};
 
 use super::{

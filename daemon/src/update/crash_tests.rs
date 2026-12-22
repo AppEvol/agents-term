@@ -1,3 +1,6 @@
+//! Fault-injection tests: an update or rollback interrupted at any step must leave a runnable
+//! daemon and recover.
+
 use super::*;
 use crate::sys::config::{
     bin_dir, config_path, installed_daemon_path, load_or_create_config, next_atomic_seq,

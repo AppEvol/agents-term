@@ -1,3 +1,6 @@
+//! Phone CLI commands that write files (`screenshot`, `artifact-preview`, `record`), safe output
+//! file handling, and `run_action`, which runs a control command with its post-action capture.
+
 use base64::Engine;
 use jiff::ZonedDateTime;
 use serde_json::{json, Map, Value};
