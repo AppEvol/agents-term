@@ -40,6 +40,7 @@ pub(super) struct SpawnHarnessRequest {
     pub(super) active_arc: Arc<Mutex<ActiveTurn>>,
     pub(super) msg_id: String,
     pub(super) argv: Vec<String>,
+    pub(super) env: &'static [(&'static str, &'static str)],
     pub(super) cwd: String,
     pub(super) label: String,
 }
@@ -144,6 +145,7 @@ impl AgentRunner {
             active_arc,
             msg_id,
             argv,
+            env,
             cwd,
             label,
         } = req;
@@ -160,6 +162,7 @@ impl AgentRunner {
             .env("TERM", "dumb")
             .env("AGENTSTERM_TAB_ID", &tab_id)
             .env("AGENTSTERM_MESSAGE_ID", &msg_id)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -556,12 +559,16 @@ impl AgentRunner {
             let runner_err = runner.clone();
             let tid_err = tab_id.clone();
             let active_err = Arc::clone(&active_arc);
+            let sink_err = Arc::clone(&sink);
             let handle_stderr_line = move |line: &str| {
                 if !runner_err.turns.is_same_active(&tid_err, &active_err) {
                     return;
                 }
                 if harness.is_signed_out(OutputStream::Stderr, line) {
                     runner_err.stop_for_sign_in(&tid_err);
+                }
+                if let Some(warning) = harness.stderr_warning(line) {
+                    sink_err.set_error_if_unset(|| warning.to_string());
                 }
             };
 
@@ -596,6 +603,7 @@ impl AgentRunner {
                         active_arc,
                         msg_id,
                         argv,
+                        env: harness.turn_env(),
                         cwd,
                         label: harness.kind().to_string(),
                     },
