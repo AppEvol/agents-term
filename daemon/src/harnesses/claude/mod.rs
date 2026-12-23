@@ -7,6 +7,7 @@ use super::turn::{PreparedTurn, TurnRequest};
 use super::{BoxFuture, Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
+mod background;
 mod models;
 mod sign_in;
 mod turn;
@@ -52,6 +53,14 @@ impl Harness for Claude {
 
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn {
         turn::prepare_turn(req)
+    }
+
+    fn turn_env(&self) -> &'static [(&'static str, &'static str)] {
+        background::TURN_ENV
+    }
+
+    fn stderr_warning(&self, line: &str) -> Option<&'static str> {
+        background::stopped_warning(line)
     }
 
     fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse> {

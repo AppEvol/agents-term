@@ -961,3 +961,54 @@ printf '{"type":"result","session_id":"sess-seq-1","subtype":"success"}\n'
     drop(daemon2);
     let _ = fs::remove_dir_all(&home);
 }
+
+/// `claude -p` stops background work 10 minutes after its last turn and still exits with code 0.
+/// Turns must turn that cap off, and must not look complete if the CLI applies it anyway.
+#[test]
+fn claude_background_wait_cap_is_off_and_stopped_tasks_are_reported() {
+    let home = make_temp_dir("agentsterm-rs-bg-wait");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin.join("claude"),
+        r#"#!/usr/bin/env sh
+printf '{"type":"stream_event","session_id":"sess-bg","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cap=%s"}}}\n' "$CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
+case "$*" in
+  *"TURN_STOPPED"*) echo 'Background tasks still running after 600s; stopping them.' >&2 ;;
+  *) echo 'unrelated stderr chatter' >&2 ;;
+esac
+"#,
+    );
+
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
+    let tab_id = daemon.create_tab("claude", &home);
+    for (prompt, expected_msgs, stopped) in [("TURN_OK", 2, false), ("TURN_STOPPED", 4, true)] {
+        let (st, _) = daemon.api(
+            "POST",
+            &format!("/api/tabs/{tab_id}/messages"),
+            Some(json!({ "text": prompt })),
+        );
+        assert_eq!(st, 200);
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let msg = loop {
+            let (_, resp) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+            let msgs = resp["messages"].as_array().unwrap();
+            if msgs.len() >= expected_msgs && resp["tab"]["status"].as_str() != Some("working") {
+                break msgs.last().unwrap().clone();
+            }
+            assert!(Instant::now() < deadline, "turn did not settle: {resp}");
+            thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(msg["text"].as_str(), Some("cap=0"));
+        assert_eq!(msg["status"].as_str(), Some("complete"));
+        let error = msg["error"].as_str().unwrap_or("");
+        assert_eq!(
+            error.contains("stopped background tasks"),
+            stopped,
+            "{prompt}: {error:?}"
+        );
+    }
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}

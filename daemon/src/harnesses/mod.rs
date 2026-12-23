@@ -55,6 +55,15 @@ pub trait Harness: Send + Sync {
     fn models(&self, force_refresh: bool) -> BoxFuture<'_, ModelList>;
     /// Builds the CLI arguments for one turn and the parser for the CLI's output.
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn;
+    /// Extra environment variables for the CLI process of a turn. Default: none.
+    fn turn_env(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+    /// The problem to show on the message when a stderr line of a turn reports one that the exit
+    /// code hides. Default: none.
+    fn stderr_warning(&self, _line: &str) -> Option<&'static str> {
+        None
+    }
     /// Fetches the signed-in account's remaining usage, as the `/api/agents/{agent}/usage` body.
     fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse>;
     /// Whether one line of a turn's output says the CLI is not signed in. Implemented in each
