@@ -1,0 +1,3 @@
+- **Claude turns wait for background work** ([PR #565](https://github.com/AppEvol/agents-term/pull/565)):
+  - Turned off the 10-minute cap after which `claude -p` stopped background subagents and workflows and discarded their partial results. A stuck background task now keeps the tab working until it is interrupted.
+  - If Claude Code still reports that it stopped background tasks (for example because of the user's own settings), the message shows an error instead of looking complete.
