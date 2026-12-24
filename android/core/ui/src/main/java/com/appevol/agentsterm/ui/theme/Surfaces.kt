@@ -135,7 +135,7 @@ internal fun currentSurfaceTokens(): SurfaceTokens {
         when (val panels = chrome.panels) {
             PanelStyle.Retro -> RetroBeige
             is PanelStyle.Inked -> panels.inks.page
-            PanelStyle.Material -> scheme.surfaceContainerLow
+            PanelStyle.Material -> if (isMidnight) scheme.surface else scheme.surfaceContainerLow
         }
     val inlineBar =
         when (chrome.panels) {
@@ -250,7 +250,6 @@ internal fun currentComposerChrome(): ComposerChrome {
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isBotanical = backdrop is Backdrop.Botanical
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
-            val isDaylight = !AppTheme.isDark && backdrop is Backdrop.Plain
             ComposerChrome(
                 dockColor =
                     when {
@@ -258,7 +257,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isDaylight -> scheme.surfaceContainerLowest
                         else -> scheme.surface
                     },
-                dockTonalElevation = if (clearDock) 0.dp else 4.dp,
+                dockTonalElevation = if (clearDock || chrome.isPlain) 0.dp else 4.dp,
                 inputColor =
                     when {
                         isCyber -> CyberpunkSurfaceContainer
@@ -287,7 +286,12 @@ internal fun currentComposerChrome(): ComposerChrome {
                     },
                 attachButtonFill =
                     if (isBotanical) GardenTeaRoseBlush else scheme.surfaceContainerHighest,
-                sendButtonBrush = if (isCyber) CyberpunkSendBrush else null,
+                sendButtonBrush =
+                    when {
+                        isCyber -> CyberpunkSendBrush
+                        isMidnight -> MidnightActionBrush
+                        else -> null
+                    },
             )
         }
     }
@@ -509,7 +513,7 @@ fun ThemedSummaryCard(
                 isSnowfall -> Modifier.frostedPineFrame(14.dp)
                 isCyber -> Modifier.cyberpunkQuietFrame()
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
-                else -> Modifier
+                else -> Modifier.daylightLift(shape)
             },
         )
     if (onClick != null) {
@@ -568,12 +572,14 @@ fun ThemedHeroCard(
                 isBotanical -> GardenTeaPorcelain
                 isCyber -> CyberpunkObsidian
                 halftone != null -> halftone.heroBackground
+                isDaylight -> DaylightHeroGround
                 else -> DarkBackground
             },
         border =
             when {
                 panels is PanelStyle.Inked -> inkBorder(panels.inks)
                 isBotanical || isSnowfall || isCyber || halftone != null -> null
+                isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -589,7 +595,7 @@ fun ThemedHeroCard(
                             texture = halftone,
                             strong = true,
                         )
-                    else -> Modifier
+                    else -> Modifier.daylightLift(heroShape)
                 },
             ),
     ) {
@@ -636,15 +642,22 @@ fun ThemedHeroCard(
                         Backdrop.Plain,
                         is Backdrop.Paper,
                         is Backdrop.Gearwork ->
-                            Image(
-                                painter = painterResource(id = backdropImageRes),
-                                contentDescription = title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            if (isDaylight) {
+                                DaylightHeroScene(
+                                    modifier =
+                                        Modifier.fillMaxSize().testTag("connect_hero_daylight"),
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = backdropImageRes),
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                     }
                     // The cyberpunk city fades out behind the title by itself.
-                    if (!isBotanical && !isCyber) {
+                    if (!isBotanical && !isCyber && !isDaylight) {
                         val isCodeRain = backdrop is Backdrop.CodeRain
                         val scrimBase =
                             when {
@@ -702,6 +715,7 @@ fun ThemedHeroCard(
                                 isCyber -> CyberpunkHeroBadgeBg
                                 isCodeRain -> Hacking90sGreenContainer
                                 halftone != null -> halftone.heroBadgeBg
+                                isDaylight -> Color.White.copy(alpha = 0.88f)
                                 else -> AgentsTermBlue.copy(alpha = 0.22f)
                             }
                         val badgeBorder =
@@ -712,6 +726,7 @@ fun ThemedHeroCard(
                                 isCyber -> CyberpunkHeroBadgeBorder.copy(alpha = 0.75f)
                                 isCodeRain -> Hacking90sOutline
                                 halftone != null -> halftone.borderStrong
+                                isDaylight -> DaylightHeaderEdge
                                 else -> AgentsTermBlue.copy(alpha = 0.45f)
                             }
                         val iconTint =
@@ -722,6 +737,7 @@ fun ThemedHeroCard(
                                 isCyber -> CyberpunkMint
                                 isCodeRain -> Hacking90sGreen
                                 halftone != null -> halftone.heroBadgeText
+                                isDaylight -> LightSuccess
                                 else -> AgentsTermEmerald
                             }
                         val badgeText =
@@ -732,6 +748,7 @@ fun ThemedHeroCard(
                                 isCyber -> CyberpunkInk
                                 isCodeRain -> Hacking90sPhosphor
                                 halftone != null -> halftone.heroBadgeText
+                                isDaylight -> LightOnPrimaryContainer
                                 else -> DarkOnSurface
                             }
                         Surface(
@@ -766,11 +783,15 @@ fun ThemedHeroCard(
                         isBotanical -> GardenTeaInk
                         isCyber -> CyberpunkInk
                         halftone != null -> halftone.heroTitle
+                        isDaylight -> LightOnSurface
                         else -> DarkOnSurface
                     }
                 val heroSubtitleColor =
-                    if (halftone != null) halftone.heroSubtitle
-                    else heroTitleColor.copy(alpha = 0.8f)
+                    when {
+                        halftone != null -> halftone.heroSubtitle
+                        isDaylight -> LightOnSurfaceVariant
+                        else -> heroTitleColor.copy(alpha = 0.8f)
+                    }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier =

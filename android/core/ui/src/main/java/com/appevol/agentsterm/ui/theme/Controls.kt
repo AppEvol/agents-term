@@ -157,6 +157,7 @@ private fun MaterialThemedButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
         when {
@@ -219,6 +220,7 @@ private fun MaterialThemedButton(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isPlain -> plainButtonColors()
             else -> colors
         }
     val border =
@@ -236,6 +238,7 @@ private fun MaterialThemedButton(
                 )
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
             isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+            isPlain && !enabled -> plainDisabledBorder()
             halftone != null ->
                 BorderStroke(
                     width = 1.dp,
@@ -674,6 +677,7 @@ private fun FilledActionButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isPlain = backdrop is Backdrop.Plain
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
     val colors =
         when {
@@ -705,6 +709,7 @@ private fun FilledActionButton(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isPlain -> plainButtonColors(style.fill, style.content)
             else ->
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
@@ -718,6 +723,7 @@ private fun FilledActionButton(
                 isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
                 isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+                isPlain && !enabled -> plainDisabledBorder()
                 else -> null
             }
     Button(
@@ -777,7 +783,15 @@ fun ThemedSwitch(
             if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
                 CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
             } else {
-                Switch(checked, onCheckedChange, modifier, enabled = enabled)
+                Switch(
+                    checked,
+                    onCheckedChange,
+                    modifier,
+                    enabled = enabled,
+                    colors =
+                        if (AppTheme.chrome.isPlain) plainSwitchColors()
+                        else SwitchDefaults.colors(),
+                )
             }
         PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)
     }
@@ -1350,7 +1364,7 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorSupportingTextColor = scheme.error,
                     )
                 }
-                Backdrop.Plain,
+                Backdrop.Plain -> plainTextFieldColors()
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> OutlinedTextFieldDefaults.colors()
             }
@@ -1468,7 +1482,13 @@ fun ThemedSegmentedBar(
             val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
             Surface(
                 shape = themedCorner(16.dp),
-                color = halftone?.elevatedSurface ?: MaterialTheme.colorScheme.surfaceContainer,
+                color =
+                    when {
+                        halftone != null -> halftone.elevatedSurface
+                        // A sunken trough, in which the selected tab is the raised white piece.
+                        isDaylight -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        else -> MaterialTheme.colorScheme.surfaceContainer
+                    },
                 border =
                     BorderStroke(
                         1.dp,
@@ -1526,6 +1546,7 @@ fun ThemedSegmentedTab(
                     if (selected) panels.inks.accentPale else Color.Transparent
                 cyberAction != null -> Color.Transparent
                 halftone != null && selected -> halftone.selectedChipBg
+                isDaylight && selected -> Color.White
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
             },
@@ -1534,11 +1555,14 @@ fun ThemedSegmentedTab(
                 panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
                 cyberAction != null -> BorderStroke(1.25.dp, CyberpunkActionEdge)
                 halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
+                AppTheme.chrome.isPlain && selected ->
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                 else -> null
             },
         modifier =
             modifier
                 .height(44.dp)
+                .then(if (selected) Modifier.daylightLift(shape) else Modifier)
                 .then(
                     when (panels) {
                         PanelStyle.Retro -> Modifier.retroTab(selected)

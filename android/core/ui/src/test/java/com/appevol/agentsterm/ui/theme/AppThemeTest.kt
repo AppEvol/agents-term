@@ -495,6 +495,12 @@ class AppThemeTest {
         assertTrue(contrast(chrome.primaryAction.content, MidnightActionStart) >= 4.5f)
         assertTrue(contrast(chrome.primaryAction.content, MidnightActionEnd) >= 4.5f)
         assertEquals(DarkOutlineVariant, chrome.titleBar.bottomDivider)
+        assertTrue(contrast(MidnightInkDisabled, scheme.surfaceContainerHigh) >= 4.5f)
+        // Cards, and the panels they lie on, are distinct steps.
+        assertTrue(scheme.surface.luminance() < scheme.surfaceContainer.luminance())
+        assertTrue(
+            scheme.surfaceContainer.luminance() < scheme.surfaceContainerHigh.luminance(),
+        )
     }
 
     @Test
@@ -527,6 +533,20 @@ class AppThemeTest {
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         assertNotEquals(LightSurfaceContainerHigh, LightOutlineVariant)
         assertEquals(LightOutlineVariant, DaylightTheme.chrome.titleBar.bottomDivider)
+        assertTrue(contrast(DaylightInkDisabled, scheme.surfaceContainerHigh) >= 4.5f)
+        val washes =
+            listOf(
+                DaylightHeaderTop,
+                DaylightHeaderBottom,
+                DaylightHeroGround,
+                DaylightHeroGroundBlue,
+                DaylightHeroGroundMint,
+            )
+        for (wash in washes) {
+            assertTrue(contrast(scheme.onSurface, wash) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, wash) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, wash) >= 3f })
+        }
     }
 
     private fun contrast(a: Color, b: Color): Float {

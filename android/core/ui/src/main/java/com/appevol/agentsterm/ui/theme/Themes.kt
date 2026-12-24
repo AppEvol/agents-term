@@ -668,12 +668,16 @@ internal val MidnightTheme =
         colors = MidnightSemantic,
         chrome =
             MidnightFlatChrome.copy(
+                panelHeader =
+                    MidnightFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(DarkSurfaceContainerHigh, DarkSurfaceContainer),
+                            ),
+                    ),
                 primaryAction =
                     PrimaryActionStyle.Brushed(
-                        brush =
-                            Brush.horizontalGradient(
-                                listOf(MidnightActionStart, MidnightActionEnd),
-                            ),
+                        brush = MidnightActionBrush,
                         content = Color.White,
                         fill = MidnightActionStart,
                         border = MidnightActionBorder.copy(alpha = 0.35f),
@@ -684,6 +688,14 @@ internal val MidnightTheme =
         terminalPalette = TerminalThemePalette.Midnight,
     )
 
+private val DaylightFlatChrome =
+    flatChrome(
+        DaylightColors,
+        DaylightSemantic,
+        isDark = false,
+        titleBarDivider = LightOutlineVariant,
+    )
+
 internal val DaylightTheme =
     AppThemeSpec(
         id = AppThemeId.DAYLIGHT,
@@ -691,11 +703,14 @@ internal val DaylightTheme =
         colorScheme = DaylightColors,
         colors = DaylightSemantic,
         chrome =
-            flatChrome(
-                DaylightColors,
-                DaylightSemantic,
-                isDark = false,
-                titleBarDivider = LightOutlineVariant,
+            DaylightFlatChrome.copy(
+                panelHeader =
+                    DaylightFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(DaylightHeaderTop, DaylightHeaderBottom),
+                            ),
+                    ),
             ),
         typography = AgentsTermTypography,
         shapes = RoundedShapes,

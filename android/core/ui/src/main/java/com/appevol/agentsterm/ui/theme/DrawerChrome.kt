@@ -232,6 +232,7 @@ fun ThemedPanelHeaderCard(
                 panels is PanelStyle.Inked -> null
                 panels is PanelStyle.Retro -> RetroWindowBorderStroke
                 isBotanical || isSnowfall || isCyber || halftone != null -> null
+                isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
@@ -241,7 +242,7 @@ fun ThemedPanelHeaderCard(
                         PanelStyle.Retro -> Modifier.shadow(3.dp, shape)
                         is PanelStyle.Inked ->
                             Modifier.inkPanel(panels.inks, shape, Color.Transparent)
-                        PanelStyle.Material -> Modifier
+                        PanelStyle.Material -> Modifier.daylightLift(shape)
                     },
                 )
                 .clip(shape)
@@ -551,8 +552,10 @@ fun ThemedDrawerTabCard(
                             else -> scheme.surfaceContainer
                         }
                     selected -> scheme.primaryContainer.copy(alpha = 0.6f)
+                    finished && isPlain ->
+                        semantic.success.copy(alpha = 0.08f).compositeOver(scheme.surfaceContainer)
                     finished -> semantic.success.copy(alpha = 0.08f)
-                    isPlain -> if (AppTheme.isDark) scheme.surfaceContainerLow else Color.White
+                    isPlain -> scheme.surfaceContainer
                     else -> Color.Transparent
                 }
         }
