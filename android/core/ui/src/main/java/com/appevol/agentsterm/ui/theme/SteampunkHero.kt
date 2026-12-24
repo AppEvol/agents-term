@@ -36,9 +36,9 @@ private val WorkshopWall =
 private val WallGearColor = SteamBrass.copy(alpha = 0.16f)
 private val FloorColor = Color(0xFF9C6535)
 private val FloorSeam = SteamInk.copy(alpha = 0.45f)
-private val CopperLight = Color(0xFFE39A62)
+internal val CopperLight = Color(0xFFE39A62)
 private val CopperDark = Color(0xFF8C4520)
-private val SunColor = Color(0xFFFFF0C4)
+internal val SunColor = Color(0xFFFFF0C4)
 
 private const val WINDOW_RIVETS = 20
 private const val GAUGE_TICKS = 7
