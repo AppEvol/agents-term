@@ -61,7 +61,8 @@ private const val TWO_PI = (2.0 * PI).toFloat()
 
 private fun ink(width: Float) = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-private fun DrawScope.glow(center: Offset, radius: Float, color: Color, alpha: Float) {
+/** A soft round light, brightest at its heart. */
+internal fun DrawScope.christmasGlow(center: Offset, radius: Float, color: Color, alpha: Float) {
     drawCircle(
         Brush.radialGradient(
             0f to color.copy(alpha = alpha),
@@ -96,7 +97,7 @@ private fun DrawScope.paintSky(left: Float, top: Float) {
         drawCircle(ChristmasSnow.copy(alpha = alpha), 0.18f + random.nextFloat() * 0.34f, at)
     }
     val moon = Offset(74f, 21f)
-    glow(moon, 34f, ChristmasMoon, 0.42f)
+    christmasGlow(moon, 34f, ChristmasMoon, 0.42f)
     drawCircle(
         Brush.radialGradient(
             listOf(Color.White, ChristmasMoon),
@@ -113,7 +114,7 @@ private fun DrawScope.paintSky(left: Float, top: Float) {
 }
 
 /** A distant fir, drawn as one stepped silhouette. */
-private fun Path.addFir(x: Float, base: Float, height: Float) {
+internal fun Path.addFir(x: Float, base: Float, height: Float) {
     val steps = 4
     val half = height * 0.24f
     fun width(i: Int) = half * (i + 1f) / steps
@@ -175,7 +176,7 @@ private fun snowBrush(lit: Color, shade: Color): Brush =
     )
 
 private fun DrawScope.paintLitWindow(topLeft: Offset, size: Size) {
-    glow(topLeft + Offset(size.width / 2f, size.height / 2f), 9f, ChristmasGlowGold, 0.6f)
+    christmasGlow(topLeft + Offset(size.width / 2f, size.height / 2f), 9f, ChristmasGlowGold, 0.6f)
     drawRect(
         Brush.verticalGradient(
             listOf(ChristmasWindowLight, ChristmasGlowGold),
@@ -295,9 +296,9 @@ private fun DrawScope.paintSnowfield(left: Float) {
     drawPath(field, snowBrush(ChristmasSnowLit, ChristmasSnowShade))
     // Lamplight spilled from the windows and the tree.
     withTransform({ scale(1f, 0.28f, Offset(0f, 88f)) }) {
-        glow(Offset(70f, 88f), 15f, ChristmasGlowGold, 0.55f)
-        glow(Offset(89f, 88f), 13f, ChristmasGlowGold, 0.5f)
-        glow(Offset(TREE_X, 88f), 30f, ChristmasGlowGold, 0.4f)
+        christmasGlow(Offset(70f, 88f), 15f, ChristmasGlowGold, 0.55f)
+        christmasGlow(Offset(89f, 88f), 13f, ChristmasGlowGold, 0.5f)
+        christmasGlow(Offset(TREE_X, 88f), 30f, ChristmasGlowGold, 0.4f)
         drawCircle(
             Brush.radialGradient(
                 listOf(ChristmasSkyMid.copy(alpha = 0.6f), Color.Transparent),
@@ -434,7 +435,7 @@ private fun starPath(center: Offset, radius: Float): Path =
     }
 
 private fun DrawScope.paintTree() {
-    glow(Offset(TREE_X, 56f), 42f, ChristmasGlowGold, 0.26f)
+    christmasGlow(Offset(TREE_X, 56f), 42f, ChristmasGlowGold, 0.26f)
     drawRect(ChristmasTreeTrunk, Offset(TREE_X - 2.2f, TREE_BASE - 5f), Size(4.4f, 6f))
     val random = Random(HERO_SNOW_SEED + 2)
     for (i in TREE_TIERS - 1 downTo 0) paintBoughs(Tier(i), random)
@@ -456,12 +457,12 @@ private fun DrawScope.paintTree() {
         }
     }
     for (light in TreeLights) {
-        glow(light.at, 3.4f, light.color, 0.6f)
+        christmasGlow(light.at, 3.4f, light.color, 0.6f)
         drawCircle(light.color, 0.72f, light.at)
         drawCircle(Color.White.copy(alpha = 0.85f), 0.3f, light.at)
     }
     val star = Offset(TREE_X, TREE_TOP - 2f)
-    glow(star, 17f, ChristmasGold, 0.7f)
+    christmasGlow(star, 17f, ChristmasGold, 0.7f)
     val points = starPath(star, 5f)
     drawPath(
         points,
