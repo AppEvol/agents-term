@@ -140,7 +140,9 @@ internal fun currentDrawerChrome(): DrawerChrome {
             DrawerChrome(
                 finishedCountBadge =
                     StatusBadgeChrome(
-                        containerColor = semantic.success.copy(alpha = 0.16f),
+                        containerColor =
+                            if (isBotanical) GardenTeaSageWash
+                            else semantic.success.copy(alpha = 0.16f),
                         contentColor = semantic.success,
                         border =
                             when {
@@ -243,7 +245,7 @@ fun ThemedPanelHeaderCard(
                 .then(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
-                        isSnowfall -> Modifier.gildedSnowFrame(16.dp)
+                        isSnowfall -> Modifier.frostedPineFrame(16.dp)
                         isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                         halftone != null ->
                             Modifier.halftoneCardFrame(themedCornerRadius(16.dp), halftone)
@@ -309,7 +311,7 @@ fun ThemedCompactActionChip(
                 PanelStyle.Material ->
                     when {
                         isCyber -> BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.78f))
-                        isSnowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.55f))
+                        isSnowfall -> BorderStroke(1.dp, ChristmasHollyRed.copy(alpha = 0.45f))
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
@@ -484,6 +486,7 @@ fun ThemedDrawerTabCard(
         when {
             selection != null -> selection.mutedContent
             selectedHalftone != null -> selectedHalftone.selectedChipContent.copy(alpha = 0.78f)
+            isBotanical && selected -> GardenTeaOnRoseBlushMuted
             else -> scheme.onSurfaceVariant
         }
     val accentColor =
@@ -514,13 +517,18 @@ fun ThemedDrawerTabCard(
                     isBotanical ->
                         when {
                             selected -> scheme.primaryContainer
-                            finished -> GardenTeaSageWash.copy(alpha = 0.78f)
+                            finished ->
+                                GardenTeaSageWash.copy(alpha = 0.78f)
+                                    .compositeOver(scheme.surfaceContainer)
                             else -> scheme.surfaceContainer
                         }
                     isSnowfall ->
                         when {
                             selected -> ChristmasCrimsonContainer
-                            finished -> semantic.success.copy(alpha = 0.12f)
+                            finished ->
+                                semantic.success
+                                    .copy(alpha = 0.10f)
+                                    .compositeOver(scheme.surfaceContainer)
                             else -> scheme.surfaceContainer
                         }
                     isCyber ->

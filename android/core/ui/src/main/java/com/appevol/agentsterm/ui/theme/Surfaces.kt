@@ -112,7 +112,7 @@ internal fun popupBorderStroke(): BorderStroke {
                 is Backdrop.Botanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.72f))
                 is Backdrop.CyberCircuit ->
                     BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.55f))
-                is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.42f))
+                is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasOutline)
                 is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
                 is Backdrop.HalftoneJellyfish -> BorderStroke(1.dp, backdrop.texture.borderStrong)
                 Backdrop.Plain,
@@ -383,7 +383,7 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                 background = if (chrome.panesShowBackdrop) Color.Transparent else scheme.surface,
                 baselineColor =
                     when (val backdrop = chrome.backdrop) {
-                        is Backdrop.Snowfall -> ChristmasGold.copy(alpha = 0.26f)
+                        is Backdrop.Snowfall -> ChristmasOutlineVariant
                         is Backdrop.Botanical -> GardenTeaGilt.copy(alpha = 0.55f)
                         is Backdrop.HalftoneJellyfish -> backdrop.texture.borderStrong
                         else -> scheme.outlineVariant
@@ -462,7 +462,7 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
 fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
     when (AppTheme.chrome.backdrop) {
         is Backdrop.Botanical -> porcelainFrame(cornerRadius)
-        is Backdrop.Snowfall -> gildedSnowFrame(cornerRadius, snowCap = true)
+        is Backdrop.Snowfall -> frostedPineFrame(cornerRadius, snowCap = true)
         else -> this
     }
 
@@ -497,7 +497,7 @@ fun ThemedSummaryCard(
                         .background(surfaceColor)
                         .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
                 isBotanical -> Modifier.porcelainFrame(14.dp)
-                isSnowfall -> Modifier.gildedSnowFrame(14.dp)
+                isSnowfall -> Modifier.frostedPineFrame(14.dp)
                 isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
                 else -> Modifier
@@ -572,7 +572,7 @@ fun ThemedHeroCard(
                 when {
                     panels is PanelStyle.Inked -> Modifier.brassOuterRim(panels.inks, heroShape)
                     isBotanical -> Modifier.porcelainFrame(22.dp)
-                    isSnowfall -> Modifier.gildedSnowFrame(22.dp, snowCap = true)
+                    isSnowfall -> Modifier.gildedSnowFrame(22.dp)
                     isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                     halftone != null ->
                         Modifier.halftoneCardFrame(

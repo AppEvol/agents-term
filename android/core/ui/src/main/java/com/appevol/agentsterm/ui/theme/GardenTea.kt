@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -39,7 +40,7 @@ private val BotanicalFieldHeight = 1000.dp
 private val BranchReach = 190.dp
 
 /** How far the title bar's vine hangs over the page below it. */
-private val VineOverhang = 7.dp
+private val VineOverhang = 6.dp
 
 /** A point in a motif's own frame: [along] its axis and [across] it, from [origin]. */
 private class MotifFrame(val origin: Offset, val angle: Float, val scale: Float) {
@@ -155,11 +156,11 @@ private class BotanicalInk {
 }
 
 private class InkColors(
-    val stem: Color,
-    val leafFill: Color,
-    val leafLine: Color,
-    val budFill: Color,
-    val budLine: Color,
+    val stem: Brush,
+    val leafFill: Brush,
+    val leafLine: Brush,
+    val budFill: Brush,
+    val budLine: Brush,
 )
 
 private class InkStrokes(val stem: Stroke, val outline: Stroke, val vein: Stroke)
@@ -243,14 +244,21 @@ private fun Density.buildBranches(width: Float): List<BranchBand> = BackdropBran
     BranchBand(topY = y - BranchReach.toPx(), ink = ink)
 }
 
-/** Loose rose petals drifting down the page's margins, as one path. */
+/** [color] at [alpha] along the page's edges, fading to a whisper where labels sit. */
+private fun marginInk(color: Color, alpha: Float): Brush {
+    val edge = color.copy(alpha = alpha)
+    val inner = color.copy(alpha = alpha * 0.32f)
+    return Brush.horizontalGradient(0.03f to edge, 0.14f to inner, 0.86f to inner, 0.97f to edge)
+}
+
+/** Loose rose petals drifting down the page's outer margins, clear of its text, as one path. */
 private fun Density.buildDriftingPetals(width: Float): Path {
     val random = Random(BOTANICAL_SEED)
     val spacing = BotanicalFieldHeight.toPx() / PETAL_COUNT
     return Path().apply {
         for (i in 0 until PETAL_COUNT) {
-            val margin = random.nextFloat() * 0.24f
-            val x = width * if (i % 2 == 0) 0.04f + margin else 0.96f - margin
+            val margin = random.nextFloat() * 8.dp.toPx()
+            val x = if (i % 2 == 0) margin else width - margin
             val y = (i + 0.3f + random.nextFloat() * 0.5f) * spacing
             val length = (13f + random.nextFloat() * 7f).dp.toPx()
             val f = MotifFrame(Offset(x, y), random.nextFloat() * 2f * PI.toFloat(), length)
@@ -272,14 +280,14 @@ internal fun Modifier.botanicalBackdrop(background: Color, texture: BotanicalTex
         val w = size.width
         val branches = buildBranches(w)
         val petals = buildDriftingPetals(w)
-        val petalColor = texture.blossom.copy(alpha = 0.24f)
+        val petalColor = texture.blossom.copy(alpha = 0.19f)
         val colors =
             InkColors(
-                stem = texture.leaf.copy(alpha = 0.24f),
-                leafFill = texture.leaf.copy(alpha = 0.06f),
-                leafLine = texture.leaf.copy(alpha = 0.27f),
-                budFill = texture.blossom.copy(alpha = 0.15f),
-                budLine = texture.blossom.copy(alpha = 0.30f),
+                stem = marginInk(texture.leaf, 0.26f),
+                leafFill = marginInk(texture.leaf, 0.07f),
+                leafLine = marginInk(texture.leaf, 0.29f),
+                budFill = marginInk(texture.blossom, 0.15f),
+                budLine = marginInk(texture.blossom, 0.30f),
             )
         val strokes =
             InkStrokes(
@@ -316,7 +324,7 @@ internal fun Modifier.botanicalBackdrop(background: Color, texture: BotanicalTex
         }
     }
 
-/** A sprig of two gilded leaves on a short curling stem. */
+/** A sprig of two gilded leaves on a short curling stem, drawn in units of [unit]. */
 private fun BotanicalInk.addVineSprig(joint: Offset, angle: Float, unit: Float) {
     val f = MotifFrame(joint, angle, unit)
     stems.moveTo(joint)
@@ -335,30 +343,35 @@ private fun Density.buildBottomVine(width: Float, edgeY: Float): BotanicalInk {
     val step = width / swags
     val ink = BotanicalInk()
     for (i in 0 until swags) {
-        val f = MotifFrame(Offset(i * step, edgeY - 1.5f * unit), 0f, unit)
+        val f = MotifFrame(Offset(i * step, edgeY + 0.5f * unit), 0f, unit)
         val s = step / unit
         val dir = if (i % 2 == 0) -1f else 1f
         ink.stems.moveTo(f.origin)
-        ink.stems.curveTo(f.at(s * 0.3f, dir * 9f), f.at(s * 0.7f, dir * -9f), f.at(s, 0f))
+        ink.stems.curveTo(f.at(s * 0.3f, dir * 6f), f.at(s * 0.7f, dir * -6f), f.at(s, 0f))
         // A tendril that leaves the main stem and curls back over it.
         ink.stems.moveTo(f.at(s * 0.44f, dir * 0.9f))
         ink.stems.curveTo(
-            f.at(s * 0.56f, dir * 6f),
-            f.at(s * 0.7f, dir * 4f),
+            f.at(s * 0.56f, dir * 4f),
+            f.at(s * 0.7f, dir * 2.6f),
             f.at(s * 0.76f, dir * 0.5f),
         )
-        ink.addVineSprig(f.at(s * 0.16f, dir * 2.2f), -24f * DEG, unit)
-        ink.addVineSprig(f.at(s * 0.70f, dir * -2f), if (dir < 0f) 10f * DEG else -24f * DEG, unit)
-        ink.addVineSprig(f.at(s * 0.9f, dir * -1f), if (dir < 0f) -26f * DEG else 8f * DEG, unit)
+        val sprig = 0.74f * unit
+        ink.addVineSprig(f.at(s * 0.16f, dir * 1.5f), -12f * DEG, sprig)
+        ink.addVineSprig(
+            f.at(s * 0.70f, dir * -1.4f),
+            if (dir < 0f) 4f * DEG else -12f * DEG,
+            sprig,
+        )
+        ink.addVineSprig(f.at(s * 0.9f, dir * -0.7f), if (dir < 0f) -14f * DEG else 4f * DEG, sprig)
         val budAngle = (if (dir < 0f) -14f else 26f) * DEG
-        ink.bud(f.at(s * 0.44f, dir * 0.9f), budAngle, 8.5f * unit)
+        ink.bud(f.at(s * 0.44f, dir * 0.9f), budAngle, 6.6f * unit)
     }
     return ink
 }
 
 /** A gilded rose vine curling along the top edge and down the side of a card's corner. */
 private fun Density.buildCornerFlourish(corner: Offset, inward: Float): BotanicalInk {
-    val unit = 1.dp.toPx()
+    val unit = 0.8.dp.toPx()
     val ink = BotanicalInk()
     fun at(x: Float, y: Float) = Offset(corner.x + inward * x * unit, corner.y + y * unit)
     fun heading(deg: Float) = (if (inward > 0f) deg else 180f - deg) * DEG
@@ -400,11 +413,11 @@ private fun Modifier.botanicalVineBar(trim: BotanicalTrim): Modifier = drawWithC
     val gold = trim.accentEdge
     val colors =
         InkColors(
-            stem = gold,
-            leafFill = lerp(gold, trim.vine, 0.75f),
-            leafLine = gold,
-            budFill = trim.blossom,
-            budLine = lerp(trim.blossom, GardenTeaRosewood, 0.75f),
+            stem = SolidColor(gold),
+            leafFill = SolidColor(lerp(gold, trim.vine, 0.75f)),
+            leafLine = SolidColor(gold),
+            budFill = SolidColor(trim.blossom),
+            budLine = SolidColor(lerp(trim.blossom, GardenTeaRosewood, 0.75f)),
         )
     onDrawBehind {
         drawLine(gold, Offset(0f, edgeY), Offset(w, edgeY), strokeWidth = edgeHeight)
@@ -422,11 +435,11 @@ private fun Modifier.botanicalHeader(trim: BotanicalTrim): Modifier = drawWithCa
     val gold = trim.vine
     val colors =
         InkColors(
-            stem = gold,
-            leafFill = trim.blossomLight.copy(alpha = 0.55f),
-            leafLine = gold,
-            budFill = lerp(trim.blossomLight, trim.blossom, 0.45f),
-            budLine = gold,
+            stem = SolidColor(gold),
+            leafFill = SolidColor(trim.blossomLight.copy(alpha = 0.55f)),
+            leafLine = SolidColor(gold),
+            budFill = SolidColor(lerp(trim.blossomLight, trim.blossom, 0.45f)),
+            budLine = SolidColor(gold),
         )
     val bandEnd = h * 0.36f
     val fadeEnd = (h * 0.42f).coerceAtLeast(bandEnd + 1f)
@@ -455,9 +468,9 @@ internal fun Modifier.porcelainFrame(
     outerColor: Color = GardenTeaFrameSage,
     innerColor: Color = GardenTeaGilt,
 ): Modifier = drawWithCache {
-    val bandPx = 3.2.dp.toPx()
-    val rimPx = 0.8.dp.toPx()
-    val goldPx = 1.3.dp.toPx()
+    val bandPx = 2.dp.toPx()
+    val rimPx = 0.6.dp.toPx()
+    val goldPx = 0.9.dp.toPx()
     val radiusPx = cornerRadius.toPx()
     val glaze = lerp(outerColor, GardenTeaFrameSageLight, 0.6f)
     val gold =

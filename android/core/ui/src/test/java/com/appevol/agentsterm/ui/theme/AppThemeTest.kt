@@ -305,6 +305,11 @@ class AppThemeTest {
         assertTrue(contrast(chrome.titleBar.mutedContent, GardenTeaBarTop) >= 4.5f)
         assertTrue(contrast(chrome.panelHeader.content, GardenTeaHeaderWash) >= 7f)
         assertTrue(contrast(chrome.panelHeader.mutedContent, GardenTeaHeaderWash) >= 4.5f)
+        assertTrue(contrast(GardenTeaTheme.colors.success, GardenTeaSageWash) >= 4.5f)
+        // The drawer draws a selected tab's summary at 85% of this color.
+        val selectedSummary =
+            GardenTeaOnRoseBlushMuted.copy(alpha = 0.85f).compositeOver(scheme.primaryContainer)
+        assertTrue(contrast(selectedSummary, scheme.primaryContainer) >= 4.5f)
         assertTrue(chrome.titleBar.botanical != null)
         assertTrue(chrome.panelHeader.botanical != null)
         assertTrue(chrome.backdrop is Backdrop.Botanical)

@@ -191,12 +191,12 @@ private fun MaterialThemedButton(
                 ButtonDefaults.buttonColors(
                     containerColor = ChristmasPineContainer,
                     contentColor = ChristmasOnPineContainer,
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isSnowfall ->
                 ButtonDefaults.buttonColors(
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isCodeRain ->
@@ -690,7 +690,7 @@ private fun FilledActionButton(
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
                     contentColor = style.content,
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isCyber ->

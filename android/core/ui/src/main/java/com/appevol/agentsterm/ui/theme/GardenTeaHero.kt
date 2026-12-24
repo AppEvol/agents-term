@@ -49,7 +49,7 @@ private const val SCENE_H = 100f
 /**
  * The widest share of the card the scene may take, which leaves the title room on narrow phones.
  */
-private const val SCENE_MAX_WIDTH_FRAC = 0.362f
+private const val SCENE_MAX_WIDTH_FRAC = 0.325f
 private const val LEAF_COUNT = 340
 
 private const val ARCH_CX = 45f
@@ -489,12 +489,12 @@ private fun DrawScope.paintScene() {
 }
 
 /** Where the scene sits on the card: its top-left corner, and the size of one scene unit. */
-private class ScenePlacement(size: Size) {
+private class ScenePlacement(size: Size, frameInset: Float) {
     val unit =
         minOf(size.height / SCENE_H, size.width * SCENE_MAX_WIDTH_FRAC / SCENE_W)
             .coerceAtLeast(0.01f)
-    val left = size.width - SCENE_W * unit
-    val top = size.height - SCENE_H * unit
+    val left = size.width - frameInset - SCENE_W * unit
+    val top = size.height - frameInset - SCENE_H * unit
 }
 
 private fun CacheDrawScope.paintSceneBitmap(place: ScenePlacement): ImageBitmap {
@@ -564,7 +564,7 @@ internal fun GardenTeaHeroScene(modifier: Modifier = Modifier) {
     }
     Spacer(
         modifier.drawWithCache {
-            val place = ScenePlacement(size)
+            val place = ScenePlacement(size, frameInset = 2.5.dp.toPx())
             val scene = paintSceneBitmap(place)
             val steam = Steam(place, 1.3.dp.toPx())
             onDrawBehind {

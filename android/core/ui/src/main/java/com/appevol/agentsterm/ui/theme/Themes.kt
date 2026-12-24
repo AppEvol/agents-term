@@ -1038,7 +1038,7 @@ internal val ChristmasTheme =
                         garland =
                             GarlandTrim(
                                 bulbs = ChristmasGarlandBulbs,
-                                accentEdge = ChristmasGold.copy(alpha = 0.45f),
+                                accentEdge = ChristmasGold.copy(alpha = 0.28f),
                             ),
                     ),
                 panelHeader =
