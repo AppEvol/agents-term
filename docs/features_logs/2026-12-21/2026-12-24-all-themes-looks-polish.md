@@ -1,4 +1,4 @@
-- **Looks polish across all eleven themes** ([PR #PRNUM](https://github.com/AppEvol/agents-term/pull/PRNUM)):
+- **Looks polish across all eleven themes** ([PR #566](https://github.com/AppEvol/agents-term/pull/566)):
   - **Daylight**: a light connect hero drawn in Compose replaces the near-black picture; grey slabs become white cards with hairlines.
   - **Midnight**: clearer steps between page, panel and card; buttons, switches and the send button share one blue.
   - **Retro Desktop**: only the title bar keeps the vivid blue (pale drawer header, deeper selected tab); finer bevels and a richer hill-and-sky hero.
