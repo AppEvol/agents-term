@@ -114,6 +114,10 @@ class AppThemeTest {
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, ComicTealPale) >= 7f)
         assertTrue(contrast(selected.mutedContent, ComicTealPale) >= 4.5f)
+        // The hero's title and subtitle are lettered straight onto its sky.
+        assertTrue(contrast(ComicInk, ComicSky) >= 7f)
+        // The lettering of a disabled control or text box.
+        assertTrue(contrast(ComicInkMuted, ComicPaperDeep) >= 4.5f)
     }
 
     @Test
@@ -140,6 +144,12 @@ class AppThemeTest {
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, inks.accentPale) >= 7f)
         assertTrue(contrast(selected.mutedContent, inks.accentPale) >= 4.5f)
+        // The hero's text is lettered straight onto the workshop's wall, and the phone's own dark
+        // status icons sit on the evening sky.
+        assertTrue(contrast(SteamInk, SteamParchment) >= 7f)
+        assertTrue(contrast(SteamInk, SteamSkyDeep) >= 4.5f)
+        // The lettering of a disabled control or text box.
+        assertTrue(contrast(inks.inkMuted, inks.panelDeep) >= 4.5f)
     }
 
     @Test
@@ -697,6 +707,31 @@ class AppThemeTest {
         composeRule.onNodeWithText("Host").assertIsDisplayed()
         composeRule.onNodeWithTag("field").performTextInput("devbox")
         composeRule.runOnIdle { assertEquals("devbox", text) }
+    }
+
+    @Test
+    fun handDrawnTextBoxTakesTypedTextAndKeepsItsLabel() {
+        var theme by mutableStateOf(AppThemeId.COMIC)
+        var text by mutableStateOf("")
+        composeRule.setContent {
+            AgentsTermTheme(theme = theme) {
+                ThemedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Host") },
+                    modifier = Modifier.testTag("field"),
+                )
+            }
+        }
+
+        for (id in listOf(AppThemeId.COMIC, AppThemeId.STEAMPUNK)) {
+            theme = id
+            text = ""
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("field").performTextInput("devbox")
+            composeRule.runOnIdle { assertEquals("$id", "devbox", text) }
+            composeRule.onNodeWithText("Host", useUnmergedTree = true).assertIsDisplayed()
+        }
     }
 
     @Test

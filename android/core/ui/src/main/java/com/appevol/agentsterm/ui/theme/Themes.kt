@@ -932,7 +932,7 @@ internal val SteampunkTheme =
         colors = SteampunkSemantic,
         chrome =
             ChromeStyle(
-                // An open sky with an airship in it, over a brass-framed plate that holds the
+                // An evening sky with an airship in it, over a brass-framed plate that holds the
                 // title.
                 titleBar =
                     SteampunkPanelBar.copy(

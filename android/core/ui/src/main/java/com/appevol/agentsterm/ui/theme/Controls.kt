@@ -92,7 +92,7 @@ import kotlin.math.sin
 
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
-private const val DEFAULT_ERROR_LABEL = "Invalid input"
+internal const val DEFAULT_ERROR_LABEL = "Invalid input"
 private val CyberErrorFieldContainer = Color(0xFF1D0D1D)
 private val CodeRainErrorFieldContainer = Color(0xFF1C0C0C)
 private val ChristmasErrorFieldContainer = Color(0xFF261114)
@@ -783,24 +783,7 @@ fun ThemedSwitch(
     enabled: Boolean = true,
 ) {
     when (val panels = AppTheme.chrome.panels) {
-        is PanelStyle.Inked -> {
-            val inks = panels.inks
-            Switch(
-                checked,
-                onCheckedChange,
-                modifier,
-                enabled = enabled,
-                colors =
-                    SwitchDefaults.colors(
-                        checkedThumbColor = inks.panel,
-                        checkedTrackColor = inks.accent,
-                        checkedBorderColor = inks.ink,
-                        uncheckedThumbColor = inks.ink,
-                        uncheckedTrackColor = inks.panel,
-                        uncheckedBorderColor = inks.ink,
-                    ),
-            )
-        }
+        is PanelStyle.Inked -> InkedSwitch(checked, onCheckedChange, modifier, enabled, panels.inks)
         PanelStyle.Material ->
             if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
                 CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
@@ -834,17 +817,7 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
                     colors = RadioButtonDefaults.colors(),
                 )
             }
-        is PanelStyle.Inked ->
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                modifier = modifier,
-                colors =
-                    RadioButtonDefaults.colors(
-                        selectedColor = panels.inks.accent,
-                        unselectedColor = panels.inks.ink,
-                    ),
-            )
+        is PanelStyle.Inked -> InkedRadioIndicator(selected, modifier, panels.inks)
         PanelStyle.Retro -> RetroRadioIndicator(selected, modifier)
     }
 }
@@ -919,6 +892,37 @@ fun ThemedTextField(
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
     val outlinedColors = outlinedTextFieldColors()
+    val panels = AppTheme.chrome.panels
+    if (panels is PanelStyle.Inked && outlinedColors != null) {
+        InkedTextBox(
+            state = InkedFieldState(value, enabled, isError, singleLine, visualTransformation),
+            slots = InkedFieldSlots(label, placeholder, leadingIcon, trailingIcon, supportingText),
+            inks = panels.inks,
+            shape = effectiveFieldShape(shape),
+            colors = outlinedColors,
+            textStyle = textStyle,
+            modifier = modifier,
+        ) { fieldModifier, style, cursor, interaction, decoration ->
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = fieldModifier,
+                enabled = enabled,
+                readOnly = readOnly,
+                textStyle = style,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                minLines = minLines,
+                visualTransformation = visualTransformation,
+                interactionSource = interaction,
+                cursorBrush = cursor,
+                decorationBox = decoration,
+            )
+        }
+        return
+    }
     if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
@@ -1029,6 +1033,37 @@ fun ThemedTextField(
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
     val outlinedColors = outlinedTextFieldColors()
+    val panels = AppTheme.chrome.panels
+    if (panels is PanelStyle.Inked && outlinedColors != null) {
+        InkedTextBox(
+            state = InkedFieldState(value.text, enabled, isError, singleLine, visualTransformation),
+            slots = InkedFieldSlots(label, placeholder, leadingIcon, trailingIcon, supportingText),
+            inks = panels.inks,
+            shape = effectiveFieldShape(shape),
+            colors = outlinedColors,
+            textStyle = textStyle,
+            modifier = modifier,
+        ) { fieldModifier, style, cursor, interaction, decoration ->
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = fieldModifier,
+                enabled = enabled,
+                readOnly = readOnly,
+                textStyle = style,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                minLines = minLines,
+                visualTransformation = visualTransformation,
+                interactionSource = interaction,
+                cursorBrush = cursor,
+                decorationBox = decoration,
+            )
+        }
+        return
+    }
     if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
@@ -1129,9 +1164,12 @@ private val FieldLabelNotchDepth = 14.dp
  * Fills in behind the floating label of an outlined text box. The notch that the box cuts in its
  * outline for the label is cut out of its fill too, so on a page of another color the page shows
  * through as a patch below the label. This paints the box's [color] there first. It draws nothing
- * for a see-through fill, which has no patch to hide.
+ * for a see-through fill, which has no patch to hide. The outline is [top] below the label's top.
  */
-private fun Modifier.labelNotchBacking(color: Color): Modifier =
+internal fun Modifier.labelNotchBacking(
+    color: Color,
+    top: Dp = FieldLabelTopPadding,
+): Modifier =
     if (color.alpha < 1f) {
         this
     } else {
@@ -1141,7 +1179,7 @@ private fun Modifier.labelNotchBacking(color: Color): Modifier =
             if (width > 0f) {
                 drawRect(
                     color = color,
-                    topLeft = Offset(inset, FieldLabelTopPadding.toPx()),
+                    topLeft = Offset(inset, top.toPx()),
                     size = Size(width, FieldLabelNotchDepth.toPx()),
                 )
             }
@@ -1155,6 +1193,8 @@ private fun effectiveFieldShape(shape: Shape): Shape {
         is Backdrop.CyberCircuit -> CutCornerShape(8.dp)
         is Backdrop.CodeRain -> themedCorner(6.dp)
         is Backdrop.HalftoneJellyfish -> themedCorner(8.dp)
+        is Backdrop.Paper,
+        is Backdrop.Gearwork -> ComicButtonShape
         else -> shape
     }
 }
@@ -1409,6 +1449,7 @@ private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
         errorBorderColor = inks.danger,
         focusedLabelColor = inks.accent,
         unfocusedLabelColor = inks.inkMuted,
+        disabledLabelColor = inks.inkMuted,
         errorLabelColor = inks.danger,
         errorSupportingTextColor = inks.danger,
     )

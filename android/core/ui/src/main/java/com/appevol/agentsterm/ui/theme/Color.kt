@@ -334,9 +334,9 @@ internal val SteamOrange = Color(0xFFD9772A)
 internal val SteamPurple = Color(0xFF6A4A9C)
 internal val SteamGreen = Color(0xFF2E8B4E)
 
-// The sky behind the title bars, and the clouds in it.
-internal val SteamSky = Color(0xFF8EC3E6)
-internal val SteamSkyDeep = Color(0xFF5E9FD0)
+// The evening sky behind the title bars and the workshop's window, and the clouds in it.
+internal val SteamSky = Color(0xFFEBC27E)
+internal val SteamSkyDeep = Color(0xFFD29556)
 internal val SteamCloud = Color(0xFFFFF6E3)
 
 // Cyberpunk: Neo-Tokyo obsidian night with chamfered slate-violet panels, electric cyan primary
