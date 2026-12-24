@@ -50,7 +50,7 @@ private val FarBlocks =
         ComicBuilding(26f, 48f, 74f),
         ComicBuilding(52f, 74f, 112f, steps = 1),
         ComicBuilding(84f, 106f, 142f),
-        ComicBuilding(132f, 156f, 134f, steps = 1),
+        ComicBuilding(130f, 149f, 134f, steps = 1),
         ComicBuilding(164f, 186f, 60f),
         ComicBuilding(184f, 204f, 46f),
         ComicBuilding(202f, 228f, 42f),
