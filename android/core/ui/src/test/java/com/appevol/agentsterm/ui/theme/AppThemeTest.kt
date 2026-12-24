@@ -88,6 +88,9 @@ class AppThemeTest {
             assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(
+            contrast(Hacking90sOnGreenContainerMuted, Hacking90sGreenContainer) >= 4.5f,
+        )
         val chrome = Hacking90sTheme.chrome
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 7f)
     }
@@ -466,8 +469,27 @@ class AppThemeTest {
         val chrome = RetroDesktopTheme.chrome
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
         assertTrue(contrast(chrome.titleBar.content, Color(0xFF0053EE)) >= 4.5f)
+        for (face in RetroTitleBarFallbackColors) {
+            assertTrue(contrast(chrome.titleBar.content, face) >= 4.5f)
+            assertTrue(contrast(chrome.titleBar.mutedContent, face) >= 4.5f)
+        }
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, RetroSelection) >= 4.5f)
+        assertTrue(contrast(selected.content, RetroSelectedRow) >= 7f)
+        assertTrue(contrast(selected.mutedContent, RetroSelectedRow) >= 4.5f)
+        // The drawer's header card is pale, down to the deepest blue along its bottom edge.
+        val header = chrome.panelHeader
+        for (face in RetroTaskHeaderColors) {
+            assertTrue(contrast(header.content, face) >= 7f)
+            assertTrue(contrast(header.mutedContent, face) >= 4.5f)
+            // Meter readings are set in the status colors, so they count as text here.
+            with(header.semantic) {
+                for (status in listOf(info, success, warning, danger)) {
+                    assertTrue(contrast(status, face) >= 4.5f)
+                }
+                assertTrue(contrast(idle, face) >= 3f)
+            }
+        }
     }
 
     @Test

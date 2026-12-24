@@ -573,6 +573,7 @@ fun ThemedHeroCard(
                 isCyber -> CyberpunkObsidian
                 halftone != null -> halftone.heroBackground
                 isDaylight -> DaylightHeroGround
+                backdrop is Backdrop.CodeRain -> Hacking90sBackground
                 else -> DarkBackground
             },
         border =
@@ -656,27 +657,26 @@ fun ThemedHeroCard(
                                 )
                             }
                     }
-                    // The cyberpunk city fades out behind the title by itself.
-                    if (!isBotanical && !isCyber && !isDaylight) {
-                        val isCodeRain = backdrop is Backdrop.CodeRain
+                    // The code rain keeps clear of the copy, and the cyberpunk city fades out behind
+                    // it, by themselves.
+                    val fadesItself =
+                        backdrop is Backdrop.CodeRain || isCyber || isBotanical || isDaylight
+                    if (!fadesItself) {
                         val scrimBase =
                             when {
                                 isSnowfall -> ChristmasNight
-                                isCodeRain -> Hacking90sBackground
                                 halftone != null -> halftone.heroBackground
                                 else -> DarkBackground
                             }
                         val scrimStartAlpha =
                             when {
                                 isSnowfall -> 0.88f
-                                isCodeRain -> 0.94f
                                 halftone != null -> 0.92f
                                 else -> 0.92f
                             }
                         val scrimMidAlpha =
                             when {
                                 isSnowfall -> 0.50f
-                                isCodeRain -> 0.78f
                                 halftone != null -> 0.22f
                                 else -> 0.65f
                             }
@@ -784,14 +784,18 @@ fun ThemedHeroCard(
                         isCyber -> CyberpunkInk
                         halftone != null -> halftone.heroTitle
                         isDaylight -> LightOnSurface
+                        panels is PanelStyle.Retro -> Color.White
+                        backdrop is Backdrop.CodeRain -> Hacking90sPhosphor
                         else -> DarkOnSurface
                     }
                 val heroSubtitleColor =
                     when {
                         halftone != null -> halftone.heroSubtitle
                         isDaylight -> LightOnSurfaceVariant
+                        panels is PanelStyle.Retro -> RetroOnTitleBarMuted
                         else -> heroTitleColor.copy(alpha = 0.8f)
                     }
+                val heroTextShadow = RetroHeroTextShadow.takeIf { panels is PanelStyle.Retro }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier =
@@ -802,18 +806,21 @@ fun ThemedHeroCard(
                             halftone != null -> Modifier.fillMaxWidth(0.65f)
                             panels is PanelStyle.Material && (isSnowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)
+                            // The title's width, which leaves the right side to the rain.
+                            backdrop is Backdrop.CodeRain -> Modifier.fillMaxWidth(0.72f)
                             else -> Modifier
                         },
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style =
+                            MaterialTheme.typography.headlineSmall.copy(shadow = heroTextShadow),
                         fontWeight = FontWeight.Bold,
                         color = heroTitleColor,
                     )
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(shadow = heroTextShadow),
                         color = heroSubtitleColor,
                     )
                 }

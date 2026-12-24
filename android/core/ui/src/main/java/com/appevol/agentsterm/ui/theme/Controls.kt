@@ -970,6 +970,7 @@ fun ThemedTextField(
                     container = {
                         Box(
                             Modifier.background(fill, RetroFieldShape)
+                                .retroFieldWell(enabled)
                                 .border(1.dp, edge, RetroFieldShape),
                         )
                     },
@@ -1079,6 +1080,7 @@ fun ThemedTextField(
                     container = {
                         Box(
                             Modifier.background(fill, RetroFieldShape)
+                                .retroFieldWell(enabled)
                                 .border(1.dp, edge, RetroFieldShape),
                         )
                     },

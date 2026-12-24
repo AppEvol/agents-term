@@ -717,6 +717,23 @@ internal val DaylightTheme =
         terminalPalette = TerminalThemePalette.Daylight,
     )
 
+// The drawer's header card, like a panel of the Explorer task pane.
+private val RetroTaskHeader =
+    BarStyle(
+        background = Brush.verticalGradient(RetroTaskHeaderColors),
+        bands = RetroTaskHeaderBands,
+        content = RetroNavy,
+        mutedContent = RetroTaskHeaderMuted,
+        semantic =
+            RetroSemantic.copy(
+                info = RetroTaskInfo,
+                success = RetroTaskSuccess,
+                warning = RetroTaskWarning,
+                danger = RetroTaskDanger,
+                idle = RetroTaskIdle,
+            ),
+    )
+
 internal val RetroDesktopTheme =
     AppThemeSpec(
         id = AppThemeId.RETRO_DESKTOP,
@@ -727,7 +744,7 @@ internal val RetroDesktopTheme =
             ChromeStyle(
                 titleBar = RetroBar,
                 panels = PanelStyle.Retro,
-                // The retro look's blue selection bar, with the gloss of its title bars.
+                // The retro look's blue selection bar, deeper and flatter than its title bars.
                 selectedRow =
                     BarStyle(
                         background = SolidColor(RetroSelection),
@@ -736,7 +753,7 @@ internal val RetroDesktopTheme =
                         mutedContent = RetroOnTitleBarMuted,
                         semantic = RetroTitleBarSemantic,
                     ),
-                panelHeader = RetroBar,
+                panelHeader = RetroTaskHeader,
                 // The green of the Start button.
                 primaryAction =
                     PrimaryActionStyle.Solid(fill = RetroStartGreen, content = Color.White),

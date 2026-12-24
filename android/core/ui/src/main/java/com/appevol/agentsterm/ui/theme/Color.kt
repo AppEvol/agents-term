@@ -107,17 +107,17 @@ internal val RetroTitleBarBands =
         0.00f to Color(0xFF0997FF),
         0.08f to Color(0xFF0053EE),
         0.40f to Color(0xFF0050EE),
-        0.88f to Color(0xFF0066FF),
-        0.93f to Color(0xFF0066FF),
-        0.95f to Color(0xFF005BFF),
+        0.88f to Color(0xFF0060F5),
+        0.93f to Color(0xFF0060F5),
+        0.95f to Color(0xFF0057F0),
         0.96f to Color(0xFF003DD7),
         1.00f to Color(0xFF003DD7),
     )
 
 // For thumbnails too small to show the bands.
-internal val RetroTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0066FF))
+internal val RetroTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0060F5))
 internal val RetroTitleTextShadow = Color(0xFF0F1089)
-internal val RetroOnTitleBarMuted = Color(0xFFD6E4FF)
+internal val RetroOnTitleBarMuted = Color(0xFFEAF1FF)
 
 // Caption buttons (minimize, maximize) on the title bar.
 internal val RetroCaptionButtonColors =
@@ -128,6 +128,16 @@ internal val RetroCloseButtonColors =
     listOf(Color(0xFFF1A689), Color(0xFFD5462A), Color(0xFFB02A12))
 internal val RetroWindowFrame = Color(0xFF0855DD)
 internal val RetroWindowFrameEdge = Color(0xFF001EA0)
+
+// The light and shaded sides of the bevel just inside a raised control's border, and the shade
+// along
+// the top of a sunken one.
+internal val RetroBevelLight = Color.White
+internal val RetroBevelShade = Color(0xFFC9C3B2)
+internal val RetroStartBevelLight = Color(0xFF9AD694)
+internal val RetroStartBevelShade = Color(0xFF184A15)
+internal val RetroSunkenShade = Color(0xFF93AEDC)
+internal val RetroFieldShade = Color(0xFFD9E0E8)
 
 // Push buttons: a white-to-warm-grey face inside a navy border.
 internal val RetroButtonBorder = Color(0xFF003C74)
@@ -180,16 +190,29 @@ internal val RetroTabFaceBands =
 internal val RetroTabCapEdge = Color(0xFFE68B2C)
 internal val RetroTabCap = Color(0xFFFFC73C)
 
-// The Explorer task pane: a blue gutter holding pale panels with gradient headers.
-internal val RetroTaskPaneColors = listOf(Color(0xFF7BA2E7), Color(0xFF6375D6))
+// The drawer's header card, after the Explorer task pane: a pale blue panel with navy lettering, so
+// only the title bar is saturated blue. Its status colors are a shade deeper than on white.
 internal val RetroTaskHeaderColors = listOf(Color.White, Color(0xFFC6D3F7))
-internal val RetroTaskHeaderText = Color(0xFF215DC6)
-internal val RetroTaskBody = Color(0xFFD6DFF7)
+internal val RetroTaskHeaderBands =
+    BandedGradient(
+        0.00f to RetroTaskHeaderColors.first(),
+        0.36f to Color(0xFFE6ECFC),
+        1.00f to RetroTaskHeaderColors.last(),
+    )
+internal val RetroTaskHeaderMuted = Color(0xFF3A4C80)
+internal val RetroTaskInfo = Color(0xFF0046C0)
+internal val RetroTaskSuccess = Color(0xFF17610F)
+internal val RetroTaskWarning = Color(0xFF8A4300)
+internal val RetroTaskDanger = Color(0xFFA81B0C)
+internal val RetroTaskIdle = Color(0xFF5F6480)
 
 // The sky and hills of the retro backdrop.
-internal val RetroSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
-internal val RetroFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
-internal val RetroNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
+internal val RetroSkyColors = listOf(Color(0xFF1D58C6), Color(0xFF4A90EA), Color(0xFFC4E2FB))
+internal val RetroRidgeColors = listOf(Color(0xFF6D9CCB), Color(0xFF7FB08F))
+internal val RetroFarHillColors = listOf(Color(0xFF7DBB4A), Color(0xFF3E8A1E))
+internal val RetroNearHillColors = listOf(Color(0xFF93D04C), Color(0xFF3F8F1D))
+internal val RetroHillSunlight = Color(0xFFDDF08A)
+internal val RetroHillShadow = Color(0xFF1F5E1A)
 
 // The marquee progress bar's green blocks.
 internal val RetroProgressBorder = Color(0xFF686868)
@@ -206,17 +229,19 @@ internal val RetroProgressBands =
     )
 
 // The tab drawer: white cards with a warm edge on the beige pane, pale green once finished, and a
-// glossy blue bar under the selected one.
+// deep selection-blue bar under the selected one, calmer than the title bar.
 internal val RetroCardBorder = Color(0xFFC3BEA6)
 internal val RetroCardFinished = Color(0xFFE5F1DA)
 internal val RetroCardFinishedBorder = Color(0xFFA6C996)
+internal val RetroSelectedRow = Color(0xFF2655A4)
 internal val RetroSelectedRowBands =
     BandedGradient(
-        0.00f to Color(0xFF5A9BF5),
-        0.06f to Color(0xFF2E73EA),
-        0.50f to Color(0xFF1A5EDD),
-        1.00f to Color(0xFF0C47C0),
+        0.00f to Color(0xFF3566B5),
+        0.12f to RetroSelectedRow,
+        1.00f to Color(0xFF1C4388),
     )
+internal val RetroSelectedRowBevelLight = Color(0xFF86AEEA)
+internal val RetroSelectedRowBevelShade = Color(0xFF173A78)
 
 // Status colors that stay readable on the blue title bar.
 internal val RetroTitleInfo = Color(0xFFBFDCFF)
@@ -249,6 +274,7 @@ internal val Hacking90sOutlineVariant = Color(0xFF1C3A26)
 internal val Hacking90sGreenContainer = Color(0xFF0F4423)
 internal val Hacking90sGreenContainerDim = Color(0xFF143320)
 internal val Hacking90sOnGreenContainer = Color(0xFFC9F7D3)
+internal val Hacking90sOnGreenContainerMuted = Color(0xFFA3C7AE)
 internal val Hacking90sGreenDeep = Color(0xFF1B8A3E)
 
 // "New tab" is a dark key with a lit green edge rather than a solid green block.
