@@ -799,7 +799,7 @@ fun ThemedHeroCard(
                             panels is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
                             // Wide enough for the title to stay on one line beside the rose arch.
                             isBotanical -> Modifier.fillMaxWidth(0.7f)
-                            halftone != null -> Modifier.fillMaxWidth(0.62f)
+                            halftone != null -> Modifier.fillMaxWidth(0.65f)
                             panels is PanelStyle.Material && (isSnowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)
                             else -> Modifier

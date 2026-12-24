@@ -414,6 +414,14 @@ class AppThemeTest {
         assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
         assertTrue(contrast(texture.selectedChipContent, texture.selectedChipBg) >= 4.5f)
+        // A selected drawer card's summary and status colors, and the finished-tabs badge.
+        val selectedMuted = texture.selectedChipContent.copy(alpha = 0.78f)
+        val selectedSummary = selectedMuted.compositeOver(texture.selectedChipBg)
+        assertTrue(contrast(selectedSummary, texture.selectedChipBg) >= 4.5f)
+        assertTrue(statuses.all { contrast(it, texture.selectedChipBg) >= 3f })
+        val success = spec.colors.success
+        val badge = success.copy(alpha = 0.16f).compositeOver(scheme.background)
+        assertTrue(contrast(success, badge) >= 4.5f)
         assertEquals(1f, texture.heroBackground.alpha)
         assertTrue(contrast(texture.heroTitle, texture.heroBackground) >= 7f)
         assertTrue(contrast(texture.heroSubtitle, texture.heroBackground) >= 4.5f)
