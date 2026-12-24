@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontStyle as TextFontStyle
@@ -146,7 +147,7 @@ internal fun currentDrawerChrome(): DrawerChrome {
                         contentColor = semantic.success,
                         border =
                             when {
-                                isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.6f))
+                                isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f))
                                 halftone != null ->
                                     BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
                                 else -> null
@@ -183,6 +184,9 @@ internal fun currentDrawerChrome(): DrawerChrome {
         }
     }
 }
+
+private val CyberpunkSelectedRowBrush =
+    Brush.horizontalGradient(listOf(CyberpunkSelectedRowStart, CyberpunkSelectedRowEnd))
 
 /** Framed header card for the sidebar/drawer top connection summary, with optional theme emblem. */
 @Composable
@@ -246,7 +250,7 @@ fun ThemedPanelHeaderCard(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
                         isSnowfall -> Modifier.frostedPineFrame(16.dp)
-                        isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                        isCyber -> Modifier.cyberpunkQuietFrame()
                         halftone != null ->
                             Modifier.halftoneCardFrame(themedCornerRadius(16.dp), halftone)
                         else -> Modifier
@@ -310,7 +314,7 @@ fun ThemedCompactActionChip(
                 is PanelStyle.Inked -> BorderStroke(1.5.dp, panels.inks.ink)
                 PanelStyle.Material ->
                     when {
-                        isCyber -> BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.78f))
+                        isCyber -> BorderStroke(1.dp, CyberpunkQuietCyan)
                         isSnowfall -> BorderStroke(1.dp, ChristmasHollyRed.copy(alpha = 0.45f))
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
@@ -533,8 +537,8 @@ fun ThemedDrawerTabCard(
                         }
                     isCyber ->
                         when {
-                            selected -> CyberpunkSecondaryContainer.copy(alpha = 0.65f)
-                            finished -> CyberpunkMint.copy(alpha = 0.12f)
+                            selected -> Color.Transparent
+                            finished -> CyberpunkMint.copy(alpha = 0.10f)
                             else -> scheme.surfaceContainer
                         }
                     halftone != null ->
@@ -579,7 +583,7 @@ fun ThemedDrawerTabCard(
                     isCyber ->
                         when {
                             selected -> null
-                            finished -> BorderStroke(1.25.dp, CyberpunkMint.copy(alpha = 0.72f))
+                            finished -> BorderStroke(1.dp, CyberpunkMint.copy(alpha = 0.42f))
                             else -> BorderStroke(1.dp, scheme.outlineVariant)
                         }
                     halftone != null ->
@@ -661,12 +665,13 @@ fun ThemedDrawerTabCard(
                         PanelStyle.Material,
                         PanelStyle.Retro ->
                             if (isCyber && selected) {
-                                Modifier.cyberpunkHudFrame(
-                                    cut = CyberpunkMaxCut,
-                                    accentStart = CyberpunkNeonMagenta,
-                                    accentEnd = CyberpunkNeonCyan,
-                                    showTicks = false,
-                                )
+                                Modifier.background(CyberpunkSelectedRowBrush)
+                                    .cyberpunkHudFrame(
+                                        cut = CyberpunkMaxCut,
+                                        accentStart = CyberpunkNeonMagenta,
+                                        accentEnd = CyberpunkNeonCyan,
+                                        showTicks = false,
+                                    )
                             } else {
                                 Modifier
                             }

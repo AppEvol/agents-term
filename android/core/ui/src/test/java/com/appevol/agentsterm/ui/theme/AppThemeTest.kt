@@ -200,6 +200,14 @@ class AppThemeTest {
         assertTrue(chrome.titleBar.cyber != null)
         assertTrue(chrome.panelHeader.cyber != null)
         assertTrue(chrome.backdrop is Backdrop.CyberCircuit)
+        for (row in listOf(CyberpunkSelectedRowStart, CyberpunkSelectedRowEnd)) {
+            assertTrue(contrast(scheme.onSurface, row) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, row) >= 4.5f)
+        }
+        // A switch shows its state by the thumb and the edge of its track.
+        assertTrue(contrast(CyberpunkNeonCyan, CyberpunkSwitchTrackOn) >= 4.5f)
+        assertTrue(contrast(CyberpunkInkFaint, CyberpunkSurfaceContainerHigh) >= 3f)
+        assertTrue(contrast(CyberpunkQuietCyan, CyberpunkSurfaceContainer) >= 3f)
     }
 
     @Test

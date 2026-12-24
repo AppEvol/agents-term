@@ -226,10 +226,8 @@ private fun MaterialThemedButton(
             !usesDefaultColors -> null
             isCyber ->
                 BorderStroke(
-                    width = if (enabled) 1.25.dp else 1.dp,
-                    color =
-                        if (enabled) CyberpunkNeonCyan.copy(alpha = 0.85f)
-                        else CyberpunkOutlineVariant,
+                    width = 1.dp,
+                    color = if (enabled) CyberpunkQuietCyan else CyberpunkOutlineVariant,
                 )
             isSnowfall && !isDefault ->
                 BorderStroke(
@@ -340,7 +338,7 @@ fun ThemedOutlinedButton(
                         BorderStroke(
                             width = if (enabled) 1.25.dp else 1.dp,
                             color =
-                                if (enabled) CyberpunkNeonCyan.copy(alpha = 0.88f)
+                                if (enabled) CyberpunkCyan.copy(alpha = 0.62f)
                                 else CyberpunkOutlineVariant,
                         )
                     halftone != null && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
@@ -775,7 +773,12 @@ fun ThemedSwitch(
                     ),
             )
         }
-        PanelStyle.Material -> Switch(checked, onCheckedChange, modifier, enabled = enabled)
+        PanelStyle.Material ->
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
+            } else {
+                Switch(checked, onCheckedChange, modifier, enabled = enabled)
+            }
         PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)
     }
 }
@@ -785,12 +788,16 @@ fun ThemedSwitch(
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material ->
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                modifier = modifier,
-                colors = RadioButtonDefaults.colors(),
-            )
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                CyberpunkRadioIndicator(selected, modifier)
+            } else {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    modifier = modifier,
+                    colors = RadioButtonDefaults.colors(),
+                )
+            }
         is PanelStyle.Inked ->
             RadioButton(
                 selected = selected,
@@ -1278,7 +1285,7 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorContainerColor = CyberErrorFieldContainer,
                         disabledContainerColor = CyberpunkSurfaceLow,
                         focusedBorderColor = CyberpunkNeonCyan,
-                        unfocusedBorderColor = CyberpunkOutlineVariant,
+                        unfocusedBorderColor = CyberpunkOutline,
                         errorBorderColor = CyberpunkCrimson,
                         focusedLabelColor = CyberpunkCyan,
                         unfocusedLabelColor = CyberpunkInkMuted,
@@ -1525,7 +1532,7 @@ fun ThemedSegmentedTab(
         border =
             when {
                 panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
-                cyberAction != null -> BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
+                cyberAction != null -> BorderStroke(1.25.dp, CyberpunkActionEdge)
                 halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
                 else -> null
             },

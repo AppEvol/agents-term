@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -110,8 +111,7 @@ internal fun popupBorderStroke(): BorderStroke {
         PanelStyle.Material ->
             when (val backdrop = chrome.backdrop) {
                 is Backdrop.Botanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.72f))
-                is Backdrop.CyberCircuit ->
-                    BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.55f))
+                is Backdrop.CyberCircuit -> BorderStroke(1.dp, CyberpunkQuietCyan)
                 is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasOutline)
                 is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
                 is Backdrop.HalftoneJellyfish -> BorderStroke(1.dp, backdrop.texture.borderStrong)
@@ -169,6 +169,12 @@ private val RetroActionButtonShape = RoundedCornerShape(4.dp)
 private val RetroSendBrush = Brush.verticalGradient(listOf(Color(0xFF2568DC), Color(0xFF0C47C0)))
 private val CyberpunkSendBrush =
     Brush.horizontalGradient(listOf(Color(0xFF007E9E), CyberpunkActionStart))
+private val CyberpunkActionButtonShape = CutCornerShape(9.dp)
+private val CyberpunkSelectedTabBorder =
+    BorderStroke(
+        1.5.dp,
+        Brush.horizontalGradient(listOf(CyberpunkNeonCyan, CyberpunkNeonMagenta)),
+    )
 
 /**
  * Semantic styling tokens for the chat composer dock, input pill, voice buttons, and attach button.
@@ -263,7 +269,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                     },
                 inputBorderColor =
                     when {
-                        isCyber -> CyberpunkNeonCyan.copy(alpha = 0.78f)
+                        isCyber -> CyberpunkQuietCyan
                         isBotanical -> GardenTeaGilt
                         halftone != null -> halftone.borderStrong
                         else -> scheme.outlineVariant
@@ -271,10 +277,10 @@ internal fun currentComposerChrome(): ComposerChrome {
                 inputBorderWidth =
                     if (isCyber || isBotanical || halftone != null) 1.25.dp else 1.dp,
                 inputAlertBorderWidth = 1.5.dp,
-                actionButtonShape = CircleShape,
+                actionButtonShape = if (isCyber) CyberpunkActionButtonShape else CircleShape,
                 actionButtonBorder =
                     when {
-                        isCyber -> BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.55f))
+                        isCyber -> BorderStroke(1.dp, CyberpunkOutline)
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> null
@@ -391,6 +397,8 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                 unselectedTabBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
                 indicatorShape = DefaultTabIndicatorShape,
                 indicatorColor = scheme.primary,
+                selectedTabBorder =
+                    CyberpunkSelectedTabBorder.takeIf { chrome.backdrop is Backdrop.CyberCircuit },
             )
     }
 }
@@ -463,6 +471,7 @@ fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
     when (AppTheme.chrome.backdrop) {
         is Backdrop.Botanical -> porcelainFrame(cornerRadius)
         is Backdrop.Snowfall -> frostedPineFrame(cornerRadius, snowCap = true)
+        is Backdrop.CyberCircuit -> cyberpunkQuietFrame()
         else -> this
     }
 
@@ -498,7 +507,7 @@ fun ThemedSummaryCard(
                         .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
                 isBotanical -> Modifier.porcelainFrame(14.dp)
                 isSnowfall -> Modifier.frostedPineFrame(14.dp)
-                isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                isCyber -> Modifier.cyberpunkQuietFrame()
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
                 else -> Modifier
             },
@@ -617,7 +626,6 @@ fun ThemedHeroCard(
                             )
                         is Backdrop.CyberCircuit ->
                             CyberpunkHeroScene(
-                                texture = backdrop.texture,
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_cyber"),
                             )
                         is Backdrop.HalftoneJellyfish ->
@@ -635,12 +643,12 @@ fun ThemedHeroCard(
                                 modifier = Modifier.fillMaxSize(),
                             )
                     }
-                    if (!isBotanical) {
+                    // The cyberpunk city fades out behind the title by itself.
+                    if (!isBotanical && !isCyber) {
                         val isCodeRain = backdrop is Backdrop.CodeRain
                         val scrimBase =
                             when {
                                 isSnowfall -> ChristmasNight
-                                isCyber -> CyberpunkObsidian
                                 isCodeRain -> Hacking90sBackground
                                 halftone != null -> halftone.heroBackground
                                 else -> DarkBackground
@@ -648,7 +656,6 @@ fun ThemedHeroCard(
                         val scrimStartAlpha =
                             when {
                                 isSnowfall -> 0.88f
-                                isCyber -> 0.94f
                                 isCodeRain -> 0.94f
                                 halftone != null -> 0.92f
                                 else -> 0.92f
@@ -656,7 +663,6 @@ fun ThemedHeroCard(
                         val scrimMidAlpha =
                             when {
                                 isSnowfall -> 0.50f
-                                isCyber -> 0.72f
                                 isCodeRain -> 0.78f
                                 halftone != null -> 0.22f
                                 else -> 0.65f

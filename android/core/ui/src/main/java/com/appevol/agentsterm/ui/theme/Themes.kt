@@ -994,7 +994,7 @@ internal val CyberpunkTheme =
                             ),
                         content = Color.White,
                         fill = CyberpunkActionStart,
-                        border = CyberpunkNeonCyan.copy(alpha = 0.85f),
+                        border = CyberpunkActionEdge,
                     ),
                 maxCorner = CyberpunkMaxCut,
                 backdrop =
