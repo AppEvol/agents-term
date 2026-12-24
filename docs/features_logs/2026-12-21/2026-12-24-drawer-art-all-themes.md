@@ -1,4 +1,4 @@
-- **A picture in every theme's tab drawer** ([PR #N](https://github.com/AppEvol/agents-term/pull/N)):
+- **A picture in every theme's tab drawer** ([PR #568](https://github.com/AppEvol/agents-term/pull/568)):
   - The free space below the tab list now has art in every theme, as `Cyberpunk` already did: server racks (`Daylight`), a night core (`Midnight`), old computers (`Retro Desktop`, `90s Hacking`), a snowy village (`Christmas`) and a cottage garden (`Garden Tea`).
   - The `Comic` and `Steampunk` mascots stand on a rooftop and an airship landing stage instead of on nothing.
   - The animated halftone jellyfish are redrawn on a finer grid, with bubbles.
