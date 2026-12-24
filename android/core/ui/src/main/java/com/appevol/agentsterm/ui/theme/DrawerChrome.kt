@@ -389,22 +389,20 @@ fun DrawerWhitespaceArtwork(
 ) {
     when (val backdrop = AppTheme.chrome.backdrop) {
         is Backdrop.HalftoneJellyfish ->
-            HalftoneJellyfishDrawerScene(
-                texture = backdrop.texture,
-                modifier = modifier,
-                availableTopOffsetPx = availableTopOffsetPx,
-            )
-        is Backdrop.CyberCircuit ->
-            CyberpunkDrawerScene(
-                modifier = modifier,
-                availableTopOffsetPx = availableTopOffsetPx,
-            )
-        Backdrop.Plain,
-        is Backdrop.CodeRain,
-        is Backdrop.Paper,
-        is Backdrop.Gearwork,
-        is Backdrop.Snowfall,
-        is Backdrop.Botanical -> Unit
+            HalftoneJellyfishDrawerScene(backdrop.texture, modifier, availableTopOffsetPx)
+        is Backdrop.CyberCircuit -> CyberpunkDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.CodeRain -> CodeRainDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Paper -> ComicDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Gearwork -> SteampunkDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Snowfall -> ChristmasDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Botanical -> GardenTeaDrawerScene(availableTopOffsetPx, modifier)
+        Backdrop.Plain ->
+            when {
+                AppTheme.chrome.panels is PanelStyle.Retro ->
+                    RetroDrawerScene(availableTopOffsetPx, modifier)
+                AppTheme.isDark -> MidnightDrawerScene(availableTopOffsetPx, modifier)
+                else -> DaylightDrawerScene(availableTopOffsetPx, modifier)
+            }
     }
 }
 

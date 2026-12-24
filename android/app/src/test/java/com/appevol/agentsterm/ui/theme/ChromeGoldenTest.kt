@@ -54,23 +54,10 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
         val windowHeightDp: Int = DEFAULT_WINDOW_HEIGHT_DP,
         /** Dialogs and menus open in a window of their own, so the whole screen is captured. */
         val floating: Boolean = false,
-        val supportedThemes: List<AppThemeId> = themes,
         val content: @Composable () -> Unit,
     ) {
         DRAWER(windowHeightDp = 760, content = { DrawerScene() }),
-        DRAWER_WHITESPACE(
-            windowHeightDp = 880,
-            supportedThemes =
-                listOf(
-                    AppThemeId.HALFTONE_JELLYFISH_DARK,
-                    AppThemeId.HALFTONE_JELLYFISH_LIGHT,
-                    AppThemeId.CYBERPUNK,
-                    // The themes whose mascot stands in the drawer's free space.
-                    AppThemeId.COMIC,
-                    AppThemeId.STEAMPUNK,
-                ),
-            content = { DrawerWhitespaceScene() },
-        ),
+        DRAWER_WHITESPACE(windowHeightDp = 880, content = { DrawerWhitespaceScene() }),
         WORKSPACE_BAR(content = { WorkspaceBarScene() }),
         COMPOSER_IDLE(content = { ComposerSceneContent(ComposerScene.IDLE) }),
         COMPOSER_WORKING(content = { ComposerSceneContent(ComposerScene.WORKING) }),
@@ -147,7 +134,7 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0} on {1}")
         fun parameters(): List<Array<Any>> =
             Surface.entries.flatMap { surface ->
-                surface.supportedThemes.map { theme -> arrayOf(surface, theme) }
+                themes.map { theme -> arrayOf(surface, theme) }
             }
     }
 }
