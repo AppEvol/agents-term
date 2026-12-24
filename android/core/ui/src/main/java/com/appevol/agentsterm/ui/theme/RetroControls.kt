@@ -619,7 +619,7 @@ private fun retroGrass(w: Float, h: Float): Path {
  * A cumulus cloud standing on a flat [base]: one solid outline shaded blue toward its underside,
  * with brighter puffs in front.
  */
-private class RetroCloud(
+internal class RetroCloud(
     cx: Float,
     base: Float,
     scale: Float,
