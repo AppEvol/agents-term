@@ -449,8 +449,8 @@ private val ComicSemantic =
     SemanticColors(
         info = ComicGreen,
         success = ComicBlue,
-        warning = ComicOrange,
-        onWarning = ComicInk,
+        warning = ComicAmberInk,
+        onWarning = ComicPaperLight,
         danger = ComicRed,
         accent = ComicPurple,
         idle = ComicInkFaint,
@@ -461,8 +461,8 @@ private val SteampunkSemantic =
     SemanticColors(
         info = SteamGreen,
         success = SteamBlue,
-        warning = SteamOrange,
-        onWarning = SteamInk,
+        warning = SteamAmberInk,
+        onWarning = SteamParchmentLight,
         danger = SteamRed,
         accent = SteamPurple,
         idle = SteamInkFaint,

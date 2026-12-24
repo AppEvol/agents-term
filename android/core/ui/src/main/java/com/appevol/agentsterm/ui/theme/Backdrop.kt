@@ -214,7 +214,8 @@ internal fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modif
             val glyphs = RAIN_GLYPHS.map { measurer.measure(it.toString(), style) }
             val spacing = HeroColumnSpacing.toPx()
             val cell = HeroCellHeight.toPx()
-            val rows = (size.height / cell).toInt() + 1
+            // Whole rows only, so no glyph is sliced by the bottom edge.
+            val rows = (size.height / cell).toInt().coerceAtLeast(1)
             // Whole columns only, centered, so none is cut off at the edge.
             val count = (size.width / spacing).toInt().coerceAtLeast(1)
             val left = (size.width - (count - 1) * spacing) / 2

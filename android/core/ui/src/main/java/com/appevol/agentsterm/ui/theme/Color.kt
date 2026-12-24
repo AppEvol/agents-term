@@ -300,11 +300,14 @@ internal val ComicMustardDeep = Color(0xFFDD8E1F)
 internal val ComicTeal = Color(0xFF8FCFC4)
 internal val ComicTealPale = Color(0xFFC4E4DA)
 internal val ComicTealDeep = Color(0xFF1F6B5C)
-internal val ComicRed = Color(0xFFD5452F)
+internal val ComicRed = Color(0xFFC0392B)
 internal val ComicBlue = Color(0xFF2456C4)
 internal val ComicOrange = Color(0xFFE8892B)
+
+/** Warnings are lettered in this: [ComicOrange] is too pale to read on the paper. */
+internal val ComicAmberInk = Color(0xFFA84C08)
 internal val ComicPurple = Color(0xFF6B4BA3)
-internal val ComicGreen = Color(0xFF2E9E5B)
+internal val ComicGreen = Color(0xFF23783F)
 
 // The sky behind the title bars, and the clouds in it.
 internal val ComicSky = Color(0xFF9AD6CF)
@@ -328,11 +331,14 @@ internal val SteamCopper = Color(0xFFB5622E)
 internal val SteamVerdigris = Color(0xFF5FB3A8)
 internal val SteamVerdigrisPale = Color(0xFFBFE0D2)
 internal val SteamVerdigrisDeep = Color(0xFF165A56)
-internal val SteamRed = Color(0xFFB93A26)
+internal val SteamRed = Color(0xFFA32E1C)
 internal val SteamBlue = Color(0xFF2459B8)
 internal val SteamOrange = Color(0xFFD9772A)
+
+/** Warnings are lettered in this: [SteamOrange] is too pale to read on the parchment. */
+internal val SteamAmberInk = Color(0xFF984808)
 internal val SteamPurple = Color(0xFF6A4A9C)
-internal val SteamGreen = Color(0xFF2E8B4E)
+internal val SteamGreen = Color(0xFF246E3D)
 
 // The evening sky behind the title bars and the workshop's window, and the clouds in it.
 internal val SteamSky = Color(0xFFEBC27E)

@@ -531,9 +531,9 @@ private fun CityPainter.paintRain() {
 /** Sinks the left of the card, where the title is, into the night. Two-color bands only. */
 private fun CityPainter.paintTitleShade() {
     val night = CyberpunkObsidian
-    val solidEnd = w * 0.40f
-    val midEnd = w * 0.65f
-    val end = w * 0.76f
+    // The street starts at about 0.65, so the night has to be near solid there to hide its edge.
+    val solidEnd = w * 0.63f
+    val end = w * 0.80f
     rect(night, Rect(0f, 0f, solidEnd, h))
     fun band(from: Float, to: Float, fromAlpha: Float, toAlpha: Float) =
         rect(
@@ -544,8 +544,7 @@ private fun CityPainter.paintTitleShade() {
             ),
             Rect(from, 0f, to, h),
         )
-    band(solidEnd, midEnd, 1f, 0.60f)
-    band(midEnd, end, 0.60f, 0f)
+    band(solidEnd, end, 1f, 0f)
 }
 
 private fun buildCity(size: Size, density: Density): Array<CityStep> {

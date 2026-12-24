@@ -45,6 +45,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -774,6 +775,26 @@ private fun DrawScope.drawGlow(color: Color, corner: Dp) {
     }
 }
 
+@Composable
+private fun materialSwitchColors(): SwitchColors {
+    val scheme = MaterialTheme.colorScheme
+    return when (val backdrop = AppTheme.chrome.backdrop) {
+        Backdrop.Plain -> plainSwitchColors()
+        is Backdrop.Snowfall ->
+            SwitchDefaults.colors(
+                uncheckedThumbColor = scheme.onSurfaceVariant,
+                uncheckedBorderColor = scheme.outline,
+            )
+        is Backdrop.HalftoneJellyfish ->
+            SwitchDefaults.colors(
+                uncheckedThumbColor = scheme.onSurfaceVariant,
+                uncheckedBorderColor = scheme.outline,
+                disabledCheckedTrackColor = backdrop.texture.border,
+            )
+        else -> SwitchDefaults.colors()
+    }
+}
+
 /** An on/off setting. The retro look has no switches, so there it is a check box. */
 @Composable
 fun ThemedSwitch(
@@ -793,9 +814,7 @@ fun ThemedSwitch(
                     onCheckedChange,
                     modifier,
                     enabled = enabled,
-                    colors =
-                        if (AppTheme.chrome.isPlain) plainSwitchColors()
-                        else SwitchDefaults.colors(),
+                    colors = materialSwitchColors(),
                 )
             }
         PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)

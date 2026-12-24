@@ -589,6 +589,20 @@ class AppThemeTest {
         }
     }
 
+    @Test
+    fun inkedThemesLetterStatusesInReadableColors() {
+        for (theme in listOf(ComicTheme, SteampunkTheme)) {
+            val inks = (theme.chrome.panels as PanelStyle.Inked).inks
+            val colors = theme.colors
+            for (surface in listOf(inks.page, inks.panel)) {
+                for (status in listOf(colors.info, colors.success, colors.warning, colors.danger)) {
+                    assertTrue("$status on ${theme.id}", contrast(status, surface) >= 4.5f)
+                }
+            }
+            assertTrue(contrast(colors.onWarning, colors.warning) >= 4.5f)
+        }
+    }
+
     private fun contrast(a: Color, b: Color): Float {
         val (light, dark) = listOf(a.luminance(), b.luminance()).sortedDescending()
         return (light + 0.05f) / (dark + 0.05f)
