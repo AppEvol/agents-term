@@ -214,6 +214,13 @@ private fun MaterialThemedButton(
                 ButtonDefaults.buttonColors(
                     containerColor = halftone.selectedChipBg,
                     contentColor = halftone.selectedChipContent,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
+                )
+            halftone != null ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
                 )
             isBotanical ->
                 ButtonDefaults.buttonColors(
@@ -257,6 +264,12 @@ private fun MaterialThemedButton(
         content = content,
     )
 }
+
+/** The label of a disabled button in the jellyfish themes: quiet, but still readable. */
+@Composable
+@ReadOnlyComposable
+private fun halftoneDisabledInk(): Color =
+    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
 
 /**
  * A filled button whose fill is the brush of [style], which a Material button cannot have. It is
@@ -678,6 +691,7 @@ private fun FilledActionButton(
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
     val isPlain = backdrop is Backdrop.Plain
+    val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
     val colors =
         when {
@@ -710,6 +724,13 @@ private fun FilledActionButton(
                     disabledContentColor = GardenTeaInkFaint,
                 )
             isPlain -> plainButtonColors(style.fill, style.content)
+            halftone != null ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
+                )
             else ->
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
@@ -724,6 +745,7 @@ private fun FilledActionButton(
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
                 isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
                 isPlain && !enabled -> plainDisabledBorder()
+                halftone != null && !enabled -> BorderStroke(1.dp, halftone.border)
                 else -> null
             }
     Button(

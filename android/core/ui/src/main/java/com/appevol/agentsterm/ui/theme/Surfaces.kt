@@ -657,7 +657,8 @@ fun ThemedHeroCard(
                                 )
                             }
                     }
-                    // The code rain keeps clear of the copy, and the cyberpunk city fades out behind
+                    // The code rain keeps clear of the copy, and the cyberpunk city fades out
+                    // behind
                     // it, by themselves.
                     val fadesItself =
                         backdrop is Backdrop.CodeRain || isCyber || isBotanical || isDaylight
