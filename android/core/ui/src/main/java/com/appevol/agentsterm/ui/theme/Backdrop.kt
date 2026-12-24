@@ -39,7 +39,7 @@ import kotlin.random.Random
  */
 
 /** Plain ASCII: hex digits and the symbols of source code. */
-private const val RAIN_GLYPHS = "0123456789abcdef<>{}[]()/\\=+*#$%&|;:"
+internal const val RAIN_GLYPHS = "0123456789abcdef<>{}[]()/\\=+*#$%&|;:"
 private val RainColumnSpacing = 22.dp
 private val RainGlyphSize = 12.sp
 private val RainLineHeight = 15.sp

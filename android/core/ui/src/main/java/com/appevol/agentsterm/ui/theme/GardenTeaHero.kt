@@ -60,13 +60,13 @@ private const val TABLE_Y = 86f
 private const val CUP_X = 29f
 private const val STAND_X = 77f
 
-private class RosePaint(val soft: Color, val deep: Color, val line: Color)
+internal class RosePaint(val soft: Color, val deep: Color, val line: Color)
 
-private val PinkRose =
+internal val PinkRose =
     RosePaint(GardenTeaHeroRoseSoft, GardenTeaHeroRoseDeep, GardenTeaHeroRoseLine)
-private val CreamRose =
+internal val CreamRose =
     RosePaint(GardenTeaHeroCreamSoft, GardenTeaHeroCreamDeep, GardenTeaHeroCreamLine)
-private val BlushRose =
+internal val BlushRose =
     RosePaint(GardenTeaHeroBlushSoft, GardenTeaHeroBlushDeep, GardenTeaHeroRoseLine)
 
 private class ArchRose(val x: Float, val y: Float, val radius: Float, val paint: RosePaint)
@@ -99,7 +99,7 @@ private fun DrawScope.paintShape(path: Path, fill: Brush, line: Color, width: Fl
 }
 
 /** A full-blown garden rose: ruffled rings of petals, shaded towards a tightly furled heart. */
-private fun DrawScope.paintRose(center: Offset, radius: Float, paint: RosePaint, turn: Float) {
+internal fun DrawScope.paintRose(center: Offset, radius: Float, paint: RosePaint, turn: Float) {
     val ringRadii = floatArrayOf(1f, 0.74f, 0.52f, 0.32f)
     val petals = intArrayOf(6, 5, 5, 3)
     for (ring in ringRadii.indices) {
@@ -300,7 +300,7 @@ private fun DrawScope.paintPosy(center: Offset, size: Float) {
     paintRose(center, size * 0.78f, PinkRose, 0f)
 }
 
-private fun DrawScope.paintTeacup() {
+internal fun DrawScope.paintTeacup() {
     val rim = Rect(CUP_X - 9f, 73.4f, CUP_X + 9f, 77.4f)
     val saucer = Rect(CUP_X - 14f, 87.2f, CUP_X + 14f, 93.6f)
     drawOval(
@@ -445,7 +445,7 @@ private fun DrawScope.paintScone(x: Float, bottom: Float) {
 private val SconeCrumb = listOf(GardenTeaHeroCreamSoft, GardenTeaHeroScone)
 private val SconeCrust = listOf(GardenTeaHeroSconeCrust, GardenTeaHeroScone)
 
-private fun DrawScope.paintSconeStand() {
+internal fun DrawScope.paintSconeStand() {
     drawCircle(GardenTeaGiltEdge, 3.4f, Offset(STAND_X, 56f), style = ink(1.3f))
     drawCircle(GardenTeaGiltLight, 3.4f, Offset(STAND_X, 56f), style = ink(0.5f))
     for ((plateY, halfWidth) in listOf(75f to 12f, 94f to 14f)) {

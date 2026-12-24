@@ -277,10 +277,10 @@ internal fun Modifier.paperTexture(background: Color, paper: PaperTexture): Modi
     }
 
 /** A puff of a cloud: where it is and how big, in units of the cloud's size. */
-private class Puff(val x: Float, val y: Float, val radius: Float)
+internal class Puff(val x: Float, val y: Float, val radius: Float)
 
 /** A cloud two units wide, sitting on y = 0. */
-private val CloudPuffs =
+internal val CloudPuffs =
     listOf(
         Puff(-0.62f, -0.2f, 0.3f),
         Puff(-0.22f, -0.42f, 0.44f),

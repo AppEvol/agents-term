@@ -1,19 +1,15 @@
 package com.appevol.agentsterm.ui.theme
 
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 
 /*
  * The skyline in the free space of the Cyberpunk theme's tab drawer: neon towers across a bay, with
@@ -24,15 +20,6 @@ import androidx.compose.ui.unit.dp
 
 /** Where the towers meet the water, as a fraction of the scene's height. */
 private const val WATERLINE = 0.80f
-private const val MAX_HEIGHT_DP = 250f
-private const val HEIGHT_TO_WIDTH = 0.78f
-
-/** With less free space than this the skyline is gone; it is at full strength from the second. */
-private const val MIN_SPACE_DP = 88f
-private const val FULL_SPACE_DP = 150f
-
-/** Room kept between the last tab and the tallest mast. */
-private const val TOP_GAP_DP = 12f
 
 private val FarSkyline =
     listOf(
@@ -150,40 +137,19 @@ private fun buildSkyline(size: Size, density: Density): Array<CityStep> {
     return painter.steps.toTypedArray()
 }
 
-/**
- * The neon skyline at the foot of the tab drawer's free space, which starts [availableTopOffsetPx]
- * from the top. The offset is read while drawing, so a changing tab list does not recompose this:
- * as the space gets tight the skyline shrinks, then fades out.
- */
+/** The neon skyline at the foot of the tab drawer's free space. See [DrawerStillScene]. */
 @Composable
 internal fun CyberpunkDrawerScene(
+    availableTopOffsetPx: () -> Float,
     modifier: Modifier = Modifier,
-    availableTopOffsetPx: () -> Float = { 0f },
 ) {
-    Spacer(
-        modifier.drawWithCache {
-            val sceneH = minOf(size.width * HEIGHT_TO_WIDTH, MAX_HEIGHT_DP.dp.toPx())
-            val sceneTop = size.height - sceneH
-            val steps = buildSkyline(Size(size.width, sceneH), this)
-            val minSpace = MIN_SPACE_DP.dp.toPx()
-            val fullSpace = FULL_SPACE_DP.dp.toPx()
-            val gap = TOP_GAP_DP.dp.toPx()
-            onDrawBehind {
-                val space = size.height - availableTopOffsetPx().coerceIn(0f, size.height)
-                if (space <= minSpace) return@onDrawBehind
-                val fade = ((space - minSpace) / (fullSpace - minSpace)).coerceAtMost(1f)
-                val scale = ((space - gap) / sceneH).coerceAtMost(1f)
-                clipRect {
-                    withTransform({
-                        scale(scale, scale, Offset(size.width * 0.5f, size.height))
-                        translate(top = sceneTop)
-                    }) {
-                        for (i in steps.indices) {
-                            with(steps[i]) { draw(fade) }
-                        }
-                    }
-                }
+    DrawerStillScene(availableTopOffsetPx, modifier) { scene ->
+        val steps = buildSkyline(scene, this)
+        val drawSkyline: DrawScope.() -> Unit = {
+            for (i in steps.indices) {
+                with(steps[i]) { draw() }
             }
-        },
-    )
+        }
+        drawSkyline
+    }
 }

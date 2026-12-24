@@ -49,18 +49,17 @@ internal val WindowCool = Color(0xFF8FEBFF)
 
 /** One prepared drawing step of the city. */
 internal sealed interface CityStep {
-    /** Draws the step, with its own opacity multiplied by [fade]. */
-    fun DrawScope.draw(fade: Float = 1f)
+    fun DrawScope.draw()
 }
 
 private class RectStep(val brush: Brush, val area: Rect, val alpha: Float) : CityStep {
     private val areaSize = area.size
 
-    override fun DrawScope.draw(fade: Float) = drawRect(brush, area.topLeft, areaSize, alpha * fade)
+    override fun DrawScope.draw() = drawRect(brush, area.topLeft, areaSize, alpha)
 }
 
 private class PathStep(val path: Path, val brush: Brush, val alpha: Float) : CityStep {
-    override fun DrawScope.draw(fade: Float) = drawPath(path, brush, alpha * fade)
+    override fun DrawScope.draw() = drawPath(path, brush, alpha)
 }
 
 private class StrokeStep(
@@ -69,12 +68,11 @@ private class StrokeStep(
     val alpha: Float,
     val stroke: Stroke,
 ) : CityStep {
-    override fun DrawScope.draw(fade: Float) = drawPath(path, brush, alpha * fade, stroke)
+    override fun DrawScope.draw() = drawPath(path, brush, alpha, stroke)
 }
 
 private class GlowStep(val glow: CyberGlow) : CityStep {
-    override fun DrawScope.draw(fade: Float) =
-        drawCircle(glow.brush, glow.radius, glow.center, alpha = fade)
+    override fun DrawScope.draw() = drawCircle(glow.brush, glow.radius, glow.center)
 }
 
 /** A tower seen from the front: its left edge, width and height as fractions of the card. */
