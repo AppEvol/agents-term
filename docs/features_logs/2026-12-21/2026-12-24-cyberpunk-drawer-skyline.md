@@ -1,3 +1,3 @@
-- **Neon skyline in the Cyberpunk tab drawer** ([PR #PRNUM](https://github.com/AppEvol/agents-term/pull/PRNUM)):
+- **Neon skyline in the Cyberpunk tab drawer** ([PR #567](https://github.com/AppEvol/agents-term/pull/567)):
   - The free space below the tab list shows a still neon city over water, drawn in Compose to match the connect hero.
   - It shrinks and fades out as the tab list grows, so it never sits behind a tab.
