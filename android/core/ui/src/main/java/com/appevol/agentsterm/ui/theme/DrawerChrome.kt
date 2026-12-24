@@ -378,7 +378,7 @@ fun DrawerBackdropMascot(modifier: Modifier = Modifier) {
 }
 
 /**
- * Optional animated artwork rendered in the open whitespace behind the tabs drawer list.
+ * Optional artwork, still or animated, rendered in the open whitespace behind the tabs drawer list.
  * [availableTopOffsetPx] is read in the draw phase to keep the artwork below visible tab cards
  * without triggering recomposition.
  */
@@ -394,11 +394,15 @@ fun DrawerWhitespaceArtwork(
                 modifier = modifier,
                 availableTopOffsetPx = availableTopOffsetPx,
             )
+        is Backdrop.CyberCircuit ->
+            CyberpunkDrawerScene(
+                modifier = modifier,
+                availableTopOffsetPx = availableTopOffsetPx,
+            )
         Backdrop.Plain,
         is Backdrop.CodeRain,
         is Backdrop.Paper,
         is Backdrop.Gearwork,
-        is Backdrop.CyberCircuit,
         is Backdrop.Snowfall,
         is Backdrop.Botanical -> Unit
     }

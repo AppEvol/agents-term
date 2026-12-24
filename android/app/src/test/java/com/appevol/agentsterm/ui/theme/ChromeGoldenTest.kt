@@ -64,6 +64,7 @@ class ChromeGoldenTest(private val surface: Surface, private val theme: AppTheme
                 listOf(
                     AppThemeId.HALFTONE_JELLYFISH_DARK,
                     AppThemeId.HALFTONE_JELLYFISH_LIGHT,
+                    AppThemeId.CYBERPUNK,
                     // The themes whose mascot stands in the drawer's free space.
                     AppThemeId.COMIC,
                     AppThemeId.STEAMPUNK,

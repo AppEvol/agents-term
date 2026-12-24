@@ -35,31 +35,32 @@ private const val CITY_SEED = 2099
 private const val HORIZON = 0.72f
 private const val VANISHING_X = 0.805f
 
-private val FarTowerTop = Color(0xFF241F5C)
-private val FarTowerBase = Color(0xFF43206A)
-private val MidTowerTop = Color(0xFF11133A)
-private val MidTowerBase = Color(0xFF2C1950)
+internal val FarTowerTop = Color(0xFF241F5C)
+internal val FarTowerBase = Color(0xFF43206A)
+internal val MidTowerTop = Color(0xFF11133A)
+internal val MidTowerBase = Color(0xFF2C1950)
 private val NearTowerTop = Color(0xFF0A0B20)
 private val NearTowerBase = Color(0xFF15102E)
 private val NearSideTop = Color(0xFF10112E)
 private val NearSideBase = Color(0xFF301A50)
 private val StreetFar = Color(0xFF35185A)
-private val WindowWarm = Color(0xFFFFD08A)
-private val WindowCool = Color(0xFF8FEBFF)
+internal val WindowWarm = Color(0xFFFFD08A)
+internal val WindowCool = Color(0xFF8FEBFF)
 
 /** One prepared drawing step of the city. */
-private sealed interface CityStep {
-    fun DrawScope.draw()
+internal sealed interface CityStep {
+    /** Draws the step, with its own opacity multiplied by [fade]. */
+    fun DrawScope.draw(fade: Float = 1f)
 }
 
 private class RectStep(val brush: Brush, val area: Rect, val alpha: Float) : CityStep {
     private val areaSize = area.size
 
-    override fun DrawScope.draw() = drawRect(brush, area.topLeft, areaSize, alpha)
+    override fun DrawScope.draw(fade: Float) = drawRect(brush, area.topLeft, areaSize, alpha * fade)
 }
 
 private class PathStep(val path: Path, val brush: Brush, val alpha: Float) : CityStep {
-    override fun DrawScope.draw() = drawPath(path, brush, alpha)
+    override fun DrawScope.draw(fade: Float) = drawPath(path, brush, alpha * fade)
 }
 
 private class StrokeStep(
@@ -68,15 +69,16 @@ private class StrokeStep(
     val alpha: Float,
     val stroke: Stroke,
 ) : CityStep {
-    override fun DrawScope.draw() = drawPath(path, brush, alpha, stroke)
+    override fun DrawScope.draw(fade: Float) = drawPath(path, brush, alpha * fade, stroke)
 }
 
 private class GlowStep(val glow: CyberGlow) : CityStep {
-    override fun DrawScope.draw() = drawCircle(glow.brush, glow.radius, glow.center)
+    override fun DrawScope.draw(fade: Float) =
+        drawCircle(glow.brush, glow.radius, glow.center, alpha = fade)
 }
 
 /** A tower seen from the front: its left edge, width and height as fractions of the card. */
-private class Tower(
+internal class Tower(
     val x: Float,
     val width: Float,
     val height: Float,
@@ -84,7 +86,7 @@ private class Tower(
     val windows: Color = WindowCool,
 )
 
-private enum class Roof {
+internal enum class Roof {
     FLAT,
     SLANTED,
     STEPPED,
@@ -115,11 +117,17 @@ private val MidTowers =
     )
 
 /** Collects the scene's drawing steps, back to front, in a card of [w] by [h] pixels. */
-private class CityPainter(val w: Float, val h: Float, private val density: Density) {
+internal class CityPainter(
+    val w: Float,
+    val h: Float,
+    private val density: Density,
+    horizon: Float = HORIZON,
+    vanishingX: Float = VANISHING_X,
+) {
     val steps = mutableListOf<CityStep>()
     val random = Random(CITY_SEED)
-    val streetY = h * HORIZON
-    val vanishing = Offset(w * VANISHING_X, streetY)
+    val streetY = h * horizon
+    val vanishing = Offset(w * vanishingX, streetY)
 
     fun dp(value: Float): Float = value * density.density
 
@@ -154,16 +162,16 @@ private class CityPainter(val w: Float, val h: Float, private val density: Densi
         vanishing.y + (fromY - vanishing.y) * (x - vanishing.x) / (fromX - vanishing.x)
 }
 
-private fun verticalFade(from: Color, to: Color, top: Float, bottom: Float): Brush =
+internal fun cityFade(from: Color, to: Color, top: Float, bottom: Float): Brush =
     Brush.verticalGradient(listOf(from, to), startY = top, endY = bottom.coerceAtLeast(top + 1f))
 
-private fun polyline(points: List<Offset>): Path =
+internal fun cityLine(points: List<Offset>): Path =
     Path().apply {
         moveTo(points[0].x, points[0].y)
         for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
     }
 
-private fun polygon(points: List<Offset>): Path = polyline(points).apply { close() }
+private fun polygon(points: List<Offset>): Path = cityLine(points).apply { close() }
 
 private fun rectOutline(area: Rect): Path = Path().apply { addRect(area) }
 
@@ -180,7 +188,7 @@ private fun CityPainter.paintSky() {
     glow(CyberpunkNeonCyan, 0.20f, VANISHING_X - 0.10f, 0.42f, 0.22f)
 }
 
-private fun CityPainter.towerOutline(tower: Tower): Path {
+internal fun CityPainter.towerOutline(tower: Tower): Path {
     val left = w * tower.x
     val right = left + w * tower.width
     val top = streetY - h * tower.height
@@ -221,12 +229,12 @@ private fun CityPainter.towerOutline(tower: Tower): Path {
     }
 }
 
-private fun CityPainter.paintMast(tower: Tower, color: Color) {
+internal fun CityPainter.paintMast(tower: Tower, color: Color) {
     if (tower.roof != Roof.MAST) return
     val x = w * (tower.x + tower.width * 0.6f)
     val top = streetY - h * tower.height
     val tip = (top - h * 0.12f).coerceAtLeast(h * 0.05f)
-    line(polyline(listOf(Offset(x, top), Offset(x, tip))), SolidColor(color), 1f)
+    line(cityLine(listOf(Offset(x, top), Offset(x, tip))), SolidColor(color), 1f)
     val lamp = dp(1f)
     rect(
         CyberpunkNeonMagenta,
@@ -240,7 +248,7 @@ private fun CityPainter.paintMast(tower: Tower, color: Color) {
  * Lights up some of the windows in [area]. A floor is mostly lit or mostly dark, as in a real
  * office block, which reads as a building where evenly scattered dots read as noise.
  */
-private fun CityPainter.paintWindows(area: Rect, color: Color, lit: Float, alpha: Float) {
+internal fun CityPainter.paintWindows(area: Rect, color: Color, lit: Float, alpha: Float) {
     val windowW = dp(1.6f)
     val windowH = dp(1.8f)
     val pitch = dp(3.4f)
@@ -268,7 +276,7 @@ private fun CityPainter.paintWindows(area: Rect, color: Color, lit: Float, alpha
 private fun CityPainter.paintTowers() {
     for (tower in FarTowers) {
         val top = streetY - h * tower.height
-        fill(towerOutline(tower), verticalFade(FarTowerTop, FarTowerBase, top, streetY))
+        fill(towerOutline(tower), cityFade(FarTowerTop, FarTowerBase, top, streetY))
         paintMast(tower, FarTowerBase)
         val left = w * tower.x + dp(2f)
         val right = w * (tower.x + tower.width) - dp(2f)
@@ -276,7 +284,7 @@ private fun CityPainter.paintTowers() {
     }
     // Haze between the far and the middle rows, which sets the silhouettes apart.
     rect(
-        verticalFade(Color.Transparent, CyberpunkNeonMagenta, h * 0.38f, streetY),
+        cityFade(Color.Transparent, CyberpunkNeonMagenta, h * 0.38f, streetY),
         Rect(w * 0.4f, h * 0.38f, w, streetY),
         alpha = 0.22f,
     )
@@ -284,7 +292,7 @@ private fun CityPainter.paintTowers() {
         val left = w * tower.x
         val right = left + w * tower.width
         val top = streetY - h * tower.height
-        fill(towerOutline(tower), verticalFade(MidTowerTop, MidTowerBase, top, streetY))
+        fill(towerOutline(tower), cityFade(MidTowerTop, MidTowerBase, top, streetY))
         paintMast(tower, MidTowerBase)
         val inset = dp(3f)
         paintWindows(
@@ -297,24 +305,24 @@ private fun CityPainter.paintTowers() {
     paintLandmark(MidTowers[2])
 }
 
-/** Neon tubes along the crown and the corners of the tallest tower in the middle row. */
-private fun CityPainter.paintLandmark(tower: Tower) {
+/** Neon tubes along the crown and corners of [tower], which end [foot] above the street. */
+internal fun CityPainter.paintLandmark(tower: Tower, foot: Float = 0.16f) {
     val left = w * tower.x
     val right = left + w * tower.width
     val top = streetY - h * tower.height
     val step = w * tower.width * 0.24f
     val shoulder = top + step * 1.7f
     neon(
-        polyline(
+        cityLine(
             listOf(
-                Offset(left, streetY - h * 0.16f),
+                Offset(left, streetY - h * foot),
                 Offset(left, shoulder),
                 Offset(left + step, shoulder),
                 Offset(left + step, top),
                 Offset(right - step, top),
                 Offset(right - step, shoulder),
                 Offset(right, shoulder),
-                Offset(right, streetY - h * 0.16f),
+                Offset(right, streetY - h * foot),
             ),
         ),
         CyberpunkNeonCyan,
@@ -346,7 +354,7 @@ private fun CityPainter.paintAvenueWall(nearX: Float, farX: Float, roofY: Float,
     fun at(x: Float, y: Float) = Offset(x, receding(x, near, y))
     fill(
         polygon(listOf(at(near, top), at(far, top), at(far, foot), at(near, foot))),
-        verticalFade(NearSideTop, NearSideBase, top, foot),
+        cityFade(NearSideTop, NearSideBase, top, foot),
     )
     val floors = 9
     for (floor in 1..floors) {
@@ -377,10 +385,10 @@ private fun CityPainter.paintAvenueWall(nearX: Float, farX: Float, roofY: Float,
             polygon(
                 listOf(at(from, shopTop), at(to, shopTop), at(to, shopFoot), at(from, shopFoot)),
             )
-        fill(window, verticalFade(shop, NearSideBase, h * 0.68f, h * 0.86f), 0.9f)
+        fill(window, cityFade(shop, NearSideBase, h * 0.68f, h * 0.86f), 0.9f)
     }
-    neon(polyline(listOf(at(near, shopTop - dp(3f)), at(far, shopTop - dp(3f)))), CyberpunkNeonCyan)
-    neon(polyline(listOf(at(near, top), at(far, top))), CyberpunkNeonMagenta, alpha = 0.55f)
+    neon(cityLine(listOf(at(near, shopTop - dp(3f)), at(far, shopTop - dp(3f)))), CyberpunkNeonCyan)
+    neon(cityLine(listOf(at(near, top), at(far, top))), CyberpunkNeonMagenta, alpha = 0.55f)
 }
 
 /** The two blocks at the front, on either side of the avenue. */
@@ -388,9 +396,9 @@ private fun CityPainter.paintNearBlocks() {
     paintAvenueWall(nearX = 0.665f, farX = 0.738f, roofY = 0.30f, shop = WindowWarm)
     paintAvenueWall(nearX = 0.935f, farX = 0.868f, roofY = 0.10f, shop = CyberpunkNeonMagenta)
     val left = Rect(w * 0.38f, h * 0.30f, w * 0.665f, h * 0.86f)
-    rect(verticalFade(NearTowerTop, NearTowerBase, left.top, left.bottom), left)
+    rect(cityFade(NearTowerTop, NearTowerBase, left.top, left.bottom), left)
     val right = Rect(w * 0.935f, h * 0.10f, w, h * 0.86f)
-    rect(verticalFade(NearTowerTop, NearTowerBase, right.top, right.bottom), right)
+    rect(cityFade(NearTowerTop, NearTowerBase, right.top, right.bottom), right)
     paintWindows(
         Rect(right.left + dp(5f), right.top + dp(8f), right.right - dp(6f), h * 0.66f),
         WindowCool,
@@ -408,7 +416,7 @@ private fun CityPainter.paintNearBlocks() {
  * An upright sign in a [color] tube frame, with strokes in it that look like lettering from across
  * the street. [x] is its center.
  */
-private fun CityPainter.paintSign(
+internal fun CityPainter.paintSign(
     x: Float,
     top: Float,
     bottom: Float,
@@ -450,7 +458,7 @@ private fun Color.compositeOverNight(): Color =
 
 private fun CityPainter.paintStreet() {
     rect(
-        verticalFade(StreetFar, CyberpunkObsidian, streetY, h),
+        cityFade(StreetFar, CyberpunkObsidian, streetY, h),
         Rect(0f, streetY, w, h),
     )
     // The horizon's light on the wet road, spreading towards the viewer.
@@ -463,20 +471,20 @@ private fun CityPainter.paintStreet() {
                 Offset(vanishing.x - spread, h),
             ),
         ),
-        verticalFade(CyberpunkNeonMagenta, Color.Transparent, streetY, h),
+        cityFade(CyberpunkNeonMagenta, Color.Transparent, streetY, h),
         0.55f,
     )
     for (kerb in floatArrayOf(0.50f, 1.10f)) {
         line(
-            polyline(listOf(vanishing, Offset(w * kerb, h))),
-            verticalFade(CyberpunkNeonMagenta, CyberpunkNeonCyan, streetY, h),
+            cityLine(listOf(vanishing, Offset(w * kerb, h))),
+            cityFade(CyberpunkNeonMagenta, CyberpunkNeonCyan, streetY, h),
             1f,
             alpha = 0.7f,
         )
     }
     for (lane in floatArrayOf(0.68f, 0.93f)) {
         line(
-            polyline(listOf(vanishing, Offset(w * lane, h))),
+            cityLine(listOf(vanishing, Offset(w * lane, h))),
             SolidColor(CyberpunkNeonCyan),
             0.8f,
             0.35f,
@@ -485,14 +493,15 @@ private fun CityPainter.paintStreet() {
 }
 
 /** The reflection of a light at [x]: a streak that breaks up into ripples as it gets nearer. */
-private fun CityPainter.paintReflection(
+internal fun CityPainter.paintReflection(
     x: Float,
     widthDp: Float,
     color: Color,
     from: Float = 0.80f,
+    until: Float = 1.02f,
 ) {
     val top = h * from
-    val brush = verticalFade(color, Color.Transparent, top, h * 1.02f)
+    val brush = cityFade(color, Color.Transparent, top, h * until)
     val streak = Path()
     var y = top
     var ripple = 0
