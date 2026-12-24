@@ -88,6 +88,9 @@ class AppThemeTest {
             assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(
+            contrast(Hacking90sOnGreenContainerMuted, Hacking90sGreenContainer) >= 4.5f,
+        )
         val chrome = Hacking90sTheme.chrome
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 7f)
     }
@@ -111,6 +114,10 @@ class AppThemeTest {
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, ComicTealPale) >= 7f)
         assertTrue(contrast(selected.mutedContent, ComicTealPale) >= 4.5f)
+        // The hero's title and subtitle are lettered straight onto its sky.
+        assertTrue(contrast(ComicInk, ComicSky) >= 7f)
+        // The lettering of a disabled control or text box.
+        assertTrue(contrast(ComicInkMuted, ComicPaperDeep) >= 4.5f)
     }
 
     @Test
@@ -137,6 +144,12 @@ class AppThemeTest {
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, inks.accentPale) >= 7f)
         assertTrue(contrast(selected.mutedContent, inks.accentPale) >= 4.5f)
+        // The hero's text is lettered straight onto the workshop's wall, and the phone's own dark
+        // status icons sit on the evening sky.
+        assertTrue(contrast(SteamInk, SteamParchment) >= 7f)
+        assertTrue(contrast(SteamInk, SteamSkyDeep) >= 4.5f)
+        // The lettering of a disabled control or text box.
+        assertTrue(contrast(inks.inkMuted, inks.panelDeep) >= 4.5f)
     }
 
     @Test
@@ -200,6 +213,14 @@ class AppThemeTest {
         assertTrue(chrome.titleBar.cyber != null)
         assertTrue(chrome.panelHeader.cyber != null)
         assertTrue(chrome.backdrop is Backdrop.CyberCircuit)
+        for (row in listOf(CyberpunkSelectedRowStart, CyberpunkSelectedRowEnd)) {
+            assertTrue(contrast(scheme.onSurface, row) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, row) >= 4.5f)
+        }
+        // A switch shows its state by the thumb and the edge of its track.
+        assertTrue(contrast(CyberpunkNeonCyan, CyberpunkSwitchTrackOn) >= 4.5f)
+        assertTrue(contrast(CyberpunkInkFaint, CyberpunkSurfaceContainerHigh) >= 3f)
+        assertTrue(contrast(CyberpunkQuietCyan, CyberpunkSurfaceContainer) >= 3f)
     }
 
     @Test
@@ -305,6 +326,11 @@ class AppThemeTest {
         assertTrue(contrast(chrome.titleBar.mutedContent, GardenTeaBarTop) >= 4.5f)
         assertTrue(contrast(chrome.panelHeader.content, GardenTeaHeaderWash) >= 7f)
         assertTrue(contrast(chrome.panelHeader.mutedContent, GardenTeaHeaderWash) >= 4.5f)
+        assertTrue(contrast(GardenTeaTheme.colors.success, GardenTeaSageWash) >= 4.5f)
+        // The drawer draws a selected tab's summary at 85% of this color.
+        val selectedSummary =
+            GardenTeaOnRoseBlushMuted.copy(alpha = 0.85f).compositeOver(scheme.primaryContainer)
+        assertTrue(contrast(selectedSummary, scheme.primaryContainer) >= 4.5f)
         assertTrue(chrome.titleBar.botanical != null)
         assertTrue(chrome.panelHeader.botanical != null)
         assertTrue(chrome.backdrop is Backdrop.Botanical)
@@ -401,6 +427,14 @@ class AppThemeTest {
         assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
         assertTrue(contrast(texture.selectedChipContent, texture.selectedChipBg) >= 4.5f)
+        // A selected drawer card's summary and status colors, and the finished-tabs badge.
+        val selectedMuted = texture.selectedChipContent.copy(alpha = 0.78f)
+        val selectedSummary = selectedMuted.compositeOver(texture.selectedChipBg)
+        assertTrue(contrast(selectedSummary, texture.selectedChipBg) >= 4.5f)
+        assertTrue(statuses.all { contrast(it, texture.selectedChipBg) >= 3f })
+        val success = spec.colors.success
+        val badge = success.copy(alpha = 0.16f).compositeOver(scheme.background)
+        assertTrue(contrast(success, badge) >= 4.5f)
         assertEquals(1f, texture.heroBackground.alpha)
         assertTrue(contrast(texture.heroTitle, texture.heroBackground) >= 7f)
         assertTrue(contrast(texture.heroSubtitle, texture.heroBackground) >= 4.5f)
@@ -445,8 +479,27 @@ class AppThemeTest {
         val chrome = RetroDesktopTheme.chrome
         assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 4.5f)
         assertTrue(contrast(chrome.titleBar.content, Color(0xFF0053EE)) >= 4.5f)
+        for (face in RetroTitleBarFallbackColors) {
+            assertTrue(contrast(chrome.titleBar.content, face) >= 4.5f)
+            assertTrue(contrast(chrome.titleBar.mutedContent, face) >= 4.5f)
+        }
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, RetroSelection) >= 4.5f)
+        assertTrue(contrast(selected.content, RetroSelectedRow) >= 7f)
+        assertTrue(contrast(selected.mutedContent, RetroSelectedRow) >= 4.5f)
+        // The drawer's header card is pale, down to the deepest blue along its bottom edge.
+        val header = chrome.panelHeader
+        for (face in RetroTaskHeaderColors) {
+            assertTrue(contrast(header.content, face) >= 7f)
+            assertTrue(contrast(header.mutedContent, face) >= 4.5f)
+            // Meter readings are set in the status colors, so they count as text here.
+            with(header.semantic) {
+                for (status in listOf(info, success, warning, danger)) {
+                    assertTrue(contrast(status, face) >= 4.5f)
+                }
+                assertTrue(contrast(idle, face) >= 3f)
+            }
+        }
     }
 
     @Test
@@ -482,6 +535,12 @@ class AppThemeTest {
         assertTrue(contrast(chrome.primaryAction.content, MidnightActionStart) >= 4.5f)
         assertTrue(contrast(chrome.primaryAction.content, MidnightActionEnd) >= 4.5f)
         assertEquals(DarkOutlineVariant, chrome.titleBar.bottomDivider)
+        assertTrue(contrast(MidnightInkDisabled, scheme.surfaceContainerHigh) >= 4.5f)
+        // Cards, and the panels they lie on, are distinct steps.
+        assertTrue(scheme.surface.luminance() < scheme.surfaceContainer.luminance())
+        assertTrue(
+            scheme.surfaceContainer.luminance() < scheme.surfaceContainerHigh.luminance(),
+        )
     }
 
     @Test
@@ -514,6 +573,34 @@ class AppThemeTest {
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         assertNotEquals(LightSurfaceContainerHigh, LightOutlineVariant)
         assertEquals(LightOutlineVariant, DaylightTheme.chrome.titleBar.bottomDivider)
+        assertTrue(contrast(DaylightInkDisabled, scheme.surfaceContainerHigh) >= 4.5f)
+        val washes =
+            listOf(
+                DaylightHeaderTop,
+                DaylightHeaderBottom,
+                DaylightHeroGround,
+                DaylightHeroGroundBlue,
+                DaylightHeroGroundMint,
+            )
+        for (wash in washes) {
+            assertTrue(contrast(scheme.onSurface, wash) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, wash) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, wash) >= 3f })
+        }
+    }
+
+    @Test
+    fun inkedThemesLetterStatusesInReadableColors() {
+        for (theme in listOf(ComicTheme, SteampunkTheme)) {
+            val inks = (theme.chrome.panels as PanelStyle.Inked).inks
+            val colors = theme.colors
+            for (surface in listOf(inks.page, inks.panel)) {
+                for (status in listOf(colors.info, colors.success, colors.warning, colors.danger)) {
+                    assertTrue("$status on ${theme.id}", contrast(status, surface) >= 4.5f)
+                }
+            }
+            assertTrue(contrast(colors.onWarning, colors.warning) >= 4.5f)
+        }
     }
 
     private fun contrast(a: Color, b: Color): Float {
@@ -634,6 +721,31 @@ class AppThemeTest {
         composeRule.onNodeWithText("Host").assertIsDisplayed()
         composeRule.onNodeWithTag("field").performTextInput("devbox")
         composeRule.runOnIdle { assertEquals("devbox", text) }
+    }
+
+    @Test
+    fun handDrawnTextBoxTakesTypedTextAndKeepsItsLabel() {
+        var theme by mutableStateOf(AppThemeId.COMIC)
+        var text by mutableStateOf("")
+        composeRule.setContent {
+            AgentsTermTheme(theme = theme) {
+                ThemedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Host") },
+                    modifier = Modifier.testTag("field"),
+                )
+            }
+        }
+
+        for (id in listOf(AppThemeId.COMIC, AppThemeId.STEAMPUNK)) {
+            theme = id
+            text = ""
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("field").performTextInput("devbox")
+            composeRule.runOnIdle { assertEquals("$id", "devbox", text) }
+            composeRule.onNodeWithText("Host", useUnmergedTree = true).assertIsDisplayed()
+        }
     }
 
     @Test

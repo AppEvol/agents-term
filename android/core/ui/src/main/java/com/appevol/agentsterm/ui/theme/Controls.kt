@@ -45,6 +45,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,7 +93,7 @@ import kotlin.math.sin
 
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
-private const val DEFAULT_ERROR_LABEL = "Invalid input"
+internal const val DEFAULT_ERROR_LABEL = "Invalid input"
 private val CyberErrorFieldContainer = Color(0xFF1D0D1D)
 private val CodeRainErrorFieldContainer = Color(0xFF1C0C0C)
 private val ChristmasErrorFieldContainer = Color(0xFF261114)
@@ -157,6 +158,7 @@ private fun MaterialThemedButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
         when {
@@ -191,12 +193,12 @@ private fun MaterialThemedButton(
                 ButtonDefaults.buttonColors(
                     containerColor = ChristmasPineContainer,
                     contentColor = ChristmasOnPineContainer,
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isSnowfall ->
                 ButtonDefaults.buttonColors(
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isCodeRain ->
@@ -213,12 +215,20 @@ private fun MaterialThemedButton(
                 ButtonDefaults.buttonColors(
                     containerColor = halftone.selectedChipBg,
                     contentColor = halftone.selectedChipContent,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
+                )
+            halftone != null ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
                 )
             isBotanical ->
                 ButtonDefaults.buttonColors(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isPlain -> plainButtonColors()
             else -> colors
         }
     val border =
@@ -226,10 +236,8 @@ private fun MaterialThemedButton(
             !usesDefaultColors -> null
             isCyber ->
                 BorderStroke(
-                    width = if (enabled) 1.25.dp else 1.dp,
-                    color =
-                        if (enabled) CyberpunkNeonCyan.copy(alpha = 0.85f)
-                        else CyberpunkOutlineVariant,
+                    width = 1.dp,
+                    color = if (enabled) CyberpunkQuietCyan else CyberpunkOutlineVariant,
                 )
             isSnowfall && !isDefault ->
                 BorderStroke(
@@ -238,6 +246,7 @@ private fun MaterialThemedButton(
                 )
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
             isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+            isPlain && !enabled -> plainDisabledBorder()
             halftone != null ->
                 BorderStroke(
                     width = 1.dp,
@@ -256,6 +265,12 @@ private fun MaterialThemedButton(
         content = content,
     )
 }
+
+/** The label of a disabled button in the jellyfish themes: quiet, but still readable. */
+@Composable
+@ReadOnlyComposable
+private fun halftoneDisabledInk(): Color =
+    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
 
 /**
  * A filled button whose fill is the brush of [style], which a Material button cannot have. It is
@@ -340,7 +355,7 @@ fun ThemedOutlinedButton(
                         BorderStroke(
                             width = if (enabled) 1.25.dp else 1.dp,
                             color =
-                                if (enabled) CyberpunkNeonCyan.copy(alpha = 0.88f)
+                                if (enabled) CyberpunkCyan.copy(alpha = 0.62f)
                                 else CyberpunkOutlineVariant,
                         )
                     halftone != null && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
@@ -676,6 +691,8 @@ private fun FilledActionButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isPlain = backdrop is Backdrop.Plain
+    val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
     val colors =
         when {
@@ -690,7 +707,7 @@ private fun FilledActionButton(
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
                     contentColor = style.content,
-                    disabledContainerColor = ChristmasSurfaceContainerHigh,
+                    disabledContainerColor = ChristmasSurfaceLow,
                     disabledContentColor = ChristmasSnowFaint,
                 )
             isCyber ->
@@ -707,6 +724,14 @@ private fun FilledActionButton(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isPlain -> plainButtonColors(style.fill, style.content)
+            halftone != null ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    disabledContentColor = halftoneDisabledInk(),
+                )
             else ->
                 ButtonDefaults.buttonColors(
                     containerColor = style.fill,
@@ -720,6 +745,8 @@ private fun FilledActionButton(
                 isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
                 isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+                isPlain && !enabled -> plainDisabledBorder()
+                halftone != null && !enabled -> BorderStroke(1.dp, halftone.border)
                 else -> null
             }
     Button(
@@ -748,6 +775,26 @@ private fun DrawScope.drawGlow(color: Color, corner: Dp) {
     }
 }
 
+@Composable
+private fun materialSwitchColors(): SwitchColors {
+    val scheme = MaterialTheme.colorScheme
+    return when (val backdrop = AppTheme.chrome.backdrop) {
+        Backdrop.Plain -> plainSwitchColors()
+        is Backdrop.Snowfall ->
+            SwitchDefaults.colors(
+                uncheckedThumbColor = scheme.onSurfaceVariant,
+                uncheckedBorderColor = scheme.outline,
+            )
+        is Backdrop.HalftoneJellyfish ->
+            SwitchDefaults.colors(
+                uncheckedThumbColor = scheme.onSurfaceVariant,
+                uncheckedBorderColor = scheme.outline,
+                disabledCheckedTrackColor = backdrop.texture.border,
+            )
+        else -> SwitchDefaults.colors()
+    }
+}
+
 /** An on/off setting. The retro look has no switches, so there it is a check box. */
 @Composable
 fun ThemedSwitch(
@@ -757,25 +804,19 @@ fun ThemedSwitch(
     enabled: Boolean = true,
 ) {
     when (val panels = AppTheme.chrome.panels) {
-        is PanelStyle.Inked -> {
-            val inks = panels.inks
-            Switch(
-                checked,
-                onCheckedChange,
-                modifier,
-                enabled = enabled,
-                colors =
-                    SwitchDefaults.colors(
-                        checkedThumbColor = inks.panel,
-                        checkedTrackColor = inks.accent,
-                        checkedBorderColor = inks.ink,
-                        uncheckedThumbColor = inks.ink,
-                        uncheckedTrackColor = inks.panel,
-                        uncheckedBorderColor = inks.ink,
-                    ),
-            )
-        }
-        PanelStyle.Material -> Switch(checked, onCheckedChange, modifier, enabled = enabled)
+        is PanelStyle.Inked -> InkedSwitch(checked, onCheckedChange, modifier, enabled, panels.inks)
+        PanelStyle.Material ->
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
+            } else {
+                Switch(
+                    checked,
+                    onCheckedChange,
+                    modifier,
+                    enabled = enabled,
+                    colors = materialSwitchColors(),
+                )
+            }
         PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)
     }
 }
@@ -785,23 +826,17 @@ fun ThemedSwitch(
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material ->
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                modifier = modifier,
-                colors = RadioButtonDefaults.colors(),
-            )
-        is PanelStyle.Inked ->
-            RadioButton(
-                selected = selected,
-                onClick = null,
-                modifier = modifier,
-                colors =
-                    RadioButtonDefaults.colors(
-                        selectedColor = panels.inks.accent,
-                        unselectedColor = panels.inks.ink,
-                    ),
-            )
+            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
+                CyberpunkRadioIndicator(selected, modifier)
+            } else {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    modifier = modifier,
+                    colors = RadioButtonDefaults.colors(),
+                )
+            }
+        is PanelStyle.Inked -> InkedRadioIndicator(selected, modifier, panels.inks)
         PanelStyle.Retro -> RetroRadioIndicator(selected, modifier)
     }
 }
@@ -876,6 +911,37 @@ fun ThemedTextField(
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
     val outlinedColors = outlinedTextFieldColors()
+    val panels = AppTheme.chrome.panels
+    if (panels is PanelStyle.Inked && outlinedColors != null) {
+        InkedTextBox(
+            state = InkedFieldState(value, enabled, isError, singleLine, visualTransformation),
+            slots = InkedFieldSlots(label, placeholder, leadingIcon, trailingIcon, supportingText),
+            inks = panels.inks,
+            shape = effectiveFieldShape(shape),
+            colors = outlinedColors,
+            textStyle = textStyle,
+            modifier = modifier,
+        ) { fieldModifier, style, cursor, interaction, decoration ->
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = fieldModifier,
+                enabled = enabled,
+                readOnly = readOnly,
+                textStyle = style,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                minLines = minLines,
+                visualTransformation = visualTransformation,
+                interactionSource = interaction,
+                cursorBrush = cursor,
+                decorationBox = decoration,
+            )
+        }
+        return
+    }
     if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
@@ -949,6 +1015,7 @@ fun ThemedTextField(
                     container = {
                         Box(
                             Modifier.background(fill, RetroFieldShape)
+                                .retroFieldWell(enabled)
                                 .border(1.dp, edge, RetroFieldShape),
                         )
                     },
@@ -985,6 +1052,37 @@ fun ThemedTextField(
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
     val outlinedColors = outlinedTextFieldColors()
+    val panels = AppTheme.chrome.panels
+    if (panels is PanelStyle.Inked && outlinedColors != null) {
+        InkedTextBox(
+            state = InkedFieldState(value.text, enabled, isError, singleLine, visualTransformation),
+            slots = InkedFieldSlots(label, placeholder, leadingIcon, trailingIcon, supportingText),
+            inks = panels.inks,
+            shape = effectiveFieldShape(shape),
+            colors = outlinedColors,
+            textStyle = textStyle,
+            modifier = modifier,
+        ) { fieldModifier, style, cursor, interaction, decoration ->
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = fieldModifier,
+                enabled = enabled,
+                readOnly = readOnly,
+                textStyle = style,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                minLines = minLines,
+                visualTransformation = visualTransformation,
+                interactionSource = interaction,
+                cursorBrush = cursor,
+                decorationBox = decoration,
+            )
+        }
+        return
+    }
     if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
@@ -1058,6 +1156,7 @@ fun ThemedTextField(
                     container = {
                         Box(
                             Modifier.background(fill, RetroFieldShape)
+                                .retroFieldWell(enabled)
                                 .border(1.dp, edge, RetroFieldShape),
                         )
                     },
@@ -1084,9 +1183,12 @@ private val FieldLabelNotchDepth = 14.dp
  * Fills in behind the floating label of an outlined text box. The notch that the box cuts in its
  * outline for the label is cut out of its fill too, so on a page of another color the page shows
  * through as a patch below the label. This paints the box's [color] there first. It draws nothing
- * for a see-through fill, which has no patch to hide.
+ * for a see-through fill, which has no patch to hide. The outline is [top] below the label's top.
  */
-private fun Modifier.labelNotchBacking(color: Color): Modifier =
+internal fun Modifier.labelNotchBacking(
+    color: Color,
+    top: Dp = FieldLabelTopPadding,
+): Modifier =
     if (color.alpha < 1f) {
         this
     } else {
@@ -1096,7 +1198,7 @@ private fun Modifier.labelNotchBacking(color: Color): Modifier =
             if (width > 0f) {
                 drawRect(
                     color = color,
-                    topLeft = Offset(inset, FieldLabelTopPadding.toPx()),
+                    topLeft = Offset(inset, top.toPx()),
                     size = Size(width, FieldLabelNotchDepth.toPx()),
                 )
             }
@@ -1110,6 +1212,8 @@ private fun effectiveFieldShape(shape: Shape): Shape {
         is Backdrop.CyberCircuit -> CutCornerShape(8.dp)
         is Backdrop.CodeRain -> themedCorner(6.dp)
         is Backdrop.HalftoneJellyfish -> themedCorner(8.dp)
+        is Backdrop.Paper,
+        is Backdrop.Gearwork -> ComicButtonShape
         else -> shape
     }
 }
@@ -1278,7 +1382,7 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorContainerColor = CyberErrorFieldContainer,
                         disabledContainerColor = CyberpunkSurfaceLow,
                         focusedBorderColor = CyberpunkNeonCyan,
-                        unfocusedBorderColor = CyberpunkOutlineVariant,
+                        unfocusedBorderColor = CyberpunkOutline,
                         errorBorderColor = CyberpunkCrimson,
                         focusedLabelColor = CyberpunkCyan,
                         unfocusedLabelColor = CyberpunkInkMuted,
@@ -1343,7 +1447,7 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorSupportingTextColor = scheme.error,
                     )
                 }
-                Backdrop.Plain,
+                Backdrop.Plain -> plainTextFieldColors()
                 is Backdrop.Paper,
                 is Backdrop.Gearwork -> OutlinedTextFieldDefaults.colors()
             }
@@ -1364,6 +1468,7 @@ private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
         errorBorderColor = inks.danger,
         focusedLabelColor = inks.accent,
         unfocusedLabelColor = inks.inkMuted,
+        disabledLabelColor = inks.inkMuted,
         errorLabelColor = inks.danger,
         errorSupportingTextColor = inks.danger,
     )
@@ -1461,7 +1566,13 @@ fun ThemedSegmentedBar(
             val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
             Surface(
                 shape = themedCorner(16.dp),
-                color = halftone?.elevatedSurface ?: MaterialTheme.colorScheme.surfaceContainer,
+                color =
+                    when {
+                        halftone != null -> halftone.elevatedSurface
+                        // A sunken trough, in which the selected tab is the raised white piece.
+                        isDaylight -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        else -> MaterialTheme.colorScheme.surfaceContainer
+                    },
                 border =
                     BorderStroke(
                         1.dp,
@@ -1519,19 +1630,23 @@ fun ThemedSegmentedTab(
                     if (selected) panels.inks.accentPale else Color.Transparent
                 cyberAction != null -> Color.Transparent
                 halftone != null && selected -> halftone.selectedChipBg
+                isDaylight && selected -> Color.White
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
             },
         border =
             when {
                 panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
-                cyberAction != null -> BorderStroke(1.25.dp, CyberpunkNeonCyan.copy(alpha = 0.85f))
+                cyberAction != null -> BorderStroke(1.25.dp, CyberpunkActionEdge)
                 halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
+                AppTheme.chrome.isPlain && selected ->
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                 else -> null
             },
         modifier =
             modifier
                 .height(44.dp)
+                .then(if (selected) Modifier.daylightLift(shape) else Modifier)
                 .then(
                     when (panels) {
                         PanelStyle.Retro -> Modifier.retroTab(selected)

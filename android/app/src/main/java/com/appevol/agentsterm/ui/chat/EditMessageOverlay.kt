@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -763,12 +764,20 @@ private fun EditMessageComposerPill(
                     ComposerMicButton(onClick = callbacks.onStartVoice, compact = true)
                 }
 
+                val isActive = canSend || isSubmitting
+                val sendBrush = composer.sendButtonBrush.takeIf { isActive }
                 val buttonBg =
-                    if (canSend || isSubmitting) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceContainerHighest
+                    when {
+                        sendBrush != null -> Color.Transparent
+                        isActive -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
                 val buttonFg =
-                    if (canSend || isSubmitting) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    when {
+                        sendBrush != null -> Color.White
+                        isActive -> MaterialTheme.colorScheme.onPrimary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    }
 
                 Box(
                     contentAlignment = Alignment.Center,
@@ -786,7 +795,15 @@ private fun EditMessageComposerPill(
                     Surface(
                         shape = composer.actionButtonShape,
                         color = buttonBg,
-                        modifier = Modifier.size(34.dp),
+                        modifier =
+                            Modifier.size(34.dp)
+                                .then(
+                                    if (sendBrush != null) {
+                                        Modifier.background(sendBrush, composer.actionButtonShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,

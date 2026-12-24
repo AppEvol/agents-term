@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
@@ -36,7 +37,7 @@ import kotlin.random.Random
  */
 
 /** The width of the brass frame around steampunk panels and controls. */
-private val BrassFrameWidth = 3.dp
+internal val BrassFrameWidth = 3.dp
 
 /** Polished brass, lit from the top left. */
 internal val BrassBrush =
@@ -52,7 +53,7 @@ private fun panelSheen(top: Float = 0f, bottom: Float = Float.POSITIVE_INFINITY)
         endY = bottom,
     )
 
-private val PanelShadow = SteamInk.copy(alpha = 0.34f)
+internal val PanelShadow = SteamInk.copy(alpha = 0.34f)
 private val PressedShade = SteamInk.copy(alpha = 0.14f)
 
 /** Panels shorter or narrower than this are too small for rivets. */
@@ -121,6 +122,27 @@ internal fun Modifier.brassPanel(
         // The dark line is drawn over the outer edge of the brass.
         .border(1.dp, SteamInk, shape)
         .border(BrassFrameWidth, BrassBrush, shape)
+
+/**
+ * A panel that cannot be pressed: the same size as a [brassPanel], but lying flat, in a tarnished
+ * frame with no sheen, rivets or shadow.
+ */
+internal fun Modifier.tarnishedPanel(shape: Shape, fill: Color, shadow: Dp): Modifier =
+    padding(end = shadow, bottom = shadow)
+        .border(ComicInkWidth, SteamInkFaint.copy(alpha = 0.8f), shape)
+        .background(fill, shape)
+
+/** The riveted brass frame of a [brassPanel], over a card that has a face of its own. */
+internal fun Modifier.rivetedFrame(shape: Shape): Modifier = drawWithCache {
+    val inset = RivetInset.toPx()
+    val radius = RivetRadius.toPx()
+    onDrawWithContent {
+        drawContent()
+        drawCornerRivets(Offset.Zero, size, inset, radius)
+    }
+}
+    .border(1.dp, SteamInk, shape)
+    .border(BrassFrameWidth, BrassBrush, shape)
 
 /** The same panel as [brassPanel], painted straight onto a canvas as a rounded rectangle. */
 internal fun DrawScope.drawBrassPanel(topLeft: Offset, size: Size, corner: Float, fill: Color) {

@@ -1,0 +1,12 @@
+- **Looks polish across all eleven themes** ([PR #566](https://github.com/AppEvol/agents-term/pull/566)):
+  - **Daylight**: a light connect hero drawn in Compose replaces the near-black picture; grey slabs become white cards with hairlines.
+  - **Midnight**: clearer steps between page, panel and card; buttons, switches and the send button share one blue.
+  - **Retro Desktop**: only the title bar keeps the vivid blue (pale drawer header, deeper selected tab); finer bevels and a richer hill-and-sky hero.
+  - **90s Hacking**: framed idle tabs and Notes row; code rain stays clear of the hero copy and page labels.
+  - **Comic**: text boxes, switches, the drawer search button and the skill chip are inked like the panels.
+  - **Steampunk**: a workshop hero and brass automaton of its own; brass-framed text boxes, setup card and switches.
+  - **Christmas**: gold is kept for the hero, selected and primary items; a slimmer garland clears the bar and summary card.
+  - **Garden Tea**: the hero scene clears its title; finer frames and fainter leaves behind text.
+  - **Cyberpunk**: a neon street hero; the full HUD frame is kept for the hero, dialogs and the selected tab; chamfered switches and radio marks.
+  - **Jellyfish Dark and Light**: redrawn jellyfish, a one-line hero title, quiet edge tiles, clearer panel layers and readable disabled buttons.
+  - **Shared**: the message edit overlay's send button matches the composer's. No layout, font or setting changes, and no new running animations.

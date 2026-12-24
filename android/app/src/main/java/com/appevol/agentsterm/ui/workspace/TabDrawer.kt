@@ -99,6 +99,7 @@ import com.appevol.agentsterm.ui.theme.StatusBadgeChrome
 import com.appevol.agentsterm.ui.theme.ThemedCompactActionChip
 import com.appevol.agentsterm.ui.theme.ThemedDrawerActionCard
 import com.appevol.agentsterm.ui.theme.ThemedDrawerTabCard
+import com.appevol.agentsterm.ui.theme.ThemedMiniPanel
 import com.appevol.agentsterm.ui.theme.ThemedPanelHeaderCard
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
@@ -1022,7 +1023,7 @@ private fun DrawerSearchToggleButton(
     onClick: () -> Unit,
 ) {
     val shape = themedCorner(10.dp)
-    Surface(
+    ThemedMiniPanel(
         shape = shape,
         color =
             if (expanded) MaterialTheme.colorScheme.primaryContainer
@@ -1033,11 +1034,8 @@ private fun DrawerSearchToggleButton(
                 if (expanded) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.outlineVariant,
             ),
-        modifier =
-            Modifier.size(38.dp)
-                .clip(shape)
-                .clickable(onClick = onClick)
-                .testTag("drawer_tab_search_toggle"),
+        modifier = Modifier.size(38.dp).testTag("drawer_tab_search_toggle"),
+        onClick = onClick,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(

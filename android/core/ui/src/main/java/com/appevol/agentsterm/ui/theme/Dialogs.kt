@@ -137,7 +137,7 @@ fun ThemedAlertDialog(
                     is Backdrop.CyberCircuit ->
                         Modifier.cyberpunkHudFrame(cut = 12.dp, showTicks = false)
                     is Backdrop.Botanical -> Modifier.porcelainFrame(20.dp)
-                    is Backdrop.Snowfall -> Modifier.gildedSnowFrame(20.dp)
+                    is Backdrop.Snowfall -> Modifier.frostedPineFrame(20.dp)
                     is Backdrop.HalftoneJellyfish ->
                         Modifier.halftoneCardFrame(
                             cornerRadius = themedCornerRadius(16.dp),

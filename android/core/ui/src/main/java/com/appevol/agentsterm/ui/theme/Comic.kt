@@ -59,7 +59,9 @@ internal fun Modifier.inkPanel(
     flat: Boolean = false,
 ): Modifier =
     when (inks.frame) {
-        PanelFrame.BRASS -> brassPanel(shape, fill, pressed, shadow)
+        PanelFrame.BRASS ->
+            if (flat) tarnishedPanel(shape, fill, shadow)
+            else brassPanel(shape, fill, pressed, shadow)
         PanelFrame.INK -> {
             // A flat panel lies on the page: no shadow, and a pencilled outline instead of ink.
             // It keeps the shadow's padding so that it is the same size as a raised one.
@@ -83,7 +85,7 @@ internal fun Modifier.inkPanel(
  */
 internal fun inkBorder(inks: PanelInks, width: Dp = ComicInkWidth): BorderStroke =
     if (inks.frame == PanelFrame.BRASS && width >= ComicInkWidth) {
-        BorderStroke(width, BrassBrush)
+        BorderStroke(BrassFrameWidth, BrassBrush)
     } else {
         BorderStroke(width, inks.outline)
     }

@@ -68,6 +68,7 @@ import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.StripFadeLength
+import com.appevol.agentsterm.ui.theme.ThemedMiniPanel
 import com.appevol.agentsterm.ui.theme.horizontalFadingEdges
 import com.appevol.agentsterm.ui.theme.themedCorner
 
@@ -521,7 +522,7 @@ private fun ActiveSkillChip(
     skill: BuiltInSkill,
     onRemove: () -> Unit,
 ) {
-    Surface(
+    ThemedMiniPanel(
         shape = themedCorner(16.dp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),

@@ -16,17 +16,18 @@ internal val DarkBackground = Color(0xFF0B0F17)
 internal val DarkSurface = Color(0xFF111722)
 internal val DarkSurfaceVariant = Color(0xFF1B2333)
 internal val DarkSurfaceContainerLowest = Color(0xFF070A10)
-internal val DarkSurfaceContainerLow = Color(0xFF111722)
-internal val DarkSurfaceContainer = Color(0xFF171F2E)
-internal val DarkSurfaceContainerHigh = Color(0xFF202A3D)
-internal val DarkSurfaceContainerHighest = Color(0xFF2A364F)
+internal val DarkSurfaceContainerLow = Color(0xFF141C2A)
+internal val DarkSurfaceContainer = Color(0xFF1B2538)
+internal val DarkSurfaceContainerHigh = Color(0xFF243048)
+internal val DarkSurfaceContainerHighest = Color(0xFF2E3C58)
 internal val DarkOnSurface = Color(0xFFE8EEF8)
-internal val DarkOnSurfaceVariant = Color(0xFF9AA8C2)
-internal val DarkOutline = Color(0xFF364461)
-internal val DarkOutlineVariant = Color(0xFF28344B)
+internal val DarkOnSurfaceVariant = Color(0xFFA5B3CC)
+internal val DarkOutline = Color(0xFF4D608A)
+internal val DarkOutlineVariant = Color(0xFF34435F)
 internal val MidnightActionStart = Color(0xFF2F6FEB)
 internal val MidnightActionEnd = Color(0xFF2563EB)
 internal val MidnightActionBorder = Color(0xFF60A5FA)
+internal val MidnightInkDisabled = Color(0xFF8D9BB6)
 internal val DarkPrimaryContainer = Color(0xFF1A3358)
 internal val DarkOnPrimaryContainer = Color(0xFFD6E6FF)
 internal val DarkSecondaryContainer = Color(0xFF2A1F4A)
@@ -44,8 +45,8 @@ internal val LightBackground = Color(0xFFF6F8FC)
 internal val LightSurface = Color(0xFFFFFFFF)
 internal val LightSurfaceVariant = Color(0xFFEEF2F8)
 internal val LightSurfaceContainerLowest = Color(0xFFF1F5F9)
-internal val LightSurfaceContainerLow = Color(0xFFF8FAFC)
-internal val LightSurfaceContainer = Color(0xFFEEF2F7)
+internal val LightSurfaceContainerLow = Color(0xFFF3F6FB)
+internal val LightSurfaceContainer = Color(0xFFFFFFFF)
 internal val LightSurfaceContainerHigh = Color(0xFFE6ECF4)
 internal val LightSurfaceContainerHighest = Color(0xFFD5DFEC)
 internal val LightOnSurface = Color(0xFF0F172A)
@@ -53,6 +54,20 @@ internal val LightOnSurfaceVariant = Color(0xFF475569)
 internal val LightOutline = Color(0xFF94A3B8)
 internal val LightOutlineVariant = Color(0xFFD2DBE6)
 internal val LightError = Color(0xFFDC2626)
+internal val DaylightInkDisabled = Color(0xFF5B6A80)
+internal val DaylightShadow = Color(0xFF3B5B92)
+
+// The drawer's header card fades from white to a wash of the accent.
+internal val DaylightHeaderTop = Color(0xFFFFFFFF)
+internal val DaylightHeaderBottom = Color(0xFFEAF2FF)
+internal val DaylightHeaderEdge = Color(0xFFBFD3F5)
+
+// Connect hero: a glass hex core and circuit traces on a pale ground.
+internal val DaylightHeroGround = Color(0xFFF7FAFF)
+internal val DaylightHeroGroundBlue = Color(0xFFE4EEFF)
+internal val DaylightHeroGroundMint = Color(0xFFDDF5EC)
+internal val DaylightHeroBlue = Color(0xFF3B74E8)
+internal val DaylightHeroEmerald = Color(0xFF10A574)
 
 // Semantic colors tuned for the light palette, where the dark palette's pastels wash out.
 internal val LightInfo = Color(0xFF1D4ED8)
@@ -92,17 +107,17 @@ internal val RetroTitleBarBands =
         0.00f to Color(0xFF0997FF),
         0.08f to Color(0xFF0053EE),
         0.40f to Color(0xFF0050EE),
-        0.88f to Color(0xFF0066FF),
-        0.93f to Color(0xFF0066FF),
-        0.95f to Color(0xFF005BFF),
+        0.88f to Color(0xFF0060F5),
+        0.93f to Color(0xFF0060F5),
+        0.95f to Color(0xFF0057F0),
         0.96f to Color(0xFF003DD7),
         1.00f to Color(0xFF003DD7),
     )
 
 // For thumbnails too small to show the bands.
-internal val RetroTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0066FF))
+internal val RetroTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0060F5))
 internal val RetroTitleTextShadow = Color(0xFF0F1089)
-internal val RetroOnTitleBarMuted = Color(0xFFD6E4FF)
+internal val RetroOnTitleBarMuted = Color(0xFFEAF1FF)
 
 // Caption buttons (minimize, maximize) on the title bar.
 internal val RetroCaptionButtonColors =
@@ -113,6 +128,16 @@ internal val RetroCloseButtonColors =
     listOf(Color(0xFFF1A689), Color(0xFFD5462A), Color(0xFFB02A12))
 internal val RetroWindowFrame = Color(0xFF0855DD)
 internal val RetroWindowFrameEdge = Color(0xFF001EA0)
+
+// The light and shaded sides of the bevel just inside a raised control's border, and the shade
+// along
+// the top of a sunken one.
+internal val RetroBevelLight = Color.White
+internal val RetroBevelShade = Color(0xFFC9C3B2)
+internal val RetroStartBevelLight = Color(0xFF9AD694)
+internal val RetroStartBevelShade = Color(0xFF184A15)
+internal val RetroSunkenShade = Color(0xFF93AEDC)
+internal val RetroFieldShade = Color(0xFFD9E0E8)
 
 // Push buttons: a white-to-warm-grey face inside a navy border.
 internal val RetroButtonBorder = Color(0xFF003C74)
@@ -165,16 +190,29 @@ internal val RetroTabFaceBands =
 internal val RetroTabCapEdge = Color(0xFFE68B2C)
 internal val RetroTabCap = Color(0xFFFFC73C)
 
-// The Explorer task pane: a blue gutter holding pale panels with gradient headers.
-internal val RetroTaskPaneColors = listOf(Color(0xFF7BA2E7), Color(0xFF6375D6))
+// The drawer's header card, after the Explorer task pane: a pale blue panel with navy lettering, so
+// only the title bar is saturated blue. Its status colors are a shade deeper than on white.
 internal val RetroTaskHeaderColors = listOf(Color.White, Color(0xFFC6D3F7))
-internal val RetroTaskHeaderText = Color(0xFF215DC6)
-internal val RetroTaskBody = Color(0xFFD6DFF7)
+internal val RetroTaskHeaderBands =
+    BandedGradient(
+        0.00f to RetroTaskHeaderColors.first(),
+        0.36f to Color(0xFFE6ECFC),
+        1.00f to RetroTaskHeaderColors.last(),
+    )
+internal val RetroTaskHeaderMuted = Color(0xFF3A4C80)
+internal val RetroTaskInfo = Color(0xFF0046C0)
+internal val RetroTaskSuccess = Color(0xFF17610F)
+internal val RetroTaskWarning = Color(0xFF8A4300)
+internal val RetroTaskDanger = Color(0xFFA81B0C)
+internal val RetroTaskIdle = Color(0xFF5F6480)
 
 // The sky and hills of the retro backdrop.
-internal val RetroSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
-internal val RetroFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
-internal val RetroNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
+internal val RetroSkyColors = listOf(Color(0xFF1D58C6), Color(0xFF4A90EA), Color(0xFFC4E2FB))
+internal val RetroRidgeColors = listOf(Color(0xFF6D9CCB), Color(0xFF7FB08F))
+internal val RetroFarHillColors = listOf(Color(0xFF7DBB4A), Color(0xFF3E8A1E))
+internal val RetroNearHillColors = listOf(Color(0xFF93D04C), Color(0xFF3F8F1D))
+internal val RetroHillSunlight = Color(0xFFDDF08A)
+internal val RetroHillShadow = Color(0xFF1F5E1A)
 
 // The marquee progress bar's green blocks.
 internal val RetroProgressBorder = Color(0xFF686868)
@@ -191,17 +229,19 @@ internal val RetroProgressBands =
     )
 
 // The tab drawer: white cards with a warm edge on the beige pane, pale green once finished, and a
-// glossy blue bar under the selected one.
+// deep selection-blue bar under the selected one, calmer than the title bar.
 internal val RetroCardBorder = Color(0xFFC3BEA6)
 internal val RetroCardFinished = Color(0xFFE5F1DA)
 internal val RetroCardFinishedBorder = Color(0xFFA6C996)
+internal val RetroSelectedRow = Color(0xFF2655A4)
 internal val RetroSelectedRowBands =
     BandedGradient(
-        0.00f to Color(0xFF5A9BF5),
-        0.06f to Color(0xFF2E73EA),
-        0.50f to Color(0xFF1A5EDD),
-        1.00f to Color(0xFF0C47C0),
+        0.00f to Color(0xFF3566B5),
+        0.12f to RetroSelectedRow,
+        1.00f to Color(0xFF1C4388),
     )
+internal val RetroSelectedRowBevelLight = Color(0xFF86AEEA)
+internal val RetroSelectedRowBevelShade = Color(0xFF173A78)
 
 // Status colors that stay readable on the blue title bar.
 internal val RetroTitleInfo = Color(0xFFBFDCFF)
@@ -234,6 +274,7 @@ internal val Hacking90sOutlineVariant = Color(0xFF1C3A26)
 internal val Hacking90sGreenContainer = Color(0xFF0F4423)
 internal val Hacking90sGreenContainerDim = Color(0xFF143320)
 internal val Hacking90sOnGreenContainer = Color(0xFFC9F7D3)
+internal val Hacking90sOnGreenContainerMuted = Color(0xFFA3C7AE)
 internal val Hacking90sGreenDeep = Color(0xFF1B8A3E)
 
 // "New tab" is a dark key with a lit green edge rather than a solid green block.
@@ -259,11 +300,14 @@ internal val ComicMustardDeep = Color(0xFFDD8E1F)
 internal val ComicTeal = Color(0xFF8FCFC4)
 internal val ComicTealPale = Color(0xFFC4E4DA)
 internal val ComicTealDeep = Color(0xFF1F6B5C)
-internal val ComicRed = Color(0xFFD5452F)
+internal val ComicRed = Color(0xFFC0392B)
 internal val ComicBlue = Color(0xFF2456C4)
 internal val ComicOrange = Color(0xFFE8892B)
+
+/** Warnings are lettered in this: [ComicOrange] is too pale to read on the paper. */
+internal val ComicAmberInk = Color(0xFFA84C08)
 internal val ComicPurple = Color(0xFF6B4BA3)
-internal val ComicGreen = Color(0xFF2E9E5B)
+internal val ComicGreen = Color(0xFF23783F)
 
 // The sky behind the title bars, and the clouds in it.
 internal val ComicSky = Color(0xFF9AD6CF)
@@ -287,15 +331,18 @@ internal val SteamCopper = Color(0xFFB5622E)
 internal val SteamVerdigris = Color(0xFF5FB3A8)
 internal val SteamVerdigrisPale = Color(0xFFBFE0D2)
 internal val SteamVerdigrisDeep = Color(0xFF165A56)
-internal val SteamRed = Color(0xFFB93A26)
+internal val SteamRed = Color(0xFFA32E1C)
 internal val SteamBlue = Color(0xFF2459B8)
 internal val SteamOrange = Color(0xFFD9772A)
-internal val SteamPurple = Color(0xFF6A4A9C)
-internal val SteamGreen = Color(0xFF2E8B4E)
 
-// The sky behind the title bars, and the clouds in it.
-internal val SteamSky = Color(0xFF8EC3E6)
-internal val SteamSkyDeep = Color(0xFF5E9FD0)
+/** Warnings are lettered in this: [SteamOrange] is too pale to read on the parchment. */
+internal val SteamAmberInk = Color(0xFF984808)
+internal val SteamPurple = Color(0xFF6A4A9C)
+internal val SteamGreen = Color(0xFF246E3D)
+
+// The evening sky behind the title bars and the workshop's window, and the clouds in it.
+internal val SteamSky = Color(0xFFEBC27E)
+internal val SteamSkyDeep = Color(0xFFD29556)
 internal val SteamCloud = Color(0xFFFFF6E3)
 
 // Cyberpunk: Neo-Tokyo obsidian night with chamfered slate-violet panels, electric cyan primary
@@ -342,29 +389,34 @@ internal val CyberpunkBarBottom = Color(0xFF080A17)
 internal val CyberpunkHeaderTop = Color(0xFF11152E)
 internal val CyberpunkHeaderBottom = Color(0xFF0B0E20)
 internal val CyberpunkTrace = Color(0xFF3C4B80)
-internal val CyberpunkSkyTop = Color(0xFF070917)
-internal val CyberpunkSkyMid = Color(0xFF141538)
-internal val CyberpunkSkyHorizon = Color(0xFF2A1645)
-internal val CyberpunkTowerFar = Color(0xFF10132E)
-internal val CyberpunkTowerMid = Color(0xFF15193B)
-internal val CyberpunkTowerNear = Color(0xFF0B0D22)
+internal val CyberpunkSkyTop = Color(0xFF060818)
+internal val CyberpunkSkyMid = Color(0xFF17164A)
+internal val CyberpunkSkyHorizon = Color(0xFF6A2478)
 internal val CyberpunkSignAmber = Color(0xFFFFB830)
 internal val CyberpunkHeroBadgeBg = Color(0xFF291433)
 internal val CyberpunkHeroBadgeBorder = Color(0xFFFF2A85)
 
+// Quiet HUD lines: panels, controls and fields that should not compete with the neon frames.
+internal val CyberpunkQuietLine = Color(0xFF3D4873)
+internal val CyberpunkQuietCyan = Color(0xFF17798F)
+internal val CyberpunkActionEdge = Color(0x99F0A8FF)
+internal val CyberpunkSwitchTrackOn = Color(0xFF0C3D50)
+internal val CyberpunkSelectedRowStart = Color(0xFF47153B)
+internal val CyberpunkSelectedRowEnd = Color(0xFF1A2550)
+
 // Christmas: an evergreen winter night lit by candlelight gold, holly crimson, and soft snow.
-internal val ChristmasNight = Color(0xFF07130D)
+internal val ChristmasNight = Color(0xFF06140E)
 internal val ChristmasSurface = Color(0xFF0B1C13)
 internal val ChristmasSurfaceLowest = Color(0xFF040D08)
 internal val ChristmasSurfaceLow = Color(0xFF0F2319)
-internal val ChristmasSurfaceContainer = Color(0xFF132B1F)
-internal val ChristmasSurfaceContainerHigh = Color(0xFF1A3829)
-internal val ChristmasSurfaceContainerHighest = Color(0xFF234735)
+internal val ChristmasSurfaceContainer = Color(0xFF173526)
+internal val ChristmasSurfaceContainerHigh = Color(0xFF1F4331)
+internal val ChristmasSurfaceContainerHighest = Color(0xFF29523E)
 internal val ChristmasOutline = Color(0xFF537B63)
-internal val ChristmasOutlineVariant = Color(0xFF2B503C)
+internal val ChristmasOutlineVariant = Color(0xFF346049)
 internal val ChristmasSnow = Color(0xFFF6F1E3)
 internal val ChristmasSnowMuted = Color(0xFFBBD0C1)
-internal val ChristmasSnowFaint = Color(0xFF83A18E)
+internal val ChristmasSnowFaint = Color(0xFF8FAD9A)
 internal val ChristmasGold = Color(0xFFF5C85B)
 internal val ChristmasOnGold = Color(0xFF241600)
 internal val ChristmasCrimsonContainer = Color(0xFF5C1922)
@@ -445,6 +497,7 @@ internal val GardenTeaSage = Color(0xFF4E664B)
 internal val GardenTeaOnSage = Color(0xFFFFFDF8)
 internal val GardenTeaRoseBlush = Color(0xFFE9CED0)
 internal val GardenTeaOnRoseBlush = Color(0xFF3A1B20)
+internal val GardenTeaOnRoseBlushMuted = Color(0xFF58363C)
 internal val GardenTeaRosewood = Color(0xFF8C464F)
 internal val GardenTeaOnRosewood = Color(0xFFFFFDF8)
 internal val GardenTeaRoseBlushChip = Color(0xFFEBD1D3)
@@ -521,17 +574,17 @@ internal val GardenTeaHeroChinaTrim = Color(0xFF9A7B62)
 internal val HalftoneJellyfishDarkBg = Color(0xFF08071B)
 internal val HalftoneJellyfishDarkSurface = Color(0xFF0B0924)
 internal val HalftoneJellyfishDarkSurfaceLowest = Color(0xFF050413)
-internal val HalftoneJellyfishDarkSurfaceLow = Color(0xFF0D0B28)
-internal val HalftoneJellyfishDarkSurfaceContainer = Color(0xFF110E30)
-internal val HalftoneJellyfishDarkSurfaceContainerHigh = Color(0xFF181442)
-internal val HalftoneJellyfishDarkSurfaceContainerHighest = Color(0xFF211B54)
+internal val HalftoneJellyfishDarkSurfaceLow = Color(0xFF110E30)
+internal val HalftoneJellyfishDarkSurfaceContainer = Color(0xFF191543)
+internal val HalftoneJellyfishDarkSurfaceContainerHigh = Color(0xFF221C56)
+internal val HalftoneJellyfishDarkSurfaceContainerHighest = Color(0xFF2B2368)
 internal val HalftoneJellyfishDarkInk = Color(0xFFF0ECFF)
 internal val HalftoneJellyfishDarkInkMuted = Color(0xFFB3A6DC)
 internal val HalftoneJellyfishDarkInkFaint = Color(0xFF8D80BA)
 
 internal val HalftoneJellyfishDarkPrimary = Color(0xFFC6B2F5)
 internal val HalftoneJellyfishDarkOnPrimary = Color(0xFF0D0624)
-internal val HalftoneJellyfishDarkPrimaryContainer = Color(0xFF271B5C)
+internal val HalftoneJellyfishDarkPrimaryContainer = Color(0xFF32246F)
 internal val HalftoneJellyfishDarkOnPrimaryContainer = Color(0xFFEDE6FF)
 internal val HalftoneJellyfishDarkSecondary = Color(0xFFB99EFF)
 internal val HalftoneJellyfishDarkOnSecondary = Color(0xFF140933)
@@ -540,7 +593,7 @@ internal val HalftoneJellyfishDarkOnSecondaryContainer = Color(0xFFECE4FF)
 internal val HalftoneJellyfishDarkTertiary = Color(0xFF5EEAD4)
 internal val HalftoneJellyfishDarkOnTertiary = Color(0xFF042420)
 internal val HalftoneJellyfishDarkOutline = Color(0xFF5B4C96)
-internal val HalftoneJellyfishDarkOutlineVariant = Color(0xFF2D235C)
+internal val HalftoneJellyfishDarkOutlineVariant = Color(0xFF3A2F74)
 internal val HalftoneJellyfishDarkInverseSurface = Color(0xFFECE6FF)
 internal val HalftoneJellyfishDarkInverseOnSurface = Color(0xFF0D0624)
 
@@ -558,14 +611,14 @@ internal val HalftoneJellyfishDarkAccent = Color(0xFFF0ABFC)
 
 internal val HalftoneJellyfishDarkBarTop = Color(0xFF0C0926)
 internal val HalftoneJellyfishDarkBarBottom = Color(0xFF070618)
-internal val HalftoneJellyfishDarkHeaderTop = Color(0xFF120E36)
-internal val HalftoneJellyfishDarkHeaderBottom = Color(0xFF0B0822)
-internal val HalftoneJellyfishDarkBorder = Color(0x467C4CE8)
-internal val HalftoneJellyfishDarkBorderStrong = Color(0x6BB99EFF)
+internal val HalftoneJellyfishDarkHeaderTop = Color(0xFF241C5A)
+internal val HalftoneJellyfishDarkHeaderBottom = Color(0xFF17123E)
+internal val HalftoneJellyfishDarkBorder = Color(0x668B63EC)
+internal val HalftoneJellyfishDarkBorderStrong = Color(0x85B99EFF)
 internal val HalftoneJellyfishDarkGlow = Color(0x487C4CE8)
-internal val HalftoneJellyfishDarkSelectedChipBg = Color(0xFF2A1D66)
+internal val HalftoneJellyfishDarkSelectedChipBg = Color(0xFF3D2A8C)
 internal val HalftoneJellyfishDarkSelectedChipContent = Color(0xFFEDE6FF)
-internal val HalftoneJellyfishDarkHeroBadgeBg = Color(0xFF241857)
+internal val HalftoneJellyfishDarkHeroBadgeBg = Color(0xFF2B1E66)
 internal val HalftoneJellyfishDarkHeroBadgeText = Color(0xFFEDE6FF)
 internal val HalftoneJellyfishDarkHeroSubtitle = Color(0xFFC2B6EC)
 internal val HalftoneJellyfishDarkNumeralOnDark = Color(0xFFDFD4FF)
@@ -589,14 +642,15 @@ internal val HalftoneJellyfishDarkTileRamp =
         Color(0xFFC8B5F5),
     )
 
-// Light ("Porcelain White & Deep Violet"): crisp white porcelain with deep ultraviolet ink.
-internal val HalftoneJellyfishLightBg = Color(0xFFFFFFFF)
+// Light ("Porcelain White & Deep Violet"): white porcelain panels on a pale lavender page, with
+// deep ultraviolet ink.
+internal val HalftoneJellyfishLightBg = Color(0xFFF5F2FC)
 internal val HalftoneJellyfishLightSurface = Color(0xFFFFFFFF)
 internal val HalftoneJellyfishLightSurfaceLowest = Color(0xFFFFFFFF)
-internal val HalftoneJellyfishLightSurfaceLow = Color(0xFFFAF8FF)
-internal val HalftoneJellyfishLightSurfaceContainer = Color(0xFFF5F1FD)
-internal val HalftoneJellyfishLightSurfaceContainerHigh = Color(0xFFEFEAFC)
-internal val HalftoneJellyfishLightSurfaceContainerHighest = Color(0xFFE5DCFA)
+internal val HalftoneJellyfishLightSurfaceLow = Color(0xFFFBFAFF)
+internal val HalftoneJellyfishLightSurfaceContainer = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightSurfaceContainerHigh = Color(0xFFECE6FA)
+internal val HalftoneJellyfishLightSurfaceContainerHighest = Color(0xFFE1D8F7)
 internal val HalftoneJellyfishLightInk = Color(0xFF170C36)
 internal val HalftoneJellyfishLightInkMuted = Color(0xFF4F426E)
 internal val HalftoneJellyfishLightInkFaint = Color(0xFF665787)
@@ -627,14 +681,14 @@ internal val HalftoneJellyfishLightOnWarning = Color(0xFFFFFFFF)
 internal val HalftoneJellyfishLightDanger = Color(0xFFB22B24)
 internal val HalftoneJellyfishLightAccent = Color(0xFF8A1D70)
 
-internal val HalftoneJellyfishLightBarTop = Color(0xFFF8F6FE)
-internal val HalftoneJellyfishLightBarBottom = Color(0xFFF1ECFD)
-internal val HalftoneJellyfishLightHeaderTop = Color(0xFFF4EFFD)
-internal val HalftoneJellyfishLightHeaderBottom = Color(0xFFEBE4FC)
-internal val HalftoneJellyfishLightBorder = Color(0x7AC4AFF5)
+internal val HalftoneJellyfishLightBarTop = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightBarBottom = Color(0xFFF7F4FE)
+internal val HalftoneJellyfishLightHeaderTop = Color(0xFFFFFFFF)
+internal val HalftoneJellyfishLightHeaderBottom = Color(0xFFF0EAFD)
+internal val HalftoneJellyfishLightBorder = Color(0xB8BCA6EE)
 internal val HalftoneJellyfishLightBorderStrong = Color(0x6B491FB0)
 internal val HalftoneJellyfishLightGlow = Color(0x287C4CE8)
-internal val HalftoneJellyfishLightSelectedChipBg = Color(0xFFE5DCFA)
+internal val HalftoneJellyfishLightSelectedChipBg = Color(0xFFDDD0FA)
 internal val HalftoneJellyfishLightSelectedChipContent = Color(0xFF240B5C)
 internal val HalftoneJellyfishLightHeroBadgeBg = Color(0xFFEFEAFC)
 internal val HalftoneJellyfishLightHeroBadgeText = Color(0xFF240B5C)

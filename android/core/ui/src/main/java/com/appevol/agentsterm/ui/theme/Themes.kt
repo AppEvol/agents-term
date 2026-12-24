@@ -449,8 +449,8 @@ private val ComicSemantic =
     SemanticColors(
         info = ComicGreen,
         success = ComicBlue,
-        warning = ComicOrange,
-        onWarning = ComicInk,
+        warning = ComicAmberInk,
+        onWarning = ComicPaperLight,
         danger = ComicRed,
         accent = ComicPurple,
         idle = ComicInkFaint,
@@ -461,8 +461,8 @@ private val SteampunkSemantic =
     SemanticColors(
         info = SteamGreen,
         success = SteamBlue,
-        warning = SteamOrange,
-        onWarning = SteamInk,
+        warning = SteamAmberInk,
+        onWarning = SteamParchmentLight,
         danger = SteamRed,
         accent = SteamPurple,
         idle = SteamInkFaint,
@@ -668,12 +668,16 @@ internal val MidnightTheme =
         colors = MidnightSemantic,
         chrome =
             MidnightFlatChrome.copy(
+                panelHeader =
+                    MidnightFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(DarkSurfaceContainerHigh, DarkSurfaceContainer),
+                            ),
+                    ),
                 primaryAction =
                     PrimaryActionStyle.Brushed(
-                        brush =
-                            Brush.horizontalGradient(
-                                listOf(MidnightActionStart, MidnightActionEnd),
-                            ),
+                        brush = MidnightActionBrush,
                         content = Color.White,
                         fill = MidnightActionStart,
                         border = MidnightActionBorder.copy(alpha = 0.35f),
@@ -684,6 +688,14 @@ internal val MidnightTheme =
         terminalPalette = TerminalThemePalette.Midnight,
     )
 
+private val DaylightFlatChrome =
+    flatChrome(
+        DaylightColors,
+        DaylightSemantic,
+        isDark = false,
+        titleBarDivider = LightOutlineVariant,
+    )
+
 internal val DaylightTheme =
     AppThemeSpec(
         id = AppThemeId.DAYLIGHT,
@@ -691,15 +703,35 @@ internal val DaylightTheme =
         colorScheme = DaylightColors,
         colors = DaylightSemantic,
         chrome =
-            flatChrome(
-                DaylightColors,
-                DaylightSemantic,
-                isDark = false,
-                titleBarDivider = LightOutlineVariant,
+            DaylightFlatChrome.copy(
+                panelHeader =
+                    DaylightFlatChrome.panelHeader.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(DaylightHeaderTop, DaylightHeaderBottom),
+                            ),
+                    ),
             ),
         typography = AgentsTermTypography,
         shapes = RoundedShapes,
         terminalPalette = TerminalThemePalette.Daylight,
+    )
+
+// The drawer's header card, like a panel of the Explorer task pane.
+private val RetroTaskHeader =
+    BarStyle(
+        background = Brush.verticalGradient(RetroTaskHeaderColors),
+        bands = RetroTaskHeaderBands,
+        content = RetroNavy,
+        mutedContent = RetroTaskHeaderMuted,
+        semantic =
+            RetroSemantic.copy(
+                info = RetroTaskInfo,
+                success = RetroTaskSuccess,
+                warning = RetroTaskWarning,
+                danger = RetroTaskDanger,
+                idle = RetroTaskIdle,
+            ),
     )
 
 internal val RetroDesktopTheme =
@@ -712,7 +744,7 @@ internal val RetroDesktopTheme =
             ChromeStyle(
                 titleBar = RetroBar,
                 panels = PanelStyle.Retro,
-                // The retro look's blue selection bar, with the gloss of its title bars.
+                // The retro look's blue selection bar, deeper and flatter than its title bars.
                 selectedRow =
                     BarStyle(
                         background = SolidColor(RetroSelection),
@@ -721,7 +753,7 @@ internal val RetroDesktopTheme =
                         mutedContent = RetroOnTitleBarMuted,
                         semantic = RetroTitleBarSemantic,
                     ),
-                panelHeader = RetroBar,
+                panelHeader = RetroTaskHeader,
                 // The green of the Start button.
                 primaryAction =
                     PrimaryActionStyle.Solid(fill = RetroStartGreen, content = Color.White),
@@ -900,7 +932,7 @@ internal val SteampunkTheme =
         colors = SteampunkSemantic,
         chrome =
             ChromeStyle(
-                // An open sky with an airship in it, over a brass-framed plate that holds the
+                // An evening sky with an airship in it, over a brass-framed plate that holds the
                 // title.
                 titleBar =
                     SteampunkPanelBar.copy(
@@ -994,7 +1026,7 @@ internal val CyberpunkTheme =
                             ),
                         content = Color.White,
                         fill = CyberpunkActionStart,
-                        border = CyberpunkNeonCyan.copy(alpha = 0.85f),
+                        border = CyberpunkActionEdge,
                     ),
                 maxCorner = CyberpunkMaxCut,
                 backdrop =
@@ -1038,7 +1070,7 @@ internal val ChristmasTheme =
                         garland =
                             GarlandTrim(
                                 bulbs = ChristmasGarlandBulbs,
-                                accentEdge = ChristmasGold.copy(alpha = 0.45f),
+                                accentEdge = ChristmasGold.copy(alpha = 0.28f),
                             ),
                     ),
                 panelHeader =
@@ -1224,7 +1256,7 @@ internal val HalftoneJellyfishDarkTheme =
                             elevatedSurface = HalftoneJellyfishDarkSurfaceContainer,
                             selectedChipBg = HalftoneJellyfishDarkSelectedChipBg,
                             selectedChipContent = HalftoneJellyfishDarkSelectedChipContent,
-                            heroBackground = HalftoneJellyfishDarkBg,
+                            heroBackground = HalftoneJellyfishDarkSurfaceLow,
                             heroBadgeBg = HalftoneJellyfishDarkHeroBadgeBg,
                             heroBadgeText = HalftoneJellyfishDarkHeroBadgeText,
                             heroTitle = HalftoneJellyfishDarkInk,
@@ -1311,10 +1343,10 @@ internal val HalftoneJellyfishLightTheme =
                             glow = HalftoneJellyfishLightGlow,
                             border = HalftoneJellyfishLightBorder,
                             borderStrong = HalftoneJellyfishLightBorderStrong,
-                            elevatedSurface = HalftoneJellyfishLightSurfaceLow,
+                            elevatedSurface = HalftoneJellyfishLightSurfaceLowest,
                             selectedChipBg = HalftoneJellyfishLightSelectedChipBg,
                             selectedChipContent = HalftoneJellyfishLightSelectedChipContent,
-                            heroBackground = HalftoneJellyfishLightBg,
+                            heroBackground = HalftoneJellyfishLightSurfaceLowest,
                             heroBadgeBg = HalftoneJellyfishLightHeroBadgeBg,
                             heroBadgeText = HalftoneJellyfishLightHeroBadgeText,
                             heroTitle = HalftoneJellyfishLightInk,

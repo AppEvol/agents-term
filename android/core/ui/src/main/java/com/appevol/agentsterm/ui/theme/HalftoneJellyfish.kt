@@ -41,12 +41,12 @@ import kotlin.random.Random
 
 /*
  * Halftone Jellyfish procedural artwork adapted from the MIT-licensed
- * artem-kaseka/halftone-nature-theme aesthetic: narrow edge-anchored 3-column halftone numeral
- * strips drifting in calm staggered waves, a glowing dual-jellyfish hero rendered on a uniform
- * square halftone grid with rotated -90° JetBrains Mono luminance numerals, square-pixel bar trim,
- * and corner-accented card frames. All static ramps, layouts, and buffers are cached inside
- * drawWithCache so the 24fps draw-phase animations allocate zero objects and start
- * deterministically at t = 0f for golden tests.
+ * artem-kaseka/halftone-nature-theme aesthetic: faint halftone swells that hug the screen edges
+ * inside the content gutter, a glowing pair of jellyfish rendered on a uniform square halftone
+ * grid whose tiles grow with luminance and carry rotated -90° JetBrains Mono numerals where they are
+ * large enough to read, square-pixel bar trim, and corner-accented card frames. All static ramps,
+ * layouts, and buffers are cached inside drawWithCache so the 24fps draw-phase animations allocate
+ * zero objects and start deterministically at t = 0f for golden tests.
  */
 
 private const val TWO_PI = (2.0 * PI).toFloat()
@@ -54,32 +54,47 @@ private const val RAMP_MIN_INTENSITY = 12f
 private const val RAMP_MAX_INTENSITY = 92f
 private const val MARGIN_RAMP_MAX = 82f
 private const val DARK_SPECULAR_THRESHOLD = 90
-private const val SMALL_TILE_THRESHOLD = 19
-private const val NUMERAL_MIN_INTENSITY = 19
+private const val NUMERAL_MIN_INTENSITY = 44
+private const val MIN_VISIBLE_INTENSITY = 10
 private const val MAX_INTENSITY = 99
 private const val INTENSITY_SLOTS = 100
 
-private const val MARGIN_PITCH_DP = 11f
-private const val MARGIN_TILE_FRAC = 0.88f
+// Tiles grow from a speck to a full cell over the first part of the intensity range.
+private const val TILE_MIN_SCALE = 0.37f
+private const val TILE_FULL_INTENSITY = 48f
+
+private const val MARGIN_PITCH_DP = 8f
+private const val MARGIN_TILE_FRAC = 0.84f
 private const val MARGIN_FIELD_HEIGHT_DP = 960f
 private const val MARGIN_GROUP_COUNT = 6
 private const val MARGIN_WAVE_ROWS = 28f
 private const val MARGIN_CYCLE_SECONDS = 4.8f
-private const val MARGIN_SWAY_DP = 4.0f
+private const val MARGIN_SWAY_DP = 2.0f
 private const val MARGIN_FPS = 24f
-private const val MARGIN_OPACITY_DARK = 0.56f
-private const val MARGIN_OPACITY_LIGHT = 0.46f
-private const val MARGIN_NUMERAL_SCALE = 0.45f
-private const val MARGIN_SEED = 7071
+private const val MARGIN_OPACITY_DARK = 0.42f
+private const val MARGIN_OPACITY_LIGHT = 0.36f
+private const val MARGIN_NUMERAL_SCALE = 0.50f
 
-private const val HERO_GRID_ROWS = 28
-private const val HERO_TILE_FRAC = 0.89f
+// Swells of tiles along each edge, separated by open water. The inner column is a trail of specks
+// that ends before the 12dp content gutter does.
+private const val MARGIN_SWELL_ROWS = 26f
+private const val MARGIN_SWELL_FLOOR = 0.30f
+private const val MARGIN_OUTER_X_DP = 4.5f
+private const val MARGIN_INNER_X_DP = 10.4f
+private const val MARGIN_INNER_MAX_INTENSITY = 17
+
+private const val HERO_GRID_ROWS = 36
+private const val HERO_TILE_FRAC = 0.92f
 private const val HERO_FPS = 24f
 private const val HERO_CYCLE_SECONDS = 4.4f
-private const val HERO_MIN_X_FRAC = 0.50f
+private const val HERO_MIN_X_FRAC = 0.60f
 private const val HERO_NUMERAL_SCALE = 0.46f
-private const val HERO_SPORE_COUNT = 24
+private const val HERO_SPORE_COUNT = 9
 private const val HERO_SEED = 4242
+
+// Both jellyfish lean the same way, and their tentacles trail behind to the lower right.
+private const val MAIN_TILT = -0.20f
+private const val COMPANION_TILT = -0.34f
 
 private const val DRAWER_GRID_ROWS = 28
 private const val DRAWER_MIN_CELL_DP = 5.5f
@@ -89,7 +104,7 @@ private const val DRAWER_MIN_HEIGHT_DP = 96f
 private const val DRAWER_FULL_ALPHA_HEIGHT_DP = 136f
 private const val DRAWER_MAX_SCENE_HEIGHT_DP = 290f
 private const val DRAWER_SCENE_HEIGHT_WIDTH_RATIO = 1.15f
-private const val DRAWER_SPORE_COUNT = 22
+private const val DRAWER_SPORE_COUNT = 12
 private const val DRAWER_SEED = 5353
 
 private class MarginTile(
@@ -105,9 +120,9 @@ private class TentacleSpec(
     val lengthNorm: Float,
     val freq: Float,
     val ampFrac: Float,
-    val speed: Float,
     val phase: Float,
     val widthCells: Float,
+    val energy: Float,
 )
 
 private class SporeSpec(
@@ -129,7 +144,8 @@ private class TilePalette(
     val texture: HalftoneJellyfishTexture,
     val rampColors: Array<Color>,
     val numerals: Array<TextLayoutResult?>,
-    val tileFrac: Float,
+    /** Side of a tile as a fraction of its cell, by intensity. */
+    val tileFracs: FloatArray,
 )
 
 private class BellPose(
@@ -144,13 +160,16 @@ private class BellPose(
 private class BellSpec(
     val pose: BellPose,
     val phaseOffset: Float,
-    val intensityScale: Float,
     val tentacleMaxLen: Float,
     val spreadX: Float,
     val driftBiasX: Float,
     val tentacles: Array<TentacleSpec>,
-    val tentacleX: FloatArray,
-)
+) {
+    // Where each tentacle crosses the row being drawn; reused so that drawing allocates nothing.
+    val rowX = FloatArray(tentacles.size)
+    val rowWidth = FloatArray(tentacles.size)
+    val rowEnergy = FloatArray(tentacles.size)
+}
 
 private class HeroGrid(
     val w: Float,
@@ -218,20 +237,24 @@ private class CachedDrawerJellyfish(
     }
 }
 
+/** Long hair-thin tentacles around three thick oral arms, which are shorter and brighter. */
 private val MainTentacles =
     arrayOf(
-        TentacleSpec(-0.80f, 0.58f, 5.0f, 0.14f, 1.0f, 0.2f, 0.52f),
-        TentacleSpec(-0.42f, 0.92f, 4.4f, 0.15f, 1.0f, 1.4f, 0.68f),
-        TentacleSpec(-0.02f, 1.00f, 4.1f, 0.13f, 1.0f, 2.5f, 0.72f),
-        TentacleSpec(0.36f, 0.84f, 4.7f, 0.15f, 1.0f, 0.9f, 0.64f),
-        TentacleSpec(0.76f, 0.64f, 5.3f, 0.13f, 1.0f, 3.0f, 0.50f),
+        TentacleSpec(-0.86f, 0.62f, 5.2f, 0.10f, 0.2f, 0.42f, 46f),
+        TentacleSpec(-0.60f, 0.88f, 4.6f, 0.12f, 1.4f, 0.46f, 54f),
+        TentacleSpec(-0.24f, 0.62f, 6.2f, 0.10f, 2.6f, 1.05f, 74f),
+        TentacleSpec(0.06f, 0.74f, 5.6f, 0.11f, 0.7f, 1.15f, 80f),
+        TentacleSpec(0.34f, 0.56f, 6.4f, 0.10f, 3.6f, 1.00f, 70f),
+        TentacleSpec(0.62f, 1.00f, 4.3f, 0.12f, 2.2f, 0.46f, 54f),
+        TentacleSpec(0.88f, 0.74f, 4.9f, 0.10f, 3.3f, 0.42f, 46f),
     )
 
 private val CompanionTentacles =
     arrayOf(
-        TentacleSpec(-0.56f, 0.72f, 4.6f, 0.16f, 1.0f, 1.2f, 0.50f),
-        TentacleSpec(0.04f, 1.00f, 4.1f, 0.18f, 1.0f, 2.4f, 0.58f),
-        TentacleSpec(0.60f, 0.66f, 4.9f, 0.14f, 1.0f, 0.5f, 0.48f),
+        TentacleSpec(-0.74f, 0.70f, 4.8f, 0.14f, 1.2f, 0.42f, 46f),
+        TentacleSpec(-0.12f, 0.66f, 5.6f, 0.12f, 2.4f, 0.85f, 70f),
+        TentacleSpec(0.24f, 1.00f, 4.4f, 0.14f, 0.4f, 0.60f, 58f),
+        TentacleSpec(0.76f, 0.80f, 4.9f, 0.12f, 1.9f, 0.42f, 46f),
     )
 
 @Composable
@@ -292,6 +315,12 @@ private fun buildRampLookup(
     maxIntensity: Float,
 ): Array<Color> = Array(INTENSITY_SLOTS) { i -> rampColorFor(texture, i, maxIntensity) }
 
+private fun buildTileFracs(maxFrac: Float): FloatArray =
+    FloatArray(INTENSITY_SLOTS) { i ->
+        val growth = (i - MIN_VISIBLE_INTENSITY) / (TILE_FULL_INTENSITY - MIN_VISIBLE_INTENSITY)
+        maxFrac * (TILE_MIN_SCALE + (1f - TILE_MIN_SCALE) * growth.coerceIn(0f, 1f))
+    }
+
 private fun buildNumeralLayouts(
     measurer: TextMeasurer,
     density: Density,
@@ -331,13 +360,7 @@ private fun DrawScope.drawHalftoneTile(
     if (alpha <= 0.01f || intensity <= 0) return
     val clamped = intensity.coerceIn(0, MAX_INTENSITY)
     val color = palette.rampColors[clamped]
-    if (clamped < SMALL_TILE_THRESHOLD) {
-        val frac = 0.32f + 0.40f * (clamped / SMALL_TILE_THRESHOLD.toFloat())
-        val side = cellPitch * frac
-        drawRect(color, Offset(cx - side * 0.5f, cy - side * 0.5f), Size(side, side), alpha = alpha)
-        return
-    }
-    val side = cellPitch * palette.tileFrac
+    val side = cellPitch * palette.tileFracs[clamped]
     val half = side * 0.5f
     drawRect(color, Offset(cx - half, cy - half), Size(side, side), alpha = alpha)
     val layout = palette.numerals[clamped] ?: return
@@ -352,44 +375,27 @@ private fun DrawScope.drawHalftoneTile(
     }
 }
 
-private fun buildMarginTilesForSide(
-    rows: Int,
-    rightSide: Boolean,
-    random: Random,
-): List<MarginTile> {
-    val sideOffset = if (rightSide) 2.1f else 0f
-    val groupOffset = if (rightSide) 3 else 0
+private fun buildMarginTiles(rows: Int): Array<MarginTile> {
     val tiles = ArrayList<MarginTile>(rows * 2)
-    var innerRun = 0
-    for (row in 0 until rows) {
-        val groupOuter = ((row / 6) + groupOffset) % MARGIN_GROUP_COUNT
-        val outerWave = 56f + 24f * sin(row * 0.24f + sideOffset)
-        tiles += MarginTile(0, row, rightSide, outerWave.toInt().coerceIn(22, 82), groupOuter)
-
-        val groupMid = ((row / 6) + 1 + groupOffset) % MARGIN_GROUP_COUNT
-        val midWave = 21f + 12f * sin(row * 0.29f + sideOffset + 1.8f)
-        tiles += MarginTile(1, row, rightSide, midWave.toInt().coerceIn(9, 34), groupMid)
-
-        if (innerRun > 0) {
-            innerRun--
-            val intensity =
-                if (random.nextFloat() < 0.65f) random.nextInt(21, 47) else random.nextInt(10, 18)
-            val groupInner = ((row / 6) + 2 + groupOffset) % MARGIN_GROUP_COUNT
-            tiles += MarginTile(2, row, rightSide, intensity, groupInner)
-        } else if (random.nextFloat() < 0.14f) {
-            innerRun = random.nextInt(1, 4)
-            val groupInner = ((row / 6) + 2 + groupOffset) % MARGIN_GROUP_COUNT
-            tiles += MarginTile(2, row, rightSide, random.nextInt(12, 46), groupInner)
+    for (side in 0..1) {
+        val rightSide = side == 1
+        // Half a swell apart, so that one edge is quiet where the other is busy.
+        val offset = if (rightSide) MARGIN_SWELL_ROWS * 0.5f else 0f
+        for (row in 0 until rows) {
+            val wave = 0.5f + 0.5f * cos((row + offset) / MARGIN_SWELL_ROWS * TWO_PI)
+            val swell = (wave - MARGIN_SWELL_FLOOR) / (1f - MARGIN_SWELL_FLOOR)
+            if (swell <= 0f) continue
+            val group = (row / 6 + side * 3) % MARGIN_GROUP_COUNT
+            val outer = MIN_VISIBLE_INTENSITY + (swell * 48f).toInt()
+            tiles += MarginTile(0, row, rightSide, outer, group)
+            if (swell > 0.45f && row % 2 == 0) {
+                val inner = MIN_VISIBLE_INTENSITY + ((swell - 0.45f) * 13f).toInt()
+                val clamped = inner.coerceAtMost(MARGIN_INNER_MAX_INTENSITY)
+                tiles += MarginTile(1, row, rightSide, clamped, group)
+            }
         }
     }
-    return tiles
-}
-
-private fun buildMarginTiles(rows: Int): Array<MarginTile> {
-    val random = Random(MARGIN_SEED)
-    val left = buildMarginTilesForSide(rows, rightSide = false, random = random)
-    val right = buildMarginTilesForSide(rows, rightSide = true, random = random)
-    return (left + right).toTypedArray()
+    return tiles.toTypedArray()
 }
 
 private fun marginWavePhase(timeSec: Float, row: Int, group: Int): Float =
@@ -404,8 +410,8 @@ private fun updateMarginGroupAlphas(timeSec: Float, baseOpacity: Float, groupAlp
 }
 
 /**
- * [background] framed by left and right 3-column halftone numeral strips drifting in calm staggered
- * vertical waves, keeping the center chat reading column clean and unobstructed.
+ * [background] with faint swells of halftone tiles along both edges, tapering to nothing between
+ * swells and toward the content. They stay inside the screen's side gutters, clear of text.
  */
 @Composable
 internal fun Modifier.halftoneJellyfishBackdrop(
@@ -427,10 +433,11 @@ internal fun Modifier.halftoneJellyfishBackdrop(
                 texture = texture,
                 rampColors = buildRampLookup(texture, MARGIN_RAMP_MAX),
                 numerals = buildNumeralLayouts(measurer, this, tilePx, MARGIN_NUMERAL_SCALE),
-                tileFrac = MARGIN_TILE_FRAC,
+                tileFracs = buildTileFracs(MARGIN_TILE_FRAC),
             )
         val groupAlpha = FloatArray(MARGIN_GROUP_COUNT)
-        val edgePad = 1.dp.toPx()
+        val outerX = MARGIN_OUTER_X_DP.dp.toPx()
+        val innerX = MARGIN_INNER_X_DP.dp.toPx()
         onDrawBehind {
             drawRect(background)
             val timeSec = step.longValue / MARGIN_FPS
@@ -443,9 +450,8 @@ internal fun Modifier.halftoneJellyfishBackdrop(
                     if (baseY - pitch - swayPx > maxY) continue
                     val colShift = if (tile.rightSide) tile.col + 2 else tile.col
                     val dy = sin(marginWavePhase(timeSec, tile.row, colShift)) * swayPx
-                    val cx =
-                        if (tile.rightSide) size.width - edgePad - (tile.col + 0.5f) * pitch
-                        else edgePad + (tile.col + 0.5f) * pitch
+                    val inset = if (tile.col == 0) outerX else innerX
+                    val cx = if (tile.rightSide) size.width - inset else inset
                     drawHalftoneTile(
                         cx = cx,
                         cy = baseY + dy,
@@ -462,15 +468,11 @@ internal fun Modifier.halftoneJellyfishBackdrop(
 
 private fun buildHeroSpores(): Array<SporeSpec> {
     val random = Random(HERO_SEED)
-    return Array(HERO_SPORE_COUNT) { i ->
-        val sparseLeft = i < 4
-        val xFrac =
-            if (sparseLeft) 0.52f + random.nextFloat() * 0.08f
-            else 0.58f + random.nextFloat() * 0.39f
+    return Array(HERO_SPORE_COUNT) {
         SporeSpec(
-            xFrac = xFrac,
-            yFrac = 0.06f + random.nextFloat() * 0.88f,
-            intensity = if (sparseLeft) random.nextInt(10, 18) else random.nextInt(11, 28),
+            xFrac = 0.64f + random.nextFloat() * 0.33f,
+            yFrac = 0.08f + random.nextFloat() * 0.84f,
+            intensity = random.nextInt(11, 24),
             phase = random.nextFloat() * TWO_PI,
             speed = 0.7f + random.nextFloat() * 0.7f,
             ampCells = 0.30f + random.nextFloat() * 0.45f,
@@ -487,54 +489,48 @@ private fun buildHeroGlow(color: Color, center: Offset, radius: Float): CachedHe
     )
 }
 
-private fun buildMainBell(h: Float, cx: Float, rx: Float, domeH: Float): BellSpec =
+/** The larger jellyfish, swimming up and to the left with its rim centered on ([cx], [rimY]). */
+private fun buildMainBell(cx: Float, rimY: Float, sceneH: Float, radius: Float): BellSpec =
     BellSpec(
         pose =
             BellPose(
                 baseCx = cx,
-                baseRimY = h * 0.34f,
-                rx = rx,
-                domeH = domeH,
-                tiltCos = 1f,
-                tiltSin = 0f,
+                baseRimY = rimY,
+                rx = radius,
+                domeH = radius * 1.09f,
+                tiltCos = cos(MAIN_TILT),
+                tiltSin = sin(MAIN_TILT),
             ),
         phaseOffset = 0f,
-        intensityScale = 1f,
-        tentacleMaxLen = h * 0.60f,
-        spreadX = rx * 0.14f,
-        driftBiasX = 0f,
+        tentacleMaxLen = sceneH * 0.56f,
+        spreadX = radius * 0.2f,
+        driftBiasX = radius * 1.08f,
         tentacles = MainTentacles,
-        tentacleX = FloatArray(MainTentacles.size),
     )
 
-private fun buildCompanionBell(h: Float, cx: Float, rx: Float, domeH: Float): BellSpec {
-    val tilt = -0.24f
-    return BellSpec(
+/** The smaller jellyfish that follows [buildMainBell]'s. */
+private fun buildCompanionBell(cx: Float, rimY: Float, sceneH: Float, radius: Float): BellSpec =
+    BellSpec(
         pose =
             BellPose(
                 baseCx = cx,
-                baseRimY = h * 0.29f,
-                rx = rx,
-                domeH = domeH,
-                tiltCos = cos(tilt),
-                tiltSin = sin(tilt),
+                baseRimY = rimY,
+                rx = radius,
+                domeH = radius * 1.12f,
+                tiltCos = cos(COMPANION_TILT),
+                tiltSin = sin(COMPANION_TILT),
             ),
         phaseOffset = 1.7f,
-        intensityScale = 0.96f,
-        tentacleMaxLen = h * 0.46f,
-        spreadX = -rx * 0.25f,
-        driftBiasX = -rx * 1.15f,
+        tentacleMaxLen = sceneH * 0.36f,
+        spreadX = radius * 0.15f,
+        driftBiasX = radius * 1.15f,
         tentacles = CompanionTentacles,
-        tentacleX = FloatArray(CompanionTentacles.size),
     )
-}
 
 private fun buildCachedHalftoneHero(
     w: Float,
     h: Float,
     texture: HalftoneJellyfishTexture,
-    measurer: TextMeasurer,
-    density: Density,
 ): CachedJellyfishScene {
     val rows = HERO_GRID_ROWS
     val cellPitch = (h / rows).coerceAtLeast(4f)
@@ -547,31 +543,25 @@ private fun buildCachedHalftoneHero(
             rows = rows,
             startCol = ((w * HERO_MIN_X_FRAC) / cellPitch).toInt().coerceAtLeast(0),
         )
-    val mainRx = min(h * 0.275f, w * 0.125f)
-    val mainDomeH = h * 0.25f
-    val mainCx = w * 0.71f
-    val compRx = mainRx * 0.56f
-    val compCx = (mainCx + mainRx * 1.88f).coerceAtMost(w - compRx * 1.35f)
+    val mainRx = min(h * 0.255f, w * 0.115f)
+    val mainCx = w * 0.745f
+    val compRx = mainRx * 0.51f
+    val compCx = w * 0.915f
     val palette =
         TilePalette(
             texture = texture,
             rampColors = buildRampLookup(texture, RAMP_MAX_INTENSITY),
-            numerals =
-                buildNumeralLayouts(
-                    measurer,
-                    density,
-                    cellPitch * HERO_TILE_FRAC,
-                    HERO_NUMERAL_SCALE,
-                ),
-            tileFrac = HERO_TILE_FRAC,
+            // The hero's cells are too small for a legible numeral.
+            numerals = arrayOfNulls(INTENSITY_SLOTS),
+            tileFracs = buildTileFracs(HERO_TILE_FRAC),
         )
     return CachedJellyfishScene(
         grid = grid,
         palette = palette,
         mainGlow = buildHeroGlow(texture.glow, Offset(mainCx, h * 0.42f), h * 0.78f),
         companionGlow = buildHeroGlow(texture.glow, Offset(compCx, h * 0.32f), h * 0.42f),
-        mainBell = buildMainBell(h, mainCx, mainRx, mainDomeH),
-        companionBell = buildCompanionBell(h, compCx, compRx, mainDomeH * 0.56f),
+        mainBell = buildMainBell(mainCx, h * 0.40f, h, mainRx),
+        companionBell = buildCompanionBell(compCx, h * 0.25f, h, compRx),
         spores = buildHeroSpores(),
     )
 }
@@ -589,26 +579,6 @@ private fun buildDrawerSpores(): Array<SporeSpec> {
         )
     }
 }
-
-private fun buildDrawerBell(
-    pose: BellPose,
-    phaseOffset: Float,
-    intensityScale: Float,
-    tentacleMaxLen: Float,
-    spreadX: Float,
-    driftBiasX: Float,
-    tentacles: Array<TentacleSpec>,
-): BellSpec =
-    BellSpec(
-        pose = pose,
-        phaseOffset = phaseOffset,
-        intensityScale = intensityScale,
-        tentacleMaxLen = tentacleMaxLen,
-        spreadX = spreadX,
-        driftBiasX = driftBiasX,
-        tentacles = tentacles,
-        tentacleX = FloatArray(tentacles.size),
-    )
 
 private fun buildDrawerGrid(
     geometry: DrawerSceneGeometry,
@@ -648,123 +618,116 @@ private fun buildDrawerSceneForRegion(
         min(availH, min(geometry.maxSceneHeightPx, clearW * DRAWER_SCENE_HEIGHT_WIDTH_RATIO))
             .coerceAtLeast(geometry.cellPitch * 4f)
     val sceneTop = topPx + (availH - sceneH) * 0.5f
-    val sceneRight = geometry.w - geometry.sideInsetPx
-    val mainRx = min(sceneH * 0.22f, clearW * 0.205f)
-    val mainDomeH = mainRx * 0.94f
-    val mainCx = geometry.w * 0.5f - mainRx * 0.58f
-    val compRx = mainRx * 0.56f
-    val compCx = (mainCx + mainRx * 1.78f).coerceAtMost(sceneRight - compRx * 1.15f)
-    val compTilt = -0.24f
+    val mainRx = min(sceneH * 0.235f, clearW * 0.24f)
+    val mainCx = geometry.sideInsetPx + clearW * 0.40f
+    val compRx = mainRx * 0.50f
+    val compCx = mainCx + mainRx * 1.70f
     val glow = palette.texture.glow
     return CachedJellyfishScene(
         grid = buildDrawerGrid(geometry, clearW, sceneTop, sceneH),
         palette = palette,
-        mainGlow = buildHeroGlow(glow, Offset(mainCx, sceneTop + sceneH * 0.44f), sceneH * 0.62f),
+        // Both glows fade out before the edges of the artwork, which would otherwise cut them off.
+        mainGlow =
+            buildHeroGlow(
+                glow,
+                Offset(mainCx, sceneTop + sceneH * 0.44f),
+                min(sceneH * 0.44f, mainCx),
+            ),
         companionGlow =
-            buildHeroGlow(glow, Offset(compCx, sceneTop + sceneH * 0.33f), sceneH * 0.36f),
-        mainBell =
-            buildDrawerBell(
-                BellPose(mainCx, sceneTop + sceneH * 0.35f, mainRx, mainDomeH, 1f, 0f),
-                phaseOffset = 0f,
-                intensityScale = 1f,
-                tentacleMaxLen = sceneH * 0.56f,
-                spreadX = mainRx * 0.14f,
-                driftBiasX = 0f,
-                tentacles = MainTentacles,
+            buildHeroGlow(
+                glow,
+                Offset(compCx, sceneTop + sceneH * 0.28f),
+                min(sceneH * 0.28f, geometry.w - compCx),
             ),
-        companionBell =
-            buildDrawerBell(
-                BellPose(
-                    compCx,
-                    sceneTop + sceneH * 0.28f,
-                    compRx,
-                    mainDomeH * 0.56f,
-                    cos(compTilt),
-                    sin(compTilt),
-                ),
-                phaseOffset = 1.7f,
-                intensityScale = 0.96f,
-                tentacleMaxLen = sceneH * 0.44f,
-                spreadX = -compRx * 0.25f,
-                driftBiasX = -compRx * 1.15f,
-                tentacles = CompanionTentacles,
-            ),
+        mainBell = buildMainBell(mainCx, sceneTop + sceneH * 0.37f, sceneH, mainRx),
+        companionBell = buildCompanionBell(compCx, sceneTop + sceneH * 0.24f, sceneH, compRx),
         spores = spores,
     )
 }
 
-private fun bellIntensityAt(x: Float, y: Float, bell: BellSpec, pulse: Float): Float {
-    val pose = bell.pose
-    val pulseRx = (pose.rx * (1f + 0.05f * pulse)).coerceAtLeast(1f)
-    val pulseDomeH = (pose.domeH * (1f - 0.045f * pulse)).coerceAtLeast(1f)
-    val pulseRimY = pose.baseRimY - pulse * pose.domeH * 0.09f
-    val rxRaw = x - pose.baseCx
-    val ryRaw = y - pulseRimY
-    val lx = rxRaw * pose.tiltCos + ryRaw * pose.tiltSin
-    val ly = -rxRaw * pose.tiltSin + ryRaw * pose.tiltCos
-    // u = 0 at bell rim, u = 1 at crown apex; allow slight scalloped overhang below u = 0.
-    val u = -ly / pulseDomeH
-    val dx = lx / pulseRx
-    val scallop = -0.10f * abs(cos(dx * 2.5f * PI.toFloat()))
-    if (u < scallop - 0.04f || u > 1.02f || abs(dx) > 1.08f) return 0f
-    // Rounded umbrella cap that flares slightly near the lower rim and closes cleanly at apex.
-    val uClamped = u.coerceIn(0f, 1f)
-    val capWidth = sqrt((1f - uClamped * uClamped).coerceAtLeast(0f))
-    val halfWidth = capWidth * (1f + 0.08f * (1f - uClamped))
-    if (abs(dx) > halfWidth) return 0f
-    val edgeNorm = (abs(dx) / halfWidth.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
-    val domeBody = 16f + 22f * (1f - edgeNorm * 0.62f) * (1f - uClamped * 0.25f)
-    val ribWave = 0.5f + 0.5f * cos((dx / (halfWidth.coerceAtLeast(0.25f))) * 3.5f * PI.toFloat())
-    val ribs = 32f * (ribWave * ribWave) * (0.45f + 0.55f * (1f - abs(uClamped - 0.45f)))
-    val crown = 24f * (1f - hypot(dx * 1.4f, (uClamped - 0.85f) * 2.6f)).coerceAtLeast(0f)
-    val rimBand = (1f - abs(u - 0.04f) / 0.16f).coerceIn(0f, 1f)
-    val rim = 38f * rimBand * (0.65f + 0.35f * edgeNorm)
-    val leftFlare = (1f - hypot((dx + 0.78f) * 2.8f, (u - 0.08f) * 3.2f)).coerceAtLeast(0f) * 40f
-    val rightFlare = (1f - hypot((dx - 0.76f) * 2.8f, (u - 0.12f) * 3.2f)).coerceAtLeast(0f) * 38f
-    return (domeBody + ribs + crown + rim + leftFlare + rightFlare) * bell.intensityScale
-}
+/**
+ * How much of a cell lies inside an edge that is [distancePx] away, so that outlines are drawn with
+ * smaller tiles instead of steps.
+ */
+private fun edgeCoverage(distancePx: Float, cellPitch: Float): Float =
+    (distancePx / cellPitch + 0.55f).coerceIn(0f, 1f)
 
-private fun updateTentaclesForRow(
+private fun bellIntensityAt(
+    x: Float,
     y: Float,
     bell: BellSpec,
     pulse: Float,
-    omegaT: Float,
+    cellPitch: Float,
 ): Float {
     val pose = bell.pose
-    val pulseRimY = pose.baseRimY - pulse * pose.domeH * 0.09f
-    val rimStart = pulseRimY - pose.domeH * 0.02f
-    val s = (y - rimStart) / bell.tentacleMaxLen.coerceAtLeast(1f)
-    if (s < 0f || s > 1.04f) return -1f
+    val pulseRx = (pose.rx * (1f + 0.05f * pulse)).coerceAtLeast(1f)
+    val pulseDomeH = (pose.domeH * (1f - 0.045f * pulse)).coerceAtLeast(1f)
+    val rxRaw = x - pose.baseCx
+    val ryRaw = y - (pose.baseRimY - pulse * pose.domeH * 0.09f)
+    // u = 0 at bell rim, u = 1 at crown apex; the scalloped hem hangs slightly below u = 0.
+    val dx = (rxRaw * pose.tiltCos + ryRaw * pose.tiltSin) / pulseRx
+    val u = (rxRaw * pose.tiltSin - ryRaw * pose.tiltCos) / pulseDomeH
+    if (u < -0.3f || u > 1.15f || abs(dx) > 1.2f) return 0f
+    val height = u.coerceIn(0f, 1f)
+    // A full, rounded dome whose hem curls inward below the rim.
+    val halfWidth =
+        if (u < 0f) 1f + 1.5f * u
+        else sqrt((1f - height * height * (0.55f + 0.45f * height)).coerceAtLeast(0f))
+    var coverage = edgeCoverage((halfWidth - abs(dx)) * pulseRx, cellPitch)
+    if (u > 0.8f) coverage = min(coverage, edgeCoverage((1f - u) * pulseDomeH, cellPitch))
+    if (u < 0f) {
+        val hemEdge = -0.13f - 0.07f * cos(dx * 3.5f * PI.toFloat())
+        coverage = min(coverage, edgeCoverage((u - hemEdge) * pulseDomeH, cellPitch))
+    }
+    if (coverage <= 0f) return 0f
+    val edge = (abs(dx) / halfWidth.coerceAtLeast(0.05f)).coerceAtMost(1f)
+    val edgeSquared = edge * edge
+    val ribWave = 0.5f + 0.5f * cos(edge * 3.5f * PI.toFloat())
+    val body = 30f + 16f * height
+    val ribs = 20f * ribWave * ribWave * (1f - height * height)
+    val rimLight = 26f * edgeSquared * edgeSquared * (1f - 0.4f * height)
+    val hem = 30f * (1f - abs(u + 0.02f) / 0.16f).coerceAtLeast(0f)
+    val highlight = 46f * (1f - hypot((dx + 0.30f) * 1.7f, (u - 0.66f) * 2.1f)).coerceAtLeast(0f)
+    return (body + ribs + rimLight + hem + highlight) * coverage
+}
+
+/** Finds where [bell]'s tentacles cross the row at [y]; a crossing without energy is none. */
+private fun updateTentaclesForRow(y: Float, bell: BellSpec, pulse: Float, omegaT: Float) {
+    val pose = bell.pose
+    val rimY = pose.baseRimY - pulse * pose.domeH * 0.09f
     val pulseRx = pose.rx * (1f + 0.05f * pulse)
     for (k in bell.tentacles.indices) {
         val spec = bell.tentacles[k]
-        if (s > spec.lengthNorm) {
-            bell.tentacleX[k] = -10000f
-        } else {
-            val anchorX = pose.baseCx + spec.anchorU * pulseRx * 0.86f
-            val sway = sin(s * spec.freq - omegaT * spec.speed + spec.phase)
-            val amp = pose.rx * spec.ampFrac * (0.20f + 0.80f * s)
-            val arch = bell.driftBiasX * s * s
-            bell.tentacleX[k] = anchorX + spec.anchorU * s * bell.spreadX + arch + sway * amp
+        val anchor = spec.anchorU * pulseRx * 0.86f
+        val anchorY = rimY + anchor * pose.tiltSin + pose.domeH * 0.04f
+        // Along this tentacle: q runs from 0 at the rim to 1 at its own tip.
+        val q = (y - anchorY) / (bell.tentacleMaxLen * spec.lengthNorm).coerceAtLeast(1f)
+        if (q < 0f || q > 1f) {
+            bell.rowEnergy[k] = 0f
+            continue
         }
+        val s = q * spec.lengthNorm
+        // The sway is held still at the rim, where the tentacle is attached.
+        val phase = spec.phase - omegaT
+        val sway = sin(s * spec.freq + phase) - sin(phase) * (1f - q * 3f).coerceAtLeast(0f)
+        bell.rowX[k] =
+            pose.baseCx +
+                anchor * pose.tiltCos +
+                spec.anchorU * s * bell.spreadX +
+                bell.driftBiasX * s * s +
+                sway * pose.rx * spec.ampFrac * (0.25f + 0.95f * q)
+        bell.rowWidth[k] = spec.widthCells * (1f - 0.55f * q) + 0.85f
+        bell.rowEnergy[k] = spec.energy * (1f - 0.62f * q)
     }
-    return s
 }
 
-private fun tentacleIntensityAt(x: Float, s: Float, bell: BellSpec, cellPitch: Float): Float {
-    if (s < 0f) return 0f
+private fun tentacleIntensityAt(x: Float, bell: BellSpec, cellPitch: Float): Float {
     var best = 0f
     for (k in bell.tentacles.indices) {
-        val tx = bell.tentacleX[k]
-        if (tx < -9000f) continue
-        val spec = bell.tentacles[k]
-        val distCells = abs(x - tx) / cellPitch
-        val thickness = spec.widthCells * (1f - s * 0.45f)
-        if (distCells > thickness + 0.14f) continue
-        val falloff = (1f - distCells / (thickness + 0.18f)).coerceIn(0f, 1f)
-        val fadeLen = (1f - (s / spec.lengthNorm) * 0.72f).coerceIn(0.16f, 1f)
-        val energy = (34f + 46f * falloff) * fadeLen * bell.intensityScale
-        if (energy > best) best = energy
+        val energy = bell.rowEnergy[k]
+        if (energy <= best) continue
+        val coverage = bell.rowWidth[k] - abs(x - bell.rowX[k]) / cellPitch
+        if (coverage > 0f) best = maxOf(best, energy * coverage.coerceAtMost(1f))
     }
     return best
 }
@@ -795,7 +758,8 @@ private fun DrawScope.drawJellyfishScene(
     val grid = scene.grid
     val omegaT = (timeSec / HERO_CYCLE_SECONDS) * TWO_PI
     val mainPulse = sin(omegaT)
-    val compPulse = sin(omegaT + scene.companionBell.phaseOffset)
+    val companionOmegaT = omegaT + scene.companionBell.phaseOffset
+    val compPulse = sin(companionOmegaT)
     clipRect {
         drawCircle(
             scene.mainGlow.brush,
@@ -812,22 +776,17 @@ private fun DrawScope.drawJellyfishScene(
         drawHeroSpores(scene, omegaT, alpha)
         for (row in grid.startRow until grid.endRow) {
             val cy = (row + 0.5f) * grid.cellPitch
-            val mainS = updateTentaclesForRow(cy, scene.mainBell, mainPulse, omegaT)
-            val compS =
-                updateTentaclesForRow(
-                    cy,
-                    scene.companionBell,
-                    compPulse,
-                    omegaT + scene.companionBell.phaseOffset,
-                )
+            updateTentaclesForRow(cy, scene.mainBell, mainPulse, omegaT)
+            updateTentaclesForRow(cy, scene.companionBell, compPulse, companionOmegaT)
             for (col in grid.startCol until grid.endCol) {
                 val cx = (col + 0.5f) * grid.cellPitch
-                val bellMain = bellIntensityAt(cx, cy, scene.mainBell, mainPulse)
-                val bellComp = bellIntensityAt(cx, cy, scene.companionBell, compPulse)
-                val tentMain = tentacleIntensityAt(cx, mainS, scene.mainBell, grid.cellPitch)
-                val tentComp = tentacleIntensityAt(cx, compS, scene.companionBell, grid.cellPitch)
+                val bellMain = bellIntensityAt(cx, cy, scene.mainBell, mainPulse, grid.cellPitch)
+                val bellComp =
+                    bellIntensityAt(cx, cy, scene.companionBell, compPulse, grid.cellPitch)
+                val tentMain = tentacleIntensityAt(cx, scene.mainBell, grid.cellPitch)
+                val tentComp = tentacleIntensityAt(cx, scene.companionBell, grid.cellPitch)
                 val intensity = maxOf(bellMain, bellComp, tentMain, tentComp).toInt()
-                if (intensity >= 10) {
+                if (intensity >= MIN_VISIBLE_INTENSITY) {
                     drawHalftoneTile(cx, cy, grid.cellPitch, intensity, scene.palette, alpha)
                 }
             }
@@ -838,20 +797,19 @@ private fun DrawScope.drawJellyfishScene(
 /**
  * Animated dual-jellyfish halftone scene rendered inside the Connect hero card: bioluminescent
  * radial glow, scalloped ribbed bell domes, flowing sinusoidal tentacles, and floating halftone
- * spore squares, all aligned to a uniform square grid with rotated -90° JetBrains Mono numerals.
- * Only the draw phase reads the frame clock; animation pauses when system animator scale is 0.
+ * spore squares, all aligned to a uniform square grid. Only the draw phase reads the frame clock;
+ * animation pauses when system animator scale is 0.
  */
 @Composable
 internal fun HalftoneJellyfishHeroScene(
     texture: HalftoneJellyfishTexture,
     modifier: Modifier = Modifier,
 ) {
-    val measurer = rememberTextMeasurer()
     val animate = rememberAnimateFlag()
     val step = rememberAnimationStep(HERO_FPS, animate)
     Spacer(
         modifier.drawWithCache {
-            val hero = buildCachedHalftoneHero(size.width, size.height, texture, measurer, this)
+            val hero = buildCachedHalftoneHero(size.width, size.height, texture)
             onDrawBehind {
                 drawRect(texture.heroBackground)
                 drawJellyfishScene(hero, step.longValue / HERO_FPS, alpha = 1f)
@@ -862,9 +820,9 @@ internal fun HalftoneJellyfishHeroScene(
 
 /**
  * Animated dual-jellyfish halftone scene rendered on a transparent background inside the open
- * whitespace of the tabs drawer. Fits within the clear corridor between the left and right margin
- * numeral strips, tracks [availableTopOffsetPx] in the draw phase with zero recomposition, and
- * fades out when the tab list fills the drawer.
+ * whitespace of the tabs drawer. Fits between the halftone swells of the screen edges, tracks
+ * [availableTopOffsetPx] in the draw phase with zero recomposition, and fades out when the tab list
+ * fills the drawer.
  */
 @Composable
 internal fun HalftoneJellyfishDrawerScene(
@@ -911,7 +869,7 @@ internal fun HalftoneJellyfishDrawerScene(
                             cellPitch * HERO_TILE_FRAC,
                             HERO_NUMERAL_SCALE,
                         ),
-                    tileFrac = HERO_TILE_FRAC,
+                    tileFracs = buildTileFracs(HERO_TILE_FRAC),
                 )
             val drawer = CachedDrawerJellyfish(geometry, palette, buildDrawerSpores())
             onDrawBehind {
@@ -949,27 +907,20 @@ private fun Density.buildBarPixels(
                 Size(sq, sq),
                 trim.secondary.copy(alpha = 0.42f),
             ),
-            HalftonePixel(
-                Offset(pad, baseY - sq - gap),
-                Size(sq, sq),
-                trim.accent.copy(alpha = 0.40f),
-            ),
         )
     }
     val pitch = 6.dp.toPx()
     val count = (width / pitch).toInt().coerceAtLeast(1)
-    val sizes = floatArrayOf(1.8f, 2.6f, 3.4f, 2.6f)
     val pixels = ArrayList<HalftonePixel>(count)
     for (i in 0 until count) {
-        val frac = i / count.toFloat()
-        val edgeWeight = abs(frac - 0.5f) * 2f
-        val show = edgeWeight > 0.52f || i % 3 == 0
-        if (!show) continue
-        val side = sizes[i % sizes.size].dp.toPx()
+        // Largest at both ends, shrinking to nothing before the middle.
+        val edgeWeight = (abs((i + 0.5f) / count - 0.5f) * 2f - 0.36f) / 0.64f
+        if (edgeWeight <= 0f) continue
+        val side = (1f + 2.2f * edgeWeight).dp.toPx()
         val x = i * pitch + (pitch - side) * 0.5f
         val y = baseY - side - 1.dp.toPx()
         val baseColor = if (i % 2 == 0) trim.accent else trim.secondary
-        val alpha = 0.36f + 0.50f * edgeWeight
+        val alpha = 0.20f + 0.55f * edgeWeight
         pixels += HalftonePixel(Offset(x, y), Size(side, side), baseColor.copy(alpha = alpha))
     }
     return pixels.toTypedArray()
@@ -1002,14 +953,13 @@ private fun Density.buildCardCornerPixels(
     inset: Float,
     cornerPx: Float,
     color: Color,
-    strong: Boolean,
 ): Array<HalftonePixel> {
-    val sq = (if (strong) 2.2f else 1.8f).dp.toPx()
+    val sq = 2.2f.dp.toPx()
     val step = sq + 1.2.dp.toPx()
     val edgeOffset = (cornerPx * 0.78f).coerceAtLeast(3.dp.toPx())
     val hi = color.copy(alpha = (color.alpha * 1.15f).coerceAtMost(0.92f))
     val lo = color.copy(alpha = (color.alpha * 0.65f).coerceAtMost(0.65f))
-    val list = ArrayList<HalftonePixel>(if (strong) 6 else 4)
+    val list = ArrayList<HalftonePixel>(6)
     // Top-left accent pair
     list += HalftonePixel(Offset(inset + edgeOffset, inset + 2.dp.toPx()), Size(sq, sq), hi)
     list += HalftonePixel(Offset(inset + edgeOffset + step, inset + 2.dp.toPx()), Size(sq, sq), lo)
@@ -1026,28 +976,18 @@ private fun Density.buildCardCornerPixels(
             Size(sq, sq),
             lo,
         )
-    if (strong) {
-        // Top-right and bottom-left single anchor squares for emphasized frames
-        list +=
-            HalftonePixel(
-                Offset(w - inset - edgeOffset - sq, inset + 2.dp.toPx()),
-                Size(sq, sq),
-                lo,
-            )
-        list +=
-            HalftonePixel(
-                Offset(inset + edgeOffset, h - inset - 2.dp.toPx() - sq),
-                Size(sq, sq),
-                lo,
-            )
-    }
+    // Top-right and bottom-left single anchor squares
+    val right = w - inset - edgeOffset - sq
+    val bottom = h - inset - 2.dp.toPx() - sq
+    list += HalftonePixel(Offset(right, inset + 2.dp.toPx()), Size(sq, sq), lo)
+    list += HalftonePixel(Offset(inset + edgeOffset, bottom), Size(sq, sq), lo)
     return list.toTypedArray()
 }
 
 /**
- * Draws a crisp rounded-rect border in [HalftoneJellyfishTexture.border] (or
- * [HalftoneJellyfishTexture.borderStrong] when [strong] is true) paired with subtle halftone
- * square-pixel corner accents.
+ * Draws a crisp rounded-rect border in [HalftoneJellyfishTexture.border]. When [strong] is true it
+ * is in [HalftoneJellyfishTexture.borderStrong] and has halftone square-pixel corner accents, which
+ * ordinary cards go without because repeated specks read as dust.
  */
 internal fun Modifier.halftoneCardFrame(
     cornerRadius: Dp,
@@ -1064,7 +1004,8 @@ internal fun Modifier.halftoneCardFrame(
     val cornerPx = cornerRadius.toPx().coerceAtMost(size.minDimension * 0.5f)
     val radius = CornerRadius(cornerPx)
     val accents =
-        buildCardCornerPixels(size.width, size.height, inset, cornerPx, borderColor, strong)
+        if (strong) buildCardCornerPixels(size.width, size.height, inset, cornerPx, borderColor)
+        else emptyArray()
     onDrawWithContent {
         drawContent()
         drawRoundRect(borderColor, rectTopLeft, rectSize, radius, style = stroke)

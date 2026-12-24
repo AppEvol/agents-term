@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontStyle as TextFontStyle
@@ -33,7 +34,8 @@ import androidx.compose.ui.unit.dp
 
 private val RetroHeaderShape = RoundedCornerShape(8.dp)
 private val RetroCardShape = RoundedCornerShape(6.dp)
-private val RetroWindowBorderStroke = BorderStroke(1.dp, RetroWindowFrameEdge)
+private val RetroHeaderBorderStroke = BorderStroke(1.dp, RetroSelectionEdge)
+private val RetroSelectedRowBorderStroke = BorderStroke(1.dp, RetroNavy)
 private val RetroCardBorderStroke = BorderStroke(1.dp, RetroCardBorder)
 private val RetroCardFinishedBorderStroke = BorderStroke(1.dp, RetroCardFinishedBorder)
 private val RetroBeigeShadowBorderStroke = BorderStroke(1.dp, RetroBeigeShadow)
@@ -140,11 +142,13 @@ internal fun currentDrawerChrome(): DrawerChrome {
             DrawerChrome(
                 finishedCountBadge =
                     StatusBadgeChrome(
-                        containerColor = semantic.success.copy(alpha = 0.16f),
+                        containerColor =
+                            if (isBotanical) GardenTeaSageWash
+                            else semantic.success.copy(alpha = 0.16f),
                         contentColor = semantic.success,
                         border =
                             when {
-                                isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.6f))
+                                isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f))
                                 halftone != null ->
                                     BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
                                 else -> null
@@ -181,6 +185,9 @@ internal fun currentDrawerChrome(): DrawerChrome {
         }
     }
 }
+
+private val CyberpunkSelectedRowBrush =
+    Brush.horizontalGradient(listOf(CyberpunkSelectedRowStart, CyberpunkSelectedRowEnd))
 
 /** Framed header card for the sidebar/drawer top connection summary, with optional theme emblem. */
 @Composable
@@ -224,18 +231,19 @@ fun ThemedPanelHeaderCard(
         border =
             when {
                 panels is PanelStyle.Inked -> null
-                panels is PanelStyle.Retro -> RetroWindowBorderStroke
+                panels is PanelStyle.Retro -> RetroHeaderBorderStroke
                 isBotanical || isSnowfall || isCyber || halftone != null -> null
+                isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
         modifier =
             modifier
                 .then(
                     when (panels) {
-                        PanelStyle.Retro -> Modifier.shadow(3.dp, shape)
+                        PanelStyle.Retro -> Modifier.shadow(2.dp, shape)
                         is PanelStyle.Inked ->
                             Modifier.inkPanel(panels.inks, shape, Color.Transparent)
-                        PanelStyle.Material -> Modifier
+                        PanelStyle.Material -> Modifier.daylightLift(shape)
                     },
                 )
                 .clip(shape)
@@ -243,10 +251,12 @@ fun ThemedPanelHeaderCard(
                 .then(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
-                        isSnowfall -> Modifier.gildedSnowFrame(16.dp)
-                        isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
+                        isSnowfall -> Modifier.frostedPineFrame(16.dp)
+                        isCyber -> Modifier.cyberpunkQuietFrame()
                         halftone != null ->
                             Modifier.halftoneCardFrame(themedCornerRadius(16.dp), halftone)
+                        panels is PanelStyle.Retro ->
+                            Modifier.retroBevel(8.dp, RetroBevelLight, RetroTaskHeaderColors.last())
                         else -> Modifier
                     },
                 ),
@@ -308,8 +318,8 @@ fun ThemedCompactActionChip(
                 is PanelStyle.Inked -> BorderStroke(1.5.dp, panels.inks.ink)
                 PanelStyle.Material ->
                     when {
-                        isCyber -> BorderStroke(1.dp, CyberpunkNeonCyan.copy(alpha = 0.78f))
-                        isSnowfall -> BorderStroke(1.dp, ChristmasGold.copy(alpha = 0.55f))
+                        isCyber -> BorderStroke(1.dp, CyberpunkQuietCyan)
+                        isSnowfall -> BorderStroke(1.dp, ChristmasHollyRed.copy(alpha = 0.45f))
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
@@ -320,7 +330,8 @@ fun ThemedCompactActionChip(
                 .clip(shape)
                 .then(
                     when (panels) {
-                        PanelStyle.Retro -> Modifier.background(RetroButtonFaceBands)
+                        PanelStyle.Retro ->
+                            Modifier.background(RetroButtonFaceBands).retroBevel(4.dp)
                         PanelStyle.Material,
                         is PanelStyle.Inked -> Modifier
                     },
@@ -433,6 +444,7 @@ fun ThemedDrawerActionCard(
                             Modifier.shadow(1.dp, shape)
                                 .clip(shape)
                                 .background(RetroButtonFaceBands)
+                                .retroBevel(6.dp)
                         is PanelStyle.Inked -> {
                             val shade =
                                 when (role) {
@@ -470,6 +482,7 @@ fun ThemedDrawerTabCard(
     val isSnowfall = chrome.backdrop is Backdrop.Snowfall
     val isBotanical = chrome.backdrop is Backdrop.Botanical
     val isPlain = chrome.backdrop is Backdrop.Plain
+    val isCodeRain = chrome.backdrop is Backdrop.CodeRain
     val halftone = (chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val selection = chrome.selectedRow.takeIf { selected }
     val selectedHalftone = halftone.takeIf { selected && selection == null }
@@ -484,6 +497,8 @@ fun ThemedDrawerTabCard(
         when {
             selection != null -> selection.mutedContent
             selectedHalftone != null -> selectedHalftone.selectedChipContent.copy(alpha = 0.78f)
+            isBotanical && selected -> GardenTeaOnRoseBlushMuted
+            isCodeRain && selected -> Hacking90sOnGreenContainerMuted
             else -> scheme.onSurfaceVariant
         }
     val accentColor =
@@ -514,19 +529,24 @@ fun ThemedDrawerTabCard(
                     isBotanical ->
                         when {
                             selected -> scheme.primaryContainer
-                            finished -> GardenTeaSageWash.copy(alpha = 0.78f)
+                            finished ->
+                                GardenTeaSageWash.copy(alpha = 0.78f)
+                                    .compositeOver(scheme.surfaceContainer)
                             else -> scheme.surfaceContainer
                         }
                     isSnowfall ->
                         when {
                             selected -> ChristmasCrimsonContainer
-                            finished -> semantic.success.copy(alpha = 0.12f)
+                            finished ->
+                                semantic.success
+                                    .copy(alpha = 0.10f)
+                                    .compositeOver(scheme.surfaceContainer)
                             else -> scheme.surfaceContainer
                         }
                     isCyber ->
                         when {
-                            selected -> CyberpunkSecondaryContainer.copy(alpha = 0.65f)
-                            finished -> CyberpunkMint.copy(alpha = 0.12f)
+                            selected -> Color.Transparent
+                            finished -> CyberpunkMint.copy(alpha = 0.10f)
                             else -> scheme.surfaceContainer
                         }
                     halftone != null ->
@@ -539,8 +559,11 @@ fun ThemedDrawerTabCard(
                             else -> scheme.surfaceContainer
                         }
                     selected -> scheme.primaryContainer.copy(alpha = 0.6f)
+                    finished && isPlain ->
+                        semantic.success.copy(alpha = 0.08f).compositeOver(scheme.surfaceContainer)
                     finished -> semantic.success.copy(alpha = 0.08f)
-                    isPlain -> if (AppTheme.isDark) scheme.surfaceContainerLow else Color.White
+                    isCodeRain -> scheme.surfaceContainer
+                    isPlain -> scheme.surfaceContainer
                     else -> Color.Transparent
                 }
         }
@@ -549,7 +572,7 @@ fun ThemedDrawerTabCard(
             is PanelStyle.Inked -> null
             PanelStyle.Retro ->
                 when {
-                    selection != null -> RetroWindowBorderStroke
+                    selection != null -> RetroSelectedRowBorderStroke
                     finished -> RetroCardFinishedBorderStroke
                     else -> RetroCardBorderStroke
                 }
@@ -571,7 +594,7 @@ fun ThemedDrawerTabCard(
                     isCyber ->
                         when {
                             selected -> null
-                            finished -> BorderStroke(1.25.dp, CyberpunkMint.copy(alpha = 0.72f))
+                            finished -> BorderStroke(1.dp, CyberpunkMint.copy(alpha = 0.42f))
                             else -> BorderStroke(1.dp, scheme.outlineVariant)
                         }
                     halftone != null ->
@@ -582,6 +605,7 @@ fun ThemedDrawerTabCard(
                         }
                     selected -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f))
                     finished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
+                    isCodeRain -> BorderStroke(1.dp, scheme.outlineVariant)
                     isPlain ->
                         BorderStroke(
                             1.dp,
@@ -653,11 +677,18 @@ fun ThemedDrawerTabCard(
                         PanelStyle.Material,
                         PanelStyle.Retro ->
                             if (isCyber && selected) {
-                                Modifier.cyberpunkHudFrame(
-                                    cut = CyberpunkMaxCut,
-                                    accentStart = CyberpunkNeonMagenta,
-                                    accentEnd = CyberpunkNeonCyan,
-                                    showTicks = false,
+                                Modifier.background(CyberpunkSelectedRowBrush)
+                                    .cyberpunkHudFrame(
+                                        cut = CyberpunkMaxCut,
+                                        accentStart = CyberpunkNeonMagenta,
+                                        accentEnd = CyberpunkNeonCyan,
+                                        showTicks = false,
+                                    )
+                            } else if (panels is PanelStyle.Retro && selection != null) {
+                                Modifier.retroBevel(
+                                    6.dp,
+                                    RetroSelectedRowBevelLight,
+                                    RetroSelectedRowBevelShade,
                                 )
                             } else {
                                 Modifier

@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.random.Random
 
 /*
  * Retro Desktop (Win9x / XP Luna) control implementations and cached wallpaper drawings.
@@ -64,11 +67,52 @@ private val RetroCaptionShape = RoundedCornerShape(4.dp)
 /** How faded a disabled Start or caption button is. */
 private const val RETRO_DISABLED_ALPHA = 0.5f
 
-private val RetroCloudShade = Color(0xFFDCEBFF)
+private val RetroCloudShade = Color(0xFFB4D0F2)
 private val RetroCloudHighlight = Color(0xFFFDFEFF)
-private val RetroHeroNavyScrim = Color(0x660A246A)
-private val RetroHeroForestScrim = Color(0x7A0E3D16)
+private val RetroHeroNavyScrim = Color(0x8C0A246A)
+private val RetroHeroForestScrim = Color(0xC20B3312)
+private const val RETRO_GRASS_SEED = 2001
+private const val RETRO_GRASS_BLADES = 240
+
+/** The soft drop shadow that lifts the hero's white copy off the scenery. */
+internal val RetroHeroTextShadow =
+    Shadow(color = Color(0xCC08204F), offset = Offset(1f, 2f), blurRadius = 5f)
 private val RetroRadioDotHighlight = Color(0xFF7BE47D)
+
+/**
+ * The bevel just inside the 1dp border of a raised retro control: a 1dp line that turns from
+ * [light] at the top to [shade] at the bottom. Swap the two for a control that is pressed in.
+ * [corner] is the radius of the control itself.
+ */
+internal fun Modifier.retroBevel(
+    corner: Dp,
+    light: Color = RetroBevelLight,
+    shade: Color = RetroBevelShade,
+): Modifier = drawWithCache {
+    val line = 1.dp.toPx()
+    val inset = line * 1.5f
+    val brush = Brush.verticalGradient(listOf(light, shade))
+    val topLeft = Offset(inset, inset)
+    val bevelSize =
+        Size(
+            (size.width - 2 * inset).coerceAtLeast(0f),
+            (size.height - 2 * inset).coerceAtLeast(0f),
+        )
+    val radius = CornerRadius((corner.toPx() - inset).coerceAtLeast(0f))
+    val stroke = Stroke(line)
+    onDrawBehind { drawRoundRect(brush, topLeft, bevelSize, radius, style = stroke) }
+}
+
+/** The shade a text box's top and left edges cast into its white well. */
+internal fun Modifier.retroFieldWell(enabled: Boolean): Modifier =
+    if (!enabled) this
+    else
+        drawBehind {
+            val edge = 1.dp.toPx()
+            val depth = 1.5.dp.toPx()
+            drawRect(RetroFieldShade, Offset(edge, edge), Size(size.width - 2 * edge, depth))
+            drawRect(RetroFieldShade, Offset(edge, edge), Size(depth, size.height - 2 * edge))
+        }
 
 /** A retro choice chip: a small push button that stays down while selected. */
 @Composable
@@ -86,8 +130,12 @@ internal fun RetroFilterChip(
                 .defaultMinSize(minHeight = 34.dp)
                 .clip(RetroButtonShape)
                 .then(
-                    if (selected) Modifier.background(RetroSelectionSoft)
-                    else Modifier.background(RetroButtonFaceBands),
+                    if (selected) {
+                        Modifier.background(RetroSelectionSoft)
+                            .retroBevel(3.dp, RetroSunkenShade, RetroSelectionSoft)
+                    } else {
+                        Modifier.background(RetroButtonFaceBands).retroBevel(3.dp)
+                    },
                 )
                 .border(1.dp, if (selected) RetroSelection else RetroButtonBorder, RetroButtonShape)
                 .selectable(
@@ -138,9 +186,11 @@ internal fun RetroStartButton(
                 .clip(RetroStartShape)
                 .then(
                     if (enabled) {
-                        Modifier.background(RetroStartBands).drawBehind {
-                            if (pressed) drawRect(Color.Black.copy(alpha = 0.18f))
-                        }
+                        Modifier.background(RetroStartBands)
+                            .retroBevel(8.dp, RetroStartBevelLight, RetroStartBevelShade)
+                            .drawBehind {
+                                if (pressed) drawRect(Color.Black.copy(alpha = 0.18f))
+                            }
                     } else {
                         Modifier.background(RetroButtonFaceDisabled)
                     },
@@ -213,6 +263,9 @@ internal fun RetroPushButton(
                         }
                     }
                 }
+                .then(
+                    if (enabled && !isDefault && !pressed) Modifier.retroBevel(3.dp) else Modifier,
+                )
                 .border(
                     1.dp,
                     if (enabled) RetroButtonBorder else RetroButtonBorderDisabled,
@@ -442,9 +495,9 @@ internal fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
 }
 
 /**
- * A backdrop in the spirit of an old desktop wallpaper: a deep blue sky with crisp layered cumulus
- * clouds over rolling green hills, finished with a subtle left/bottom contrast scrim so hero copy
- * stays readable.
+ * A backdrop in the spirit of an old desktop wallpaper: cumulus clouds in a blue sky that pales
+ * toward a hazy ridge, over rolling hills with the sun on their right shoulder. The left and bottom
+ * are shaded so the hero copy stays readable.
  */
 @Composable
 internal fun RetroHillBackdrop(modifier: Modifier = Modifier) {
@@ -452,102 +505,168 @@ internal fun RetroHillBackdrop(modifier: Modifier = Modifier) {
         modifier.drawWithCache {
             val w = size.width
             val h = size.height
-            val skyBrush = Brush.verticalGradient(RetroSkyColors)
+            val skyBrush = Brush.verticalGradient(RetroSkyColors, startY = 0f, endY = h * 0.78f)
+            val ridgeBrush =
+                Brush.verticalGradient(RetroRidgeColors, startY = h * 0.52f, endY = h * 0.74f)
             val farHillBrush =
                 Brush.verticalGradient(RetroFarHillColors, startY = h * 0.6f, endY = h)
             val nearHillBrush =
                 Brush.verticalGradient(RetroNearHillColors, startY = h * 0.58f, endY = h)
-            val farHill =
+            val ridge =
                 Path().apply {
-                    moveTo(0f, h * 0.78f)
-                    cubicTo(w * 0.25f, h * 0.60f, w * 0.55f, h * 0.66f, w, h * 0.86f)
+                    moveTo(0f, h * 0.66f)
+                    cubicTo(w * 0.16f, h * 0.56f, w * 0.28f, h * 0.60f, w * 0.42f, h * 0.62f)
+                    cubicTo(w * 0.58f, h * 0.52f, w * 0.70f, h * 0.50f, w * 0.80f, h * 0.55f)
+                    cubicTo(w * 0.88f, h * 0.51f, w * 0.95f, h * 0.50f, w, h * 0.52f)
                     lineTo(w, h)
                     lineTo(0f, h)
                     close()
+                }
+            val farHill =
+                Path().apply {
+                    moveTo(0f, h * 0.76f)
+                    cubicTo(w * 0.25f, h * 0.58f, w * 0.55f, h * 0.60f, w, h * 0.84f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+            val crest =
+                Path().apply {
+                    moveTo(0f, h * 0.96f)
+                    cubicTo(w * 0.35f, h * 0.88f, w * 0.62f, h * 0.62f, w, h * 0.60f)
                 }
             val nearHill =
                 Path().apply {
-                    moveTo(0f, h * 0.96f)
-                    cubicTo(w * 0.35f, h * 0.86f, w * 0.65f, h * 0.62f, w, h * 0.58f)
+                    addPath(crest)
                     lineTo(w, h)
                     lineTo(0f, h)
                     close()
                 }
+            val crestStroke = Stroke(1.5.dp.toPx())
+            val crestBrush =
+                Brush.horizontalGradient(
+                    listOf(Color.Transparent, RetroHillSunlight.copy(alpha = 0.8f)),
+                    startX = w * 0.45f,
+                    endX = w,
+                )
+            val sunlight =
+                Brush.radialGradient(
+                    listOf(RetroHillSunlight.copy(alpha = 0.55f), Color.Transparent),
+                    center = Offset(w * 0.92f, h * 0.60f),
+                    radius = (w * 0.30f).coerceAtLeast(1f),
+                )
+            val grass = retroGrass(w, h)
+            val grassStroke = Stroke(1.dp.toPx(), cap = StrokeCap.Round)
+            val clouds =
+                listOf(
+                    RetroCloud(cx = w * 0.76f, base = h * 0.32f, scale = h * 0.17f, alpha = 1f),
+                    RetroCloud(cx = w * 0.95f, base = h * 0.43f, scale = h * 0.10f, alpha = 0.9f),
+                    RetroCloud(cx = w * 0.57f, base = h * 0.46f, scale = h * 0.06f, alpha = 0.6f),
+                )
             val leftScrim =
                 Brush.horizontalGradient(
                     colors = listOf(RetroHeroNavyScrim, Color.Transparent),
                     startX = 0f,
-                    endX = w * 0.80f,
+                    endX = w * 0.75f,
                 )
-            val bottomScrim =
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, RetroHeroForestScrim),
-                    startY = h * 0.36f,
-                    endY = h,
+            // Shades the copy's corner only, so the sunlit shoulder on the right stays bright.
+            val copyScrim =
+                Brush.radialGradient(
+                    colors =
+                        listOf(
+                            RetroHeroForestScrim,
+                            RetroHeroForestScrim.copy(alpha = 0.62f),
+                            Color.Transparent,
+                        ),
+                    center = Offset(w * 0.36f, h * 1.05f),
+                    radius = (w * 0.70f).coerceAtLeast(1f),
                 )
             onDrawBehind {
                 drawRect(skyBrush)
-                // Crisp layered cumulus bank on the right sky.
-                drawLunaCloud(
-                    cx = w * 0.72f,
-                    cy = h * 0.25f,
-                    scale = h * 0.14f,
-                    alpha = 0.90f,
-                )
-                // Smaller distant cumulus puff tucked right of the main bank, clear of the badge.
-                drawLunaCloud(
-                    cx = w * 0.89f,
-                    cy = h * 0.40f,
-                    scale = h * 0.085f,
-                    alpha = 0.78f,
-                )
+                for (i in clouds.indices) clouds[i].draw(this)
+                drawPath(ridge, ridgeBrush)
                 drawPath(farHill, farHillBrush)
                 drawPath(nearHill, nearHillBrush)
+                drawPath(nearHill, sunlight)
+                drawPath(grass, RetroHillShadow.copy(alpha = 0.17f), style = grassStroke)
+                drawPath(crest, crestBrush, style = crestStroke)
                 drawRect(leftScrim)
-                drawRect(bottomScrim)
+                drawPath(ridge, copyScrim)
             }
         },
     )
 }
 
-private fun DrawScope.drawLunaCloud(
+/** Short blades of grass scattered over the near hill, longer toward the viewer. */
+private fun retroGrass(w: Float, h: Float): Path {
+    val random = Random(RETRO_GRASS_SEED)
+    return Path().apply {
+        repeat(RETRO_GRASS_BLADES) {
+            val across = 0.40f + 0.60f * random.nextFloat()
+            val x = w * across
+            // Stays below the crest, which climbs to the right.
+            val top = h * (0.90f - 0.27f * ((across - 0.40f) / 0.60f).coerceAtMost(1f))
+            val depth = random.nextFloat()
+            val y = top + (h - top) * depth
+            val length = h * (0.010f + 0.016f * depth)
+            moveTo(x, y)
+            lineTo(x + length * (random.nextFloat() - 0.4f), y - length)
+        }
+    }
+}
+
+/**
+ * A cumulus cloud standing on a flat [base]: one solid outline shaded blue toward its underside,
+ * with brighter puffs in front.
+ */
+private class RetroCloud(
     cx: Float,
-    cy: Float,
+    base: Float,
     scale: Float,
-    alpha: Float,
+    private val alpha: Float,
 ) {
-    val shade = RetroCloudShade.copy(alpha = alpha * 0.78f)
-    val body = RetroCloudHighlight.copy(alpha = alpha)
-    // Soft blue-tinted underside base giving the cloud crisp volume against the sky.
-    drawOval(
-        color = shade,
-        topLeft = Offset(cx - scale * 1.15f, cy - scale * 0.06f),
-        size = Size(scale * 2.30f, scale * 0.62f),
-    )
-    // Layered white cumulus puffs sitting just above the shaded underside.
-    drawCircle(
-        color = body,
-        radius = scale * 0.44f,
-        center = Offset(cx - scale * 0.68f, cy + scale * 0.04f),
-    )
-    drawCircle(
-        color = body,
-        radius = scale * 0.62f,
-        center = Offset(cx - scale * 0.18f, cy - scale * 0.18f),
-    )
-    drawCircle(
-        color = body,
-        radius = scale * 0.56f,
-        center = Offset(cx + scale * 0.36f, cy - scale * 0.12f),
-    )
-    drawCircle(
-        color = body,
-        radius = scale * 0.38f,
-        center = Offset(cx + scale * 0.78f, cy + scale * 0.06f),
-    )
-    drawOval(
-        color = body,
-        topLeft = Offset(cx - scale * 1.05f, cy - scale * 0.10f),
-        size = Size(scale * 2.10f, scale * 0.50f),
-    )
+    private val body =
+        Path().apply {
+            puff(cx - scale * 1.05f, base - scale * 0.26f, scale * 0.26f)
+            puff(cx - scale * 0.62f, base - scale * 0.46f, scale * 0.46f)
+            puff(cx - scale * 0.05f, base - scale * 0.78f, scale * 0.58f)
+            puff(cx + scale * 0.52f, base - scale * 0.54f, scale * 0.48f)
+            puff(cx + scale * 1.02f, base - scale * 0.30f, scale * 0.30f)
+            addRoundRect(
+                RoundRect(
+                    left = cx - scale * 1.31f,
+                    top = base - scale * 0.52f,
+                    right = cx + scale * 1.32f,
+                    bottom = base,
+                    cornerRadius = CornerRadius(scale * 0.26f),
+                ),
+            )
+        }
+    private val front =
+        Path().apply {
+            puff(cx - scale * 0.66f, base - scale * 0.56f, scale * 0.30f)
+            puff(cx - scale * 0.10f, base - scale * 0.92f, scale * 0.40f)
+            puff(cx + scale * 0.48f, base - scale * 0.66f, scale * 0.31f)
+        }
+    private val bodyBrush =
+        Brush.verticalGradient(
+            listOf(RetroCloudHighlight, RetroCloudShade),
+            startY = base - scale * 1.0f,
+            endY = base,
+        )
+    private val frontBrush =
+        Brush.verticalGradient(
+            listOf(Color.White, Color.White.copy(alpha = 0f)),
+            startY = base - scale * 1.2f,
+            endY = base - scale * 0.35f,
+        )
+
+    fun draw(scope: DrawScope) {
+        scope.drawPath(body, bodyBrush, alpha = alpha)
+        scope.drawPath(front, frontBrush, alpha = alpha)
+    }
+
+    private fun Path.puff(x: Float, y: Float, radius: Float) {
+        addOval(Rect(center = Offset(x, y), radius = radius))
+    }
 }

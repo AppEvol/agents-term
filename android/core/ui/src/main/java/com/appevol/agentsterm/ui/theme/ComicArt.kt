@@ -37,8 +37,8 @@ import androidx.compose.ui.unit.sp
 /*
  * The pictures of the hand-drawn themes: the banner with the app's name on it, the robot, and the
  * sky it flies in. They are drawn in code, as flat inks inside outlines, so they stay sharp at any
- * size. The comic theme has a burst banner and a caped white robot; the steampunk theme has a brass
- * ribbon and the same robot in goggles and a scarf.
+ * size. The comic theme has a burst banner and a caped white robot. The steampunk theme has a brass
+ * nameplate, and a workshop and an automaton of its own in SteampunkHero.kt.
  */
 
 /** The outline of the banner, as points across a unit square: a ribbon with torn, jagged ends. */
@@ -64,34 +64,30 @@ private val BannerOutline =
         0.000f to 0.46f,
     )
 
-/** A ribbon with a notch cut into each end. */
-private val RibbonOutline =
-    listOf(
-        0.00f to 0.08f,
-        1.00f to 0.08f,
-        0.94f to 0.50f,
-        1.00f to 0.92f,
-        0.00f to 0.92f,
-        0.06f to 0.50f,
-    )
+/** A plain plate. */
+private val NameplateOutline = listOf(0f to 0f, 1f to 0f, 1f to 1f, 0f to 1f)
 
-private val RibbonBrush = Brush.verticalGradient(listOf(SteamBrassLight, SteamAmber, SteamBrass))
+private val NameplateBrush = Brush.verticalGradient(listOf(SteamBrassLight, SteamAmber, SteamBrass))
+
+/** How far above the nameplate the pipe that it hangs from is. */
+private val NameplateChain = 11.dp
 
 private const val BANNER_TILT = -5f
 
 /**
- * [text] lettered on the theme's banner, tilted as if slapped onto the page: a mustard burst in the
- * comic theme, a brass ribbon in the steampunk one. It is decoration: screen readers skip it.
+ * [text] lettered on the theme's banner: in the comic theme a mustard burst, tilted as if slapped
+ * onto the page, and in the steampunk one a brass nameplate hanging on two chains. It is
+ * decoration: screen readers skip it.
  */
 @Composable
 internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
-    val points = if (brass) RibbonOutline else BannerOutline
-    val fill = if (brass) RibbonBrush else SolidColor(inks.action)
+    val points = if (brass) NameplateOutline else BannerOutline
+    val fill = if (brass) NameplateBrush else SolidColor(inks.action)
     Box(
         modifier =
             modifier
-                .graphicsLayer { rotationZ = BANNER_TILT }
+                .graphicsLayer { rotationZ = if (brass) 0f else BANNER_TILT }
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
@@ -103,16 +99,29 @@ internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modi
                     }
                     outline.close()
                     val shadow = ComicShadowOffset.toPx()
-                    val stroke = Stroke(ComicInkWidth.toPx(), join = StrokeJoin.Miter)
+                    val stroke =
+                        Stroke(
+                            ComicInkWidth.toPx(),
+                            join = if (brass) StrokeJoin.Round else StrokeJoin.Miter,
+                        )
                     val rivetRadius = 2.dp.toPx()
-                    val rivetLeft = Offset(w * 0.1f, h / 2)
-                    val rivetRight = Offset(w * 0.9f, h / 2)
+                    val rivetLeft = Offset(8.dp.toPx(), h / 2)
+                    val rivetRight = Offset(w - 8.dp.toPx(), h / 2)
+                    val chain = NameplateChain.toPx()
+                    val chainWidth = 1.5.dp.toPx()
                     onDrawBehind {
-                        translate(shadow, shadow) { drawPath(outline, inks.ink) }
+                        if (brass) {
+                            for (x in floatArrayOf(w * 0.18f, w * 0.82f)) {
+                                drawLine(inks.ink, Offset(x, -chain), Offset(x, 0f), chainWidth)
+                            }
+                        }
+                        translate(if (brass) shadow / 2 else shadow, shadow) {
+                            drawPath(outline, if (brass) PanelShadow else inks.ink)
+                        }
                         drawPath(outline, fill)
                         drawPath(outline, inks.ink, style = stroke)
                         if (brass) {
-                            // The ribbon is pinned up with a rivet at each end.
+                            // A rivet at each end.
                             drawRivet(rivetLeft, rivetRadius)
                             drawRivet(rivetRight, rivetRadius)
                         }
@@ -165,38 +174,29 @@ private val ComicRobotLook =
         trim = ComicMustard,
     )
 
-// The same robot, built in a workshop: a cream shell with brass fittings and a red scarf.
-private val SteampunkRobotLook =
-    RobotLook(
-        shell = Color(0xFFFFF3D6),
-        shade = Color(0xFFE2C48C),
-        metal = SteamBrass,
-        visor = Color(0xFF2A1D14),
-        eye = Color(0xFFFFC42E),
-        cape = SteamRed,
-        capeFold = Color(0xFF7E2416),
-        trim = SteamBrassLight,
-    )
-
 /** Where the robot's head turns on its neck. */
 private val RobotNeck = Offset(60f, 76f)
 private const val ROBOT_HEAD_TILT = -7f
 
 /**
- * The theme's mascot: a small robot with a visor, glowing eyes and a red cape flying out behind it,
- * waving. It keeps its proportions and fills the height it is given.
+ * The theme's mascot. In the comic theme it is a small robot with a visor, glowing eyes and a red
+ * cape flying out behind it, waving; in the steampunk one a brass automaton in a top hat, with a
+ * furnace in its belly, a winding key in its back and a wrench in its hand. It keeps its
+ * proportions and fills the height it is given.
  */
 @Composable
 internal fun MascotRobot(inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
-    val look = if (brass) SteampunkRobotLook else ComicRobotLook
     Spacer(
         modifier.aspectRatio(ROBOT_WIDTH / ROBOT_HEIGHT).drawWithCache {
             if (size.height <= 0f) return@drawWithCache onDrawBehind {}
             val unit = size.height / ROBOT_HEIGHT
-            val sheet = buildRobotSheet(look, goggles = brass)
-            onDrawBehind {
-                scale(unit, pivot = Offset.Zero) { sheet.draw(this, inks) }
+            if (brass) {
+                val automaton = CachedAutomaton()
+                onDrawBehind { scale(unit, pivot = Offset.Zero) { automaton.draw(this) } }
+            } else {
+                val sheet = buildRobotSheet(ComicRobotLook)
+                onDrawBehind { scale(unit, pivot = Offset.Zero) { sheet.draw(this, inks) } }
             }
         },
     )
@@ -210,9 +210,7 @@ private val ArmOuterStroke =
 private val LegInnerStroke = Stroke(7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 private val LegOuterStroke =
     Stroke(7f + ROBOT_INK_WIDTH * 2, cap = StrokeCap.Round, join = StrokeJoin.Round)
-private val GoggleStrapStroke = Stroke(4.2f, cap = StrokeCap.Round)
 private val VisorGleamColor = Color.White.copy(alpha = 0.45f)
-private val GoggleGleamColor = Color.White.copy(alpha = 0.6f)
 
 private val FarHandCenter = Offset(86f, 103f)
 private val NearHandCenter = Offset(23f, 67f)
@@ -240,12 +238,6 @@ private val LeftEyeGlint = Offset(48f, 45f)
 private val RightEyeGlint = Offset(68f, 45f)
 private val VisorGleamStart = Offset(42.5f, 41f)
 private val VisorGleamEnd = Offset(47f, 37.5f)
-private val LeftGoggleCenter = Offset(49f, 27f)
-private val RightGoggleCenter = Offset(71f, 27f)
-private val LeftGoggleGlint = Offset(47.2f, 25.2f)
-private val RightGoggleGlint = Offset(69.2f, 25.2f)
-private val GoggleBridgeBounds = Rect(56.5f, 24.5f, 63.5f, 29.5f)
-private val GoggleBridgeCorner = CornerRadius(1.5f)
 private val Pop0Start = Offset(13f, 60f)
 private val Pop0End = Offset(4f, 56f)
 private val Pop1Start = Offset(15f, 52f)
@@ -269,9 +261,7 @@ private class RobotPaths(
 /** Prebuilt paths and brushes for [MascotRobot], reused across redraws without allocation. */
 private class CachedRobotSheet(
     private val look: RobotLook,
-    private val goggles: Boolean,
     private val paths: RobotPaths,
-    private val goggleStrap: Path?,
     private val leftEyeBrush: Brush,
     private val rightEyeBrush: Brush,
 ) {
@@ -326,17 +316,6 @@ private class CachedRobotSheet(
         drawOval(rightEyeBrush, RightEyeTopLeft, EyeSize)
         drawCircle(Color.White, 1.7f, RightEyeGlint)
         drawLine(VisorGleamColor, VisorGleamStart, VisorGleamEnd, 1.6f, StrokeCap.Round)
-
-        if (goggles && goggleStrap != null) {
-            drawPath(goggleStrap, look.capeFold, style = GoggleStrapStroke)
-            drawInkedCircle(LeftGoggleCenter, 8f, look.metal, ink)
-            drawInkedCircle(LeftGoggleCenter, 4.8f, look.visor, ink)
-            drawCircle(GoggleGleamColor, 1.3f, LeftGoggleGlint)
-            drawInkedCircle(RightGoggleCenter, 8f, look.metal, ink)
-            drawInkedCircle(RightGoggleCenter, 4.8f, look.visor, ink)
-            drawCircle(GoggleGleamColor, 1.3f, RightGoggleGlint)
-            drawInkedRoundRect(GoggleBridgeBounds, GoggleBridgeCorner, look.metal, ink)
-        }
     }
 
     private fun DrawScope.drawLimb(path: Path, outer: Stroke, inner: Stroke, ink: Color) {
@@ -424,21 +403,10 @@ private fun buildRobotPaths(): RobotPaths {
     )
 }
 
-private fun buildRobotSheet(look: RobotLook, goggles: Boolean): CachedRobotSheet {
-    val goggleStrap =
-        if (goggles) {
-            Path().apply {
-                moveTo(31f, 38f)
-                cubicTo(44f, 22f, 76f, 22f, 89f, 38f)
-            }
-        } else {
-            null
-        }
+private fun buildRobotSheet(look: RobotLook): CachedRobotSheet {
     return CachedRobotSheet(
         look = look,
-        goggles = goggles,
         paths = buildRobotPaths(),
-        goggleStrap = goggleStrap,
         leftEyeBrush = Brush.radialGradient(listOf(Color.White, look.eye), Offset(48.5f, 46f), 7f),
         rightEyeBrush = Brush.radialGradient(listOf(Color.White, look.eye), Offset(68.5f, 46f), 7f),
     )
@@ -455,20 +423,20 @@ private val HeroClouds =
     )
 
 /**
- * A sky for the robot to fly in, with clouds in it. The big cloud at the bottom right is the one
- * the robot stands on. The comic sky is teal fading to paper, shaded with halftone dots; the
- * steampunk one is blue, with an airship crossing it and gears turning in the corner.
+ * The place the mascot is in. The comic robot flies in a teal sky that fades to paper, shaded with
+ * halftone dots, and stands on the big cloud at the bottom right; the steampunk automaton is at
+ * home in its workshop.
  */
 internal fun Modifier.heroSky(inks: PanelInks): Modifier =
     when (inks.frame) {
-        PanelFrame.BRASS -> steampunkSky()
+        PanelFrame.BRASS -> steampunkWorkshop()
         PanelFrame.INK -> comicSky()
     }
 
 private fun Modifier.comicSky(): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
-    val dots = halftonePath(this, w, h) { x, y -> 0.9f - y / h - 0.35f * x / w }
+    val dots = halftonePath(this, w, h) { x, y -> 0.85f - 1.45f * y / h - 0.3f * x / w }
     val sky = Brush.verticalGradient(listOf(ComicSky, ComicPaperLight))
     onDrawBehind {
         drawRect(sky)
@@ -476,26 +444,5 @@ private fun Modifier.comicSky(): Modifier = drawWithCache {
         for (cloud in HeroClouds) {
             drawCloud(Offset(w * cloud.x, h * cloud.y), h * cloud.unit, ComicCloud, ComicInk)
         }
-    }
-}
-
-private fun Modifier.steampunkSky(): Modifier = drawWithCache {
-    val w = size.width
-    val h = size.height
-    if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
-    val sky = Brush.verticalGradient(listOf(SteamSkyDeep, SteamSky, SteamParchmentLight))
-    // The gears hang off the top right corner, behind the robot.
-    val largeGear = prepareGear(this, Offset(w * 0.93f, h * 0.02f), h * 0.36f, 14, turn = 0.15f)
-    val smallGear = prepareGear(this, Offset(w * 0.72f, h * 0.06f), h * 0.17f, 10, turn = 0.4f)
-    // A small airship in the distance, in the gap between the banner, the title and the robot.
-    val airship = prepareAirship(Offset(w * 0.43f, h * 0.3f), h * 0.34f)
-    onDrawBehind {
-        drawRect(sky)
-        drawCachedGear(largeGear, SteamInk)
-        drawCachedGear(smallGear, SteamInk)
-        for (cloud in HeroClouds) {
-            drawCloud(Offset(w * cloud.x, h * cloud.y), h * cloud.unit, SteamCloud, SteamInk)
-        }
-        drawCachedAirship(airship, SteamInk)
     }
 }

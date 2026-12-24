@@ -38,8 +38,8 @@ private const val DEG = (PI / 180.0).toFloat()
 private const val GARLAND_SWAG_DP = 104f
 private const val BULBS_PER_SWAG = 4
 
-/** How far a title bar's garland may hang over the page below the bar. */
-private val GarlandOverhang = 8.dp
+/** How far a title bar's garland may hang over the page: short of a card docked under the bar. */
+private val GarlandOverhang = 6.dp
 
 private fun roundStroke(width: Float) =
     Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -79,10 +79,10 @@ private val PageCrystals =
         CrystalSpec(0.97f, 118f, 46f, 12f),
         CrystalSpec(0.02f, 268f, 34f, 4f),
         CrystalSpec(0.93f, 420f, 26f, 22f),
-        CrystalSpec(0.05f, 560f, 48f, 16f),
+        CrystalSpec(0.0f, 560f, 42f, 16f),
         CrystalSpec(0.98f, 700f, 40f, 6f),
-        CrystalSpec(0.10f, 850f, 28f, 25f),
-        CrystalSpec(0.86f, 940f, 36f, 14f),
+        CrystalSpec(0.02f, 850f, 28f, 25f),
+        CrystalSpec(0.97f, 940f, 36f, 14f),
     )
 
 private class PageCrystal(val top: Float, val path: Path)
@@ -236,12 +236,12 @@ private class GarlandShape(
 private val TitleGarland =
     GarlandShape(
         insetDp = 0f,
-        sagDp = 4.5f,
-        needleDp = 4.6f,
-        hollyDp = 10f,
-        berryDp = 1.6f,
-        bulbDp = 1.8f,
-        glowDp = 5.6f,
+        sagDp = 2.4f,
+        needleDp = 3.3f,
+        hollyDp = 7.5f,
+        berryDp = 1.25f,
+        bulbDp = 1.4f,
+        glowDp = 4.4f,
     )
 
 private val HeaderGarland =
@@ -328,9 +328,9 @@ private fun DrawScope.drawGarland(garland: Garland, shape: GarlandShape, needle:
  */
 internal fun Modifier.garlandBar(trim: GarlandTrim): Modifier = drawWithCache {
     val shape = if (trim.subtle) HeaderGarland else TitleGarland
-    val hangY = if (trim.subtle) 4.dp.toPx() else size.height - 2.5.dp.toPx()
+    val hangY = if (trim.subtle) 4.dp.toPx() else size.height - 0.8.dp.toPx()
     val garland = buildGarland(size.width, hangY, shape, trim.bulbs)
-    val needle = roundStroke((if (trim.subtle) 0.7f else 0.9f).dp.toPx())
+    val needle = roundStroke((if (trim.subtle) 0.7f else 0.75f).dp.toPx())
     val overhang = if (trim.subtle) 0f else GarlandOverhang.toPx()
     val edge = 1.dp.toPx()
     onDrawBehind {
@@ -375,42 +375,61 @@ private fun Density.buildSnowCap(width: Float, radius: Float): Path {
     }
 }
 
-/**
- * Card trim for featured panels: a burnished gold edge, with a fresh fall of snow settled along the
- * top when [snowCap] is set.
- */
-internal fun Modifier.gildedSnowFrame(cornerRadius: Dp, snowCap: Boolean = false): Modifier =
-    drawWithCache {
-        val radius = cornerRadius.toPx()
-        val line = 1.25.dp.toPx()
-        val gold =
-            Brush.linearGradient(
-                0f to ChristmasGold,
-                0.25f to ChristmasGiltDeep,
-                0.5f to ChristmasGold.copy(alpha = 0.75f),
-                0.75f to ChristmasGiltDeep,
-                1f to ChristmasGold,
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            )
-        val inset = line / 2f
-        val frameSize =
-            Size(
-                (size.width - line).coerceAtLeast(0f),
-                (size.height - line).coerceAtLeast(0f),
-            )
-        val corner = CornerRadius((radius - inset).coerceAtLeast(0f))
-        val stroke = Stroke(line)
-        val snow = if (snowCap) buildSnowCap(size.width, radius) else null
-        val snowBrush =
-            Brush.verticalGradient(
-                listOf(Color.White, ChristmasSnowLit, ChristmasSnowShade),
-                startY = -2.dp.toPx(),
-                endY = 5.dp.toPx(),
-            )
-        onDrawWithContent {
-            drawContent()
-            drawRoundRect(gold, Offset(inset, inset), frameSize, corner, style = stroke)
-            if (snow != null) drawPath(snow, snowBrush)
-        }
+/** The hero's trim: a burnished gold edge with a fresh fall of snow settled along the top. */
+internal fun Modifier.gildedSnowFrame(cornerRadius: Dp): Modifier =
+    christmasFrame(cornerRadius, 1.25.dp, snowCap = true) {
+        Brush.linearGradient(
+            0f to ChristmasGold,
+            0.25f to ChristmasGiltDeep,
+            0.5f to ChristmasGold.copy(alpha = 0.75f),
+            0.75f to ChristmasGiltDeep,
+            1f to ChristmasGold,
+            start = Offset.Zero,
+            end = Offset(it.width, it.height),
+        )
     }
+
+/**
+ * Trim for the other framed cards: a fine pine edge that catches frost along its top, so gold stays
+ * with the hero, the selection and the primary action. [snowCap] settles snow on it.
+ */
+internal fun Modifier.frostedPineFrame(cornerRadius: Dp, snowCap: Boolean = false): Modifier =
+    christmasFrame(cornerRadius, 1.dp, snowCap) {
+        Brush.verticalGradient(
+            0f to lerp(ChristmasOutline, ChristmasSnowShade, 0.55f),
+            0.3f to ChristmasOutline,
+            1f to ChristmasOutlineVariant,
+            endY = it.height,
+        )
+    }
+
+private fun Modifier.christmasFrame(
+    cornerRadius: Dp,
+    lineWidth: Dp,
+    snowCap: Boolean,
+    edge: (Size) -> Brush,
+): Modifier = drawWithCache {
+    val radius = cornerRadius.toPx()
+    val line = lineWidth.toPx()
+    val edgeBrush = edge(size)
+    val inset = line / 2f
+    val frameSize =
+        Size(
+            (size.width - line).coerceAtLeast(0f),
+            (size.height - line).coerceAtLeast(0f),
+        )
+    val corner = CornerRadius((radius - inset).coerceAtLeast(0f))
+    val stroke = Stroke(line)
+    val snow = if (snowCap) buildSnowCap(size.width, radius) else null
+    val snowBrush =
+        Brush.verticalGradient(
+            listOf(Color.White, ChristmasSnowLit, ChristmasSnowShade),
+            startY = -2.dp.toPx(),
+            endY = 5.dp.toPx(),
+        )
+    onDrawWithContent {
+        drawContent()
+        drawRoundRect(edgeBrush, Offset(inset, inset), frameSize, corner, style = stroke)
+        if (snow != null) drawPath(snow, snowBrush)
+    }
+}
