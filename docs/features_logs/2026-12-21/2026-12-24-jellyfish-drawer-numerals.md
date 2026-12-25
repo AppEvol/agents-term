@@ -1,4 +1,4 @@
-- **Numbers are back in the drawer's jellyfish** ([PR #N](https://github.com/AppEvol/agents-term/pull/N)):
+- **Numbers are back in the drawer's jellyfish** ([PR #570](https://github.com/AppEvol/agents-term/pull/570)):
   - The brighter cells of the `Halftone Jellyfish` drawer picture show their brightness as a small number again. The finer grid of [PR #568](https://github.com/AppEvol/agents-term/pull/568) had dropped them.
   - Cells are 5dp instead of 4dp, so that the digits can be read.
   - Numbered tiles are painted once and then drawn as images, so the animation draws no text per frame.
