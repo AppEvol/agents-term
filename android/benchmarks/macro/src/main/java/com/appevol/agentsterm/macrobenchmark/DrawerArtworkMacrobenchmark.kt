@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
+import android.os.SystemClock
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -17,6 +18,7 @@ import org.junit.runner.RunWith
 
 private const val EXTRA_THEME = "theme"
 private const val DRAWER_PASSES_PER_ITERATION = 2
+private const val DRAWER_POLL_INTERVAL_MS = 50L
 
 /**
  * Measures real GPU/HWUI frame timing when opening and closing the tab drawer across both
@@ -62,28 +64,34 @@ class DrawerArtworkMacrobenchmark {
                     }
                 drawerButton.click()
 
-                val artworkReady =
-                    device.wait(
-                        Until.hasObject(By.res("drawer_whitespace_artwork")),
-                        UI_WAIT_TIMEOUT_MS,
-                    )
-                check(artworkReady) {
-                    "drawer_whitespace_artwork did not appear for theme $themeName"
+                val drawerOpened = waitForDrawerVisibility(expectedVisible = true)
+                check(drawerOpened) {
+                    "drawer_new_tab_button did not become visible for theme $themeName"
                 }
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
 
                 device.pressBack()
-                val drawerClosed =
-                    device.wait(
-                        Until.gone(By.res("drawer_whitespace_artwork")),
-                        UI_WAIT_TIMEOUT_MS,
-                    )
+                val drawerClosed = waitForDrawerVisibility(expectedVisible = false)
                 check(drawerClosed) {
-                    "drawer_whitespace_artwork did not dismiss on back for theme $themeName"
+                    "drawer_new_tab_button did not dismiss on back for theme $themeName"
                 }
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
         }
+
+    private fun MacrobenchmarkScope.waitForDrawerVisibility(expectedVisible: Boolean): Boolean {
+        val deadline = SystemClock.uptimeMillis() + UI_WAIT_TIMEOUT_MS
+        while (SystemClock.uptimeMillis() < deadline) {
+            val node = device.findObject(By.res("drawer_new_tab_button"))
+            val visible =
+                node != null && node.visibleBounds.width() > 0 && node.visibleBounds.right > 0
+            if (visible == expectedVisible) {
+                return true
+            }
+            SystemClock.sleep(DRAWER_POLL_INTERVAL_MS)
+        }
+        return false
+    }
 
     private fun MacrobenchmarkScope.launchSeededWorkspace(themeName: String) {
         pressHome()
