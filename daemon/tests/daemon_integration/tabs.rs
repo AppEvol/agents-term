@@ -847,3 +847,138 @@ fn patch_tab_cannot_forge_interrupted_by_restart_true_and_can_dismiss_false() {
     drop(daemon2);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn patch_tab_cwd_allowed_before_first_message_updates_default_title_and_blocks_after_message_or_pty(
+) {
+    let home = make_temp_dir("agentsterm-rs-patch-cwd");
+    let dir_a = home.join("alpha");
+    let dir_b = home.join("beta");
+    let dir_c = home.join("gamma");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+    fs::create_dir_all(&dir_c).unwrap();
+    let missing_dir = home.join("does-not-exist");
+
+    let daemon = TestDaemon::start(&home, None);
+
+    // 1. Agent tab with default title updates cwd and default title before first message.
+    let (st, created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": dir_a.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    let agent_tab_id = created["tab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["tab"]["title"].as_str(), Some("Claude · alpha"));
+
+    let (st, updated) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "cwd": dir_b.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(
+        updated["tab"]["cwd"].as_str(),
+        Some(dir_b.to_string_lossy().as_ref())
+    );
+    assert_eq!(updated["tab"]["title"].as_str(), Some("Claude · beta"));
+
+    // Invalid working directory is rejected with 400 and preserves previous cwd.
+    let (st, _) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "cwd": missing_dir.to_string_lossy() })),
+    );
+    assert_eq!(st, 400);
+
+    // Custom title is preserved when changing folder before first message.
+    let (st, renamed) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "title": "My Custom Tab" })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(renamed["tab"]["title"].as_str(), Some("My Custom Tab"));
+
+    let (st, moved_custom) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "cwd": dir_c.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(
+        moved_custom["tab"]["cwd"].as_str(),
+        Some(dir_c.to_string_lossy().as_ref())
+    );
+    assert_eq!(moved_custom["tab"]["title"].as_str(), Some("My Custom Tab"));
+
+    // 2. Command-mode shell tab can change folder before first command, then blocks with 409.
+    let (st, cmd_created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "shell", "cwd": dir_a.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    let shell_tab_id = cmd_created["tab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(cmd_created["tab"]["title"].as_str(), Some("Shell · alpha"));
+
+    let (st, shell_moved) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{shell_tab_id}"),
+        Some(json!({ "cwd": dir_b.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(shell_moved["tab"]["title"].as_str(), Some("Shell · beta"));
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{shell_tab_id}/messages"),
+        Some(json!({ "text": "pwd" })),
+    );
+    assert_eq!(st, 200);
+    wait_for_tab_idle(&daemon, &shell_tab_id, Duration::from_secs(10));
+
+    let (st, blocked) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{shell_tab_id}"),
+        Some(json!({ "cwd": dir_c.to_string_lossy() })),
+    );
+    assert_eq!(st, 409, "Expected 409 after first message: {blocked}");
+
+    // Sending the same cwd after the first message is a harmless no-op.
+    let (st, noop) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{shell_tab_id}"),
+        Some(json!({ "cwd": dir_b.to_string_lossy() })),
+    );
+    assert_eq!(st, 200, "No-op cwd patch should succeed: {noop}");
+
+    // 3. PTY tab always starts in home with default title "Terminal" and rejects PATCH cwd.
+    let (st, pty_created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "shell",
+            "shellMode": "pty",
+            "cwd": dir_a.to_string_lossy(),
+        })),
+    );
+    assert_eq!(st, 200);
+    let pty_tab_id = pty_created["tab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        pty_created["tab"]["cwd"].as_str(),
+        Some(home.to_string_lossy().as_ref())
+    );
+    assert_eq!(pty_created["tab"]["title"].as_str(), Some("Terminal"));
+
+    let (st, pty_patch) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{pty_tab_id}"),
+        Some(json!({ "cwd": dir_b.to_string_lossy() })),
+    );
+    assert_eq!(st, 400, "Expected 400 when patching PTY cwd: {pty_patch}");
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}

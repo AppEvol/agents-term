@@ -17,7 +17,7 @@ use crate::reminders::ReminderStoreError;
 use crate::runner::InterruptRequest;
 use crate::store::{
     CreateTabError, MutationOutcome, ReviveTabError, StateStore, TabPublishLock,
-    UpdateQueuedMessageError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
+    UpdateQueuedMessageError, UpdateTabError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS,
 };
 use crate::sys::log::log_warn;
 use crate::sys::working_dir::validate_working_dir_async;
@@ -105,7 +105,13 @@ pub(in crate::server) async fn post_tabs(
     if has_attached_notes && agent == AgentKind::SHELL {
         return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot attach notes");
     }
-    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(req.cwd.as_deref()).await {
+    let is_pty_shell = agent == AgentKind::SHELL && req.shell_mode == Some(ShellMode::Pty);
+    let requested_cwd = if is_pty_shell {
+        None
+    } else {
+        req.cwd.as_deref()
+    };
+    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(requested_cwd).await {
         Ok(cwd) => cwd,
         Err(err) => return create_tab_error_response(err),
     };
@@ -161,6 +167,44 @@ pub(in crate::server) async fn post_tabs(
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
+async fn resolve_patch_tab_cwd(
+    st: &AppState,
+    existing: &crate::protocol::TabRecord,
+    raw_cwd: Option<&str>,
+) -> Result<Option<String>, Box<Response>> {
+    let Some(cwd) = raw_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if existing.is_pty_shell() {
+        return Err(Box::new(error_status(
+            StatusCode::BAD_REQUEST,
+            UpdateTabError::PtyFolderUnsupported.to_string(),
+        )));
+    }
+    let valid = validate_working_dir_async(cwd.to_string())
+        .await
+        .map_err(|err| Box::new(error_status(StatusCode::BAD_REQUEST, err)))?;
+    if valid == existing.cwd {
+        return Ok(None);
+    }
+    if st.runner.is_running(&existing.id) {
+        return Err(Box::new(error_status(
+            StatusCode::CONFLICT,
+            UpdateTabError::TabRunning.to_string(),
+        )));
+    }
+    if existing.message_count > 0
+        || existing.session_ref.is_some()
+        || !existing.queued_messages.is_empty()
+    {
+        return Err(Box::new(error_status(
+            StatusCode::CONFLICT,
+            UpdateTabError::HasMessages.to_string(),
+        )));
+    }
+    Ok(Some(valid))
+}
+
 pub(in crate::server) async fn patch_tab(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -184,18 +228,12 @@ pub(in crate::server) async fn patch_tab(
     {
         patch.title = Some(title.to_string());
     }
-    let mut cwd_changed = false;
-    if let Some(cwd) = req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        match validate_working_dir_async(cwd.to_string()).await {
-            Ok(valid) => {
-                cwd_changed = valid != existing.cwd;
-                patch.cwd = Some(valid);
-            }
-            Err(err) => {
-                return error_status(StatusCode::BAD_REQUEST, err);
-            }
-        }
-    }
+    let new_cwd = match resolve_patch_tab_cwd(&st, &existing, req.cwd.as_deref()).await {
+        Ok(cwd) => cwd,
+        Err(resp) => return *resp,
+    };
+    let cwd_changed = new_cwd.is_some();
+    patch.cwd = new_cwd;
     if let Some(pm) = req.permission_mode {
         patch.permission_mode = Some(pm);
     }
@@ -249,20 +287,28 @@ pub(in crate::server) async fn patch_tab(
         patch.interrupted_by_restart = Some(false);
     }
 
-    if let Some(updated) = st.store.update_tab(&tab_id, patch) {
-        if system_prompt_changed {
-            st.runner.mark_system_prompt_updated(&tab_id);
+    match st.store.update_tab_checked(&tab_id, patch) {
+        Ok(updated) => {
+            if system_prompt_changed {
+                st.runner.mark_system_prompt_updated(&tab_id);
+            }
+            if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
+                st.runner.reset_shell_session(&tab_id).await;
+            }
+            st.runner.clear_pending_status_detail(&tab_id, false);
+            st.broadcast_event(&WsServerEvent::TabUpdated {
+                tab: updated.clone(),
+            });
+            json_status(StatusCode::OK, SingleTabResponse { tab: updated })
         }
-        if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
-            st.runner.reset_shell_session(&tab_id).await;
+        Err(UpdateTabError::NotFound) => error_status(StatusCode::NOT_FOUND, "Tab not found"),
+        Err(UpdateTabError::PtyFolderUnsupported) => error_status(
+            StatusCode::BAD_REQUEST,
+            UpdateTabError::PtyFolderUnsupported.to_string(),
+        ),
+        Err(err @ (UpdateTabError::TabRunning | UpdateTabError::HasMessages)) => {
+            error_status(StatusCode::CONFLICT, err.to_string())
         }
-        st.runner.clear_pending_status_detail(&tab_id, false);
-        st.broadcast_event(&WsServerEvent::TabUpdated {
-            tab: updated.clone(),
-        });
-        json_status(StatusCode::OK, SingleTabResponse { tab: updated })
-    } else {
-        error_status(StatusCode::NOT_FOUND, "Tab not found")
     }
 }
 
@@ -458,7 +504,7 @@ pub(in crate::server) async fn delete_tab_queue_item(
     )
 }
 
-/// Opens a terminal tab, in the agent tab's folder, that runs the agent CLI's sign-in command.
+/// Opens a terminal tab in the home folder that runs the agent CLI's sign-in command.
 pub(in crate::server) async fn post_tab_sign_in(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -477,7 +523,7 @@ pub(in crate::server) async fn post_tab_sign_in(
         );
     };
     let title = format!("Sign in · {}", harness.label());
-    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(Some(&agent_tab.cwd)).await {
+    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(None).await {
         Ok(cwd) => cwd,
         Err(err) => return create_tab_error_response(err),
     };

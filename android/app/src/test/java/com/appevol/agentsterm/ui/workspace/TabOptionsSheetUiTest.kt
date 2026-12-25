@@ -43,6 +43,7 @@ class TabOptionsSheetUiTest {
         pinned: Boolean = false,
         status: TabStatus = TabStatus.IDLE,
         permissionMode: PermissionMode = PermissionMode.DEFAULT,
+        messageCount: Int = 0,
     ) =
         TabRecord(
             id = id,
@@ -52,6 +53,7 @@ class TabOptionsSheetUiTest {
             permissionMode = permissionMode,
             pinned = pinned,
             status = status,
+            messageCount = messageCount,
         )
 
     @Test
@@ -81,6 +83,7 @@ class TabOptionsSheetUiTest {
                                     sampleAgentTab(
                                         pinned = false,
                                         permissionMode = PermissionMode.PLAN,
+                                        messageCount = 0,
                                     ),
                                 agentLabel = "Claude",
                                 isFinished = false,
@@ -88,6 +91,7 @@ class TabOptionsSheetUiTest {
                         actions =
                             TabOptionsActions(
                                 onRename = { triggered += "rename" },
+                                onChangeFolder = { triggered += "change_folder" },
                                 onTogglePin = { triggered += "pin" },
                                 onToggleTaskDone = { triggered += "done" },
                                 onClose = { triggered += "close" },
@@ -106,6 +110,7 @@ class TabOptionsSheetUiTest {
             .assertIsDisplayed()
             .assertTextContains("/home/ned/repo")
             .performClick()
+        composeRule.onNodeWithTag("tab_option_copy_folder").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("tab_option_rename").assertTextContains("Rename").performClick()
         composeRule
             .onNodeWithTag("tab_option_toggle_pin")
@@ -137,10 +142,61 @@ class TabOptionsSheetUiTest {
         assertEquals(listOf("/home/ned/repo"), copiedEntries)
         assertEquals(listOf("Copied folder path"), messages)
         assertEquals(
-            listOf("rename", "pin", "done", "close", "find", "permission"),
+            listOf("change_folder", "rename", "pin", "done", "close", "find", "permission"),
             triggered,
         )
         composeRule.assertAccessible("TabOptionsSheet_Agent")
+    }
+
+    @Test
+    fun startedAgentTabLocksFolderToCopyOnly() {
+        val triggered = mutableListOf<String>()
+        val copiedEntries = mutableListOf<String>()
+        val messages = mutableListOf<String>()
+        composeRule.setContent {
+            val realClipboard = LocalClipboard.current
+            val recordingClipboard =
+                object : Clipboard {
+                    override val nativeClipboard
+                        get() = realClipboard.nativeClipboard
+
+                    override suspend fun getClipEntry(): ClipEntry? = null
+
+                    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                        clipEntry?.clipData?.getItemAt(0)?.text?.toString()?.let(copiedEntries::add)
+                    }
+                }
+            CompositionLocalProvider(LocalClipboard provides recordingClipboard) {
+                AgentsTermTheme {
+                    TabOptionsContent(
+                        uiState =
+                            TabOptionsUiState(
+                                tab = sampleAgentTab(messageCount = 2),
+                                agentLabel = "Claude",
+                                isFinished = false,
+                            ),
+                        actions =
+                            TabOptionsActions(
+                                onChangeFolder = { triggered += "change_folder" },
+                                onShowMessage = { messages += it },
+                            ),
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("tab_option_folder")
+            .assertIsDisplayed()
+            .assertTextContains("/home/ned/repo")
+            .performClick()
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_option_copy_folder").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(triggered.isEmpty())
+        assertEquals(listOf("/home/ned/repo"), copiedEntries)
+        assertEquals(listOf("Copied folder path"), messages)
+        composeRule.assertAccessible("TabOptionsSheet_AgentStarted")
     }
 
     @Test
@@ -249,14 +305,14 @@ class TabOptionsSheetUiTest {
     }
 
     @Test
-    fun ptyShellTabShowsFolderLocationAndHidesFindInTab() {
+    fun ptyShellTabHidesFolderLocationAndFindInTab() {
         val ptyTab =
             TabRecord(
                 id = "tab_pty",
-                title = "PTY Shell",
+                title = "Terminal",
                 agent = AgentKind.Shell,
                 shellMode = ShellMode.PTY,
-                cwd = "/home/ned/projects/agents-term",
+                cwd = "/home/ned",
                 status = TabStatus.IDLE,
             )
 
@@ -266,7 +322,7 @@ class TabOptionsSheetUiTest {
                     uiState =
                         TabOptionsUiState(
                             tab = ptyTab,
-                            agentLabel = "PTY Shell",
+                            agentLabel = "Terminal",
                             isFinished = false,
                         ),
                     actions = TabOptionsActions(),
@@ -274,10 +330,12 @@ class TabOptionsSheetUiTest {
             }
         }
 
-        composeRule
-            .onNodeWithTag("tab_option_folder")
-            .assertIsDisplayed()
-            .assertTextContains("/home/ned/projects/agents-term")
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_option_folder").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_option_copy_folder").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(
             composeRule.onAllNodesWithTag("tab_option_find").fetchSemanticsNodes().isEmpty(),
         )

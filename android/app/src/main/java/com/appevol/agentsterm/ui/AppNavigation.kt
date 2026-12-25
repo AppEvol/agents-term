@@ -110,6 +110,10 @@ sealed interface WorkspaceModal {
         override val debugName: String = "rename_tab"
     }
 
+    data class ChangeTabFolder(val tabId: String) : WorkspaceModal {
+        override val debugName: String = "change_tab_folder"
+    }
+
     data class ConfirmCloseWorkingTab(val tabId: String) : WorkspaceModal {
         override val debugName: String = "confirm_close_working_tab"
     }

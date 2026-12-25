@@ -145,6 +145,7 @@ class AppNavigationTest {
                 WorkspaceModal.TabOptions("tab_1") to "tab_options",
                 WorkspaceModal.ModelPicker("tab_1") to "model_picker",
                 WorkspaceModal.RenameTab("tab_1") to "rename_tab",
+                WorkspaceModal.ChangeTabFolder("tab_1") to "change_tab_folder",
                 WorkspaceModal.ConfirmCloseWorkingTab("tab_1") to "confirm_close_working_tab",
                 WorkspaceModal.PermissionMode("tab_1") to "permission_mode",
                 WorkspaceModal.QuickDebugDump(screenshotBase64 = null) to "quick_debug_dump",

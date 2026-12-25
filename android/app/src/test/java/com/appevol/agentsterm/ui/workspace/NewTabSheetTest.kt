@@ -341,18 +341,26 @@ class NewTabSheetTest {
     fun shellModeDefaultsToPtyFirstAndAllowsCommandMode() {
         var createdAgent: AgentKind? = null
         var createdShellMode: ShellMode? = null
+        var createdCwd: String? = null
         composeRule.setContent {
             AgentsTermTheme {
                 NewTabSheetContent(
                     agents = defaultAgents,
-                    defaultCwd = "/home/ned",
+                    defaultCwd = "/home/ned/projects/agents-term",
                     canCreateTab = true,
                     onLoadDirectories = {
-                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                        Result.success(
+                            FsListResponse(
+                                exists = true,
+                                path = "/home/ned/projects/agents-term",
+                                parent = "/home/ned/projects",
+                            ),
+                        )
                     },
-                    onCreate = { agent, _, _, _, _, _, shellMode ->
+                    onCreate = { agent, cwd, _, _, _, _, shellMode ->
                         createdAgent = agent
                         createdShellMode = shellMode
+                        createdCwd = cwd
                     },
                 )
             }
@@ -383,22 +391,31 @@ class NewTabSheetTest {
             .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Interactive Bash terminal (PTY)", substring = true)
 
-        // Default selection is Interactive terminal (PTY).
+        // Default selection is Interactive terminal (PTY), which has no folder picker and passes
+        // empty cwd.
+        assertTrue(
+            "PTY mode should hide the working directory browser",
+            composeRule.onAllNodesWithTag("new_tab_cwd_input").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertEquals(AgentKind.Shell, createdAgent)
         assertEquals(ShellMode.PTY, createdShellMode)
+        assertEquals("", createdCwd)
 
-        // Switching to Command mode updates description and passes shellMode=COMMAND.
+        // Switching to Command mode reveals the working directory browser and passes cwd +
+        // shellMode=COMMAND.
         composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Stdin mode", substring = true)
+        composeRule.onNodeWithTag("new_tab_cwd_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertEquals(AgentKind.Shell, createdAgent)
         assertEquals(ShellMode.COMMAND, createdShellMode)
+        assertEquals("/home/ned/projects/agents-term", createdCwd)
     }
 
     @Test

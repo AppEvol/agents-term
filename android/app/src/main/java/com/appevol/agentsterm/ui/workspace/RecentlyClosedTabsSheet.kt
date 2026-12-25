@@ -52,6 +52,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.matchesSearchQuery
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -320,8 +321,14 @@ internal fun ClosedTabCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val metaSubtitle =
+                    if (tab.isPtyShell) {
+                        "$agentLabel · $closedAgoLabel"
+                    } else {
+                        "$agentLabel · ${tab.folderName} · $closedAgoLabel"
+                    }
                 Text(
-                    text = "$agentLabel · ${tab.folderName} · $closedAgoLabel",
+                    text = metaSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

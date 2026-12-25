@@ -17,8 +17,8 @@ use crate::sys::working_dir::{resolve_abs_path, validate_working_dir_async};
 use super::index::{normalize_attached_note_ids, prune_closed_tabs_locked, trim_non_empty};
 use super::tab_messages::{MutationOutcome, TabMessageSlot};
 use super::{
-    CreateTabError, ReviveTabError, StateStore, TabStatusUpdate, CLOSED_INTERRUPTED_REASON,
-    MAX_OPEN_TABS, SAVE_DEBOUNCE,
+    CreateTabError, ReviveTabError, StateStore, TabStatusUpdate, UpdateTabError,
+    CLOSED_INTERRUPTED_REASON, MAX_OPEN_TABS, SAVE_DEBOUNCE,
 };
 
 impl StateStore {
@@ -95,7 +95,12 @@ impl StateStore {
         shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
         let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
-        let resolved_cwd = match trim_non_empty(cwd) {
+        let requested_cwd = if resolved_shell_mode == Some(ShellMode::Pty) {
+            None
+        } else {
+            cwd
+        };
+        let resolved_cwd = match trim_non_empty(requested_cwd) {
             Some(raw_cwd) => validate_working_dir(&raw_cwd).map_err(CreateTabError::InvalidCwd)?,
             None => resolve_abs_path(&home_dir().to_string_lossy()),
         };
@@ -135,7 +140,12 @@ impl StateStore {
         system_prompt: Option<&str>,
         shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let resolved_cwd = Self::resolve_new_tab_cwd_async(cwd).await?;
+        let requested_cwd = if Self::resolve_shell_mode(agent, shell_mode) == Some(ShellMode::Pty) {
+            None
+        } else {
+            cwd
+        };
+        let resolved_cwd = Self::resolve_new_tab_cwd_async(requested_cwd).await?;
         self.create_tab_with_resolved_cwd(
             agent,
             title,
@@ -181,6 +191,20 @@ impl StateStore {
         }
     }
 
+    pub fn default_tab_title(agent: &str, shell_mode: Option<ShellMode>, cwd: &str) -> String {
+        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
+        if resolved_shell_mode == Some(ShellMode::Pty) {
+            return "Terminal".to_string();
+        }
+        let folder = Path::new(cwd)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(cwd);
+        let default_label = AgentKind::default_label(agent);
+        format!("{default_label} · {folder}")
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn create_tab_with_cwd(
         &self,
@@ -194,19 +218,8 @@ impl StateStore {
     ) -> Result<TabRecord, CreateTabError> {
         let now = now_ms();
         let tab_id = format!("tab_{}", rand_hex(6));
-        let folder = Path::new(&resolved_cwd)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&resolved_cwd)
-            .to_string();
-        let default_label = if resolved_shell_mode == Some(ShellMode::Pty) {
-            "Terminal"
-        } else {
-            AgentKind::default_label(agent)
-        };
-        let resolved_title =
-            trim_non_empty(title).unwrap_or_else(|| format!("{default_label} · {folder}"));
+        let resolved_title = trim_non_empty(title)
+            .unwrap_or_else(|| Self::default_tab_title(agent, resolved_shell_mode, &resolved_cwd));
         let resolved_perm = permission_mode.unwrap_or(PermissionMode::FullAccess);
         let resolved_model = trim_non_empty(model);
         let resolved_sp = if agent == AgentKind::SHELL {
@@ -259,60 +272,64 @@ impl StateStore {
         Ok(tab)
     }
 
+    fn apply_tab_patch(tab: &mut TabRecord, patch: TabPatch) {
+        if let Some(title) = patch.title {
+            tab.title = title;
+        }
+        if let Some(cwd) = patch.cwd {
+            tab.cwd = cwd;
+        }
+        if let Some(pm) = patch.permission_mode {
+            tab.permission_mode = pm;
+        }
+        if let Some(model) = patch.model {
+            tab.model = model;
+        }
+        if let Some(sp) = patch.system_prompt {
+            tab.system_prompt = sp;
+        }
+        if let Some(status) = patch.status {
+            tab.status = status;
+        }
+        if let Some(detail) = patch.status_detail {
+            tab.status_detail = detail;
+        }
+        if let Some(sref) = patch.session_ref {
+            tab.session_ref = sref;
+        }
+        if let Some(su) = patch.session_usage {
+            tab.session_usage = su;
+        }
+        if let Some(unread) = patch.unread {
+            tab.unread = unread;
+        }
+        if let Some(pinned) = patch.pinned {
+            tab.pinned = pinned;
+        }
+        if let Some(interrupted_by_restart) = patch.interrupted_by_restart {
+            tab.interrupted_by_restart = interrupted_by_restart;
+        }
+        if let Some(preview) = patch.last_message_preview {
+            tab.last_message_preview = preview;
+        }
+        if let Some(summary) = patch.task_summary {
+            tab.task_summary = summary;
+        }
+        if let Some(note_ids) = patch.attached_note_ids {
+            tab.attached_note_ids = if tab.is_shell() {
+                Vec::new()
+            } else {
+                normalize_attached_note_ids(note_ids)
+            };
+        }
+        tab.updated_at = now_ms();
+    }
+
     pub fn update_tab(&self, tab_id: &str, patch: TabPatch) -> Option<TabRecord> {
         let mut updated = {
             let mut idx = lock_or_recover(&self.index);
             let tab = idx.tabs.iter_mut().find(|t| t.id == tab_id)?;
-            if let Some(title) = patch.title {
-                tab.title = title;
-            }
-            if let Some(cwd) = patch.cwd {
-                tab.cwd = cwd;
-            }
-            if let Some(pm) = patch.permission_mode {
-                tab.permission_mode = pm;
-            }
-            if let Some(model) = patch.model {
-                tab.model = model;
-            }
-            if let Some(sp) = patch.system_prompt {
-                tab.system_prompt = sp;
-            }
-            if let Some(status) = patch.status {
-                tab.status = status;
-            }
-            if let Some(detail) = patch.status_detail {
-                tab.status_detail = detail;
-            }
-            if let Some(sref) = patch.session_ref {
-                tab.session_ref = sref;
-            }
-            if let Some(su) = patch.session_usage {
-                tab.session_usage = su;
-            }
-            if let Some(unread) = patch.unread {
-                tab.unread = unread;
-            }
-            if let Some(pinned) = patch.pinned {
-                tab.pinned = pinned;
-            }
-            if let Some(interrupted_by_restart) = patch.interrupted_by_restart {
-                tab.interrupted_by_restart = interrupted_by_restart;
-            }
-            if let Some(preview) = patch.last_message_preview {
-                tab.last_message_preview = preview;
-            }
-            if let Some(summary) = patch.task_summary {
-                tab.task_summary = summary;
-            }
-            if let Some(note_ids) = patch.attached_note_ids {
-                tab.attached_note_ids = if tab.is_shell() {
-                    Vec::new()
-                } else {
-                    normalize_attached_note_ids(note_ids)
-                };
-            }
-            tab.updated_at = now_ms();
+            Self::apply_tab_patch(tab, patch);
             let cloned = tab.clone();
             idx.mark_index_dirty();
             cloned
@@ -320,6 +337,57 @@ impl StateStore {
         self.messages.hydrate_tab_seq(&mut updated);
         self.schedule_save();
         Some(updated)
+    }
+
+    /// Updates a tab from an external REST `PATCH` request, atomically enforcing folder-change
+    /// preconditions (disallowed on PTY tabs, while running, or after the first message) and
+    /// keeping an auto-generated default title in sync with a newly chosen folder.
+    pub fn update_tab_checked(
+        &self,
+        tab_id: &str,
+        mut patch: TabPatch,
+    ) -> Result<TabRecord, UpdateTabError> {
+        let mut updated = {
+            let mut idx = lock_or_recover(&self.index);
+            let tab = idx
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .ok_or(UpdateTabError::NotFound)?;
+            if let Some(ref new_cwd) = patch.cwd {
+                if tab.is_pty_shell() {
+                    return Err(UpdateTabError::PtyFolderUnsupported);
+                }
+                if *new_cwd != tab.cwd {
+                    if tab.status == TabStatus::Working {
+                        return Err(UpdateTabError::TabRunning);
+                    }
+                    if tab.message_count > 0
+                        || tab.session_ref.is_some()
+                        || !tab.queued_messages.is_empty()
+                    {
+                        return Err(UpdateTabError::HasMessages);
+                    }
+                    if patch.title.is_none()
+                        && tab.title
+                            == Self::default_tab_title(tab.agent.as_str(), tab.shell_mode, &tab.cwd)
+                    {
+                        patch.title = Some(Self::default_tab_title(
+                            tab.agent.as_str(),
+                            tab.shell_mode,
+                            new_cwd,
+                        ));
+                    }
+                }
+            }
+            Self::apply_tab_patch(tab, patch);
+            let cloned = tab.clone();
+            idx.mark_index_dirty();
+            cloned
+        };
+        self.messages.hydrate_tab_seq(&mut updated);
+        self.schedule_save();
+        Ok(updated)
     }
 
     /// Updates only a tab's ephemeral `status_detail` in memory without cloning the full

@@ -124,6 +124,18 @@ pub enum CreateTabError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UpdateTabError {
+    #[error("Tab not found")]
+    NotFound,
+    #[error("Interactive PTY tabs always start in the home folder")]
+    PtyFolderUnsupported,
+    #[error("Cannot change folder while tab is running")]
+    TabRunning,
+    #[error("Cannot change folder after the first message")]
+    HasMessages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReviveTabError {
     #[error("Closed tab not found or expired")]
     NotFound,
