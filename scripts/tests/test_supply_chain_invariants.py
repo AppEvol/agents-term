@@ -301,6 +301,28 @@ class SupplyChainInvariantsTest(unittest.TestCase):
             assert m is not None
             self.assertNotIn("\n    needs:", m.group("body"), f"static-checks must stay ungated in {wf_name}")
 
+    def test_batch_submit_queue_runs_only_static_checks_on_pull_request(self) -> None:
+        batch_text = (WORKFLOWS_DIR / "batch_submit_queue.yml").read_text(encoding="utf-8")
+        # Keep both triggers so GitHub registers skipped required checks on open PRs
+        # and does not stall waiting for status checks before queueing.
+        self.assertIn("\n  pull_request:\n", batch_text)
+        self.assertIn("\n  merge_group:\n", batch_text)
+
+        static_match = re.search(r"^  static-checks:\n(?P<body>(?:    .*\n|\n)*)", batch_text, re.MULTILINE)
+        self.assertIsNotNone(static_match, "Expected static-checks job in batch_submit_queue.yml")
+        assert static_match is not None
+        self.assertNotIn("github.event_name != 'pull_request'", static_match.group("body"))
+
+        for job_id in ("change-check", "allure-report", "ci-gate", "ci-timing-report"):
+            job_match = re.search(rf"^  {re.escape(job_id)}:\n(?P<body>(?:    .*\n|\n)*)", batch_text, re.MULTILINE)
+            self.assertIsNotNone(job_match, f"Expected {job_id} job in batch_submit_queue.yml")
+            assert job_match is not None
+            self.assertIn(
+                "github.event_name != 'pull_request'",
+                job_match.group("body"),
+                f"{job_id} must skip on pull_request so only static-checks runs before merge_group",
+            )
+
     def test_main_release_and_benchmarks_workflow_invariants(self) -> None:
         main_release = (WORKFLOWS_DIR / "main_release.yml").read_text(encoding="utf-8")
         release_match = re.search(r"^  release:\n(?P<body>(?:    .*\n|\n)*)", main_release, re.MULTILINE)
