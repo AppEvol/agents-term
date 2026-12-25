@@ -1048,7 +1048,7 @@ def run_change_check(
         reuse_reason=reuse_decision.reason,
         has_reused_baseline_profile=reuse_decision.has_baseline_profile,
         run_debug_apk_package=run_debug_apk_package,
-        run_cache_warming=event_name == "pull_request" and any(CACHE_WARMING_RE.search(rel) for rel in changed_files),
+        run_cache_warming=event_name == "merge_group" and any(CACHE_WARMING_RE.search(rel) for rel in changed_files),
     )
 
     write_github_output(result.to_github_outputs(), path=Path(github_output))

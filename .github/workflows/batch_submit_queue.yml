@@ -23,6 +23,11 @@ permissions:
   contents: read
 
 jobs:
+  # Keep pull_request in `on:` so GitHub immediately registers all branch-protection
+  # required checks on open PRs (skipped checks satisfy branch protection and unblock
+  # queueing). Only static-checks runs on pull_request (fast lint/format/PR-body
+  # attribution feedback); all heavy build/test/E2E/benchmark jobs run once in
+  # merge_group (and workflow_dispatch) to avoid running full CI twice per PR.
   # Top-level jobs whose display names are required by main branch protection stay
   # here (delegating their steps to composite actions) so GitHub reports their
   # exact unprefixed check names.
@@ -59,6 +64,7 @@ jobs:
 
   change-check:
     name: Daemon Change Check (reuse verified binaries when unchanged)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -495,7 +501,7 @@ jobs:
       - android-e2e-real-vm
       - release-apk-e2e
       - android-benchmarks
-    if: always() && !cancelled()
+    if: always() && !cancelled() && github.event_name != 'pull_request'
     timeout-minutes: 10
     outputs:
       has_report: ${{ steps.report.outputs.has_report }}
@@ -577,7 +583,7 @@ jobs:
       - release-apk-e2e
       - android-benchmarks
       - cache-warming
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     timeout-minutes: 5
 
     steps:
@@ -647,7 +653,7 @@ jobs:
       - cache-warming
       - allure-report
       - ci-gate
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     permissions:
       contents: read
       actions: read

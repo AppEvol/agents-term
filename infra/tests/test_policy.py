@@ -1916,22 +1916,26 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(tooling_ok["run_debug_apk_package"], "false")
         self.assertEqual(tooling_ok["has_reused_baseline_profile"], "false")
 
-    def test_cache_warming_trial_runs_only_on_pull_requests_that_change_warming(self) -> None:
+    def test_cache_warming_trial_runs_only_on_merge_group_that_changes_warming(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         for path, event, expected in (
-            (".github/workflows/_warm-caches.yml", "pull_request", "true"),
-            (".github/workflows/warm-caches.yml", "pull_request", "true"),
-            (".github/actions/setup-android/action.yml", "pull_request", "true"),
-            (".github/actions/cache-cargo/action.yml", "pull_request", "true"),
-            (".github/workflows/_warm-caches.yml", "merge_group", "false"),
-            (".github/workflows/warm-caches-watch.yml", "pull_request", "false"),
-            ("android/app/Main.kt", "pull_request", "false"),
+            (".github/workflows/_warm-caches.yml", "merge_group", "true"),
+            (".github/workflows/warm-caches.yml", "merge_group", "true"),
+            (".github/actions/setup-android/action.yml", "merge_group", "true"),
+            (".github/actions/cache-cargo/action.yml", "merge_group", "true"),
+            (".github/workflows/_warm-caches.yml", "pull_request", "false"),
+            (".github/workflows/_warm-caches.yml", "push", "false"),
+            (".github/workflows/warm-caches-watch.yml", "merge_group", "false"),
+            ("android/app/Main.kt", "merge_group", "false"),
         ):
             with self.subTest(path=path, event=event):
                 self._git("reset", "--hard", "-q", self.base_sha)
                 self._commit_change(path, "changed\n")
                 outputs, _summary = self._run_check(
-                    EVENT_NAME=event, PR_BASE_SHA=self.base_sha, MERGE_GROUP_BASE_SHA=self.base_sha
+                    EVENT_NAME=event,
+                    PR_BASE_SHA=self.base_sha,
+                    MERGE_GROUP_BASE_SHA=self.base_sha,
+                    PUSH_BEFORE_SHA=self.base_sha,
                 )
                 self.assertEqual(outputs["run_cache_warming"], expected)
 
