@@ -85,8 +85,8 @@ jobs:
             label: Streaming State
             class_filter: com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark
           - id: ui-tree
-            label: UI Tree
-            class_filter: com.appevol.agentsterm.benchmark.UiTreeMicrobenchmark
+            label: UI Tree & Theme Artwork
+            class_filter: com.appevol.agentsterm.benchmark.UiTreeMicrobenchmark,com.appevol.agentsterm.benchmark.ThemeArtworkMicrobenchmark
           - id: pty-terminal
             label: PTY Terminal
             class_filter: com.appevol.agentsterm.benchmark.PtyTerminalMicrobenchmark
@@ -390,8 +390,8 @@ jobs:
       matrix:
         shard:
           - id: tab-switching
-            label: Tab Switching & Scroll
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
+            label: Tab Switching & Drawer Artwork
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.DrawerArtworkMacrobenchmark
           - id: heavy-chat-scroll
             label: Heavy Chat Scroll
             class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#heavyChatScroll
@@ -437,8 +437,8 @@ jobs:
       matrix:
         shard:
           - id: tab-switching
-            label: Tab Switching & Scroll
-            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll
+            label: Tab Switching & Drawer Artwork
+            class_filter: com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark#tabSwitchingAndScroll,com.appevol.agentsterm.macrobenchmark.DrawerArtworkMacrobenchmark
           - id: streaming
             label: Streaming Reply
             class_filter: com.appevol.agentsterm.macrobenchmark.StreamingReplyMacrobenchmark

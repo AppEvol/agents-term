@@ -1072,12 +1072,11 @@ class ChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["run_android_e2e"], "true")
         self.assertEqual(outputs["run_android_benchmarks"], "true")
 
-    def test_app_only_and_core_ui_changes_skip_microbenchmarks_on_pr(self) -> None:
+    def test_app_only_changes_skip_microbenchmarks_and_core_ui_runs_them_on_pr(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
 
         for rel_path in (
             "android/app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt",
-            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
             "android/feature/terminal/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt",
             "android/feature/reminders/src/main/java/com/appevol/agentsterm/reminders/ReminderController.kt",
             "android/core/testing/src/main/java/com/appevol/agentsterm/testing/TestIo.kt",
@@ -1103,6 +1102,7 @@ class ChangeCheckTest(unittest.TestCase):
         for rel_path in (
             "android/core/markdown/src/main/java/com/appevol/agentsterm/markdown/MarkdownParser.kt",
             "android/core/data/src/main/java/com/appevol/agentsterm/data/WorkspaceStore.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
             "android/benchmarks/micro/src/androidTest/java/Micro.kt",
             "gradle/libs.versions.toml",
         ):
