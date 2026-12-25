@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 
 /*
@@ -35,17 +34,6 @@ private val FadeStops = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
 private val FadeStrengths = listOf(1f, 0.76f, 0.34f, 0.08f, 0f)
 
 private fun fadeColors(color: Color) = FadeStrengths.map { color.copy(alpha = color.alpha * it) }
-
-/** One prepared path of a scene: filled, or drawn as a line if it has a [stroke]. */
-internal class IsoStep(
-    private val path: Path,
-    private val brush: Brush,
-    private val stroke: Stroke?,
-) {
-    fun DrawScope.draw() {
-        if (stroke == null) drawPath(path, brush) else drawPath(path, brush, style = stroke)
-    }
-}
 
 /** A box on the floor from ([x], [y]), [width] along x, [depth] along y, and from [z] up. */
 internal class IsoBox(
@@ -84,20 +72,20 @@ internal enum class IsoSide {
 
 /** Collects a scene's drawing steps, back to front, around the floor point [origin]. */
 internal class IsoPainter(val unit: Float, private val origin: Offset) {
-    private val steps = mutableListOf<IsoStep>()
+    private val recorded = RecordedSceneBuilder()
 
-    fun build(): Array<IsoStep> = steps.toTypedArray()
+    fun build(): RecordedScene = recorded.build()
 
     fun at(x: Float, y: Float, z: Float = 0f): Offset =
         origin + Offset((x - y) * COS_30 * unit, ((x + y) * 0.5f - z) * unit)
 
     fun fill(path: Path, brush: Brush) {
-        steps += IsoStep(path, brush, stroke = null)
+        recorded.fill(path, brush)
     }
 
     fun line(path: Path, brush: Brush, width: Float) {
         val stroke = Stroke(width * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        steps += IsoStep(path, brush, stroke)
+        recorded.stroke(path, brush, stroke)
     }
 
     /**
@@ -244,13 +232,6 @@ private fun isoPolygon(a: Offset, b: Offset, c: Offset, d: Offset): Path =
         lineTo(d.x, d.y)
         close()
     }
-
-/** The drawing of prepared [steps], for a [DrawerStillScene]. */
-internal fun drawIsoSteps(steps: Array<IsoStep>): DrawScope.() -> Unit = {
-    for (i in steps.indices) {
-        with(steps[i]) { draw() }
-    }
-}
 
 /** A painter for a [scene] of [height] units, with the floor's middle at [originY] units. */
 internal fun isoPainter(scene: Size, height: Float, originY: Float): IsoPainter {

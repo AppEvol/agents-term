@@ -36,6 +36,7 @@ import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.chat.LocalVmInlineImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,7 +55,9 @@ import kotlinx.coroutines.launch
 class BenchmarkActivity : ComponentActivity() {
     private val sessionHolder: BenchmarkSessionHolder by viewModels {
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: BenchmarkWorkloads.MODE_HEAVY_SCROLL
-        BenchmarkSessionHolder.Factory(application, mode)
+        val themeName = intent?.getStringExtra(EXTRA_THEME)
+        val theme = AppThemeId.entries.firstOrNull { it.name == themeName } ?: AppThemeId.MIDNIGHT
+        BenchmarkSessionHolder.Factory(application, mode, theme)
     }
 
     override val defaultViewModelProviderFactory: ViewModelProvider.Factory
@@ -204,6 +207,7 @@ class BenchmarkActivity : ComponentActivity() {
     companion object {
         const val EXTRA_MODE = "mode"
         const val EXTRA_AUTO_START = "auto_start"
+        const val EXTRA_THEME = "theme"
     }
 }
 
@@ -215,6 +219,7 @@ private class BenchmarkSessionHolder(
     class Factory(
         private val application: android.app.Application,
         private val mode: String,
+        private val theme: AppThemeId = AppThemeId.MIDNIGHT,
     ) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val streamingPlan =
@@ -255,6 +260,7 @@ private class BenchmarkSessionHolder(
                     // Replay paces deltas at 60 ms intervals; flush immediately on receipt so
                     // every delta emits a deterministic `Ws.flushDeltas` section.
                     deltaFlushIntervalMs = 0L,
+                    initialTheme = theme,
                 )
             @Suppress("UNCHECKED_CAST")
             return BenchmarkSessionHolder(container, streamingPlan, ptyPlan) as T

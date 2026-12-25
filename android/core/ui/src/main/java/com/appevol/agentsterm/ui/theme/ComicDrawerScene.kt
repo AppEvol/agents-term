@@ -226,16 +226,16 @@ private fun catOutline(): Path =
         close()
     }
 
-private fun prepareCity(): DrawScope.() -> Unit {
+internal fun prepareComicCity(): DrawScope.() -> Unit {
     val sketch = InkedSketch(CityLine, inkWidth = 1.1f)
     with(sketch) {
         addSky()
         addCity()
     }
-    return { sketch.draw(this) }
+    return sketch.build().asDrawLambda()
 }
 
-private fun prepareRoof(): DrawScope.() -> Unit {
+internal fun prepareComicRoof(): DrawScope.() -> Unit {
     val sketch = InkedSketch(RoofInk, inkWidth = 1.4f)
     with(sketch) {
         addRoof()
@@ -243,11 +243,11 @@ private fun prepareRoof(): DrawScope.() -> Unit {
         addChimney()
         fill(mascotShade(), ComicInk.copy(alpha = 0.16f))
     }
-    return { sketch.draw(this) }
+    return sketch.build().asDrawLambda()
 }
 
 /** The Comic theme's picture in the tab drawer's free space. See [DrawerStillScene]. */
 @Composable
 internal fun ComicDrawerScene(availableTopOffsetPx: () -> Float, modifier: Modifier = Modifier) {
-    InkedDrawerScene(availableTopOffsetPx, modifier, ::prepareCity, ::prepareRoof)
+    InkedDrawerScene(availableTopOffsetPx, modifier, ::prepareComicCity, ::prepareComicRoof)
 }

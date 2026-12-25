@@ -68,6 +68,7 @@ internal class BenchmarkAppContainer(
     initialWorkspace: WorkspaceState,
     initialPtyBytesByTab: Map<String, ByteArray>,
     private val deltaFlushIntervalMs: Long,
+    initialTheme: AppThemeId = AppThemeId.MIDNIGHT,
 ) : AppContainer by DefaultAppContainer(application) {
 
     override val autoStartSideEffects: Boolean = false
@@ -80,6 +81,7 @@ internal class BenchmarkAppContainer(
                 initialWorkspace.lastCwd
                     ?: initialWorkspace.serverInfo?.defaultCwd
                     ?: BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD,
+            initialTheme = initialTheme,
         )
 
     override val settings: AppSettings
@@ -551,17 +553,19 @@ private class InMemoryBenchmarkSettings(
     private val initialConfig: ConnectionConfig,
     private val initialSelectedTabId: String?,
     private val initialLastCwd: String? = BenchmarkWorkloads.BENCHMARK_DEFAULT_CWD,
+    private val initialTheme: AppThemeId = AppThemeId.MIDNIGHT,
 ) : AppSettings {
     @Volatile private var config: ConnectionConfig = initialConfig
     @Volatile private var lastTabId: String? = initialSelectedTabId
     @Volatile private var lastCwd: String? = initialLastCwd
     @Volatile private var ptyTheme: PtyTheme = PtyTheme.DARK
-    @Volatile private var appTheme: AppThemeId = AppThemeId.MIDNIGHT
+    @Volatile private var appTheme: AppThemeId = initialTheme
 
     fun reset() {
         config = initialConfig
         lastTabId = initialSelectedTabId
         lastCwd = initialLastCwd
+        appTheme = initialTheme
     }
 
     override fun loadConnection(): ConnectionConfig = config

@@ -146,11 +146,11 @@ internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modi
 
 // The robot is drawn on a sheet this many units wide and tall, then scaled to fit.
 private const val ROBOT_WIDTH = 124f
-private const val ROBOT_HEIGHT = 130f
+internal const val ROBOT_HEIGHT = 130f
 private const val ROBOT_INK_WIDTH = 2.1f
 
 /** What a robot is made of. */
-private class RobotLook(
+internal class RobotLook(
     val shell: Color,
     val shade: Color,
     val metal: Color,
@@ -162,7 +162,7 @@ private class RobotLook(
     val trim: Color,
 )
 
-private val ComicRobotLook =
+internal val ComicRobotLook =
     RobotLook(
         shell = Color(0xFFFFFDF6),
         shade = Color(0xFFD5DFDC),
@@ -246,7 +246,7 @@ private val Pop2Start = Offset(21f, 48f)
 private val Pop2End = Offset(18f, 38f)
 
 /** Prebuilt paths for [MascotRobot], grouped to keep constructors concise. */
-private class RobotPaths(
+internal class RobotPaths(
     val cape: Path,
     val capeFolds: Path,
     val farArm: Path,
@@ -259,7 +259,7 @@ private class RobotPaths(
 )
 
 /** Prebuilt paths and brushes for [MascotRobot], reused across redraws without allocation. */
-private class CachedRobotSheet(
+internal class CachedRobotSheet(
     private val look: RobotLook,
     private val paths: RobotPaths,
     private val leftEyeBrush: Brush,
@@ -403,7 +403,7 @@ private fun buildRobotPaths(): RobotPaths {
     )
 }
 
-private fun buildRobotSheet(look: RobotLook): CachedRobotSheet {
+internal fun buildRobotSheet(look: RobotLook): CachedRobotSheet {
     return CachedRobotSheet(
         look = look,
         paths = buildRobotPaths(),

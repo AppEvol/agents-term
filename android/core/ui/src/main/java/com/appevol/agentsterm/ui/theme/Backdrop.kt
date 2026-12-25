@@ -1,14 +1,10 @@
 package com.appevol.agentsterm.ui.theme
 
-import android.provider.Settings
-import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -16,7 +12,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -189,25 +184,8 @@ private class HeroColumn(
 internal fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val fontFamily = MaterialTheme.typography.bodySmall.fontFamily ?: FontFamily.Monospace
-    val context = LocalContext.current
-    val animate = remember {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) != 0f
-    }
-    val step = remember { mutableLongStateOf(0L) }
-    if (animate) {
-        LaunchedEffect(Unit) {
-            val start = withInfiniteAnimationFrameNanos { it }
-            while (true) {
-                withInfiniteAnimationFrameNanos { now ->
-                    step.longValue = ((now - start) * HERO_STEPS_PER_SECOND / 1e9).toLong()
-                }
-            }
-        }
-    }
+    val animate = rememberAnimateFlag()
+    val step = rememberAnimationStep(HERO_STEPS_PER_SECOND, animate)
     Spacer(
         modifier.drawWithCache {
             val style = TextStyle(fontFamily = fontFamily, fontSize = HeroGlyphSize)

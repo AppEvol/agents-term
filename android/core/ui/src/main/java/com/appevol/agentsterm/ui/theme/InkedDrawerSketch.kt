@@ -1,12 +1,16 @@
 package com.appevol.agentsterm.ui.theme
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -20,12 +24,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.DrawStyle
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
@@ -59,21 +62,24 @@ internal val SketchDensity = Density(1f)
 /** The point [x] units from the left of the sheet and [up] units above its foot. */
 internal fun at(x: Float, up: Float) = Offset(x, -up)
 
-private class SketchMark(val path: Path, val brush: Brush, val style: DrawStyle)
+/** How tall the drawer mascot stands on its ground, and its padding from the drawer edges. */
+private val DrawerMascotHeight = 104.dp
+private val DrawerMascotGap = 6.dp
+private val DrawerMascotEndPadding = 10.dp
 
-/** A picture as a list of prepared fills and lines, in the order they are drawn. */
+/** A picture as a list of prepared fills and lines, recorded into a [RecordedScene]. */
 internal class InkedSketch(private val ink: Color, private val inkWidth: Float) {
-    private val marks = ArrayList<SketchMark>()
+    private val builder = RecordedSceneBuilder()
 
     fun fill(path: Path, brush: Brush) {
-        marks += SketchMark(path, brush, Fill)
+        builder.fill(path, brush)
     }
 
     fun fill(path: Path, color: Color) = fill(path, SolidColor(color))
 
     fun line(path: Path, width: Float = inkWidth, color: Color = ink) {
         val stroke = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        marks += SketchMark(path, SolidColor(color), stroke)
+        builder.stroke(path, SolidColor(color), stroke)
     }
 
     fun inked(path: Path, brush: Brush, width: Float = inkWidth) {
@@ -84,12 +90,7 @@ internal class InkedSketch(private val ink: Color, private val inkWidth: Float) 
     fun inked(path: Path, color: Color, width: Float = inkWidth) =
         inked(path, SolidColor(color), width)
 
-    fun draw(scope: DrawScope) {
-        for (i in marks.indices) {
-            val mark = marks[i]
-            scope.drawPath(mark.path, mark.brush, style = mark.style)
-        }
-    }
+    fun build(): RecordedScene = builder.build()
 }
 
 /** A shape with straight sides through [points], closed unless told otherwise. */
@@ -157,6 +158,7 @@ internal fun InkedDrawerScene(
     ground: () -> DrawScope.() -> Unit,
 ) {
     val density = LocalDensity.current
+    val inks = (AppTheme.chrome.panels as? PanelStyle.Inked)?.inks
     var height by remember { mutableFloatStateOf(0f) }
     val distanceTopOffsetPx = {
         val top = availableTopOffsetPx()
@@ -167,6 +169,23 @@ internal fun InkedDrawerScene(
     Box(modifier.onSizeChanged { height = it.height.toFloat() }) {
         SketchLayer(distanceTopOffsetPx, Modifier.matchParentSize(), SKETCH_HEIGHT, distance)
         SketchLayer(availableTopOffsetPx, Modifier.matchParentSize(), GROUND_HEIGHT, ground)
+        if (inks != null) {
+            MascotRobot(
+                inks = inks,
+                modifier =
+                    Modifier.align(Alignment.BottomEnd)
+                        .padding(end = DrawerMascotEndPadding, bottom = DrawerMascotGap)
+                        .height(DrawerMascotHeight)
+                        .drawWithContent {
+                            val free = height - availableTopOffsetPx().coerceIn(0f, height)
+                            val needed = size.height + 2 * DrawerMascotGap.toPx()
+                            if (free >= needed) {
+                                drawContent()
+                            }
+                        }
+                        .testTag("drawer_backdrop_mascot"),
+            )
+        }
     }
 }
 

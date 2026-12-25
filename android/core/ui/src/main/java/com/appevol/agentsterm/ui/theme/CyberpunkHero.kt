@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Density
@@ -46,34 +45,6 @@ private val NearSideBase = Color(0xFF301A50)
 private val StreetFar = Color(0xFF35185A)
 internal val WindowWarm = Color(0xFFFFD08A)
 internal val WindowCool = Color(0xFF8FEBFF)
-
-/** One prepared drawing step of the city. */
-internal sealed interface CityStep {
-    fun DrawScope.draw()
-}
-
-private class RectStep(val brush: Brush, val area: Rect, val alpha: Float) : CityStep {
-    private val areaSize = area.size
-
-    override fun DrawScope.draw() = drawRect(brush, area.topLeft, areaSize, alpha)
-}
-
-private class PathStep(val path: Path, val brush: Brush, val alpha: Float) : CityStep {
-    override fun DrawScope.draw() = drawPath(path, brush, alpha)
-}
-
-private class StrokeStep(
-    val path: Path,
-    val brush: Brush,
-    val alpha: Float,
-    val stroke: Stroke,
-) : CityStep {
-    override fun DrawScope.draw() = drawPath(path, brush, alpha, stroke)
-}
-
-private class GlowStep(val glow: CyberGlow) : CityStep {
-    override fun DrawScope.draw() = drawCircle(glow.brush, glow.radius, glow.center)
-}
 
 /** A tower seen from the front: its left edge, width and height as fractions of the card. */
 internal class Tower(
@@ -122,7 +93,7 @@ internal class CityPainter(
     horizon: Float = HORIZON,
     vanishingX: Float = VANISHING_X,
 ) {
-    val steps = mutableListOf<CityStep>()
+    private val recorded = RecordedSceneBuilder()
     val random = Random(CITY_SEED)
     val streetY = h * horizon
     val vanishing = Offset(w * vanishingX, streetY)
@@ -130,17 +101,17 @@ internal class CityPainter(
     fun dp(value: Float): Float = value * density.density
 
     fun rect(brush: Brush, area: Rect, alpha: Float = 1f) {
-        steps += RectStep(brush, area, alpha)
+        recorded.rect(brush, area, alpha)
     }
 
     fun rect(color: Color, area: Rect, alpha: Float = 1f) = rect(SolidColor(color), area, alpha)
 
     fun fill(path: Path, brush: Brush, alpha: Float = 1f) {
-        steps += PathStep(path, brush, alpha)
+        recorded.fill(path, brush, alpha)
     }
 
     fun line(path: Path, brush: Brush, widthDp: Float, alpha: Float = 1f) {
-        steps += StrokeStep(path, brush, alpha, Stroke(dp(widthDp), cap = StrokeCap.Butt))
+        recorded.stroke(path, brush, Stroke(dp(widthDp), cap = StrokeCap.Butt), alpha)
     }
 
     /** A neon tube: a [color] line in two rings of its own light. */
@@ -152,8 +123,11 @@ internal class CityPainter(
     }
 
     fun glow(color: Color, alpha: Float, x: Float, y: Float, radius: Float) {
-        steps += GlowStep(buildRadialGlow(color, alpha, Offset(w * x, h * y), w * radius))
+        val glow = buildRadialGlow(color, alpha, Offset(w * x, h * y), w * radius)
+        recorded.circle(glow.brush, glow.radius, glow.center)
     }
+
+    fun build(): RecordedScene = recorded.build()
 
     /** The height at [x] of a line that starts at ([fromX], [fromY]) and runs to the horizon. */
     fun receding(x: Float, fromX: Float, fromY: Float): Float =
@@ -554,7 +528,7 @@ private fun CityPainter.paintTitleShade() {
     band(solidEnd, end, 1f, 0f)
 }
 
-private fun buildCity(size: Size, density: Density): Array<CityStep> {
+private fun buildCity(size: Size, density: Density): RecordedScene {
     val painter = CityPainter(size.width, size.height, density)
     with(painter) {
         paintSky()
@@ -575,7 +549,7 @@ private fun buildCity(size: Size, density: Density): Array<CityStep> {
         paintRain()
         paintTitleShade()
     }
-    return painter.steps.toTypedArray()
+    return painter.build()
 }
 
 /**
@@ -587,13 +561,7 @@ internal fun CyberpunkHeroScene(modifier: Modifier = Modifier) {
     Spacer(
         modifier.drawWithCache {
             val city = buildCity(size, this)
-            onDrawBehind {
-                clipRect {
-                    for (i in city.indices) {
-                        with(city[i]) { draw() }
-                    }
-                }
-            }
+            onDrawBehind { clipRect { city.draw(this) } }
         },
     )
 }

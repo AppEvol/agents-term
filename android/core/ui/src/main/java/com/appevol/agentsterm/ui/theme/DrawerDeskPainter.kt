@@ -16,8 +16,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.scale
 
 /** The sheet the old computers of the drawer scenes are designed on, in units of about 1 dp. */
 internal const val DESK_WIDTH = 292f
@@ -33,7 +31,7 @@ internal class DeskPainter(size: Size, shift: Float = 0f) {
     val unit = minOf(size.width / DESK_WIDTH, size.height / DESK_HEIGHT)
     private val left = (size.width - DESK_WIDTH * unit) / 2f + shift * unit
     private val top = size.height - DESK_HEIGHT * unit
-    private var steps = mutableListOf<DrawScope.() -> Unit>()
+    private val recorded = RecordedSceneBuilder()
 
     fun x(value: Float): Float = left + value * unit
 
@@ -42,28 +40,25 @@ internal class DeskPainter(size: Size, shift: Float = 0f) {
     fun at(x: Float, y: Float) = Offset(x(x), y(y))
 
     fun step(draw: DrawScope.() -> Unit) {
-        steps += draw
+        recorded.custom(draw)
     }
 
-    fun fill(path: Path, brush: Brush, alpha: Float = 1f) = step { drawPath(path, brush, alpha) }
+    fun fill(path: Path, brush: Brush, alpha: Float = 1f) {
+        recorded.fill(path, brush, alpha)
+    }
 
     fun fill(path: Path, color: Color) = fill(path, SolidColor(color))
 
     fun line(path: Path, brush: Brush, width: Float, alpha: Float = 1f) {
         val stroke = Stroke(width * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        step { drawPath(path, brush, alpha, stroke) }
+        recorded.stroke(path, brush, stroke, alpha)
     }
 
     fun line(path: Path, color: Color, width: Float) = line(path, SolidColor(color), width)
 
     /** What [paint] adds is only seen inside [outline]. */
     fun inside(outline: Path, paint: DeskPainter.() -> Unit) {
-        val outer = steps
-        steps = mutableListOf()
-        paint()
-        val inner = steps.toTypedArray()
-        steps = outer
-        step { clipPath(outline) { for (i in inner.indices) inner[i]() } }
+        recorded.clip(outline) { paint() }
     }
 
     /** A soft oval of [color], for shadows and pools of light, that fades out to nothing. */
@@ -88,7 +83,7 @@ internal class DeskPainter(size: Size, shift: Float = 0f) {
                 center,
                 radius,
             )
-        step { scale(1f, squash, center) { drawCircle(brush, radius, center) } }
+        recorded.scaledCircle(brush, radius, center, squash)
     }
 
     fun down(top: Float, bottom: Float, colors: List<Color>): Brush =
@@ -195,11 +190,11 @@ internal class DeskPainter(size: Size, shift: Float = 0f) {
             }
         }
 
+    /** The finished recorded scene. */
+    fun build(): RecordedScene = recorded.build()
+
     /** The finished drawing. */
-    fun drawing(): DrawScope.() -> Unit {
-        val all = steps.toTypedArray()
-        return { for (i in all.indices) all[i]() }
-    }
+    fun drawing(): DrawScope.() -> Unit = build().asDrawLambda()
 }
 
 /** Where the keys of the row with the space bar meet, as fractions of its width. */

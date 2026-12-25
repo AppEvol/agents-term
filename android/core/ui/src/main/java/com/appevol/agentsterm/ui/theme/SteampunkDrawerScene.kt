@@ -232,10 +232,12 @@ private fun prepareTown(): DrawScope.() -> Unit {
         smoke.inked(cloud, Smoke)
     }
     sketch.addTown()
+    val townScene = sketch.build()
+    val smokeScene = smoke.build()
     val airship = prepareAirship(at(24f, 214f), 104f)
     return {
-        sketch.draw(this)
-        smoke.draw(this)
+        townScene.draw(this)
+        smokeScene.draw(this)
         drawCachedAirship(airship, AirshipInk)
     }
 }
@@ -247,6 +249,7 @@ private fun prepareStage(): DrawScope.() -> Unit {
         addBoiler()
         fill(mascotShade(), SteamInk.copy(alpha = 0.22f))
     }
+    val stageScene = stage.build()
     val gears =
         arrayOf(
             prepareGear(SketchDensity, at(113f, 31f), 18f, 12, turn = 0.1f),
@@ -261,7 +264,7 @@ private fun prepareStage(): DrawScope.() -> Unit {
             ),
         )
     return {
-        stage.draw(this)
+        stageScene.draw(this)
         for (i in gears.indices) drawCachedGear(gears[i], StageInk)
     }
 }

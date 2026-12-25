@@ -118,7 +118,7 @@ private fun IsoPainter.paintCampus() {
     box(isoCube(21f, 21f, 0f, 5f), MintServer, EDGE)
 }
 
-private fun buildCampus(scene: Size): Array<IsoStep> {
+internal fun buildDaylightCampus(scene: Size): RecordedScene {
     val painter = isoPainter(scene, SCENE_HEIGHT, FLOOR_Y)
     painter.paintFloor()
     painter.paintCampus()
@@ -129,6 +129,6 @@ private fun buildCampus(scene: Size): Array<IsoStep> {
 @Composable
 internal fun DaylightDrawerScene(availableTopOffsetPx: () -> Float, modifier: Modifier = Modifier) {
     DrawerStillScene(availableTopOffsetPx, modifier, heightToWidth = SCENE_HEIGHT / 100f) { scene ->
-        drawIsoSteps(buildCampus(scene))
+        buildDaylightCampus(scene).asDrawLambda()
     }
 }

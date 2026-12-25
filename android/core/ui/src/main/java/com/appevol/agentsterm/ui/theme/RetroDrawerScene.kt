@@ -6,7 +6,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.DrawScope
 
 /*
  * The picture in the free space of the Retro Desktop theme's tab drawer: a beige home computer of
@@ -245,7 +244,7 @@ private fun DeskPainter.paintMouse() {
     fill(box(231.8f, 183.6f, 234.2f, 188f, 1.2f), PlasticSlot)
 }
 
-private fun buildRetroDesk(size: Size): DrawScope.() -> Unit {
+internal fun buildRetroDesk(size: Size): RecordedScene {
     val painter = DeskPainter(size, shift = 7f)
     with(painter) {
         paintShadows()
@@ -256,11 +255,13 @@ private fun buildRetroDesk(size: Size): DrawScope.() -> Unit {
         paintMonitor()
         paintKeyboard()
     }
-    return painter.drawing()
+    return painter.build()
 }
 
 /** The Retro Desktop theme's picture in the tab drawer's free space. See [DrawerStillScene]. */
 @Composable
 internal fun RetroDrawerScene(availableTopOffsetPx: () -> Float, modifier: Modifier = Modifier) {
-    DrawerStillScene(availableTopOffsetPx, modifier) { scene -> buildRetroDesk(scene) }
+    DrawerStillScene(availableTopOffsetPx, modifier) { scene ->
+        buildRetroDesk(scene).asDrawLambda()
+    }
 }

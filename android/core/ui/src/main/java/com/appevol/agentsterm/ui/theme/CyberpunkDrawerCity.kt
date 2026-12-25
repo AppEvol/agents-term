@@ -8,7 +8,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
 
 /*
@@ -126,7 +125,7 @@ private fun CityPainter.paintTrail(fromX: Float, toX: Float, y: Float, color: Co
     )
 }
 
-private fun buildSkyline(size: Size, density: Density): Array<CityStep> {
+internal fun buildCyberpunkSkyline(size: Size, density: Density): RecordedScene {
     val painter = CityPainter(size.width, size.height, density, WATERLINE, vanishingX = 0.5f)
     with(painter) {
         paintTrail(fromX = 0.04f, toX = 0.24f, y = 0.30f, color = CyberpunkNeonCyan)
@@ -134,7 +133,7 @@ private fun buildSkyline(size: Size, density: Density): Array<CityStep> {
         paintSkyline()
         paintWater()
     }
-    return painter.steps.toTypedArray()
+    return painter.build()
 }
 
 /** The neon skyline at the foot of the tab drawer's free space. See [DrawerStillScene]. */
@@ -144,12 +143,6 @@ internal fun CyberpunkDrawerScene(
     modifier: Modifier = Modifier,
 ) {
     DrawerStillScene(availableTopOffsetPx, modifier) { scene ->
-        val steps = buildSkyline(scene, this)
-        val drawSkyline: DrawScope.() -> Unit = {
-            for (i in steps.indices) {
-                with(steps[i]) { draw() }
-            }
-        }
-        drawSkyline
+        buildCyberpunkSkyline(scene, this).asDrawLambda()
     }
 }

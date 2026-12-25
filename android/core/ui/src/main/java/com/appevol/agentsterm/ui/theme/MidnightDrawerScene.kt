@@ -146,7 +146,7 @@ private fun IsoPainter.paintCore() {
     box(shell, CoreShell, EDGE)
 }
 
-private fun buildNightCore(scene: Size): Array<IsoStep> {
+private fun buildNightCore(scene: Size): RecordedScene {
     val painter = isoPainter(scene, SCENE_HEIGHT, FLOOR_Y)
     with(painter) {
         paintConstellation()
@@ -172,6 +172,6 @@ private fun buildNightCore(scene: Size): Array<IsoStep> {
 @Composable
 internal fun MidnightDrawerScene(availableTopOffsetPx: () -> Float, modifier: Modifier = Modifier) {
     DrawerStillScene(availableTopOffsetPx, modifier, heightToWidth = SCENE_HEIGHT / 100f) { scene ->
-        drawIsoSteps(buildNightCore(scene))
+        buildNightCore(scene).asDrawLambda()
     }
 }

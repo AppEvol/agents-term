@@ -367,20 +367,10 @@ fun ThemedCompactActionChip(
     }
 }
 
-/** Optional decorative mascot rendered in open drawer space behind the tab list. */
-@Composable
-fun DrawerBackdropMascot(modifier: Modifier = Modifier) {
-    when (val panels = AppTheme.chrome.panels) {
-        is PanelStyle.Inked -> MascotRobot(inks = panels.inks, modifier = modifier)
-        PanelStyle.Material,
-        PanelStyle.Retro -> Unit
-    }
-}
-
 /**
- * Optional artwork, still or animated, rendered in the open whitespace behind the tabs drawer list.
- * [availableTopOffsetPx] is read in the draw phase to keep the artwork below visible tab cards
- * without triggering recomposition.
+ * Optional artwork (including any theme mascot), still or animated, rendered in the open whitespace
+ * behind the tabs drawer list. [availableTopOffsetPx] is read in the draw phase to keep the artwork
+ * below visible tab cards without triggering recomposition.
  */
 @Composable
 fun DrawerWhitespaceArtwork(

@@ -51,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -90,7 +89,6 @@ import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.DrawerActionRole
-import com.appevol.agentsterm.ui.theme.DrawerBackdropMascot
 import com.appevol.agentsterm.ui.theme.DrawerWhitespaceArtwork
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
@@ -168,10 +166,6 @@ fun TabDrawerContent(
         )
     }
 }
-
-/** How tall the drawer backdrop mascot stands in the empty space under the tab list. */
-private val DrawerRobotHeight = 104.dp
-private val DrawerRobotGap = 6.dp
 
 @Composable
 fun TabSidebarBody(
@@ -499,26 +493,6 @@ fun TabSidebarBody(
                                         .coerceAtLeast(0f)
                             }
                         },
-                    )
-                    // The mascot stands in the bottom right corner of the space the tabs leave
-                    // free, behind the list. Whether it fits is decided while drawing, so
-                    // scrolling the list never recomposes it.
-                    DrawerBackdropMascot(
-                        modifier =
-                            Modifier.align(Alignment.BottomEnd)
-                                .padding(end = 10.dp, bottom = DrawerRobotGap)
-                                .height(DrawerRobotHeight)
-                                .drawWithContent {
-                                    val layout = listState.layoutInfo
-                                    val lastTabItem = layout.visibleItemsInfo.lastOrNull()
-                                    val tabsEnd = lastTabItem?.let { it.offset + it.size } ?: 0
-                                    val free = layout.viewportEndOffset - tabsEnd
-                                    val needed = size.height + 2 * DrawerRobotGap.toPx()
-                                    if (!listState.canScrollForward && free >= needed) {
-                                        drawContent()
-                                    }
-                                }
-                                .testTag("drawer_backdrop_mascot"),
                     )
                     LazyColumn(
                         state = listState,
