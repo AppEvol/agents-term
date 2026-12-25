@@ -1,0 +1,4 @@
+- **The original jellyfish are back in the tab drawer** ([PR #572](https://github.com/AppEvol/agents-term/pull/572)):
+  - The `Halftone Jellyfish` drawer picture looks as it did before the theme polish: large cells, a readable number in each, ribbed domes and hanging tentacles.
+  - This replaces the finer grids of [PR #568](https://github.com/AppEvol/agents-term/pull/568) and [PR #570](https://github.com/AppEvol/agents-term/pull/570), where the numbers turned into noise and blank cells looked like a hole in the dome.
+  - The Connect screen's jellyfish are unchanged.
