@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -158,7 +159,7 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("note_action_full_view_n_camp").performClick()
         assertEquals("n_camp", openedFullId)
 
-        composeRule.onNodeWithTag("note_action_fork_n_camp").assertTextContains("Agent edit")
+        composeRule.onNodeWithTag("note_action_fork_n_camp").assertTextEquals("Agent")
         composeRule.onNodeWithTag("note_action_fork_n_camp").performClick()
         assertEquals(listOf("n_camp"), forkedIds)
     }
@@ -214,9 +215,7 @@ class NotesTabScreenTest {
         composeRule.onNodeWithTag("note_row_n_camp").assertIsSelected()
         composeRule.onNodeWithTag("note_row_n_plain").assertIsSelected()
 
-        composeRule
-            .onNodeWithTag("notes_multi_select_fork_button")
-            .assertTextContains("Agent edit (2)")
+        composeRule.onNodeWithTag("notes_multi_select_fork_button").assertTextEquals("Agent (2)")
         composeRule.onNodeWithTag("notes_multi_select_fork_button").performClick()
         assertEquals(setOf("n_camp", "n_plain"), forkedIds?.toSet())
     }
@@ -354,7 +353,11 @@ class NotesTabScreenTest {
             .onNodeWithTag("note_complex_schedule_summary")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("note_edit_via_agent_button").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("note_edit_via_agent_button")
+            .performScrollTo()
+            .assertTextEquals("Agent")
+            .performClick()
         assertTrue(forked)
     }
 
