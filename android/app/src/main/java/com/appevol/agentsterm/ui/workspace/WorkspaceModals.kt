@@ -54,6 +54,8 @@ import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.canChangeFolder
+import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
@@ -292,6 +294,7 @@ internal fun WorkspaceModalHost(
                     actions =
                         TabOptionsActions(
                             onRename = { actions.onRenameTab(targetTab.id) },
+                            onChangeFolder = { actions.onChangeFolder(targetTab.id) },
                             onTogglePin = {
                                 onDismiss()
                                 actions.onTogglePinTab(targetTab, !targetTab.pinned)
@@ -370,6 +373,89 @@ internal fun WorkspaceModalHost(
                         onDismiss()
                     },
                     onDismiss = onDismiss,
+                )
+            }
+        }
+
+        is WorkspaceModal.ChangeTabFolder -> {
+            val current = state.tabs.firstOrNull { it.id == modal.tabId }
+            if (current == null || !current.canChangeFolder) {
+                LaunchedEffect(modal) { onDismiss() }
+            } else {
+                val initialFsListing =
+                    remember(viewModel, current.cwd) {
+                        viewModel.newTabController.cachedDirectories(current.cwd)
+                    }
+                var isSaving by remember(modal) { mutableStateOf(false) }
+                var saveError by remember(modal) { mutableStateOf<String?>(null) }
+                var dismissRequested by remember(modal) { mutableStateOf(false) }
+                val onLoadInitialDirectories =
+                    remember(viewModel) {
+                        val controller = viewModel.newTabController
+                        val loader: suspend (String?) -> Result<FsListResponse> = { path ->
+                            controller.loadInitialDirectories(path)
+                        }
+                        loader
+                    }
+                val onLoadDirectories =
+                    remember(viewModel) {
+                        val controller = viewModel.newTabController
+                        val loader: suspend (String?) -> Result<FsListResponse> = { path ->
+                            controller.loadDirectories(path)
+                        }
+                        loader
+                    }
+                val onFilterDirectories =
+                    remember(viewModel) {
+                        val controller = viewModel.newTabController
+                        val loader: suspend (String?, String?) -> Result<FsListResponse> =
+                            { path, query ->
+                                controller.loadDirectories(path, query = query)
+                            }
+                        loader
+                    }
+                ChangeFolderSheet(
+                    tabTitle = current.title,
+                    currentCwd = current.cwd,
+                    initialFsListing = initialFsListing,
+                    saveError = saveError,
+                    isSaving = isSaving,
+                    dismissRequested = dismissRequested,
+                    onLoadInitialDirectories = onLoadInitialDirectories,
+                    onLoadDirectories = onLoadDirectories,
+                    onFilterDirectories = onFilterDirectories,
+                    onSave = { newCwd ->
+                        if (isSaving) return@ChangeFolderSheet
+                        scope.launch {
+                            isSaving = true
+                            saveError = null
+                            viewModel.newTabController
+                                .updateTabCwd(current.id, newCwd)
+                                .onSuccess { updated ->
+                                    saveError = null
+                                    dismissRequested = true
+                                    val folderName = updated.folderName.ifBlank { updated.cwd }
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            resources.getString(
+                                                R.string.snackbar_folder_changed,
+                                                folderName,
+                                            ),
+                                        )
+                                    }
+                                }
+                                .onFailure { err ->
+                                    saveError = err.message ?: "Failed to update folder"
+                                }
+                            isSaving = false
+                        }
+                    },
+                    onDismiss = {
+                        if (activeModalState.value == modal) {
+                            onDismiss()
+                        }
+                    },
                 )
             }
         }

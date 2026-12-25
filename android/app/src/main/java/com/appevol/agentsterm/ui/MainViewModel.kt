@@ -1027,6 +1027,13 @@ class NewTabController(
         scope.launch { repo.openSignInTab(tabId) }
     }
 
+    suspend fun updateTabCwd(tabId: String, cwd: String): Result<TabRecord> =
+        repo.updateTab(
+            tabId = tabId,
+            request = UpdateTabRequest(cwd = cwd.trim()),
+            showErrorBanner = false,
+        )
+
     fun clearError() {
         _error.value = null
     }
@@ -1127,17 +1134,24 @@ class NewTabController(
             _isCreating.value = true
             _error.value = null
             try {
+                val effectiveShellMode = if (agent.isShell) shellMode else null
+                val effectiveCwd =
+                    if (effectiveShellMode == ShellMode.PTY) {
+                        null
+                    } else {
+                        cwd?.takeIf { it.isNotBlank() }
+                    }
                 val res =
                     repo.createTab(
                         CreateTabRequest(
                             agent = agent,
                             title = title?.takeIf { it.isNotBlank() },
-                            cwd = cwd?.takeIf { it.isNotBlank() },
+                            cwd = effectiveCwd,
                             permissionMode = permissionMode,
                             model = model?.trim()?.takeIf { it.isNotEmpty() },
                             systemPrompt =
                                 if (agent.isShell) null else systemPrompt?.trim().orEmpty(),
-                            shellMode = if (agent.isShell) shellMode else null,
+                            shellMode = effectiveShellMode,
                             attachedNoteIds =
                                 if (agent.isShell || attachedNoteIds.isEmpty()) null
                                 else attachedNoteIds,

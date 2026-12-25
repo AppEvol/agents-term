@@ -516,6 +516,7 @@ private fun ActiveTabChatContent(
                 onShareText = chatActions.onShareText,
                 onShowMessage = chatActions.onShowMessage,
                 onLoadToolDetails = chatActions.onLoadToolDetails,
+                onChangeFolder = chatActions.onChangeFolder,
             )
         }
     val pinnedMessages by tabContent.pinnedMessages.collectAsStateWithLifecycle()

@@ -56,6 +56,7 @@ import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.debug.AppStateRequestHandler
 import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.normalizeFsPath
 import com.appevol.agentsterm.data.settings.ConnectionSettings
 import com.appevol.agentsterm.data.toTabRecord
@@ -460,7 +461,7 @@ private suspend fun executeCreateTab(
         }
         val tab = api.createTab(cfg, request)
         settings.saveLastTabId(cfg.host, cfg.port, tab.id)
-        val resolvedCwd = tab.cwd.trim().takeIf { it.isNotEmpty() }
+        val resolvedCwd = if (tab.isPtyShell) null else tab.cwd.trim().takeIf { it.isNotEmpty() }
         if (resolvedCwd != null) settings.saveLastCwd(cfg.host, resolvedCwd)
         tabMessageSync.markSyncedAndUpdate(tabId = tab.id, seq = tab.seq) { targetStore ->
             targetStore.applyTabCreated(tab, resolvedCwd, markSynced = true)
@@ -1390,12 +1391,16 @@ class AgentsTermRepository(
             .onFailure { err -> showBanner(err.message ?: "Failed to open the sign-in terminal") }
     }
 
-    suspend fun updateTab(tabId: String, request: UpdateTabRequest): Result<TabRecord> {
+    suspend fun updateTab(
+        tabId: String,
+        request: UpdateTabRequest,
+        showErrorBanner: Boolean = true,
+    ): Result<TabRecord> {
         val cfg = store.chromeState.value.config
         return runCatchingCancellable {
             val tab = api.updateTab(cfg, tabId, request)
             val updatedLastCwd =
-                if (!request.cwd.isNullOrBlank()) {
+                if (!request.cwd.isNullOrBlank() && !tab.isPtyShell) {
                     tab.cwd
                         .trim()
                         .takeIf { it.isNotEmpty() }
@@ -1407,7 +1412,9 @@ class AgentsTermRepository(
             tab
         }
             .onFailure { err ->
-                showBanner(err.message ?: "Failed to update tab")
+                if (showErrorBanner) {
+                    showBanner(err.message ?: "Failed to update tab")
+                }
             }
     }
 

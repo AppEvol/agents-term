@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.canChangeFolder
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isShell
@@ -78,6 +79,7 @@ internal data class TabOptionsUiState(
 @Immutable
 internal data class TabOptionsActions(
     val onRename: () -> Unit = {},
+    val onChangeFolder: () -> Unit = {},
     val onTogglePin: () -> Unit = {},
     val onToggleTaskDone: () -> Unit = {},
     val onClose: () -> Unit = {},
@@ -113,7 +115,7 @@ internal fun TabOptionsContent(
 ) {
     val tab = uiState.tab
     val showTaskDoneToggle = !tab.agent.isShell && tab.status != TabStatus.WORKING
-    val showFolderLocation = tab.cwd.isNotBlank()
+    val showFolderLocation = tab.cwd.isNotBlank() && !tab.isPtyShell
     val showFindInTab = !tab.isPtyShell
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -141,22 +143,25 @@ internal fun TabOptionsContent(
             tab = tab,
             agentLabel = uiState.agentLabel,
             isFinished = uiState.isFinished,
-            showFolderNameInSubtitle = !showFolderLocation,
+            showFolderNameInSubtitle = !showFolderLocation && !tab.isPtyShell,
         )
 
         if (showFolderLocation) {
+            val copyFolder = {
+                scope.launch {
+                    clipboard.setClipEntry(
+                        ClipEntry(ClipData.newPlainText(folderLabel, tab.cwd)),
+                    )
+                }
+                copiedFolder = true
+                actions.onShowMessage(copiedFolderMsg)
+            }
             TabFolderLocationRow(
                 cwd = tab.cwd,
+                canChangeFolder = tab.canChangeFolder,
                 copied = copiedFolder,
-                onClick = {
-                    scope.launch {
-                        clipboard.setClipEntry(
-                            ClipEntry(ClipData.newPlainText(folderLabel, tab.cwd)),
-                        )
-                    }
-                    copiedFolder = true
-                    actions.onShowMessage(copiedFolderMsg)
-                },
+                onChangeFolder = actions.onChangeFolder,
+                onCopyFolder = copyFolder,
             )
         }
 
@@ -319,65 +324,108 @@ private fun TabOptionsHeader(
 @Composable
 private fun TabFolderLocationRow(
     cwd: String,
+    canChangeFolder: Boolean,
     copied: Boolean,
-    onClick: () -> Unit,
+    onChangeFolder: () -> Unit,
+    onCopyFolder: () -> Unit,
 ) {
     val shape = themedCorner(12.dp)
     val copyLabel = stringResource(R.string.tab_option_copy_folder)
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier =
-            Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(shape)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = copyLabel,
-                    onClick = onClick,
-                )
-                .testTag("tab_option_folder"),
+    val changeLabel = stringResource(R.string.action_change_folder)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier =
+                Modifier.weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(shape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (canChangeFolder) changeLabel else copyLabel,
+                        onClick = if (canChangeFolder) onChangeFolder else onCopyFolder,
+                    )
+                    .testTag("tab_option_folder"),
         ) {
-            Icon(
-                imageVector = AppIcons.Folder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(19.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.tab_option_folder_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Icon(
+                    imageVector = AppIcons.Folder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp),
                 )
-                Text(
-                    text = cwd,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = MonoFontFamily,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.tab_option_folder_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = cwd,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = MonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector =
+                        if (canChangeFolder) {
+                            Icons.Rounded.Edit
+                        } else if (copied) {
+                            Icons.Rounded.Check
+                        } else {
+                            AppIcons.ContentCopy
+                        },
+                    contentDescription = null,
+                    tint =
+                        if (!canChangeFolder && copied) AppTheme.colors.success
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
             }
-            Icon(
-                imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
-                contentDescription = null,
-                tint =
-                    if (copied) AppTheme.colors.success
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
+        }
+        if (canChangeFolder) {
+            Surface(
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier =
+                    Modifier.size(48.dp)
+                        .clip(shape)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = copyLabel
+                        }
+                        .clickable(onClick = onCopyFolder)
+                        .testTag("tab_option_copy_folder"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else AppIcons.ContentCopy,
+                        contentDescription = null,
+                        tint =
+                            if (copied) AppTheme.colors.success
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }

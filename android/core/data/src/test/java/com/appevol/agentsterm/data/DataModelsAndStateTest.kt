@@ -1379,4 +1379,54 @@ class DataModelsAndStateTest {
             )
         }
     }
+
+    @Test
+    fun canChangeFolderOnlyAllowsEmptyNonPtyIdleTabs() {
+        val emptyAgent =
+            TabRecord(
+                id = "tab_agent",
+                title = "Claude · repo",
+                agent = AgentKind.Claude,
+                cwd = "/home/dev/repo",
+                status = TabStatus.IDLE,
+            )
+        assertTrue(emptyAgent.canChangeFolder)
+        assertFalse(emptyAgent.copy(messageCount = 1).canChangeFolder)
+        assertFalse(
+            emptyAgent
+                .copy(sessionRef = AgentSessionRef(kind = "claude", value = "s1"))
+                .canChangeFolder,
+        )
+        assertFalse(emptyAgent.copy(status = TabStatus.WORKING).canChangeFolder)
+        assertFalse(
+            emptyAgent
+                .copy(queuedMessages = listOf(QueuedMessage(id = "q1", text = "hi")))
+                .canChangeFolder,
+        )
+
+        val emptyCommandShell =
+            TabRecord(
+                id = "tab_cmd",
+                title = "Shell · repo",
+                agent = AgentKind.Shell,
+                shellMode = ShellMode.COMMAND,
+                cwd = "/home/dev/repo",
+                status = TabStatus.IDLE,
+            )
+        assertTrue(emptyCommandShell.canChangeFolder)
+        assertFalse(emptyCommandShell.copy(messageCount = 1).canChangeFolder)
+
+        val ptyShell =
+            TabRecord(
+                id = "tab_pty",
+                title = "Terminal",
+                agent = AgentKind.Shell,
+                shellMode = ShellMode.PTY,
+                cwd = "/home/dev",
+                status = TabStatus.IDLE,
+            )
+        assertFalse(ptyShell.canChangeFolder)
+        assertFalse(ptyShell.matchesSearchQuery("dev"))
+        assertTrue(ptyShell.matchesSearchQuery("Terminal"))
+    }
 }

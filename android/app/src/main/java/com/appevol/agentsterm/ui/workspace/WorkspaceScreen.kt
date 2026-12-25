@@ -481,6 +481,7 @@ private fun buildWorkspaceActions(
         onToggleTaskSummary = { handleToggleTaskSummary(viewModel, env, transientUi) },
         onDismissTaskSummary = { handleDismissTaskSummary(transientUi) },
         onRenameTab = { tabId -> modal.value = WorkspaceModal.RenameTab(tabId) },
+        onChangeFolder = { tabId -> modal.value = WorkspaceModal.ChangeTabFolder(tabId) },
         onChangePermission = { tabId -> modal.value = WorkspaceModal.PermissionMode(tabId) },
         onChangeModel = openModelPickerForActiveTab,
         onTogglePinTab = { tab, pin -> handleTogglePinTab(viewModel, env, tab, pin) },
@@ -1013,6 +1014,11 @@ private fun rememberWorkspaceChatActions(
                     expectedStatus = expectedStatus,
                     force = force,
                 )
+            },
+            onChangeFolder = {
+                viewModel.chromeState.value.activeTab?.let { tab ->
+                    activeModalState.value = WorkspaceModal.ChangeTabFolder(tab.id)
+                }
             },
             ptySessionProvider = { tabId, palette ->
                 viewModel.ptySessions.getOrCreate(

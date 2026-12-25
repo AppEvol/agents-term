@@ -163,6 +163,7 @@ internal data class WorkspaceActions(
     val onToggleTaskSummary: () -> Unit = {},
     val onDismissTaskSummary: () -> Unit = {},
     val onRenameTab: (String) -> Unit = {},
+    val onChangeFolder: (String) -> Unit = {},
     val onChangePermission: (String) -> Unit = {},
     val onChangeModel: () -> Unit = {},
     val onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
@@ -236,6 +237,7 @@ internal data class WorkspaceChatActions(
             force: Boolean,
         ) -> Unit)? =
         null,
+    val onChangeFolder: (() -> Unit)? = null,
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
         null,
     /** The VM's virtual desktop, shown above the chat of agent tabs while it runs. */

@@ -291,6 +291,7 @@ data class ChatWorkspaceActions(
             force: Boolean,
         ) -> Unit)? =
         null,
+    val onChangeFolder: (() -> Unit)? = null,
 )
 
 /**
@@ -1067,6 +1068,7 @@ internal fun ChatWorkspaceContent(
                             draft.setTextAndPlaceCursorAtEnd(prompt)
                         }
                     },
+                    onChangeFolder = actions.onChangeFolder,
                 )
             }
 

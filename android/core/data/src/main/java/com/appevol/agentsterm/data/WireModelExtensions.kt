@@ -58,6 +58,18 @@ val TabRecord.isCommandShell: Boolean
     get() = agent.isShell && !isPtyShell
 
 /**
+ * True when this tab's working directory can still be changed (non-PTY tabs before their first
+ * message).
+ */
+val TabRecord.canChangeFolder: Boolean
+    get() =
+        !isPtyShell &&
+            messageCount == 0 &&
+            sessionRef == null &&
+            status != TabStatus.WORKING &&
+            queuedMessages.isEmpty()
+
+/**
  * True when tab metadata indicates a freshly created tab with no conversation history yet. Used to
  * render the empty chat state immediately instead of a blocking loading spinner while an initial
  * background sync runs.
@@ -100,7 +112,7 @@ fun TabRecord.matchesSearchQuery(
     if (q.isEmpty()) return true
     return title.contains(q, ignoreCase = true) ||
         agentLabel(availableAgents).contains(q, ignoreCase = true) ||
-        folderName.contains(q, ignoreCase = true) ||
+        (!isPtyShell && folderName.contains(q, ignoreCase = true)) ||
         (!agent.isShell && model?.contains(q, ignoreCase = true) == true) ||
         taskSummary?.contains(q, ignoreCase = true) == true ||
         lastMessagePreview?.contains(q, ignoreCase = true) == true

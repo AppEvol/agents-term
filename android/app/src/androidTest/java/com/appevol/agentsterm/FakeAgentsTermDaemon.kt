@@ -725,11 +725,12 @@ class FakeAgentsTermDaemon(
         }
     }
 
-    private fun handleCreateTab(body: String): MockResponse {
-        val req = decodeAgentsTermJson<CreateTabRequest>(body)
-        val id = "tab_${tabCounter.incrementAndGet()}"
-        val agent = req.agent ?: AgentKind.Agy
-        val cwd = req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
+    private fun defaultTabTitle(
+        agent: AgentKind,
+        shellMode: ShellMode?,
+        cwd: String,
+    ): String {
+        if (agent.isShell && shellMode == ShellMode.PTY) return "Terminal"
         val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
         val defaultLabel =
             when (agent) {
@@ -739,12 +740,26 @@ class FakeAgentsTermDaemon(
                 AgentKind.Shell -> "Shell"
                 is AgentKind.Other -> agent.wireValue
             }
+        return "$defaultLabel · $folder"
+    }
+
+    private fun handleCreateTab(body: String): MockResponse {
+        val req = decodeAgentsTermJson<CreateTabRequest>(body)
+        val id = "tab_${tabCounter.incrementAndGet()}"
+        val agent = req.agent ?: AgentKind.Agy
         val resolvedShellMode = if (agent.isShell) req.shellMode ?: ShellMode.COMMAND else null
+        val cwd =
+            if (resolvedShellMode == ShellMode.PTY) {
+                serverInfo.defaultCwd
+            } else {
+                req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
+            }
         val now = System.currentTimeMillis()
         val tab =
             TabRecord(
                 id = id,
-                title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
+                title =
+                    req.title?.ifBlank { null } ?: defaultTabTitle(agent, resolvedShellMode, cwd),
                 agent = agent,
                 cwd = cwd,
                 permissionMode = req.permissionMode ?: PermissionMode.FULL_ACCESS,
@@ -900,6 +915,48 @@ class FakeAgentsTermDaemon(
             else -> cur.interruptedByRestart
         }
 
+    private fun validateUpdateTabCwdLocked(
+        cur: TabRecord,
+        requestedCwd: String?,
+    ): MockResponse? {
+        if (requestedCwd == null) return null
+        if (cur.agent.isShell && cur.shellMode == ShellMode.PTY) {
+            return jsonResponse(
+                400,
+                """{"error":"Interactive PTY tabs always start in the home folder"}""",
+            )
+        }
+        if (requestedCwd == cur.cwd) return null
+        if (cur.status == TabStatus.WORKING) {
+            return jsonResponse(
+                409,
+                """{"error":"Cannot change folder while tab is running"}""",
+            )
+        }
+        val hasMessages =
+            !messagesByTab[cur.id].isNullOrEmpty() ||
+                cur.messageCount > 0 ||
+                cur.sessionRef != null ||
+                cur.queuedMessages.isNotEmpty()
+        return if (hasMessages) {
+            jsonResponse(409, """{"error":"Cannot change folder after the first message"}""")
+        } else {
+            null
+        }
+    }
+
+    private fun resolveUpdatedTabTitle(
+        cur: TabRecord,
+        requestedTitle: String?,
+        nextCwd: String,
+    ): String =
+        when {
+            requestedTitle != null -> requestedTitle
+            nextCwd != cur.cwd && cur.title == defaultTabTitle(cur.agent, cur.shellMode, cur.cwd) ->
+                defaultTabTitle(cur.agent, cur.shellMode, nextCwd)
+            else -> cur.title
+        }
+
     private fun handleUpdateTab(tabId: String, body: String): MockResponse {
         val req = decodeAgentsTermJson<UpdateTabRequest>(body)
         val updated =
@@ -907,6 +964,12 @@ class FakeAgentsTermDaemon(
                 val idx = tabs.indexOfFirst { it.id == tabId }
                 if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
                 val cur = tabs[idx]
+                val requestedCwd = req.cwd?.trim()?.takeIf { it.isNotEmpty() }
+                validateUpdateTabCwdLocked(cur, requestedCwd)?.let {
+                    return it
+                }
+                val nextCwd = requestedCwd ?: cur.cwd
+                val nextTitle = resolveUpdatedTabTitle(cur, req.title, nextCwd)
                 val reqModel = req.model
                 val nextModel =
                     if (reqModel != null) {
@@ -935,8 +998,8 @@ class FakeAgentsTermDaemon(
                     }
                 val next =
                     cur.copy(
-                        title = req.title ?: cur.title,
-                        cwd = req.cwd ?: cur.cwd,
+                        title = nextTitle,
+                        cwd = nextCwd,
                         permissionMode = req.permissionMode ?: cur.permissionMode,
                         model = nextModel,
                         systemPrompt = nextSystemPrompt,
@@ -1909,7 +1972,7 @@ class FakeAgentsTermDaemon(
                 id = "tab_${tabCounter.incrementAndGet()}",
                 title = "Sign in · $label",
                 agent = AgentKind.Shell,
-                cwd = agentTab.cwd,
+                cwd = serverInfo.defaultCwd,
                 shellMode = ShellMode.PTY,
                 status = TabStatus.IDLE,
                 createdAt = now,

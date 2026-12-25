@@ -8,6 +8,8 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.SendStdinRequest
+import com.appevol.agentsterm.data.ShellMode
+import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.settings.ConnectionSettings
@@ -205,6 +207,62 @@ class ShellApiAndModelTest {
         }
         assertEquals(1, createdCount)
         assertNull(controller.error.value)
+    }
+
+    @Test
+    fun ptyTabCreationPreservesLastCwdAndSilentCwdUpdateRefreshesIt() = runBlocking {
+        val settings = InMemoryConnectionSettings(config)
+        settings.saveLastCwd(config.host, "/home/ned/projects/agents-term")
+        val repo = AgentsTermRepository(api = api, settings = settings)
+
+        // Creating a PTY tab must not overwrite lastCwd with the home directory.
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"tab":{"id":"tab_pty","title":"Terminal","agent":"shell","shellMode":"pty","cwd":"/home/ned","status":"idle"}}""",
+                ),
+        )
+        val ptyRes =
+            repo.createTab(
+                CreateTabRequest(
+                    agent = AgentKind.Shell,
+                    shellMode = ShellMode.PTY,
+                ),
+            )
+        assertTrue(ptyRes.isSuccess)
+        assertEquals("/home/ned/projects/agents-term", settings.loadLastCwd(config.host))
+
+        // Updating a non-PTY tab's cwd saves the new lastCwd and suppresses the global banner when
+        // requested.
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(409)
+                .setBody("""{"error":"Cannot change folder after the first message"}"""),
+        )
+        val failedUpdate =
+            repo.updateTab(
+                tabId = "tab_agent",
+                request = UpdateTabRequest(cwd = "/home/ned/projects/other"),
+                showErrorBanner = false,
+            )
+        assertTrue(failedUpdate.isFailure)
+        assertNull(repo.snapshotState().bannerMessage)
+        assertEquals("/home/ned/projects/agents-term", settings.loadLastCwd(config.host))
+
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"tab":{"id":"tab_agent","title":"Claude · other","agent":"claude","cwd":"/home/ned/projects/other","status":"idle"}}""",
+                ),
+        )
+        val okUpdate =
+            repo.updateTab(
+                tabId = "tab_agent",
+                request = UpdateTabRequest(cwd = "/home/ned/projects/other"),
+                showErrorBanner = false,
+            )
+        assertTrue(okUpdate.isSuccess)
+        assertEquals("/home/ned/projects/other", settings.loadLastCwd(config.host))
     }
 
     @Test

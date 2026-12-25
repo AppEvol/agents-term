@@ -9,7 +9,7 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
     let home = make_temp_dir("herdr-pty-home");
     let work = home.join("work");
     fs::create_dir_all(&work).unwrap();
-    fs::write(work.join("my spaced file.txt"), "hello").unwrap();
+    fs::write(home.join("my spaced file.txt"), "hello").unwrap();
 
     let daemon = TestDaemon::start(&home, None);
 
@@ -49,6 +49,11 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
     );
     assert_eq!(st, 200);
     assert_eq!(pty_tab["tab"]["shellMode"].as_str(), Some("pty"));
+    assert_eq!(
+        pty_tab["tab"]["cwd"].as_str(),
+        Some(home.to_string_lossy().as_ref()),
+        "PTY tab should always start in the home folder"
+    );
     let pty_tab_id = pty_tab["tab"]["id"].as_str().unwrap().to_string();
 
     let (st, _) = daemon.api(
