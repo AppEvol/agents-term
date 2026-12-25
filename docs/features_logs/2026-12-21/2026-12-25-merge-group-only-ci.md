@@ -1,0 +1,4 @@
+- **Run only `static-checks` on `pull_request` and full CI once in `merge_group`** ([PR #576](https://github.com/AppEvol/agents-term/pull/576)):
+  - Updated `.github/workflows/batch_submit_queue.yml` to keep the `pull_request` trigger (so GitHub immediately marks skipped required checks and unblocks queueing) while running only `static-checks` (~1.5 min) on `pull_request` and skipping `change-check`, heavy build/test/E2E/benchmark jobs, `allure-report`, `ci-gate`, and `ci-timing-report` until `merge_group` (or `workflow_dispatch`).
+  - Moved the `cache-warming` dry-run trial trigger in `infra/policy/change_check.py` from `pull_request` to `merge_group` and added workflow invariant coverage in `scripts/tests/test_supply_chain_invariants.py`.
+  - Updated `AGENTS.md`, `docs/testing.md`, and `docs/architecture.md` to reflect the ~13–15 min PR-to-merge workflow.
