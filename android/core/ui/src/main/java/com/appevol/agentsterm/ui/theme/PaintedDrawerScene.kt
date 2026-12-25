@@ -5,13 +5,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
-import kotlin.math.ceil
 
 /** The units a painted drawer scene is drawn in: about one to a dp on a phone. */
 internal const val DRAWER_SCENE_W = 292f
@@ -30,24 +26,23 @@ internal fun CacheDrawScope.paintedDrawerScene(
     fade: SceneFade,
     paint: DrawScope.() -> Unit,
 ): DrawScope.() -> Unit {
-    if (scene.width < 1f || scene.height < 1f) return {}
-    val bitmap = ImageBitmap(ceil(scene.width).toInt(), ceil(scene.height).toInt())
     val unit = minOf(scene.width / DRAWER_SCENE_W, scene.height / DRAWER_SCENE_H)
     val left = (scene.width - DRAWER_SCENE_W * unit) / 2f
     val top = scene.height - DRAWER_SCENE_H * unit
-    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), scene) {
-        withTransform({
-            translate(left, top)
-            scale(unit, unit, Offset.Zero)
-        }) {
-            paint()
-            fadeEdges(fade)
-        }
-    }
+    val bitmap =
+        bakeBitmap(scene) {
+            withTransform({
+                translate(left, top)
+                scale(unit, unit, Offset.Zero)
+            }) {
+                paint()
+                fadeDrawerSceneEdges(fade)
+            }
+        } ?: return {}
     return { drawImage(bitmap) }
 }
 
-private fun DrawScope.fadeEdges(fade: SceneFade) {
+internal fun DrawScope.fadeDrawerSceneEdges(fade: SceneFade) {
     val across = Offset(DRAWER_SCENE_W, 0f)
     val down = Offset(0f, DRAWER_SCENE_H)
     val sides = fade.sides / DRAWER_SCENE_W

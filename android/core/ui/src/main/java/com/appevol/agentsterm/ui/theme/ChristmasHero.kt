@@ -1,12 +1,7 @@
 package com.appevol.agentsterm.ui.theme
 
-import android.provider.Settings
-import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
@@ -15,23 +10,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -548,14 +539,9 @@ private class HeroPlacement(size: Size) {
     fun toCard(p: Offset) = Offset(left + p.x * unit, top + p.y * unit)
 }
 
-private fun CacheDrawScope.paintSceneBitmap(place: HeroPlacement): ImageBitmap {
-    val bitmap =
-        ImageBitmap(
-            ceil(size.width).toInt().coerceAtLeast(1),
-            ceil(size.height).toInt().coerceAtLeast(1),
-        )
+private fun CacheDrawScope.paintSceneBitmap(place: HeroPlacement): ImageBitmap? {
     val left = -place.left / place.unit
-    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), size) {
+    return bakeBitmap {
         withTransform({
             translate(place.left, place.top)
             scale(place.unit, place.unit, Offset.Zero)
@@ -569,7 +555,6 @@ private fun CacheDrawScope.paintSceneBitmap(place: HeroPlacement): ImageBitmap {
             paintForeground(left)
         }
     }
-    return bitmap
 }
 
 private class HeroFlake(
@@ -606,32 +591,14 @@ private fun Density.buildFlakes(width: Float, snow: Color): List<HeroFlake> {
  */
 @Composable
 internal fun ChristmasHeroScene(texture: SnowfallTexture, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val animate = remember {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) != 0f
-    }
-    val step = remember { mutableLongStateOf(0L) }
-    if (animate) {
-        LaunchedEffect(Unit) {
-            val start = withInfiniteAnimationFrameNanos { it }
-            while (true) {
-                withInfiniteAnimationFrameNanos { now ->
-                    step.longValue = ((now - start) * HERO_FPS / 1e9).toLong()
-                }
-            }
-        }
-    }
+    val animate = rememberAnimateFlag()
+    val step = rememberAnimationStep(HERO_FPS, animate)
     Spacer(
         modifier.drawWithCache {
             val w = size.width
             val h = size.height
-            if (w <= 0f || h <= 0f) return@drawWithCache onDrawBehind {}
             val place = HeroPlacement(size)
-            val scene = paintSceneBitmap(place)
+            val scene = paintSceneBitmap(place) ?: return@drawWithCache onDrawBehind {}
             val flakes = buildFlakes(w, texture.snow)
             val lights = TreeLights.map { TreeLight(place.toCard(it.at), it.color) }
             val twinkleRadius = 1.9f * place.unit

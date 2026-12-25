@@ -580,7 +580,7 @@ private fun DrawScope.paintSnowfall() {
     }
 }
 
-private fun DrawScope.paintVillage() {
+internal fun DrawScope.paintChristmasVillage() {
     val random = Random(VILLAGE_SEED + 3)
     paintNightSky()
     paintSleigh()
@@ -614,6 +614,8 @@ internal fun ChristmasDrawerScene(
     modifier: Modifier = Modifier,
 ) {
     DrawerStillScene(availableTopOffsetPx, modifier) { scene ->
-        paintedDrawerScene(scene, SceneFade(sides = 20f, top = 26f, foot = 12f)) { paintVillage() }
+        paintedDrawerScene(scene, SceneFade(sides = 20f, top = 26f, foot = 12f)) {
+            paintChristmasVillage()
+        }
     }
 }

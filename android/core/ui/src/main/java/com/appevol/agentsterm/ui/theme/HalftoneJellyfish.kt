@@ -1,13 +1,7 @@
 package com.appevol.agentsterm.ui.theme
 
-import android.provider.Settings
-import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableLongState
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -20,7 +14,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -203,37 +196,6 @@ private val CompanionTentacles =
         TentacleSpec(0.24f, 1.00f, 4.4f, 0.14f, 0.4f, 0.60f, 58f),
         TentacleSpec(0.76f, 0.80f, 4.9f, 0.12f, 1.9f, 0.42f, 46f),
     )
-
-@Composable
-internal fun rememberAnimateFlag(): Boolean {
-    val context = LocalContext.current
-    val enabled = LocalBackdropAnimationsEnabled.current
-    val systemAnimate = remember {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) != 0f
-    }
-    return enabled && systemAnimate
-}
-
-@Composable
-internal fun rememberAnimationStep(fps: Float, animate: Boolean): MutableLongState {
-    val step = remember { mutableLongStateOf(0L) }
-    if (animate) {
-        LaunchedEffect(fps) {
-            val baseStep = step.longValue
-            val start = withInfiniteAnimationFrameNanos { it }
-            while (true) {
-                withInfiniteAnimationFrameNanos { now ->
-                    step.longValue = baseStep + ((now - start) * fps / 1e9).toLong()
-                }
-            }
-        }
-    }
-    return step
-}
 
 private fun rampColorFor(
     texture: HalftoneJellyfishTexture,

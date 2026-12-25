@@ -812,7 +812,7 @@ internal val Hacking90sTheme =
         terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
-private val ComicInks =
+internal val ComicInks =
     PanelInks(
         frame = PanelFrame.INK,
         ink = ComicInk,

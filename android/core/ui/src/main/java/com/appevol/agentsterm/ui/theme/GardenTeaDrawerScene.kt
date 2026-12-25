@@ -650,7 +650,7 @@ private fun DrawScope.paintBorders() {
     paintRose(Offset(260f, 213f), 3.8f, BlushRose, 1.4f)
 }
 
-private fun DrawScope.paintCottageGarden() {
+internal fun DrawScope.paintGardenTeaCottage() {
     paintOrchard()
     paintLawn()
     paintPath()
@@ -677,7 +677,7 @@ internal fun GardenTeaDrawerScene(
 ) {
     DrawerStillScene(availableTopOffsetPx, modifier) { scene ->
         paintedDrawerScene(scene, SceneFade(sides = 14f, top = 20f, foot = 12f)) {
-            paintCottageGarden()
+            paintGardenTeaCottage()
         }
     }
 }

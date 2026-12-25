@@ -3,22 +3,16 @@ package com.appevol.agentsterm.ui.theme
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.CacheDrawScope
-import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.PI
-import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -81,17 +75,10 @@ private val Satellites =
 
 @Composable
 internal fun DaylightHeroScene(modifier: Modifier = Modifier) {
-    Spacer(modifier.drawWithCache { buildDaylightHero() })
+    Spacer(modifier.drawWithCache { bakedBitmapDraw { paintDaylightHero() } })
 }
 
-private fun CacheDrawScope.buildDaylightHero(): DrawResult {
-    if (size.width < 1f || size.height < 1f) return onDrawBehind {}
-    val bitmap = ImageBitmap(ceil(size.width).toInt(), ceil(size.height).toInt())
-    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), size) { paintDaylightHero() }
-    return onDrawBehind { drawImage(bitmap) }
-}
-
-private fun DrawScope.paintDaylightHero() {
+internal fun DrawScope.paintDaylightHero() {
     val unit = size.height / 100f
     val core = Offset(size.width - CORE_FROM_RIGHT * unit, CORE_Y * unit)
     val ground =
