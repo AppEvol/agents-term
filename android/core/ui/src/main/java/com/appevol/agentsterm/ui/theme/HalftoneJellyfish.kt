@@ -9,12 +9,16 @@ import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -31,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -45,9 +51,10 @@ import kotlin.random.Random
 /*
  * Halftone Jellyfish procedural artwork adapted from the MIT-licensed
  * artem-kaseka/halftone-nature-theme aesthetic: faint halftone swells that hug the screen edges
- * inside the content gutter, whose larger tiles carry rotated -90° JetBrains Mono numerals, a
- * glowing pair of jellyfish rendered on a uniform square halftone grid whose tiles grow with
- * luminance, square-pixel bar trim, and corner-accented card frames. All static ramps,
+ * inside the content gutter, a glowing pair of jellyfish rendered on a uniform square halftone grid
+ * whose tiles grow with luminance, square-pixel bar trim, and corner-accented card frames. The
+ * larger tiles of the swells and of the drawer's jellyfish carry rotated -90° JetBrains Mono
+ * numerals. All static ramps,
  * layouts, and buffers are cached inside drawWithCache so the 24fps draw-phase animations allocate
  * zero objects and start deterministically at t = 0f for golden tests.
  */
@@ -100,7 +107,8 @@ private const val COMPANION_TILT = -0.34f
 
 private const val FINE_DOME_WAIST = 0.22f
 
-private const val DRAWER_CELL_DP = 4f
+private const val DRAWER_CELL_DP = 5f
+private const val DRAWER_NUMERAL_SCALE = 0.70f
 private const val DRAWER_MIN_HEIGHT_DP = 96f
 private const val DRAWER_FULL_ALPHA_HEIGHT_DP = 130f
 private const val DRAWER_TOP_GAP_DP = 12f
@@ -150,6 +158,14 @@ private class TilePalette(
     /** Side of a tile as a fraction of its cell, by intensity. */
     val tileFracs: FloatArray,
 )
+
+/**
+ * Every tile of a [TilePalette] with its numeral, painted once in a row of bitmap cells. Drawing a
+ * tile is then a single image draw, which keeps the drawer's many numbered tiles cheap to animate.
+ */
+private class TileSheet(val cellPx: Int, val bitmap: ImageBitmap) {
+    val cellSize = IntSize(cellPx, cellPx)
+}
 
 private class BellPose(
     val baseCx: Float,
@@ -201,6 +217,8 @@ private class CachedJellyfishScene(
     val mainBell: BellSpec,
     val companionBell: BellSpec,
     val spores: Array<SporeSpec>,
+    /** The tiles to draw from, on a grid of whole pixels; without it they are drawn one by one. */
+    val sheet: TileSheet? = null,
 )
 
 /** A bubble that rises through the drawer's scene again and again. */
@@ -585,6 +603,40 @@ private fun buildCachedHalftoneHero(
     )
 }
 
+/** The space between the tiles of a [TileSheet], so that none bleeds into the next when scaled. */
+private const val SHEET_GAP_PX = 2
+
+private fun CacheDrawScope.buildTileSheet(palette: TilePalette, cellPx: Int): TileSheet {
+    val stride = cellPx + SHEET_GAP_PX
+    val bitmap = ImageBitmap(stride * INTENSITY_SLOTS, cellPx)
+    val area = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+    CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), area) {
+        for (i in MIN_VISIBLE_INTENSITY until INTENSITY_SLOTS) {
+            val cx = i * stride + cellPx * 0.5f
+            drawHalftoneTile(cx, cellPx * 0.5f, cellPx.toFloat(), i, palette, alpha = 1f)
+        }
+    }
+    return TileSheet(cellPx, bitmap)
+}
+
+private fun DrawScope.drawSheetTile(
+    sheet: TileSheet,
+    col: Int,
+    row: Int,
+    intensity: Int,
+    alpha: Float,
+) {
+    val slot = intensity.coerceAtMost(MAX_INTENSITY)
+    drawImage(
+        image = sheet.bitmap,
+        srcOffset = IntOffset(slot * (sheet.cellPx + SHEET_GAP_PX), 0),
+        srcSize = sheet.cellSize,
+        dstOffset = IntOffset(col * sheet.cellPx, row * sheet.cellPx),
+        dstSize = sheet.cellSize,
+        alpha = alpha,
+    )
+}
+
 private fun buildDrawerBubbles(
     texture: HalftoneJellyfishTexture,
     cellPitch: Float,
@@ -603,12 +655,21 @@ private fun buildDrawerBubbles(
     }
 }
 
-private fun Density.buildDrawerScene(
+private fun CacheDrawScope.buildDrawerScene(
     w: Float,
     h: Float,
     texture: HalftoneJellyfishTexture,
+    measurer: TextMeasurer,
 ): CachedDrawerScene {
-    val cellPitch = DRAWER_CELL_DP.dp.toPx().roundToInt().coerceAtLeast(2).toFloat()
+    val cellPx = DRAWER_CELL_DP.dp.toPx().roundToInt().coerceAtLeast(2)
+    val cellPitch = cellPx.toFloat()
+    val palette =
+        TilePalette(
+            texture = texture,
+            rampColors = buildRampLookup(texture, RAMP_MAX_INTENSITY),
+            numerals = buildNumeralLayouts(measurer, this, cellPitch, DRAWER_NUMERAL_SCALE),
+            tileFracs = buildTileFracs(HERO_TILE_FRAC),
+        )
     val mainRx = min(h * 0.24f, w * 0.22f)
     val mainCx = w * 0.37f
     val compRx = mainRx * 0.54f
@@ -624,13 +685,7 @@ private fun Density.buildDrawerScene(
                     rows = (h / cellPitch).toInt(),
                     startCol = 0,
                 ),
-            palette =
-                TilePalette(
-                    texture = texture,
-                    rampColors = buildRampLookup(texture, RAMP_MAX_INTENSITY),
-                    numerals = arrayOfNulls(INTENSITY_SLOTS),
-                    tileFracs = buildTileFracs(HERO_TILE_FRAC),
-                ),
+            palette = palette,
             // Both glows fade out before the edges of the artwork, which would cut them off.
             mainGlow =
                 buildHeroGlow(texture.glow, Offset(mainCx, h * 0.46f), min(h * 0.46f, mainCx)),
@@ -649,6 +704,7 @@ private fun Density.buildDrawerScene(
                     fine = true,
                 ),
             spores = emptyArray(),
+            sheet = buildTileSheet(palette, cellPx),
         )
     return CachedDrawerScene(
         jellyfish = jellyfish,
@@ -792,6 +848,7 @@ private fun DrawScope.drawJellyfishScene(
     alpha: Float,
 ) {
     val grid = scene.grid
+    val sheet = scene.sheet
     val omegaT = (timeSec / HERO_CYCLE_SECONDS) * TWO_PI
     val mainPulse = sin(omegaT)
     val companionOmegaT = omegaT + scene.companionBell.phaseOffset
@@ -820,9 +877,9 @@ private fun DrawScope.drawJellyfishScene(
             val tentMain = tentacleIntensityAt(cx, scene.mainBell, grid.cellPitch)
             val tentComp = tentacleIntensityAt(cx, scene.companionBell, grid.cellPitch)
             val intensity = maxOf(bellMain, bellComp, tentMain, tentComp).toInt()
-            if (intensity >= MIN_VISIBLE_INTENSITY) {
-                drawHalftoneTile(cx, cy, grid.cellPitch, intensity, scene.palette, alpha)
-            }
+            if (intensity < MIN_VISIBLE_INTENSITY) continue
+            if (sheet != null) drawSheetTile(sheet, col, row, intensity, alpha)
+            else drawHalftoneTile(cx, cy, grid.cellPitch, intensity, scene.palette, alpha)
         }
     }
 }
@@ -883,6 +940,7 @@ internal fun HalftoneJellyfishDrawerScene(
     modifier: Modifier = Modifier,
     availableTopOffsetPx: () -> Float = { 0f },
 ) {
+    val measurer = rememberTextMeasurer()
     val animate = rememberAnimateFlag()
     val step = rememberAnimationStep(HERO_FPS, animate)
     Spacer(
@@ -896,7 +954,7 @@ internal fun HalftoneJellyfishDrawerScene(
                         DRAWER_MAX_SCENE_HEIGHT_DP.dp.toPx(),
                     )
                     .coerceAtLeast(1f)
-            val scene = buildDrawerScene(size.width, sceneH, texture)
+            val scene = buildDrawerScene(size.width, sceneH, texture, measurer)
             onDrawBehind {
                 val topPx = availableTopOffsetPx().coerceIn(0f, size.height)
                 val availH = size.height - topPx
