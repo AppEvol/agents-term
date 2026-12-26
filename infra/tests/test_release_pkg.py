@@ -434,9 +434,19 @@ class PublishReleasesTest(unittest.TestCase):
         (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(existing_tags=["latest", "v0.4.700-aaaaaaa"], existing_release_views=["latest"])
+        github_output = self.tmp / "github-output.txt"
 
-        rc, _out, err = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        rc, _out, err = self._publish(
+            APP_MAJOR_MINOR="0.4",
+            OFFICIAL_RELEASE="0.4",
+            GITHUB_RUN_NUMBER="702",
+            GITHUB_OUTPUT=str(github_output),
+        )
         self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(
+            github_output.read_text(encoding="utf-8").splitlines(),
+            ["is_newest_official=true", "release_tag=v0.4.702-1234567"],
+        )
 
         calls = self._read_invocations()
         create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])

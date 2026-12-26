@@ -14,6 +14,7 @@ from infra.policy.ci_gate import main as ci_gate_main
 from infra.release.build_android import build_android_lint_main, build_android_unit_main, build_release_apk_main
 from infra.release.build_daemon import main as build_daemon_main
 from infra.release.cleanup import main as cleanup_releases_main
+from infra.release.play_upload import main as publish_play_internal_main
 from infra.release.publish import main as publish_releases_main
 from infra.release.verify_apk import main as verify_release_apk_main
 from infra.release.version import is_official_release_main, set_build_version_env_main
@@ -281,6 +282,10 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
     "build-release-apk": ("Build, sign, and verify the official Android release APK", build_release_apk_main),
     "verify-release-apk": ("Verify an official signed Android release APK", verify_release_apk_main),
     "publish-releases": ("Publish versioned GitHub Release and update rolling aliases", publish_releases_main),
+    "publish-play-internal": (
+        "Upload signed official release AAB to Google Play Internal Testing track",
+        publish_play_internal_main,
+    ),
     "cleanup-releases": ("Prune old non-major CI GitHub Releases and git tags", cleanup_releases_main),
     # Test, fuzz, VM, and benchmark runners
     "unittest": ("Run Python unittest discovery and emit Allure JSON", _run_unittest_cmd),

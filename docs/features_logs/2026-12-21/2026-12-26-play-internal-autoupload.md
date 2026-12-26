@@ -1,0 +1,4 @@
+- **Auto-upload official `.aab` builds to Google Play Internal Testing**:
+  - Added zero-dependency Google Play Android Publisher API v3 uploader `python3 -m infra publish-play-internal` (`infra/release/play_upload.py`), signing RS256 OAuth2 service account JWTs via `openssl`, creating an edit, uploading `app-release.aab`, assigning it to the `internal` track (with automatic `completed` → `draft` fallback while the app is in draft state), committing the edit, and cleaning up uncommitted edits on failure.
+  - Added the `publish-play-internal` job in `.github/workflows/_release.yml` (in the `main`-only `release-signing` environment, ordered after `publish-release` so pinned daemon binaries are live first, gated on `is_newest_official`, and skipping cleanly until `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` is configured).
+  - Added unit tests in `infra/tests/test_play_upload.py` and one-time Play Console setup docs in `docs/development.md`.
