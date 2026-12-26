@@ -268,6 +268,8 @@ fun ConnectScreen(
     var sshPassphrase by remember { mutableStateOf("") }
     var showSshPassphrase by remember { mutableStateOf(false) }
     var sshAutofillFeedback by remember { mutableStateOf<String?>(null) }
+    var sshFormInteracted by remember { mutableStateOf(false) }
+    var directFormInteracted by remember { mutableStateOf(false) }
 
     fun clearSshSecrets() {
         sshPassword = ""
@@ -363,8 +365,8 @@ fun ConnectScreen(
     }
 
     fun buildSshConfig(): SshBootstrapConfig {
-        val sPort = sshPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
-        val dPort = daemonPortText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7501
+        val sPort = parsePortOrDefault(sshPortText, defaultPort = 22) ?: 22
+        val dPort = parsePortOrDefault(daemonPortText, defaultPort = 7501) ?: 7501
         return SshBootstrapConfig(
             host = sshHost.trim(),
             sshPort = sPort,
@@ -641,9 +643,51 @@ fun ConnectScreen(
                         )
                     }
 
+                    val sshValidation =
+                        validateSshForm(
+                            host = sshHost,
+                            username = sshUsername,
+                            sshPortText = sshPortText,
+                            daemonPortText = daemonPortText,
+                            authMethod = sshAuthMethod,
+                            password = sshPassword,
+                            privateKey = sshPrivateKey,
+                        )
+                    val showSshMissingErrors =
+                        sshFormInteracted ||
+                            sshHost.isNotBlank() ||
+                            sshUsername.isNotBlank() ||
+                            sshPassword.isNotEmpty() ||
+                            sshPrivateKey.isNotBlank()
+                    val visibleSshHostError =
+                        sshValidation.visibleError(sshValidation.hostError, showSshMissingErrors)
+                    val visibleSshUsernameError =
+                        sshValidation.visibleError(
+                            sshValidation.usernameError,
+                            showSshMissingErrors,
+                        )
+                    val visibleSshPortError =
+                        sshValidation.visibleError(sshValidation.sshPortError, showSshMissingErrors)
+                    val visibleDaemonPortError =
+                        sshValidation.visibleError(
+                            sshValidation.daemonPortError,
+                            showSshMissingErrors,
+                        )
+                    val visibleSshPasswordError =
+                        sshValidation.visibleError(
+                            sshValidation.passwordError,
+                            showSshMissingErrors,
+                        )
+                    val visibleSshPrivateKeyError =
+                        sshValidation.visibleError(
+                            sshValidation.privateKeyError,
+                            showSshMissingErrors,
+                        )
+
                     ThemedTextField(
                         value = sshHost,
                         onValueChange = { next ->
+                            sshFormInteracted = true
                             val isSingleCharEdit =
                                 kotlin.math.abs(next.length - sshHost.length) <= 1 &&
                                     (next.startsWith(sshHost) || sshHost.startsWith(next))
@@ -659,6 +703,16 @@ fun ConnectScreen(
                         placeholder = { Text(stringResource(R.string.connect_host_placeholder)) },
                         singleLine = true,
                         enabled = !bootstrapState.isRunning,
+                        isError = visibleSshHostError != null,
+                        supportingText =
+                            visibleSshHostError?.let { err ->
+                                {
+                                    FieldErrorSupportingText(
+                                        error = err,
+                                        testTag = "ssh_host_input_error",
+                                    )
+                                }
+                            },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                         keyboardOptions =
@@ -678,11 +732,24 @@ fun ConnectScreen(
 
                     ThemedTextField(
                         value = sshUsername,
-                        onValueChange = { sshUsername = it },
+                        onValueChange = {
+                            sshFormInteracted = true
+                            sshUsername = it
+                        },
                         label = { Text(stringResource(R.string.ssh_username_label)) },
                         placeholder = { Text(stringResource(R.string.ssh_username_placeholder)) },
                         singleLine = true,
                         enabled = !bootstrapState.isRunning,
+                        isError = visibleSshUsernameError != null,
+                        supportingText =
+                            visibleSshUsernameError?.let { err ->
+                                {
+                                    FieldErrorSupportingText(
+                                        error = err,
+                                        testTag = "ssh_username_input_error",
+                                    )
+                                }
+                            },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                         keyboardOptions =
@@ -707,12 +774,23 @@ fun ConnectScreen(
                         ThemedTextField(
                             value = sshPortText,
                             onValueChange = {
+                                sshFormInteracted = true
                                 sshPortText = it.filter { ch -> ch.isDigit() }.take(5)
                             },
                             label = { Text(stringResource(R.string.ssh_port_label)) },
                             placeholder = { Text("22") },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
+                            isError = visibleSshPortError != null,
+                            supportingText =
+                                visibleSshPortError?.let { err ->
+                                    {
+                                        FieldErrorSupportingText(
+                                            error = err,
+                                            testTag = "ssh_port_input_error",
+                                        )
+                                    }
+                                },
                             textStyle =
                                 MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MonoFontFamily,
@@ -728,12 +806,23 @@ fun ConnectScreen(
                         ThemedTextField(
                             value = daemonPortText,
                             onValueChange = { next ->
+                                sshFormInteracted = true
                                 daemonPortText = next.filter { ch -> ch.isDigit() }.take(5)
                             },
                             label = { Text(stringResource(R.string.ssh_daemon_port_label)) },
                             placeholder = { Text("7501") },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
+                            isError = visibleDaemonPortError != null,
+                            supportingText =
+                                visibleDaemonPortError?.let { err ->
+                                    {
+                                        FieldErrorSupportingText(
+                                            error = err,
+                                            testTag = "ssh_daemon_port_input_error",
+                                        )
+                                    }
+                                },
                             textStyle =
                                 MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MonoFontFamily,
@@ -817,10 +906,23 @@ fun ConnectScreen(
                     if (sshAuthMethod == SshAuthMethod.PASSWORD) {
                         ThemedTextField(
                             value = sshPassword,
-                            onValueChange = { sshPassword = it },
+                            onValueChange = {
+                                sshFormInteracted = true
+                                sshPassword = it
+                            },
                             label = { Text(stringResource(R.string.ssh_password_label)) },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
+                            isError = visibleSshPasswordError != null,
+                            supportingText =
+                                visibleSshPasswordError?.let { err ->
+                                    {
+                                        FieldErrorSupportingText(
+                                            error = err,
+                                            testTag = "ssh_password_input_error",
+                                        )
+                                    }
+                                },
                             keyboardOptions =
                                 KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
@@ -859,7 +961,10 @@ fun ConnectScreen(
                     } else if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) {
                         ThemedTextField(
                             value = sshPrivateKey,
-                            onValueChange = { sshPrivateKey = it },
+                            onValueChange = {
+                                sshFormInteracted = true
+                                sshPrivateKey = it
+                            },
                             label = { Text(stringResource(R.string.ssh_private_key_label)) },
                             placeholder = {
                                 Text(stringResource(R.string.ssh_private_key_placeholder))
@@ -867,6 +972,16 @@ fun ConnectScreen(
                             minLines = 3,
                             maxLines = 5,
                             enabled = !bootstrapState.isRunning,
+                            isError = visibleSshPrivateKeyError != null,
+                            supportingText =
+                                visibleSshPrivateKeyError?.let { err ->
+                                    {
+                                        FieldErrorSupportingText(
+                                            error = err,
+                                            testTag = "ssh_private_key_input_error",
+                                        )
+                                    }
+                                },
                             keyboardOptions =
                                 KeyboardOptions(
                                     capitalization = KeyboardCapitalization.None,
@@ -970,34 +1085,41 @@ fun ConnectScreen(
                         }
                     } else {
                         val candidateConfig = buildSshConfig()
-                        val authReady =
-                            when (sshAuthMethod) {
-                                SshAuthMethod.TAILSCALE_SSH -> true
-                                SshAuthMethod.PRIVATE_KEY -> sshPrivateKey.isNotBlank()
-                                SshAuthMethod.PASSWORD -> sshPassword.isNotEmpty()
-                            }
-                        ThemedButton(
-                            onClick = {
-                                autofillManager?.commit()
-                                actions.onStartSshBootstrap(candidateConfig)
-                            },
-                            enabled = candidateConfig.isValid && authReady,
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(54.dp)
-                                    .testTag("ssh_bootstrap_button"),
-                            shape = themedCorner(14.dp),
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = AppIcons.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.ssh_bootstrap_button),
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            ThemedButton(
+                                onClick = {
+                                    autofillManager?.commit()
+                                    actions.onStartSshBootstrap(candidateConfig)
+                                },
+                                enabled = sshValidation.isValid,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("ssh_bootstrap_button"),
+                                shape = themedCorner(14.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.ssh_bootstrap_button),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            if (!sshValidation.isValid) {
+                                ConnectValidationHint(
+                                    issues = sshValidation.blockingIssues,
+                                    emphasizeError =
+                                        showSshMissingErrors || sshValidation.hasInvalidValue,
+                                    testTag = "ssh_bootstrap_validation_hint",
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1072,9 +1194,30 @@ fun ConnectScreen(
                         )
                     }
 
+                    val directValidation =
+                        validateDirectForm(host = host, portText = portText, token = token)
+                    val showDirectMissingErrors =
+                        directFormInteracted || host.isNotBlank() || token.isNotBlank()
+                    val visibleDirectHostError =
+                        directValidation.visibleError(
+                            directValidation.hostError,
+                            showDirectMissingErrors,
+                        )
+                    val visibleDirectPortError =
+                        directValidation.visibleError(
+                            directValidation.portError,
+                            showDirectMissingErrors,
+                        )
+                    val visibleDirectTokenError =
+                        directValidation.visibleError(
+                            directValidation.tokenError,
+                            showDirectMissingErrors,
+                        )
+
                     ThemedTextField(
                         value = host,
                         onValueChange = { next ->
+                            directFormInteracted = true
                             val isSingleCharEdit =
                                 kotlin.math.abs(next.length - host.length) <= 1 &&
                                     (next.startsWith(host) || host.startsWith(next))
@@ -1093,6 +1236,16 @@ fun ConnectScreen(
                         label = { Text(stringResource(R.string.connect_host_label)) },
                         placeholder = { Text(stringResource(R.string.connect_host_placeholder)) },
                         singleLine = true,
+                        isError = visibleDirectHostError != null,
+                        supportingText =
+                            visibleDirectHostError?.let { err ->
+                                {
+                                    FieldErrorSupportingText(
+                                        error = err,
+                                        testTag = "host_input_error",
+                                    )
+                                }
+                            },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                         keyboardOptions =
@@ -1110,26 +1263,24 @@ fun ConnectScreen(
                         shape = themedCorner(14.dp),
                     )
 
-                    val parsedDirectPort = parseDirectConnectPort(portText)
-                    val isDirectPortError = portText.isNotBlank() && parsedDirectPort == null
-
                     ThemedTextField(
                         value = portText,
-                        onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
+                        onValueChange = {
+                            directFormInteracted = true
+                            portText = it.filter { ch -> ch.isDigit() }.take(5)
+                        },
                         label = { Text(stringResource(R.string.connect_port_label)) },
                         placeholder = { Text("7501") },
                         singleLine = true,
-                        isError = isDirectPortError,
+                        isError = visibleDirectPortError != null,
                         supportingText =
-                            if (isDirectPortError) {
+                            visibleDirectPortError?.let { err ->
                                 {
-                                    Text(
-                                        text = stringResource(R.string.connect_port_error),
-                                        modifier = Modifier.testTag("port_input_error"),
+                                    FieldErrorSupportingText(
+                                        error = err,
+                                        testTag = "port_input_error",
                                     )
                                 }
-                            } else {
-                                null
                             },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
@@ -1144,9 +1295,22 @@ fun ConnectScreen(
 
                     ThemedTextField(
                         value = token,
-                        onValueChange = { token = it },
+                        onValueChange = {
+                            directFormInteracted = true
+                            token = it
+                        },
                         label = { Text(stringResource(R.string.connect_token_label)) },
                         singleLine = true,
+                        isError = visibleDirectTokenError != null,
+                        supportingText =
+                            visibleDirectTokenError?.let { err ->
+                                {
+                                    FieldErrorSupportingText(
+                                        error = err,
+                                        testTag = "token_input_error",
+                                    )
+                                }
+                            },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                         keyboardOptions =
@@ -1203,38 +1367,48 @@ fun ConnectScreen(
                         }
                     }
 
-                    ThemedButton(
-                        onClick = {
-                            val port = parsedDirectPort ?: return@ThemedButton
-                            autofillManager?.commit()
-                            actions.onConnect(
-                                ConnectionConfig(
-                                    host = host.trim(),
-                                    port = port,
-                                    token = token.trim(),
-                                ),
-                            )
-                        },
-                        enabled =
-                            host.isNotBlank() &&
-                                parsedDirectPort != null &&
-                                token.isNotBlank() &&
-                                !isTesting,
-                        modifier = Modifier.fillMaxWidth().height(54.dp).testTag("connect_button"),
-                        shape = themedCorner(14.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (isTesting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(stringResource(R.string.connect_button_testing))
-                        } else {
-                            Text(
-                                text = stringResource(R.string.connect_button),
-                                fontWeight = FontWeight.SemiBold,
+                        ThemedButton(
+                            onClick = {
+                                val port = directValidation.parsedPort ?: return@ThemedButton
+                                autofillManager?.commit()
+                                actions.onConnect(
+                                    ConnectionConfig(
+                                        host = host.trim(),
+                                        port = port,
+                                        token = token.trim(),
+                                    ),
+                                )
+                            },
+                            enabled = directValidation.isValid && !isTesting,
+                            modifier =
+                                Modifier.fillMaxWidth().height(54.dp).testTag("connect_button"),
+                            shape = themedCorner(14.dp),
+                        ) {
+                            if (isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(R.string.connect_button_testing))
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.connect_button),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (!directValidation.isValid && !isTesting) {
+                            ConnectValidationHint(
+                                issues = directValidation.blockingIssues,
+                                emphasizeError =
+                                    showDirectMissingErrors || directValidation.hasInvalidValue,
+                                testTag = "connect_validation_hint",
                             )
                         }
                     }
@@ -1503,3 +1677,86 @@ private fun BootstrapConsoleCard(
         }
     }
 }
+
+@Composable
+private fun FieldErrorSupportingText(error: ConnectFieldError, testTag: String) {
+    Text(
+        text = connectFieldErrorMessage(error),
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag(testTag),
+    )
+}
+
+@Composable
+private fun ConnectValidationHint(
+    issues: List<ConnectFieldError>,
+    emphasizeError: Boolean,
+    testTag: String,
+) {
+    val fieldNames = issues.map { connectFieldShortLabel(it) }.distinct().joinToString(", ")
+    val message =
+        if (emphasizeError) {
+            stringResource(R.string.connect_cta_fix_fields, fieldNames)
+        } else {
+            stringResource(R.string.connect_cta_required_fields, fieldNames)
+        }
+    val tint =
+        if (emphasizeError) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag(testTag),
+    ) {
+        Icon(
+            imageVector = AppIcons.ErrorOutline,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+        )
+    }
+}
+
+@Composable
+private fun connectFieldErrorMessage(error: ConnectFieldError): String =
+    when (error) {
+        ConnectFieldError.HOST_REQUIRED -> stringResource(R.string.connect_error_host_required)
+        ConnectFieldError.HOST_INVALID -> stringResource(R.string.connect_error_host_invalid)
+        ConnectFieldError.USERNAME_REQUIRED ->
+            stringResource(R.string.connect_error_username_required)
+        ConnectFieldError.USERNAME_INVALID ->
+            stringResource(R.string.connect_error_username_invalid)
+        ConnectFieldError.SSH_PORT_INVALID,
+        ConnectFieldError.DAEMON_PORT_INVALID,
+        ConnectFieldError.PORT_INVALID -> stringResource(R.string.connect_port_error)
+        ConnectFieldError.PASSWORD_REQUIRED ->
+            stringResource(R.string.connect_error_password_required)
+        ConnectFieldError.PRIVATE_KEY_REQUIRED ->
+            stringResource(R.string.connect_error_private_key_required)
+        ConnectFieldError.TOKEN_REQUIRED -> stringResource(R.string.connect_error_token_required)
+    }
+
+@Composable
+private fun connectFieldShortLabel(error: ConnectFieldError): String =
+    when (error) {
+        ConnectFieldError.HOST_REQUIRED,
+        ConnectFieldError.HOST_INVALID -> stringResource(R.string.connect_field_short_host)
+        ConnectFieldError.USERNAME_REQUIRED,
+        ConnectFieldError.USERNAME_INVALID -> stringResource(R.string.connect_field_short_username)
+        ConnectFieldError.SSH_PORT_INVALID -> stringResource(R.string.connect_field_short_ssh_port)
+        ConnectFieldError.DAEMON_PORT_INVALID ->
+            stringResource(R.string.connect_field_short_daemon_port)
+        ConnectFieldError.PORT_INVALID -> stringResource(R.string.connect_field_short_port)
+        ConnectFieldError.PASSWORD_REQUIRED -> stringResource(R.string.connect_field_short_password)
+        ConnectFieldError.PRIVATE_KEY_REQUIRED ->
+            stringResource(R.string.connect_field_short_private_key)
+        ConnectFieldError.TOKEN_REQUIRED -> stringResource(R.string.connect_field_short_token)
+    }

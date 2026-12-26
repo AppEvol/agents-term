@@ -417,4 +417,134 @@ class SettingsAndConnectUxTest {
         assertNull(parseDirectConnectPort("99999"))
         assertNull(parseDirectConnectPort("abc"))
     }
+
+    @Test
+    fun sshConnectScreenShowsInlineFieldErrorsAndDisabledButtonHint() {
+        val hasError = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ConnectScreen(
+                    state =
+                        ConnectScreenState(
+                            initialConfig = ConnectionConfig(),
+                            preferSshMode = true,
+                        ),
+                    tailscaleStatus = TailscaleStatus.Active("100.80.14.113"),
+                )
+            }
+        }
+
+        // Fresh untouched form shows required-fields hint below disabled CTA without red borders.
+        composeRule.onNodeWithTag("ssh_bootstrap_button").performScrollTo().assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_validation_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Enter required fields: VM Host, VM SSH Username")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("ssh_username_input_error", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // Filling Host while leaving Username blank highlights Username in red and explains CTA.
+        composeRule
+            .onNodeWithTag("ssh_host_input")
+            .performScrollTo()
+            .performTextReplacement("100.71.219.26")
+        composeRule.onNodeWithTag("ssh_username_input").performScrollTo().assert(hasError)
+        composeRule
+            .onNodeWithTag("ssh_username_input_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("VM SSH Username is required").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_validation_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Missing or invalid: VM SSH Username").assertIsDisplayed()
+        composeRule.onNodeWithTag("ssh_bootstrap_button").assertIsNotEnabled()
+
+        // Filling Username enables CTA and clears validation hint.
+        composeRule
+            .onNodeWithTag("ssh_username_input")
+            .performScrollTo()
+            .performTextReplacement("ned")
+        composeRule.onNodeWithTag("ssh_bootstrap_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("ssh_bootstrap_validation_hint").assertDoesNotExist()
+
+        // Invalid SSH port shows inline error and disables CTA.
+        composeRule.onNodeWithTag("ssh_port_input").performScrollTo().performTextReplacement("0")
+        composeRule.onNodeWithTag("ssh_port_input").performScrollTo().assert(hasError)
+        composeRule
+            .onNodeWithTag("ssh_port_input_error", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_validation_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Missing or invalid: SSH Port").assertIsDisplayed()
+        composeRule.onNodeWithTag("ssh_bootstrap_button").assertIsNotEnabled()
+
+        // Fixing port and switching to Password auth flags missing Password.
+        composeRule.onNodeWithTag("ssh_port_input").performScrollTo().performTextReplacement("22")
+        composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
+        composeRule.onNodeWithTag("ssh_password_input").performScrollTo().assert(hasError)
+        composeRule
+            .onNodeWithTag("ssh_password_input_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("SSH Password is required").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_validation_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Missing or invalid: SSH Password").assertIsDisplayed()
+        composeRule.onNodeWithTag("ssh_bootstrap_button").assertIsNotEnabled()
+
+        composeRule
+            .onNodeWithTag("ssh_password_input")
+            .performScrollTo()
+            .performTextReplacement("secret")
+        composeRule.onNodeWithTag("ssh_bootstrap_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("ssh_bootstrap_validation_hint").assertDoesNotExist()
+    }
+
+    @Test
+    fun directConnectScreenShowsInlineFieldErrorsAndDisabledButtonHint() {
+        val hasError = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ConnectScreen(
+                    state =
+                        ConnectScreenState(
+                            initialConfig = ConnectionConfig(),
+                            preferSshMode = false,
+                        ),
+                    tailscaleStatus = TailscaleStatus.Active("100.80.14.113"),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("mode_direct_uri").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("host_input")
+            .performScrollTo()
+            .performTextReplacement("100.71.219.26")
+        composeRule.onNodeWithTag("token_input").performScrollTo().assert(hasError)
+        composeRule
+            .onNodeWithTag("token_input_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Auth Token is required").assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_validation_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Missing or invalid: Auth Token").assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("token_input").performScrollTo().performTextReplacement("tok-123")
+        composeRule.onNodeWithTag("connect_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("connect_validation_hint").assertDoesNotExist()
+    }
 }
