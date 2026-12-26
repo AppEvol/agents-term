@@ -3,7 +3,6 @@ package com.appevol.agentsterm.updates
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.data.debug.DebugRecorder
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -15,22 +14,26 @@ import okhttp3.Response
 
 val APP_RELEASES_BASE_URL: String = BuildConfig.APP_RELEASES_BASE_URL
 val APP_LATEST_RELEASE_URL: String = "$APP_RELEASES_BASE_URL/latest"
-val APP_OFFICIAL_RELEASE_TAG_URL: String =
-    "$APP_RELEASES_BASE_URL/download/official/official-release-tag.txt"
+const val APP_PLAY_STORE_URL: String =
+    "https://play.google.com/store/apps/details?id=com.appevol.agentsterm"
 
-/** Which stream of GitHub releases an installed build takes its updates from. */
-enum class AppUpdateChannel(val apkFilename: String) {
+/** Which update channel an installed build uses. */
+enum class AppUpdateChannel(
+    val apkFilename: String,
+    val usesGitHubReleases: Boolean,
+) {
     /** Every green `main` build (debug APK), found through GitHub's Latest release redirect. */
-    LATEST("AgentsTerm-debug.apk"),
+    LATEST("AgentsTerm-debug.apk", usesGitHubReleases = true),
 
     /**
-     * Official non-debug builds only, found through the tag file on the rolling `official` release.
+     * Official non-debug release build distributed through Google Play; never polls GitHub or
+     * prompts users to sideload APKs.
      */
-    OFFICIAL("AgentsTerm-release.apk");
+    PLAY_STORE("AgentsTerm-release.apk", usesGitHubReleases = false);
 
     companion object {
         val current: AppUpdateChannel
-            get() = if (BuildConfig.OFFICIAL_RELEASE_BUILD) OFFICIAL else LATEST
+            get() = if (BuildConfig.OFFICIAL_RELEASE_BUILD) PLAY_STORE else LATEST
     }
 }
 
@@ -38,7 +41,6 @@ private const val RELEASE_CHECK_TIMEOUT_SECONDS = 10L
 private const val HTTP_REDIRECT_MIN = 300
 private const val HTTP_REDIRECT_MAX = 399
 private const val RELEASES_TAG_SEGMENT = "/releases/tag/"
-private const val MAX_RELEASE_TAG_FILE_BYTES = 256L
 
 private val APP_VERSION_REGEX =
     Regex("^v?(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:-([0-9a-fA-F]{7,40}))?(-preview)?$")
@@ -200,37 +202,34 @@ interface AppReleaseFetcher {
 }
 
 /**
- * Discovers the newest release on [channel] without the GitHub REST API (and its 60 req/hr IP rate
- * limit). [AppUpdateChannel.LATEST] sends a `HEAD` request to GitHub's `/releases/latest` redirect
- * endpoint and reads the tag from the redirect. [AppUpdateChannel.OFFICIAL] downloads the small tag
- * file that CI attaches to the rolling `official` release.
+ * Discovers the newest nightly release on [AppUpdateChannel.LATEST] without the GitHub REST API
+ * (and its 60 req/hr IP rate limit) by sending a `HEAD` request to GitHub's `/releases/latest`
+ * redirect endpoint and reading the tag from the `Location` header.
+ *
+ * Official builds ([AppUpdateChannel.PLAY_STORE]) never contact GitHub for app updates.
  */
 class GitHubAppReleaseFetcher(
     private val latestReleaseUrl: String = APP_LATEST_RELEASE_URL,
     private val releasesBaseUrl: String = APP_RELEASES_BASE_URL,
-    client: OkHttpClient = defaultClient(),
+    internal val client: OkHttpClient = defaultClient(),
     private val debugRecorder: DebugRecorder? = null,
     private val userAgent: String = "AgentsTerm/${BuildConfig.VERSION_NAME}",
     private val channel: AppUpdateChannel = AppUpdateChannel.current,
-    private val officialReleaseTagUrl: String = APP_OFFICIAL_RELEASE_TAG_URL,
 ) : AppReleaseFetcher {
-    // A release asset download is a redirect to GitHub's file storage, so the tag file request has
-    // to follow redirects. The Latest lookup reads the redirect itself and must not.
-    internal val client: OkHttpClient =
-        if (channel == AppUpdateChannel.OFFICIAL) {
-            client.newBuilder().followRedirects(true).followSslRedirects(true).build()
-        } else {
-            client
-        }
 
-    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> =
-        suspendCancellableCoroutine { cont ->
-            val builder = Request.Builder().header("User-Agent", userAgent)
+    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> {
+        if (!channel.usesGitHubReleases) {
+            return Result.failure(
+                IllegalStateException("App updates are managed by Google Play"),
+            )
+        }
+        return suspendCancellableCoroutine { cont ->
             val request =
-                when (channel) {
-                    AppUpdateChannel.LATEST -> builder.url(latestReleaseUrl).head()
-                    AppUpdateChannel.OFFICIAL -> builder.url(officialReleaseTagUrl).get()
-                }.build()
+                Request.Builder()
+                    .header("User-Agent", userAgent)
+                    .url(latestReleaseUrl)
+                    .head()
+                    .build()
             val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
@@ -247,7 +246,7 @@ class GitHubAppReleaseFetcher(
 
                     override fun onResponse(call: Call, response: Response) {
                         try {
-                            val result = response.use { parseReleaseResponse(it) }
+                            val result = response.use { parseLatestRedirect(it) }
                             if (cont.isActive) cont.resume(result)
                         } catch (err: IOException) {
                             if (call.isCanceled() || !cont.isActive) return
@@ -262,35 +261,6 @@ class GitHubAppReleaseFetcher(
                 },
             )
         }
-
-    private fun parseReleaseResponse(response: Response): Result<AppReleaseInfo> =
-        when (channel) {
-            AppUpdateChannel.LATEST -> parseLatestRedirect(response)
-            AppUpdateChannel.OFFICIAL -> parseOfficialTagFile(response)
-        }
-
-    private fun parseOfficialTagFile(response: Response): Result<AppReleaseInfo> {
-        if (response.code == HttpURLConnection.HTTP_NOT_FOUND) {
-            return Result.failure(IOException("No official release has been published yet"))
-        }
-        if (response.code != HttpURLConnection.HTTP_OK) {
-            return Result.failure(
-                IOException("Unexpected release lookup status HTTP ${response.code}"),
-            )
-        }
-        val tag = response.peekBody(MAX_RELEASE_TAG_FILE_BYTES).string().trim()
-        val info =
-            appReleaseInfoFromTag(
-                tagName = tag,
-                releasesBaseUrl = releasesBaseUrl,
-                apkFilename = channel.apkFilename,
-            ) ?: return Result.failure(IOException("Unrecognized release tag format: $tag"))
-        debugRecorder?.record(
-            category = "update",
-            event = "app_release_checked",
-            detail = "Latest official GitHub release: ${info.tagName}",
-        )
-        return Result.success(info)
     }
 
     private fun parseLatestRedirect(response: Response): Result<AppReleaseInfo> {

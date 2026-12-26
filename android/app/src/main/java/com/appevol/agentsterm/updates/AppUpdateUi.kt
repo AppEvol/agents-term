@@ -121,6 +121,7 @@ internal fun AppUpdateSettingsCard(
     onCheckForUpdates: () -> Unit,
     onDownloadApk: (String) -> Unit,
     onViewRelease: (String) -> Unit,
+    onOpenPlayStore: (String) -> Unit = {},
 ) {
     val latest = updateState.latestRelease
     Surface(
@@ -130,7 +131,7 @@ internal fun AppUpdateSettingsCard(
             BorderStroke(
                 width = 1.dp,
                 color =
-                    if (updateState.updateAvailable) {
+                    if (!updateState.isPlayStoreManaged && updateState.updateAvailable) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
@@ -181,121 +182,151 @@ internal fun AppUpdateSettingsCard(
                 modifier = Modifier.testTag("settings_app_version_text"),
             )
 
-            val (statusText, statusColor) =
-                when {
-                    updateState.isChecking ->
-                        stringResource(R.string.settings_app_update_checking) to
-                            MaterialTheme.colorScheme.primary
-
-                    !updateState.lastCheckError.isNullOrBlank() ->
-                        updateState.lastCheckError to AppTheme.colors.danger
-
-                    updateState.updateAvailable && latest != null ->
-                        stringResource(R.string.settings_app_update_available, latest.tagName) to
-                            AppTheme.colors.warning
-
-                    latest != null && updateState.isLocalDevBuild ->
-                        stringResource(R.string.settings_app_update_latest_dev, latest.tagName) to
-                            MaterialTheme.colorScheme.onSurfaceVariant
-
-                    latest != null && updateState.isAheadOfLatestRelease ->
-                        stringResource(
-                            R.string.settings_app_update_ahead_of_latest,
-                            latest.version.shortLabel,
-                        ) to AppTheme.colors.success
-
-                    latest != null ->
-                        stringResource(R.string.settings_app_update_up_to_date, latest.tagName) to
-                            AppTheme.colors.success
-
-                    else ->
-                        stringResource(R.string.settings_app_update_not_checked) to
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                }
-
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = statusColor,
-                modifier = Modifier.testTag("settings_app_update_status"),
-            )
-
-            if (updateState.updateAvailable && latest != null) {
-                ThemedButton(
-                    onClick = { onDownloadApk(latest.apkDownloadUrl) },
+            if (updateState.isPlayStoreManaged) {
+                Text(
+                    text = stringResource(R.string.settings_app_update_play_managed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("settings_app_update_status"),
+                )
+                ThemedOutlinedButton(
+                    onClick = { onOpenPlayStore(APP_PLAY_STORE_URL) },
                     shape = themedCorner(12.dp),
                     modifier =
-                        Modifier.fillMaxWidth().testTag("settings_app_update_download_button"),
+                        Modifier.fillMaxWidth().testTag("settings_app_update_play_store_button"),
                 ) {
                     Icon(
-                        imageVector = AppIcons.Download,
+                        imageVector = AppIcons.OpenInNew,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_download_apk))
+                    Text(stringResource(R.string.action_open_google_play))
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ThemedOutlinedButton(
-                        onClick = { onViewRelease(latest.releasePageUrl) },
+            } else {
+                val (statusText, statusColor) =
+                    when {
+                        updateState.isChecking ->
+                            stringResource(R.string.settings_app_update_checking) to
+                                MaterialTheme.colorScheme.primary
+
+                        !updateState.lastCheckError.isNullOrBlank() ->
+                            updateState.lastCheckError to AppTheme.colors.danger
+
+                        updateState.updateAvailable && latest != null ->
+                            stringResource(
+                                R.string.settings_app_update_available,
+                                latest.tagName,
+                            ) to AppTheme.colors.warning
+
+                        latest != null && updateState.isLocalDevBuild ->
+                            stringResource(
+                                R.string.settings_app_update_latest_dev,
+                                latest.tagName,
+                            ) to MaterialTheme.colorScheme.onSurfaceVariant
+
+                        latest != null && updateState.isAheadOfLatestRelease ->
+                            stringResource(
+                                R.string.settings_app_update_ahead_of_latest,
+                                latest.version.shortLabel,
+                            ) to AppTheme.colors.success
+
+                        latest != null ->
+                            stringResource(
+                                R.string.settings_app_update_up_to_date,
+                                latest.tagName,
+                            ) to AppTheme.colors.success
+
+                        else ->
+                            stringResource(R.string.settings_app_update_not_checked) to
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusColor,
+                    modifier = Modifier.testTag("settings_app_update_status"),
+                )
+
+                if (updateState.updateAvailable && latest != null) {
+                    ThemedButton(
+                        onClick = { onDownloadApk(latest.apkDownloadUrl) },
                         shape = themedCorner(12.dp),
                         modifier =
-                            Modifier.weight(1f).testTag("settings_app_update_release_button"),
+                            Modifier.fillMaxWidth().testTag("settings_app_update_download_button"),
                     ) {
                         Icon(
-                            imageVector = AppIcons.OpenInNew,
+                            imageVector = AppIcons.Download,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(17.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_view_release))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_download_apk))
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemedOutlinedButton(
+                            onClick = { onViewRelease(latest.releasePageUrl) },
+                            shape = themedCorner(12.dp),
+                            modifier =
+                                Modifier.weight(1f).testTag("settings_app_update_release_button"),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.action_view_release))
+                        }
+                        ThemedOutlinedButton(
+                            onClick = onCheckForUpdates,
+                            enabled = !updateState.isChecking,
+                            shape = themedCorner(12.dp),
+                            modifier = Modifier.testTag("settings_app_update_check_button"),
+                        ) {
+                            if (updateState.isChecking) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription =
+                                        stringResource(R.string.action_check_for_updates),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                } else {
                     ThemedOutlinedButton(
                         onClick = onCheckForUpdates,
                         enabled = !updateState.isChecking,
                         shape = themedCorner(12.dp),
-                        modifier = Modifier.testTag("settings_app_update_check_button"),
+                        modifier =
+                            Modifier.fillMaxWidth().testTag("settings_app_update_check_button"),
                     ) {
                         if (updateState.isChecking) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(16.dp),
                             )
+                            Spacer(Modifier.width(8.dp))
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription =
-                                    stringResource(R.string.action_check_for_updates),
-                                modifier = Modifier.size(16.dp),
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
                             )
+                            Spacer(Modifier.width(8.dp))
                         }
+                        Text(stringResource(R.string.action_check_for_updates))
                     }
-                }
-            } else {
-                ThemedOutlinedButton(
-                    onClick = onCheckForUpdates,
-                    enabled = !updateState.isChecking,
-                    shape = themedCorner(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("settings_app_update_check_button"),
-                ) {
-                    if (updateState.isChecking) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(stringResource(R.string.action_check_for_updates))
                 }
             }
         }
@@ -306,13 +337,13 @@ internal fun AppUpdateSettingsCard(
 private fun UpdateChannelBadge(channel: AppUpdateChannel) {
     val channelName =
         when (channel) {
-            AppUpdateChannel.OFFICIAL ->
-                stringResource(R.string.settings_app_update_channel_official)
+            AppUpdateChannel.PLAY_STORE ->
+                stringResource(R.string.settings_app_update_channel_play_store)
             AppUpdateChannel.LATEST -> stringResource(R.string.settings_app_update_channel_debug)
         }
     val accent =
         when (channel) {
-            AppUpdateChannel.OFFICIAL -> MaterialTheme.colorScheme.primary
+            AppUpdateChannel.PLAY_STORE -> MaterialTheme.colorScheme.primary
             AppUpdateChannel.LATEST -> AppTheme.colors.warning
         }
     Surface(

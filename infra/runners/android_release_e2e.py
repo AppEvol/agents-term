@@ -432,11 +432,19 @@ def run_android_release_e2e(
             with MockAppUpdateServer(
                 port=update_server_port,
                 official_tag=mock_official_tag,
-            ), AndroidPerfettoRecorder(
+            ) as update_server, AndroidPerfettoRecorder(
                 output_path=resolved_trace_dir / TRACE_FILENAME,
                 enabled=record_perfetto,
             ):
                 proc = subprocess.run(unittest_cmd, cwd=str(repo_root), env=env, check=False)
+
+        if proc.returncode == 0 and update_server.requests:
+            print(
+                f"ERROR: Official Play release build unexpectedly contacted GitHub update endpoint: "
+                f"{update_server.requests}",
+                file=sys.stderr,
+            )
+            return 1
 
         if proc.returncode == 0:
             return 0

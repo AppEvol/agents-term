@@ -506,7 +506,7 @@ internal fun WorkspaceModalHost(
 
         WorkspaceModal.AppUpdate -> {
             val latestAppRelease = appUpdateState.latestRelease
-            if (latestAppRelease != null) {
+            if (!appUpdateState.isPlayStoreManaged && latestAppRelease != null) {
                 val openUrlError = stringResource(R.string.app_update_open_url_error)
                 AppUpdateDialog(
                     currentVersionLabel = appUpdateState.currentVersionLabel,

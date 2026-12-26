@@ -216,19 +216,19 @@ def _build_versioned_notes(
 ) -> str:
     if is_official:
         return (
-            "Verified Android official release & debug APKs and static Linux Rust VM daemon binaries "
+            "Verified Android official release APK/AAB, debug APK, and static Linux Rust VM daemon binaries "
             f"automatically built and tested on green `main` commit `{short_sha}`.\n\n"
             f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
-            "- **Official release build:** `AgentsTerm-release.apk` (+ `.sha256`, "
-            "non-debug, profileable, signed with the release key)\n"
+            "- **Official Google Play release build:** `AgentsTerm-release.aab` & `AgentsTerm-release.apk` "
+            "(+ `.sha256`, non-debug, profileable, signed with the release key)\n"
             "- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & "
             "`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`)\n"
             "- **Build & unit tests:** passed\n"
             "- **Android Emulator, Release APK & Docker VM E2E tests:** passed\n"
             f"- **CI run:** https://github.com/{repo}/actions/runs/{run_id}\n\n"
             "### Install on Android\n"
-            "1. Download `AgentsTerm-release.apk` directly on your Android phone "
-            f"(always the newest official build: https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
+            "1. Upload `AgentsTerm-release.aab` to Google Play Console (or download `AgentsTerm-release.apk` directly: "
+            f"https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
             "2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n\n"
             "`AgentsTerm-debug.apk` is the debug build of the same commit. "
             "It installs as a separate app next to the official one.\n"
@@ -260,18 +260,20 @@ def _build_official_alias_notes(
 ) -> str:
     return (
         f"Rolling alias pointing to the newest official release build [`{tag}`](https://github.com/{repo}/releases/tag/{tag}).\n\n"
-        "Verified signed non-debug Android release APK automatically built and tested on green "
+        "Verified signed non-debug Android release APK and Play Store AAB automatically built and tested on green "
         f"`main` commit `{short_sha}`.\n\n"
         f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
-        "- **Assets:** `AgentsTerm-release.apk` (+ `.sha256`, non-debug, profileable, signed with the release key) & "
-        "`official-release-tag.txt` (in-app update pointer)\n"
+        "- **Assets:** `AgentsTerm-release.aab`, `AgentsTerm-release.apk` (+ `.sha256`, non-debug, profileable, "
+        "signed with the release key) & `official-release-tag.txt` (pinned release tag metadata)\n"
         "- **Pinned VM daemon:** bootstraps and verifies signed `agentsterm-daemon-linux-x86_64` / "
         f"`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`) from [`{tag}`](https://github.com/{repo}/releases/tag/{tag})\n"
         "- **Verification:** build & unit tests, Android Emulator E2E, Release APK E2E, and Docker VM E2E passed\n"
         f"- **CI run:** https://github.com/{repo}/actions/runs/{run_id}\n\n"
         "### Install on Android\n"
-        "1. Download `AgentsTerm-release.apk` directly on your Android phone "
-        f"(always the newest official build: https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
+        "1. Upload `AgentsTerm-release.aab` to Google Play Console (always the newest official bundle: "
+        f"https://github.com/{repo}/releases/download/official/AgentsTerm-release.aab), "
+        "or download `AgentsTerm-release.apk` "
+        f"(https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
         "2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n"
     )
 
@@ -347,6 +349,9 @@ def publish_releases(
     official_apk = "dist/AgentsTerm-release.apk"
     official_apk_sha = f"{official_apk}.sha256"
     official_versioned_apk = f"dist/AgentsTerm-{tag}-release.apk"
+    official_aab = "dist/AgentsTerm-release.aab"
+    official_aab_sha = f"{official_aab}.sha256"
+    official_versioned_aab = f"dist/AgentsTerm-{tag}-release.aab"
     official_mapping = f"dist/AgentsTerm-{tag}-mapping.txt"
     official_tag_file = "dist/official-release-tag.txt"
     official_assets: List[str] = []
@@ -355,6 +360,12 @@ def publish_releases(
         if not Path("dist/app-release.apk").is_file():
             print(
                 f"ERROR: {app_major_minor} is the official release series but dist/app-release.apk is missing",
+                file=sys.stderr,
+            )
+            return 1
+        if not Path("dist/app-release.aab").is_file():
+            print(
+                f"ERROR: {app_major_minor} is the official release series but dist/app-release.aab is missing",
                 file=sys.stderr,
             )
             return 1
@@ -367,14 +378,22 @@ def publish_releases(
             return 1
         shutil.copy2("dist/app-release.apk", official_apk)
         shutil.copy2("dist/app-release.apk", official_versioned_apk)
+        shutil.copy2("dist/app-release.aab", official_aab)
+        shutil.copy2("dist/app-release.aab", official_versioned_aab)
         shutil.copy2(mapping_src, official_mapping)
         official_apk_sha = _write_sha256_file(official_apk)
         official_versioned_apk_sha = _write_sha256_file(official_versioned_apk)
+        official_aab_sha = _write_sha256_file(official_aab)
+        official_versioned_aab_sha = _write_sha256_file(official_versioned_aab)
         official_assets = [
             official_apk,
             official_apk_sha,
             official_versioned_apk,
             official_versioned_apk_sha,
+            official_aab,
+            official_aab_sha,
+            official_versioned_aab,
+            official_versioned_aab_sha,
             official_mapping,
         ]
 
@@ -581,6 +600,8 @@ def publish_releases(
                         "official",
                         official_apk,
                         official_apk_sha,
+                        official_aab,
+                        official_aab_sha,
                         official_tag_file,
                         "--clobber",
                         "--repo",
@@ -631,6 +652,8 @@ def publish_releases(
                         "official",
                         official_apk,
                         official_apk_sha,
+                        official_aab,
+                        official_aab_sha,
                         official_tag_file,
                         "--target",
                         github_sha,

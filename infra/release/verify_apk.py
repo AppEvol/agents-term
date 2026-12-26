@@ -27,6 +27,14 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 BASELINE_PROFILE_ENTRY = "assets/dexopt/baseline.prof"
+AAB_BASELINE_PROFILE_ENTRY = "BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof"
+AAB_PROGUARD_MAP_ENTRY = "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map"
+AAB_MANIFEST_ENTRY = "base/manifest/AndroidManifest.xml"
+REQUIRED_AAB_NATIVE_LIBS = (
+    "base/lib/arm64-v8a/libghostty_vt_jni.so",
+    "base/lib/armeabi-v7a/libghostty_vt_jni.so",
+    "base/lib/x86_64/libghostty_vt_jni.so",
+)
 DEFAULT_EXPECTED_PACKAGE = "com.appevol.agentsterm"
 
 FORBIDDEN_ACTIVITY_NAMES = frozenset(
@@ -64,6 +72,7 @@ _SIGNER_SHA256_RE = re.compile(
     r"^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+(?:#\d+|\([^)]+\)))*:?\s+certificate SHA-256 digest:\s*([0-9a-fA-F]+)$",
     re.MULTILINE,
 )
+_JARSIGNER_X509_RE = re.compile(r"^\s*X\.509,\s*(.+)$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,24 @@ def find_build_tool(name: str, explicit: Optional[str] = None) -> str:
         return found
 
     raise RuntimeError(f"Could not locate Android build-tool '{name}' (set ANDROID_HOME or add build-tools to PATH)")
+
+
+def find_jarsigner(explicit: Optional[str] = None) -> str:
+    """Locate the JDK ``jarsigner`` binary used to verify signed Android App Bundles."""
+    if explicit:
+        return explicit
+
+    java_home = os.environ.get("JAVA_HOME", "").strip()
+    if java_home:
+        candidate = Path(java_home) / "bin" / "jarsigner"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+
+    found = shutil.which("jarsigner")
+    if found:
+        return found
+
+    raise RuntimeError("Could not locate JDK 'jarsigner' (set JAVA_HOME or add JDK bin to PATH)")
 
 
 def _parse_bool_attr(raw_value: str) -> Optional[bool]:
@@ -320,6 +347,94 @@ def verify_mapping_file(mapping_path: Path) -> int:
     return size
 
 
+def verify_aab_signature(aab_path: Path, jarsigner: str, *, allow_debug_signer: bool = False) -> str:
+    """Verify the AAB JAR signature via ``jarsigner`` and reject Android Debug certificates by default."""
+    proc = subprocess.run(
+        [jarsigner, "-verify", "-verbose", "-certs", str(aab_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    combined = f"{proc.stdout}\n{proc.stderr}".strip()
+    if proc.returncode != 0 or "jar verified." not in proc.stdout:
+        raise ValueError(f"jarsigner verification failed for {aab_path}:\n{combined}")
+
+    dns: List[str] = []
+    for match in _JARSIGNER_X509_RE.finditer(proc.stdout):
+        dn = match.group(1).strip()
+        if dn and dn not in dns:
+            dns.append(dn)
+    if not dns:
+        raise ValueError(f"jarsigner did not report a signer certificate DN for {aab_path}:\n{combined}")
+
+    if not allow_debug_signer:
+        for dn in dns:
+            if "cn=android debug" in dn.lower():
+                raise ValueError(f"AAB {aab_path} is signed with an Android Debug certificate ({dn})")
+
+    return dns[0]
+
+
+def verify_aab_contents(
+    aab_path: Path,
+    *,
+    require_baseline_profile: bool = False,
+    require_proguard_map: bool = False,
+) -> List[str]:
+    """Verify required manifest, native ABIs, Baseline Profile, and R8 map inside ``aab_path``."""
+    summary: List[str] = []
+    with zipfile.ZipFile(aab_path) as zf:
+
+        def _require_non_empty(entry: str) -> int:
+            try:
+                info = zf.getinfo(entry)
+            except KeyError as exc:
+                raise ValueError(f"{aab_path} is missing {entry}") from exc
+            if info.file_size <= 0:
+                raise ValueError(f"{aab_path} has empty {entry}")
+            return info.file_size
+
+        _require_non_empty(AAB_MANIFEST_ENTRY)
+        for native_lib in REQUIRED_AAB_NATIVE_LIBS:
+            _require_non_empty(native_lib)
+        summary.append(
+            f"Verified AAB contents: {AAB_MANIFEST_ENTRY} and {len(REQUIRED_AAB_NATIVE_LIBS)} native ABI libraries"
+        )
+
+        if require_baseline_profile:
+            profile_size = _require_non_empty(AAB_BASELINE_PROFILE_ENTRY)
+            summary.append(f"Verified AAB Baseline Profile: {AAB_BASELINE_PROFILE_ENTRY} ({profile_size} bytes)")
+
+        if require_proguard_map:
+            map_size = _require_non_empty(AAB_PROGUARD_MAP_ENTRY)
+            summary.append(f"Verified AAB R8 mapping: {AAB_PROGUARD_MAP_ENTRY} ({map_size} bytes)")
+
+    return summary
+
+
+def verify_release_aab(
+    aab_path: Path,
+    *,
+    require_baseline_profile: bool = False,
+    require_proguard_map: bool = False,
+    allow_debug_signer: bool = False,
+    jarsigner: Optional[str] = None,
+) -> List[str]:
+    """Run all release AAB verification checks and return human-readable status lines."""
+    if not aab_path.is_file():
+        raise ValueError(f"Release AAB does not exist: {aab_path}")
+
+    summary = verify_aab_contents(
+        aab_path,
+        require_baseline_profile=require_baseline_profile,
+        require_proguard_map=require_proguard_map,
+    )
+    jarsigner_bin = find_jarsigner(explicit=jarsigner)
+    signer_summary = verify_aab_signature(aab_path, jarsigner_bin, allow_debug_signer=allow_debug_signer)
+    summary.append(f"Verified release AAB signature: {signer_summary}")
+    return summary
+
+
 def verify_release_apk(
     apk_path: Path,
     *,
@@ -327,10 +442,12 @@ def verify_release_apk(
     require_baseline_profile: bool = False,
     allow_debug_signer: bool = False,
     mapping_file: Optional[Path] = None,
+    aab_path: Optional[Path] = None,
     apksigner: Optional[str] = None,
     aapt2: Optional[str] = None,
+    jarsigner: Optional[str] = None,
 ) -> List[str]:
-    """Run all release APK verification checks and return human-readable status lines."""
+    """Run all release APK (and optional AAB) verification checks and return status lines."""
     if not apk_path.is_file():
         raise ValueError(f"Release APK does not exist: {apk_path}")
 
@@ -356,14 +473,33 @@ def verify_release_apk(
         mapping_size = verify_mapping_file(mapping_file)
         summary.append(f"Verified R8 mapping file: {mapping_file} ({mapping_size} bytes)")
 
+    if aab_path is not None:
+        summary.extend(
+            verify_release_aab(
+                aab_path,
+                require_baseline_profile=require_baseline_profile,
+                require_proguard_map=mapping_file is not None,
+                allow_debug_signer=allow_debug_signer,
+                jarsigner=jarsigner,
+            )
+        )
+
     return summary
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Verify signature, hardened manifest, baseline profile, and R8 mapping of a release APK."
+        description=(
+            "Verify signature, hardened manifest, baseline profile, and R8 mapping of a release APK (and optional AAB)."
+        )
     )
     parser.add_argument("apk", type=Path, help="Path to the built release APK")
+    parser.add_argument(
+        "--aab",
+        type=Path,
+        default=None,
+        help="Optional path to the built release AAB to verify signature, ABIs, baseline profile, and R8 map.",
+    )
     parser.add_argument(
         "--expected-package",
         default=DEFAULT_EXPECTED_PACKAGE,
@@ -372,7 +508,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--require-baseline-profile",
         action="store_true",
-        help=f"Fail if {BASELINE_PROFILE_ENTRY} is missing or empty",
+        help=f"Fail if {BASELINE_PROFILE_ENTRY} (or {AAB_BASELINE_PROFILE_ENTRY} for --aab) is missing or empty",
     )
     parser.add_argument(
         "--allow-debug-signer",
@@ -387,6 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--apksigner", default=None, help="Explicit path to apksigner binary")
     parser.add_argument("--aapt2", default=None, help="Explicit path to aapt2 binary")
+    parser.add_argument("--jarsigner", default=None, help="Explicit path to jarsigner binary")
     return parser
 
 
@@ -399,8 +536,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             require_baseline_profile=args.require_baseline_profile,
             allow_debug_signer=args.allow_debug_signer,
             mapping_file=args.mapping_file,
+            aab_path=args.aab,
             apksigner=args.apksigner,
             aapt2=args.aapt2,
+            jarsigner=args.jarsigner,
         )
     except (RuntimeError, ValueError, zipfile.BadZipFile) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

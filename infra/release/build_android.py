@@ -279,11 +279,15 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
         env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = f"https://github.com/{github_repo}/releases/download/{release_tag}"
         env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
 
-        print(f"Building official release APK AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
+        print(
+            f"Building official release APK & AAB AgentsTerm {app_version_name} (versionCode={version_code})",
+            flush=True,
+        )
         gradle_code, _ = run_gradle_with_429_retry(
             [
                 "gradle",
                 ":app:assembleRelease",
+                ":app:bundleRelease",
                 f"-Pagentsterm.baselineProfileDir={baseline_profile_dir}",
                 "--stacktrace",
             ],
@@ -293,10 +297,13 @@ def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
             return gradle_code
 
         apk_path = "android/app/build/outputs/apk/release/app-release.apk"
+        aab_path = "android/app/build/outputs/bundle/release/app-release.aab"
         mapping_path = "android/app/build/outputs/mapping/release/mapping.txt"
         return verify_apk.main(
             [
                 apk_path,
+                "--aab",
+                aab_path,
                 "--require-baseline-profile",
                 "--mapping-file",
                 mapping_path,

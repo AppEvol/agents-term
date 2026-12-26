@@ -43,6 +43,15 @@ Signer #1 certificate DN: CN=AgentsTerm, O=AppEvol
 Signer #1 certificate SHA-256 digest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 """
 
+VALID_JARSIGNER_STDOUT = """\
+sm     1234 Sat Dec 26 00:00:00 UTC 2026 base/manifest/AndroidManifest.xml
+
+      X.509, CN=AgentsTerm, O=AppEvol
+      [certificate is valid from 1/1/26 to 1/1/56]
+
+jar verified.
+"""
+
 
 def _write_executable(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
@@ -54,10 +63,24 @@ class VerifyReleaseApkTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-verify-apk-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.apk = self.tmp / "app-release.apk"
+        self.aab = self.tmp / "app-release.aab"
         self.mapping = self.tmp / "mapping.txt"
         with zipfile.ZipFile(self.apk, "w") as zf:
             zf.writestr("assets/dexopt/baseline.prof", b"profile-bytes")
+        self._write_aab(self.aab)
         self.mapping.write_text("com.appevol.agentsterm.MainActivity -> a.b:\n", encoding="utf-8")
+
+    def _write_aab(self, path: Path, *, omit: tuple[str, ...] = ()) -> None:
+        entries = {
+            v.AAB_MANIFEST_ENTRY: b"manifest-pb",
+            v.AAB_BASELINE_PROFILE_ENTRY: b"profile-bytes",
+            v.AAB_PROGUARD_MAP_ENTRY: b"com.appevol.agentsterm.MainActivity -> a.b:\n",
+            **dict.fromkeys(v.REQUIRED_AAB_NATIVE_LIBS, b"elf-bytes"),
+        }
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, payload in entries.items():
+                if name not in omit:
+                    zf.writestr(name, payload)
 
     def _make_fake_tool(self, name: str, stdout: str, returncode: int = 0) -> str:
         tool_path = self.tmp / name
@@ -171,13 +194,56 @@ E: activity (line=100)
         with self.assertRaisesRegex(ValueError, "apksigner verification failed"):
             v.verify_signature(self.apk, failing_signer)
 
+    def test_verify_aab_signature_and_contents(self) -> None:
+        ok_jarsigner = self._make_fake_tool("jarsigner-ok", VALID_JARSIGNER_STDOUT)
+        summary = v.verify_release_aab(
+            self.aab,
+            require_baseline_profile=True,
+            require_proguard_map=True,
+            jarsigner=ok_jarsigner,
+        )
+        self.assertTrue(any("Verified AAB contents" in line for line in summary), summary)
+        self.assertTrue(any("Verified AAB Baseline Profile" in line for line in summary), summary)
+        self.assertTrue(any("Verified AAB R8 mapping" in line for line in summary), summary)
+        self.assertTrue(any("CN=AgentsTerm, O=AppEvol" in line for line in summary), summary)
+
+        debug_jarsigner = self._make_fake_tool(
+            "jarsigner-debug",
+            VALID_JARSIGNER_STDOUT.replace("CN=AgentsTerm, O=AppEvol", "C=US, O=Android, CN=Android Debug"),
+        )
+        with self.assertRaisesRegex(ValueError, "Android Debug certificate"):
+            v.verify_aab_signature(self.aab, debug_jarsigner)
+        self.assertIn("CN=Android Debug", v.verify_aab_signature(self.aab, debug_jarsigner, allow_debug_signer=True))
+
+        bad_jarsigner = self._make_fake_tool("jarsigner-bad", "jar is unsigned.\n", returncode=1)
+        with self.assertRaisesRegex(ValueError, "jarsigner verification failed"):
+            v.verify_aab_signature(self.aab, bad_jarsigner)
+
+        for omitted in (
+            v.AAB_BASELINE_PROFILE_ENTRY,
+            v.AAB_PROGUARD_MAP_ENTRY,
+            v.REQUIRED_AAB_NATIVE_LIBS[0],
+        ):
+            with self.subTest(omitted=omitted):
+                broken_aab = self.tmp / "broken.aab"
+                self._write_aab(broken_aab, omit=(omitted,))
+                with self.assertRaisesRegex(ValueError, omitted):
+                    v.verify_aab_contents(
+                        broken_aab,
+                        require_baseline_profile=True,
+                        require_proguard_map=True,
+                    )
+
     def test_main_end_to_end_verifies_all_checks(self) -> None:
         apksigner = self._make_fake_tool("apksigner", VALID_APKSIGNER_STDOUT)
         aapt2 = self._make_fake_tool("aapt2", VALID_XMLTREE)
+        jarsigner = self._make_fake_tool("jarsigner", VALID_JARSIGNER_STDOUT)
 
         rc = v.main(
             [
                 str(self.apk),
+                "--aab",
+                str(self.aab),
                 "--require-baseline-profile",
                 "--mapping-file",
                 str(self.mapping),
@@ -185,6 +251,8 @@ E: activity (line=100)
                 apksigner,
                 "--aapt2",
                 aapt2,
+                "--jarsigner",
+                jarsigner,
             ]
         )
         self.assertEqual(rc, 0)
@@ -193,6 +261,8 @@ E: activity (line=100)
         rc_no_mapping = v.main(
             [
                 str(self.apk),
+                "--aab",
+                str(self.aab),
                 "--require-baseline-profile",
                 "--mapping-file",
                 str(self.tmp / "missing-mapping.txt"),
@@ -200,6 +270,8 @@ E: activity (line=100)
                 apksigner,
                 "--aapt2",
                 aapt2,
+                "--jarsigner",
+                jarsigner,
             ]
         )
         self.assertEqual(rc_no_mapping, 1)

@@ -167,15 +167,17 @@ official_release=0.4
 ```
 
 - `version` is the `<major>.<minor>` series that `main` builds.
-- `official_release` is the series that gets the official release APK: the `release` build type, which is not debuggable, is profileable, and is signed with the release keystore. It may be behind `version` but not ahead of it (`python3 -m infra is-official-release` fails otherwise).
+- `official_release` is the series that gets the official release APK & Google Play AAB: the `release` build type, which is not debuggable, is profileable, uses Google Play as its update channel (no GitHub APK self-updater), and is signed with the release keystore. It may be behind `version` but not ahead of it (`python3 -m infra is-official-release` fails otherwise).
 
-While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk`, `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk`, and the R8 `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-mapping.txt` file to its versioned release (and uploads a 90-day `app-release-mapping` CI artifact so obfuscated crash traces remain retraceable), and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
+While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk`, `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk`, `AgentsTerm-release.aab`, `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.aab`, their `.sha256` checksums, and the R8 `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-mapping.txt` file to its versioned release (and uploads a 90-day `app-release-mapping` CI artifact so obfuscated crash traces remain retraceable), and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
 
-- **Newest official APK:** `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
+- **Newest official APK / Play AAB:**
+  - `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
+  - `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.aab`
 - The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
-- The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
+- The official app is Play Store compliant: its **Settings → App Updates** card shows Google Play as its update channel and never polls GitHub Releases or prompts users to sideload APKs. The debug app keeps following GitHub's Latest release.
 - Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`android/app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
-- `build-release-apk` verifies the built APK with `python3 -m infra verify-release-apk` before upload: `apksigner` v2/v3 signature verification rejecting Android Debug certificates, `package=com.appevol.agentsterm`, `android:debuggable=false`, zero exported Compose/test activities, packaged `assets/dexopt/baseline.prof`, and non-empty R8 `mapping.txt`.
+- `build-release-apk` verifies both the built APK and AAB with `python3 -m infra verify-release-apk` before upload: `apksigner` v2/v3 and `jarsigner` signature verification rejecting Android Debug certificates, `package=com.appevol.agentsterm`, `android:debuggable=false`, zero exported Compose/test activities, packaged Baseline Profile, all Android `libghostty_vt_jni.so` ABIs in the AAB, and non-empty R8 `mapping.txt`.
 
 The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and reads these configured environment secrets when the series is official:
 

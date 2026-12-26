@@ -431,6 +431,7 @@ class PublishReleasesTest(unittest.TestCase):
     def test_publish_official_series_attaches_release_apk_and_creates_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(existing_tags=["latest", "v0.4.700-aaaaaaa"], existing_release_views=["latest"])
 
@@ -445,12 +446,18 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertIn("dist/AgentsTerm-release.apk.sha256", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk.sha256", create_call)
+        self.assertIn("dist/AgentsTerm-release.aab", create_call)
+        self.assertIn("dist/AgentsTerm-release.aab.sha256", create_call)
+        self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.aab", create_call)
+        self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.aab.sha256", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-mapping.txt", create_call)
         self.assertIn(
             "releases/download/official/AgentsTerm-release.apk", create_call[create_call.index("--notes") + 1]
         )
         self.assertEqual((self.work / "dist" / "AgentsTerm-release.apk").read_bytes(), b"fake-release-apk")
+        self.assertEqual((self.work / "dist" / "AgentsTerm-release.aab").read_bytes(), b"fake-release-aab")
         expected_rel_sha = hashlib.sha256(b"fake-release-apk").hexdigest()
+        expected_aab_sha = hashlib.sha256(b"fake-release-aab").hexdigest()
         self.assertEqual(
             (self.work / "dist" / "AgentsTerm-release.apk.sha256").read_text(encoding="utf-8"),
             f"{expected_rel_sha}  AgentsTerm-release.apk\n",
@@ -459,18 +466,33 @@ class PublishReleasesTest(unittest.TestCase):
             (self.work / "dist" / "AgentsTerm-v0.4.702-1234567-release.apk.sha256").read_text(encoding="utf-8"),
             f"{expected_rel_sha}  AgentsTerm-v0.4.702-1234567-release.apk\n",
         )
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-release.aab.sha256").read_text(encoding="utf-8"),
+            f"{expected_aab_sha}  AgentsTerm-release.aab\n",
+        )
+        self.assertEqual(
+            (self.work / "dist" / "AgentsTerm-v0.4.702-1234567-release.aab.sha256").read_text(encoding="utf-8"),
+            f"{expected_aab_sha}  AgentsTerm-v0.4.702-1234567-release.aab\n",
+        )
         self.assertTrue((self.work / "dist" / "AgentsTerm-v0.4.702-1234567-mapping.txt").is_file())
 
         official_call = next(c for c in calls if c[:3] == ["release", "create", "official"])
         self.assertEqual(
-            official_call[3:6],
-            ["dist/AgentsTerm-release.apk", "dist/AgentsTerm-release.apk.sha256", "dist/official-release-tag.txt"],
+            official_call[3:8],
+            [
+                "dist/AgentsTerm-release.apk",
+                "dist/AgentsTerm-release.apk.sha256",
+                "dist/AgentsTerm-release.aab",
+                "dist/AgentsTerm-release.aab.sha256",
+                "dist/official-release-tag.txt",
+            ],
         )
         self.assertIn("--latest=false", official_call)
         self.assertEqual(official_call[official_call.index("--target") + 1], "1234567890abcdef1234567890abcdef12345678")
         official_notes = official_call[official_call.index("--notes") + 1]
         self.assertNotIn("Verified Android debug APK", official_notes)
         self.assertIn("AgentsTerm-release.apk", official_notes)
+        self.assertIn("AgentsTerm-release.aab", official_notes)
         self.assertIn("official-release-tag.txt", official_notes)
         self.assertIn("Release APK E2E", official_notes)
         self.assertIn(".sha256.sig", official_notes)
@@ -479,11 +501,13 @@ class PublishReleasesTest(unittest.TestCase):
         )
         upload_latest = next(c for c in calls if c[:3] == ["release", "upload", "latest"])
         self.assertNotIn("dist/AgentsTerm-release.apk", upload_latest)
+        self.assertNotIn("dist/AgentsTerm-release.aab", upload_latest)
         self.assertNotIn("dist/AgentsTerm-v0.4.702-1234567-mapping.txt", upload_latest)
 
     def test_publish_official_series_moves_existing_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
             existing_tags=["latest", "official", "v0.4.700-aaaaaaa"],
@@ -508,6 +532,8 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertLess(ref_check_idx, patch_idx)
         upload = next(c for c in calls if c[:3] == ["release", "upload", "official"])
         self.assertIn("dist/AgentsTerm-release.apk.sha256", upload)
+        self.assertIn("dist/AgentsTerm-release.aab", upload)
+        self.assertIn("dist/AgentsTerm-release.aab.sha256", upload)
         self.assertIn("dist/official-release-tag.txt", upload)
         self.assertIn("--clobber", upload)
         edit = next(c for c in calls if c[:3] == ["release", "edit", "official"])
@@ -529,6 +555,14 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertFalse([c for c in self._read_invocations() if c[:1] == ["release"]])
 
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        rc_no_aab, _out, err_no_aab = self._publish(
+            APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702"
+        )
+        self.assertNotEqual(rc_no_aab, 0)
+        self.assertIn("dist/app-release.aab is missing", err_no_aab)
+        self.assertFalse([c for c in self._read_invocations() if c[:1] == ["release"]])
+
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         rc_no_mapping, _out, err_no_mapping = self._publish(
             APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702"
         )
@@ -539,6 +573,7 @@ class PublishReleasesTest(unittest.TestCase):
     def test_publish_out_of_order_official_build_does_not_move_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
             existing_tags=["latest", "official", "v0.4.705-aaaaaaa"],
@@ -552,11 +587,13 @@ class PublishReleasesTest(unittest.TestCase):
         calls = self._read_invocations()
         create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])
         self.assertIn("dist/AgentsTerm-release.apk", create_call)
+        self.assertIn("dist/AgentsTerm-release.aab", create_call)
         self.assertFalse([c for c in calls if c[:2] in (["release", "upload"], ["release", "edit"])])
 
     def test_publish_official_advances_official_even_when_newer_debug_build_exists(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
 
         self._install_fake_gh(
@@ -574,8 +611,14 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertFalse(any(c[:3] == ["release", "upload", "latest"] for c in calls))
         create_official = next(c for c in calls if c[:3] == ["release", "create", "official"])
         self.assertEqual(
-            create_official[3:6],
-            ["dist/AgentsTerm-release.apk", "dist/AgentsTerm-release.apk.sha256", "dist/official-release-tag.txt"],
+            create_official[3:8],
+            [
+                "dist/AgentsTerm-release.apk",
+                "dist/AgentsTerm-release.apk.sha256",
+                "dist/AgentsTerm-release.aab",
+                "dist/AgentsTerm-release.aab.sha256",
+                "dist/official-release-tag.txt",
+            ],
         )
         self.assertIn("--latest=false", create_official)
 
@@ -600,6 +643,7 @@ class PublishReleasesTest(unittest.TestCase):
     def test_publish_official_recreates_missing_official_git_tag(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
             existing_tags=["latest", "official", "v0.5.700-aaaaaaa"],
@@ -1358,6 +1402,26 @@ class BuildAndroidTest(unittest.TestCase):
                 with zipfile.ZipFile(apk, "w") as zf:
                     if os.environ.get("FAKE_OMIT_BASELINE_PROF") != "1":
                         zf.writestr("assets/dexopt/baseline.prof", b"compiled-profile-bytes")
+                aab = Path({str(self.work / "android/app/build/outputs/bundle/release/app-release.aab")!r})
+                if os.environ.get("FAKE_OMIT_AAB") == "1":
+                    if aab.exists():
+                        aab.unlink()
+                else:
+                    aab.parent.mkdir(parents=True, exist_ok=True)
+                    with zipfile.ZipFile(aab, "w") as zf:
+                        zf.writestr("base/manifest/AndroidManifest.xml", b"manifest-pb")
+                        zf.writestr("base/lib/arm64-v8a/libghostty_vt_jni.so", b"elf")
+                        zf.writestr("base/lib/armeabi-v7a/libghostty_vt_jni.so", b"elf")
+                        zf.writestr("base/lib/x86_64/libghostty_vt_jni.so", b"elf")
+                        if os.environ.get("FAKE_OMIT_BASELINE_PROF") != "1":
+                            zf.writestr(
+                                "BUNDLE-METADATA/com.android.tools.build.profiles/baseline.prof",
+                                b"compiled-profile-bytes",
+                            )
+                        zf.writestr(
+                            "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map",
+                            b"com.appevol.agentsterm.MainActivity -> a.b:\\n",
+                        )
                 mapping = Path({str(mapping_path)!r})
                 if os.environ.get("FAKE_OMIT_MAPPING") == "1":
                     if mapping.exists():
@@ -1365,6 +1429,18 @@ class BuildAndroidTest(unittest.TestCase):
                 else:
                     mapping.parent.mkdir(parents=True, exist_ok=True)
                     mapping.write_text("com.appevol.agentsterm.MainActivity -> a.b:\\n", encoding="utf-8")
+                """
+            ),
+        )
+        _write_executable(
+            self.fake_bin / "jarsigner",
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env python3
+                import os
+                dn = "C=US, O=Android, CN=Android Debug" if os.environ.get("FAKE_DEBUG_CERT") == "1" else "CN=AgentsTerm, O=AppEvol"
+                print(f"      X.509, {dn}")
+                print("jar verified.")
                 """
             ),
         )
@@ -1414,11 +1490,14 @@ class BuildAndroidTest(unittest.TestCase):
         )
         env.pop("ANDROID_HOME", None)
         env.pop("ANDROID_SDK_ROOT", None)
+        env.pop("JAVA_HOME", None)
 
         rc, out, err = _run_in_process(build_android.build_release_apk_main, [], cwd=self.work, env=env)
         self.assertEqual(rc, 0, msg=err)
         invocations = [json.loads(line) for line in self.log_file.read_text(encoding="utf-8").splitlines() if line]
         self.assertEqual(len(invocations), 1)
+        self.assertIn(":app:assembleRelease", invocations[0])
+        self.assertIn(":app:bundleRelease", invocations[0])
         self.assertIn(f"-Pagentsterm.baselineProfileDir={profile_dir}", invocations[0])
         repo_version = _repo_version_setting("version")
         expected_version = f"{repo_version}.42-abcdef1"
@@ -1435,6 +1514,9 @@ class BuildAndroidTest(unittest.TestCase):
         self.assertIn("Verified release APK signature", out)
         self.assertIn("Verified hardened release manifest", out)
         self.assertIn("Verified R8 mapping file", out)
+        self.assertIn("Verified AAB contents", out)
+        self.assertIn("Verified AAB Baseline Profile", out)
+        self.assertIn("Verified release AAB signature", out)
         self.assertEqual(keystore_capture.read_bytes(), b"fake-keystore")
         self.assertEqual(keystore_mode_capture.read_text(encoding="utf-8"), "0o600")
         self.assertFalse((runner_temp / "release-keystore.jks").exists())
@@ -1457,6 +1539,7 @@ class BuildAndroidTest(unittest.TestCase):
             ({"FAKE_DEBUG_CERT": "1"}, "Android Debug certificate"),
             ({"FAKE_DEBUGGABLE": "1"}, "debuggable=true"),
             ({"FAKE_OMIT_MAPPING": "1"}, "R8 mapping file is missing"),
+            ({"FAKE_OMIT_AAB": "1"}, "Release AAB does not exist"),
         ):
             with self.subTest(extra_env=extra_env):
                 rc_fail, _out_f, err_f = _run_in_process(

@@ -188,58 +188,19 @@ class AppUpdateCheckerTest {
     }
 
     @Test
-    fun officialChannelReadsTagFileBehindRedirectAndLinksReleaseApk() = runBlocking {
+    fun playStoreChannelNeverContactsGitHubReleases() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(
-                MockResponse().setResponseCode(302).addHeader("Location", "/storage/tag-file"),
-            )
-            server.enqueue(MockResponse().setResponseCode(200).setBody("v0.4.702-cc4da24\n"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("v9.9.9-1234567\n"))
             server.start()
             val fetcher =
                 GitHubAppReleaseFetcher(
-                    releasesBaseUrl = "https://github.com/AppEvol/agents-term/releases",
-                    channel = AppUpdateChannel.OFFICIAL,
-                    officialReleaseTagUrl =
-                        server
-                            .url("/releases/download/official/official-release-tag.txt")
-                            .toString(),
+                    latestReleaseUrl = server.url("/releases/latest").toString(),
+                    releasesBaseUrl = server.url("/releases").toString(),
+                    channel = AppUpdateChannel.PLAY_STORE,
                 )
-            val info = fetcher.fetchLatestRelease().getOrThrow()
-            assertEquals("v0.4.702-cc4da24", info.tagName)
-            assertEquals(
-                "https://github.com/AppEvol/agents-term/releases/tag/v0.4.702-cc4da24",
-                info.releasePageUrl,
-            )
-            assertEquals(
-                "https://github.com/AppEvol/agents-term/releases/download/v0.4.702-cc4da24/AgentsTerm-release.apk",
-                info.apkDownloadUrl,
-            )
-
-            val first = server.takeRequest()
-            assertEquals("GET", first.method)
-            assertEquals("/releases/download/official/official-release-tag.txt", first.path)
-            assertEquals("/storage/tag-file", server.takeRequest().path)
-        }
-    }
-
-    @Test
-    fun officialChannelFailsWhenNoOfficialReleaseExistsOrTagFileIsInvalid() = runBlocking {
-        MockWebServer().use { server ->
-            server.enqueue(MockResponse().setResponseCode(404))
-            server.enqueue(MockResponse().setResponseCode(200).setBody("<html>not a tag</html>"))
-            server.start()
-            val fetcher =
-                GitHubAppReleaseFetcher(
-                    channel = AppUpdateChannel.OFFICIAL,
-                    officialReleaseTagUrl = server.url("/official-release-tag.txt").toString(),
-                )
-            val missing = fetcher.fetchLatestRelease()
-            assertTrue(missing.isFailure)
-            assertEquals(
-                "No official release has been published yet",
-                missing.exceptionOrNull()?.message,
-            )
-            assertTrue(fetcher.fetchLatestRelease().isFailure)
+            val result = fetcher.fetchLatestRelease()
+            assertTrue(result.isFailure)
+            assertEquals(0, server.requestCount)
         }
     }
 
@@ -248,6 +209,8 @@ class AppUpdateCheckerTest {
         // Unit tests run against the debug build type, which follows every main build.
         assertEquals(AppUpdateChannel.LATEST, AppUpdateChannel.current)
         assertEquals("AgentsTerm-debug.apk", AppUpdateChannel.LATEST.apkFilename)
+        assertTrue(AppUpdateChannel.LATEST.usesGitHubReleases)
+        assertFalse(AppUpdateChannel.PLAY_STORE.usesGitHubReleases)
     }
 
     @Test
@@ -428,28 +391,39 @@ class AppUpdateCheckerTest {
     }
 
     @Test
-    fun controllerExposesConfiguredChannelAndUsesItsApkFilenameForCachedRelease() = runTest {
+    fun controllerIgnoresCachedGitHubReleasesAndSkipsChecksOnPlayStoreChannel() = runTest {
         val prefs =
             FakeAppUpdatePreferences(
                 CachedAppUpdateState(
-                    latestTag = "v0.5.702-cc4da24",
+                    latestTag = "v0.8.702-cc4da24",
                     lastSuccessCheckMs = 1_000L,
                 ),
             )
+        val fetcher =
+            FakeReleaseFetcher(
+                mutableListOf(Result.success(appReleaseInfoFromTag("v0.8.702-cc4da24")!!)),
+            )
         val controller =
             AppUpdateController(
-                fetcher = FakeReleaseFetcher(mutableListOf()),
+                fetcher = fetcher,
                 prefs = prefs,
                 scope = this,
-                channel = AppUpdateChannel.OFFICIAL,
-                currentVersionName = "0.5.700-1111111",
+                channel = AppUpdateChannel.PLAY_STORE,
+                currentVersionName = "0.8.700-1111111",
                 currentVersionCode = 700,
             )
 
-        assertEquals(AppUpdateChannel.OFFICIAL, controller.uiState.value.channel)
-        assertEquals(
-            "https://github.com/AppEvol/agents-term/releases/download/v0.5.702-cc4da24/AgentsTerm-release.apk",
-            controller.uiState.value.latestRelease?.apkDownloadUrl,
-        )
+        assertEquals(AppUpdateChannel.PLAY_STORE, controller.uiState.value.channel)
+        assertTrue(controller.uiState.value.isPlayStoreManaged)
+        assertNull(controller.uiState.value.latestRelease)
+        assertFalse(controller.uiState.value.updateAvailable)
+        assertFalse(controller.uiState.value.showOverflowBadge)
+
+        controller.checkIfDue()
+        controller.checkNow()
+        advanceUntilIdle()
+        assertEquals(0, fetcher.callCount)
+        assertNull(controller.uiState.value.latestRelease)
+        assertFalse(controller.uiState.value.updateAvailable)
     }
 }
