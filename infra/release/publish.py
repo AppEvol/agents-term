@@ -672,6 +672,12 @@ def publish_releases(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    github_output = environ.get("GITHUB_OUTPUT", "").strip()
+    if github_output:
+        with Path(github_output).open("a", encoding="utf-8") as fh:
+            fh.write(f"is_newest_official={'true' if (is_official and is_newest_official) else 'false'}\n")
+            fh.write(f"release_tag={tag}\n")
+
     return 0
 
 

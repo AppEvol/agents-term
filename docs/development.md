@@ -198,6 +198,25 @@ gh secret set KEY_PASSWORD --env release-signing
 
 Keep a backup of the keystore and its passwords outside GitHub. Android only installs an update signed with the same key, so losing the key means every user has to uninstall and reinstall the official app.
 
+### Google Play Internal Testing Auto-Upload (`release-signing` Environment)
+
+After `publish-release` finishes uploading the official release and its pinned VM daemon binaries to GitHub Releases, the `publish-play-internal` job in `.github/workflows/_release.yml` automatically uploads `app-release.aab` to the Google Play **Internal testing** track via `python3 -m infra publish-play-internal` (`infra/release/play_upload.py`, zero-dependency Python stdlib + `openssl`).
+
+- Runs only on `main` when `official_release == version` and this run is the newest official build.
+- Uses `--status auto` (attempts `completed`, and automatically falls back to `draft` while the app is still in Play Console's initial draft state).
+- Skips cleanly with exit code `0` until `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` is configured in the `release-signing` GitHub Environment.
+
+One-time setup to enable automatic uploads:
+
+1. **Create the app and upload the first `.aab` manually once:** Google Play requires the initial App Bundle for a new package (`com.appevol.agentsterm`) to be uploaded once in Play Console UI (opt into **Play App Signing** using your CI release keystore as the upload key) before the Android Publisher API unlocks.
+2. **Create a Google Cloud service account** (enable the **Google Play Android Developer API** on the project) and download a JSON key.
+3. **Grant access in Play Console:** Under **Users and permissions → Invite new users**, add the service account email and grant **Release to testing tracks** (and **View app information**) for `com.appevol.agentsterm`.
+4. **Store the key in the `release-signing` GitHub Environment** (raw JSON or base64-encoded):
+
+```bash
+gh secret set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON --env release-signing < /path/to/play-service-account.json
+```
+
 ### Release Signing Key (`release-signing` Environment)
 
 The `publish-release` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `python3 -m infra publish-releases` (`infra/release/publish.py`) verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
