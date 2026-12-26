@@ -1,0 +1,5 @@
+- **Google Play open/closed testing review prep** ([PR #580](https://github.com/AppEvol/agents-term/pull/580)):
+  - Moved `FOREGROUND_SERVICE_MEDIA_PROJECTION` and `ScreenRecordingService` into the debug-only manifest, gated recording UI/commands behind `!BuildConfig.OFFICIAL_RELEASE_BUILD`, and enforced their absence in `infra/release/verify_apk.py`.
+  - Added active Google Play track querying (`list_active_play_releases`) to `infra/release/play_upload.py` and wired `infra/release/cleanup.py` / `cleanup-old-releases.yml` to preserve live Play daemon tags (failing safe on Play API errors).
+  - Published a static Privacy Policy (`docs/privacy/index.html`) to GitHub Pages at `/privacy/` via `infra/reporting/pages_site.py`.
+  - Added Play Store icon (`512x512`), feature graphic (`1024x500`), and submission copy under `docs/play-store/`.
