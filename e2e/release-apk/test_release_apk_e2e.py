@@ -31,7 +31,6 @@ from infra.runners.android_release_e2e import (
     DEFAULT_DAEMON_BINARY,
     DEFAULT_DAEMON_PORT,
     DEFAULT_MAPPING_FILE,
-    DEFAULT_MOCK_OFFICIAL_TAG,
     DEFAULT_SSH_PORT,
     TARGET_APP_PACKAGE,
     build_ui_helper_command,
@@ -71,7 +70,6 @@ class ReleaseApkE2ETest(unittest.TestCase):
     container_name: str
     ssh_port: int
     daemon_port: int
-    expected_update_tag: str
     token_file: Optional[Path]
     diagnostics_dir: Optional[Path]
     _logcat_since: Optional[str] = None
@@ -85,7 +83,6 @@ class ReleaseApkE2ETest(unittest.TestCase):
         cls.container_name = os.environ.get("RELEASE_E2E_CONTAINER_NAME", DEFAULT_CONTAINER_NAME)
         cls.ssh_port = _env_int("RELEASE_E2E_SSH_PORT", DEFAULT_SSH_PORT)
         cls.daemon_port = _env_int("RELEASE_E2E_DAEMON_PORT", DEFAULT_DAEMON_PORT)
-        cls.expected_update_tag = os.environ.get("RELEASE_E2E_EXPECTED_UPDATE_TAG", DEFAULT_MOCK_OFFICIAL_TAG)
         raw_token_file = os.environ.get("RELEASE_E2E_TOKEN_FILE", "").strip()
         cls.token_file = Path(raw_token_file) if raw_token_file else None
         cls._cached_token = None
@@ -878,31 +875,27 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertIn(rb_status, (200, 400, 404, 409), f"Unexpected rollback status {rb_status}: {rb_body}")
         self.assertIsInstance(rb_body, dict, rb_body)
 
-        # Verify Official channel in-app update check against local mock `official-release-tag.txt`.
+        # Verify Official (Google Play) build does not poll GitHub releases or offer APK sideloading.
         # UpdateChannelBadge puts `testTag("settings_app_update_channel")` on the outer Surface,
-        # while the "Official" label sits on its child Text node.
+        # while the "Google Play" label sits on its child Text node.
         self._scroll_to_tag("settings_app_update_channel", max_scrolls=6)
         self._wait_until(
-            "Official update channel badge text",
-            lambda: bool(self._ui_nodes(text="Official")),
+            "Google Play update channel badge text",
+            lambda: bool(self._ui_nodes(text="Google Play")),
             timeout=10.0,
         )
-
-        self._scroll_to_tag("settings_app_update_check_button", max_scrolls=4)
-        self._app_cli_json("tap", "--tag", "settings_app_update_check_button")
-
-        def _update_available_visible() -> bool:
-            nodes = self._ui_nodes(tag="settings_app_update_status")
-            if not nodes:
-                return False
-            return self.expected_update_tag in str(nodes[0].get("text", ""))
-
-        self._wait_until(
-            f"settings_app_update_status containing {self.expected_update_tag!r}",
-            _update_available_visible,
-            timeout=20.0,
+        self._scroll_to_tag("settings_app_update_play_store_button", max_scrolls=4)
+        status_nodes = self._ui_nodes(tag="settings_app_update_status")
+        self.assertTrue(status_nodes, "Expected settings_app_update_status to be rendered")
+        self.assertIn("Google Play", str(status_nodes[0].get("text", "")), status_nodes[0])
+        self.assertEqual(self._ui_nodes(tag="settings_app_update_check_button"), [])
+        self.assertEqual(self._ui_nodes(tag="settings_app_update_download_button"), [])
+        update_events = self._app_cli_json("logs", "--category", "update", "--limit", "50")["result"]["events"]
+        self.assertEqual(
+            [ev for ev in update_events if "app_release_check" in str(ev.get("event", ""))],
+            [],
+            f"Play release build should never check GitHub releases: {update_events}",
         )
-        self._scroll_to_tag("settings_app_update_download_button", max_scrolls=4)
 
         # Verify remote screen recording toggle unlocks `record status` cleanly.
         self._scroll_to_tag("debug_remote_recording_switch", max_scrolls=8)

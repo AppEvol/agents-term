@@ -40,7 +40,7 @@ jobs:
   # which pull requests cannot read. Does nothing unless `official_release`
   # equals `version` in the VERSION file.
   build-release-apk:
-    name: Build Official Release APK
+    name: Build Official Release APK & AAB
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -100,7 +100,7 @@ jobs:
         if: steps.official.outputs.official == 'true'
         uses: ./.github/actions/setup-android
 
-      - name: Build and sign the release APK
+      - name: Build and sign the release APK and AAB
         if: steps.official.outputs.official == 'true'
         env:
           APP_VERSION_CODE: ${{ github.run_number }}
@@ -119,6 +119,14 @@ jobs:
         with:
           name: app-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload release AAB
+        if: steps.official.outputs.official == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
       - name: Upload R8 mapping file
@@ -161,6 +169,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: app-release-apk
+          path: dist
+
+      - name: Download official release AAB
+        if: needs.build-release-apk.outputs.official == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-release-aab
           path: dist
 
       - name: Download R8 mapping file

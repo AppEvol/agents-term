@@ -323,7 +323,11 @@ private fun WorkspaceOverflowMenuButton(
             modifier = Modifier.testTag("workspace_overflow_menu"),
         ) {
             val availableRelease = uiState.appUpdateState.latestRelease
-            if (uiState.appUpdateState.updateAvailable && availableRelease != null) {
+            if (
+                !uiState.appUpdateState.isPlayStoreManaged &&
+                    uiState.appUpdateState.updateAvailable &&
+                    availableRelease != null
+            ) {
                 DropdownMenuItem(
                     leadingIcon = {
                         Icon(

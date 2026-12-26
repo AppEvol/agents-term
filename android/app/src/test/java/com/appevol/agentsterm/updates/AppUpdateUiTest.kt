@@ -304,15 +304,16 @@ class AppUpdateUiTest {
     }
 
     @Test
-    fun settingsScreenDisplaysActiveUpdateChannel() {
+    fun settingsScreenDisplaysActiveUpdateChannelAndPlayStoreActions() {
         var updateState by
             mutableStateOf(
                 AppUpdateUiState(
                     channel = AppUpdateChannel.LATEST,
-                    currentVersionLabel = "v0.5.700-1111111",
+                    currentVersionLabel = "v0.8.700-1111111",
                     isLocalDevBuild = false,
                 ),
             )
+        val openedUrls = mutableListOf<String>()
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -321,6 +322,7 @@ class AppUpdateUiTest {
                     onBack = {},
                     onOpenVmConnection = {},
                     appUpdateState = updateState,
+                    onOpenUpdateUrl = { openedUrls += it },
                 )
             }
         }
@@ -332,8 +334,36 @@ class AppUpdateUiTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("Channel: Debug").assertIsDisplayed()
 
-        updateState = updateState.copy(channel = AppUpdateChannel.OFFICIAL)
-        composeRule.onNodeWithText("Channel: Official").assertIsDisplayed()
+        updateState =
+            updateState.copy(
+                channel = AppUpdateChannel.PLAY_STORE,
+                latestRelease = sampleRelease,
+                updateAvailable = true,
+            )
+        composeRule.onNodeWithText("Channel: Google Play").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Updates for the official release are managed by Google Play.")
+            .assertIsDisplayed()
+        assertEquals(
+            0,
+            composeRule
+                .onAllNodesWithTag("settings_app_update_download_button")
+                .fetchSemanticsNodes()
+                .size,
+        )
+        assertEquals(
+            0,
+            composeRule
+                .onAllNodesWithTag("settings_app_update_check_button")
+                .fetchSemanticsNodes()
+                .size,
+        )
+
+        composeRule
+            .onNodeWithTag("settings_app_update_play_store_button")
+            .performScrollTo()
+            .performClick()
+        assertEquals(listOf(APP_PLAY_STORE_URL), openedUrls)
     }
 
     @Test

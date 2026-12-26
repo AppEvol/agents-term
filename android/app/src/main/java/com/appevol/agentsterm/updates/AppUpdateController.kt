@@ -25,17 +25,23 @@ data class AppUpdateUiState(
     val lastCheckedAtMs: Long? = null,
     val lastCheckError: String? = null,
 ) {
+    /** True for official builds distributed via Google Play (never checks GitHub for APKs). */
+    val isPlayStoreManaged: Boolean
+        get() = !channel.usesGitHubReleases
+
     /** True when the three-dot overflow icon should display a small update dot. */
     val showOverflowBadge: Boolean
-        get() = updateAvailable && !badgeDismissed
+        get() = !isPlayStoreManaged && updateAvailable && !badgeDismissed
 }
 
 /**
- * Tracks whether a newer official AgentsTerm APK release is available on GitHub.
+ * Tracks whether a newer nightly AgentsTerm APK release is available on GitHub.
  *
- * Automatic checks are throttled to at most once every 2 hours after a successful check (and 15
- * minutes after a network failure), and are skipped for unversioned local dev builds unless
- * explicitly triggered via [checkNow].
+ * Official builds ([AppUpdateChannel.PLAY_STORE]) are managed by Google Play and never poll GitHub
+ * or surface APK download links. For nightly debug builds ([AppUpdateChannel.LATEST]), automatic
+ * checks are throttled to at most once every 2 hours after a successful check (and 15 minutes after
+ * a network failure), and are skipped for unversioned local dev builds unless explicitly triggered
+ * via [checkNow].
  */
 class AppUpdateController(
     private val fetcher: AppReleaseFetcher,
@@ -63,8 +69,12 @@ class AppUpdateController(
         lastSuccessCheckMs = cached.lastSuccessCheckMs
         dismissedTag = cached.dismissedTag
         val cachedRelease =
-            cached.latestTag?.let {
-                appReleaseInfoFromTag(it, releasesBaseUrl, apkFilename = channel.apkFilename)
+            if (channel.usesGitHubReleases) {
+                cached.latestTag?.let {
+                    appReleaseInfoFromTag(it, releasesBaseUrl, apkFilename = channel.apkFilename)
+                }
+            } else {
+                null
             }
         val available =
             cachedRelease != null &&
@@ -83,14 +93,20 @@ class AppUpdateController(
                     updateAvailable = available,
                     isAheadOfLatestRelease = aheadOfLatest,
                     badgeDismissed = badgeDismissed,
-                    lastCheckedAtMs = cached.lastSuccessCheckMs.takeIf { it > 0L },
+                    lastCheckedAtMs =
+                        if (channel.usesGitHubReleases) {
+                            cached.lastSuccessCheckMs.takeIf { it > 0L }
+                        } else {
+                            null
+                        },
                 ),
             )
         uiState = _uiState.asStateFlow()
     }
 
-    /** Runs a silent background check if this is a versioned build and the cooldown has elapsed. */
+    /** Runs a silent background check if this is a versioned GitHub build and cooldown elapsed. */
     fun checkIfDue() {
+        if (!channel.usesGitHubReleases) return
         if (BuildConfig.BENCHMARK_HARNESS_ENABLED) return
         if (isLocalDev) return
         if (checkJob?.isActive == true) return
@@ -116,6 +132,7 @@ class AppUpdateController(
      * Runs an immediate, unthrottled check (for the manual "Check for updates" action in Settings).
      */
     fun checkNow() {
+        if (!channel.usesGitHubReleases) return
         if (checkJob?.isActive == true) return
         runCheck(surfaceError = true)
     }

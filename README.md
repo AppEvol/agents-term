@@ -50,9 +50,9 @@ Sessions run inside a lightweight daemon on your VM, so agents keep working even
 
 ### 1. Install the Android app
 
-Download and open the latest verified APK on your Android device:
+Download and open the latest verified APK on your Android device (or upload the Play App Bundle to Google Play Console):
 
-- **Official Release APK (recommended):** <https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk>
+- **Official Release APK (recommended):** <https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk> (Play Store App Bundle: <https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.aab>)
 - **Nightly Debug APK (optional):** <https://github.com/AppEvol/agents-term/releases/latest/download/AgentsTerm-debug.apk> — tracks `main` and installs side-by-side as **AgentsTerm Debug** (`com.appevol.agentsterm.debug`) with separate app data.
 
 If prompted by Android, allow installing apps from your browser or file manager.

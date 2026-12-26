@@ -460,6 +460,7 @@ fun SettingsScreen(
                         onCheckForUpdates = onCheckForAppUpdates,
                         onDownloadApk = openUpdateLink,
                         onViewRelease = openUpdateLink,
+                        onOpenPlayStore = openUpdateLink,
                     )
                 }
 
