@@ -36,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    environment:
+      name: release-signing
     timeout-minutes: 10
 
     steps:
@@ -51,6 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           RETENTION_HOURS: ${{ inputs.retention_hours || '48' }}
           OFFICIAL_RETENTION_DAYS: ${{ inputs.official_retention_days || '30' }}

@@ -133,7 +133,7 @@ agents_term_app_cli wait --tag new_tab_sheet --gone --wait-timeout 5 # poll tree
 
 ## Recording the Screen
 
-`record` captures a video of the phone screen (MP4, H.264, no audio), for example as evidence of a QA run or to show an animation glitch that a screenshot misses.
+`record` captures a video of the phone screen (MP4, H.264, no audio), for example as evidence of a QA run or to show an animation glitch that a screenshot misses. **Debug builds only:** official Google Play release builds omit `FOREGROUND_SERVICE_MEDIA_PROJECTION` and remote screen recording.
 
 ```bash
 agents_term_app_cli record start --max-duration 120 --fps 15  # waits up to 75 s for the user to approve

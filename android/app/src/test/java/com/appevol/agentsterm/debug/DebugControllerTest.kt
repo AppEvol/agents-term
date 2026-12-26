@@ -533,6 +533,32 @@ class DebugControllerTest {
         assertTrue(resp.contains("\"tab_1\""))
     }
 
+    @Test
+    fun unsupportedScreenRecordingOmitsRecordingCommandsAndCapabilities() = runBlocking {
+        val harness =
+            createHarness(
+                debugSettings =
+                    DebugSharingSettings(
+                        enabled = true,
+                        remoteInspectionEnabled = true,
+                        remoteRecordingEnabled = true,
+                    ),
+                screenRecordingSupported = false,
+            )
+        withContext(mainDispatcher) { harness.controller.initialize() }
+        val handler = requireNotNull(harness.repo.appStateHandler)
+        val hello = handler.helloJson()
+        assertTrue(hello.contains("\"recordingEnabled\":false"))
+        assertFalse(hello.contains("\"record_start\""))
+        assertFalse(hello.contains("\"record_stop\""))
+        assertFalse(hello.contains("\"record_status\""))
+        assertFalse(hello.contains("\"record_read\""))
+
+        val resp = handler.handleRequest("req-rec", "record_start", emptyMap())
+        assertTrue(resp.contains("\"ok\":false"))
+        assertTrue(resp.contains("Unknown command 'record_start'"))
+    }
+
     private fun drainExecutor(executor: ExecutorService) {
         executor.submit {}.get(5, TimeUnit.SECONDS)
     }
@@ -559,6 +585,7 @@ class DebugControllerTest {
                 bootstrap = BootstrapUiState(),
             ),
         ptyTelemetry: Map<String, PtySessionTelemetry> = emptyMap(),
+        screenRecordingSupported: Boolean = true,
     ): TestHarness {
         val settings = FakeAppSettings(connection = connection, debugSettings = debugSettings)
         val debugRecorder = DebugRecorder()
@@ -590,6 +617,7 @@ class DebugControllerTest {
                 ioDispatcher = ioDispatcher,
                 defaultDispatcher = defaultDispatcher,
                 clockMs = { 123_456L },
+                screenRecordingSupported = screenRecordingSupported,
             )
         return TestHarness(
             controller = controller,

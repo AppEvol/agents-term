@@ -35,10 +35,12 @@ class _MockPlayServer:
         version_code: int = 1441,
         draft_app_mode: bool = False,
         fail_track_status: Optional[int] = None,
+        tracks_response: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.version_code = version_code
         self.draft_app_mode = draft_app_mode
         self.fail_track_status = fail_track_status
+        self.tracks_response = tracks_response or {"tracks": []}
         self.requests: List[Tuple[str, str, Dict[str, str], bytes]] = []
         self.uploaded_aab_bytes: bytes = b""
         self.track_payloads: List[Dict[str, Any]] = []
@@ -134,6 +136,21 @@ class _MockPlayServer:
                     return
 
                 self._send_json(404, {"error": {"message": f"unexpected PUT {self.path}"}})
+
+            def do_GET(self) -> None:
+                self._record("GET", b"")
+                if self.headers.get("Authorization") != "Bearer mock-access-token":
+                    self._send_json(401, {"error": {"message": "unauthorized"}})
+                    return
+
+                if self.path.endswith("/edits/edit-42/tracks"):
+                    if owner.fail_track_status is not None:
+                        self._send_json(owner.fail_track_status, {"error": {"message": "simulated failure"}})
+                        return
+                    self._send_json(200, owner.tracks_response)
+                    return
+
+                self._send_json(404, {"error": {"message": f"unexpected GET {self.path}"}})
 
             def do_DELETE(self) -> None:
                 self._record("DELETE", b"")
@@ -356,6 +373,54 @@ class PlayUploadTest(unittest.TestCase):
         self.assertIn("Skipping Google Play 'internal' upload", out.getvalue())
         self.assertEqual(rc_req, 1)
         self.assertIn("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is required", err.getvalue())
+
+    def test_list_active_play_releases_reads_all_tracks_and_deletes_edit(self) -> None:
+        tracks_payload = {
+            "tracks": [
+                {
+                    "track": "internal",
+                    "releases": [
+                        {
+                            "name": "v0.8.1445-abcdef1",
+                            "status": "completed",
+                            "versionCodes": ["1445"],
+                        }
+                    ],
+                },
+                {
+                    "track": "beta",
+                    "releases": [
+                        {
+                            "name": "v0.8.1440-1111111",
+                            "status": "inProgress",
+                            "versionCodes": ["1440", "1439"],
+                        }
+                    ],
+                },
+                {
+                    "track": "production",
+                    "releases": [
+                        {
+                            "name": "v0.8.1400-0000000",
+                            "status": "completed",
+                            "versionCodes": ["1400"],
+                        }
+                    ],
+                },
+            ]
+        }
+        with _MockPlayServer(tracks_response=tracks_payload) as server:
+            creds = play_upload.parse_service_account_json(
+                self._service_account_json(token_uri=f"{server.base_url}/token")
+            )
+            releases = play_upload.list_active_play_releases(creds, api_base_url=server.base_url)
+            self.assertFalse(server.committed)
+            self.assertEqual(server.deleted_edits, ["edit-42"])
+
+        self.assertEqual(len(releases), 3)
+        names, vcs = play_upload.extract_protected_play_refs(releases)
+        self.assertEqual(names, frozenset({"v0.8.1445-abcdef1", "v0.8.1440-1111111", "v0.8.1400-0000000"}))
+        self.assertEqual(vcs, frozenset({1445, 1440, 1439, 1400}))
 
 
 if __name__ == "__main__":

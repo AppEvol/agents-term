@@ -627,8 +627,10 @@ class ReleaseApkE2ETest(unittest.TestCase):
         )
         self.assertEqual(check_files.returncode, 0)
 
-        rec_err = self._app_cli_json("record", "status", expect_exit=3)
-        self.assertEqual(rec_err.get("code"), "recording_disabled", rec_err)
+        # Official Play release builds omit MEDIA_PROJECTION and screen recording commands completely.
+        rec_err = self._app_cli_json("record", "status", expect_exit=4)
+        self.assertEqual(rec_err.get("code"), "app_error", rec_err)
+        self.assertIn("Unknown command 'record_status'", str(rec_err.get("error", "")), rec_err)
 
     def test_04_moshi_rest_ws_claude_chat_streaming_tool_calls_and_scroll(self) -> None:
         """Verify Moshi REST/WS chat streaming, tool calls, usage stats, and UI scroll via app CLI."""
@@ -897,16 +899,9 @@ class ReleaseApkE2ETest(unittest.TestCase):
             f"Play release build should never check GitHub releases: {update_events}",
         )
 
-        # Verify remote screen recording toggle unlocks `record status` cleanly.
-        self._scroll_to_tag("debug_remote_recording_switch", max_scrolls=8)
-        self._app_cli_json("tap", "--tag", "debug_remote_recording_switch")
-        rec_status = self._wait_until(
-            "record status idle after enabling remote recording",
-            lambda: json.loads(p.stdout) if (p := self._app_cli_raw("record", "status")).returncode == 0 else None,
-            timeout=15.0,
-        )
-        self.assertEqual(rec_status["result"]["state"], "idle", rec_status)
-        self._app_cli_json("tap", "--tag", "debug_remote_recording_switch")
+        # Official Play release builds hide the remote screen recording toggle (debug-only feature).
+        self._scroll_to_tag("debug_remote_control_switch", max_scrolls=8)
+        self.assertEqual(self._ui_nodes(tag="debug_remote_recording_switch"), [])
 
         # Return to Workspace and verify zero crashes or R8 reflection/JNI errors in logcat.
         self._app_cli_json("tap", "--tag", "settings_back_button")
