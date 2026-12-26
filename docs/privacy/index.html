@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AgentsTerm Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #18181b;
+      --muted: #52525b;
+      --card: #f4f4f5;
+      --border: #e4e4e7;
+      --accent: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --fg: #f4f4f5;
+        --muted: #a1a1aa;
+        --card: #181b22;
+        --border: #272b36;
+        --accent: #60a5fa;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2rem 1.25rem 4rem;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.65;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 0.25rem;
+      font-size: 1.9rem;
+      line-height: 1.2;
+    }
+    .meta {
+      margin: 0 0 1.5rem;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .summary {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      margin: 1.25rem 0 2rem;
+    }
+    h2 {
+      margin: 2rem 0 0.6rem;
+      font-size: 1.25rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.35rem;
+    }
+    ul {
+      padding-left: 1.3rem;
+    }
+    li {
+      margin: 0.45rem 0;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--card);
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AgentsTerm Privacy Policy</h1>
+    <p class="meta">App package: <code>com.appevol.agentsterm</code> &middot; Last updated: December 26, 2026</p>
+
+    <div class="summary">
+      <strong>Short version:</strong> AgentsTerm is an open-source client that connects directly from your Android
+      device to your own Linux VM. AppEvol does not operate backend servers, user accounts, analytics, crash-reporting
+      services, or advertising SDKs, and does not collect, sell, or share your personal data.
+    </div>
+
+    <h2>1. Data Collection &amp; Developer Access</h2>
+    <p>
+      AppEvol does not collect, transmit, store, or monetize personal information from AgentsTerm. The app contains no
+      third-party analytics, tracking pixels, or advertising SDKs.
+    </p>
+
+    <h2>2. Direct Connections to Your Own VM</h2>
+    <p>
+      AgentsTerm connects directly to the Linux virtual machine (VM) that you configure (for example over your private
+      Tailscale network or SSH). All chat prompts, agent responses, interactive terminal traffic, file attachments,
+      notes/reminders, and virtual desktop frames travel directly between your device and your own VM.
+    </p>
+    <p>
+      When you run third-party AI coding agents on your VM (such as Claude Code, Codex, or Antigravity), those tools
+      run on your VM under your own accounts and are governed by their respective providers' privacy policies.
+    </p>
+
+    <h2>3. On-Device Storage</h2>
+    <p>
+      AgentsTerm stores your VM connection settings, pairing bearer token, SSH credentials/keys (protected using
+      Android Keystore encryption), app preferences, and temporary local caches solely on your Android device.
+    </p>
+
+    <h2>4. Permissions &amp; How They Are Used</h2>
+    <ul>
+      <li>
+        <strong>Network access (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>):</strong> Connects directly
+        to your configured VM daemon (<code>agentsterm-daemon</code>), bootstraps or updates the daemon over SSH, and
+        downloads matching open-source daemon release binaries from GitHub Releases.
+      </li>
+      <li>
+        <strong>Microphone (<code>RECORD_AUDIO</code>, optional):</strong> Requested only when you tap voice input.
+        Audio is processed by Android's system speech recognizer (<code>SpeechRecognizer</code>) to transcribe your
+        prompt and is never sent to AppEvol.
+      </li>
+      <li>
+        <strong>Notifications, exact alarms &amp; alarm audio (<code>POST_NOTIFICATIONS</code>,
+        <code>SCHEDULE_EXACT_ALARM</code>, <code>USE_FULL_SCREEN_INTENT</code>,
+        <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>, optional):</strong> Used only to deliver notifications and
+        ringing alarms for notes and reminders that you explicitly schedule.
+      </li>
+      <li>
+        <strong>Photos &amp; files (Android system pickers, optional):</strong> Accessed only when you explicitly pick
+        an image or file to attach to a chat message or note sent to your own VM.
+      </li>
+    </ul>
+
+    <h2>5. Optional Debug Sharing</h2>
+    <p>
+      If you explicitly enable <em>Settings &gt; Debug sharing</em>, diagnostic logs, crash traces, UI state, or
+      screenshots are sent only to your own configured VM (or exported as a local ZIP file that you control). Nothing
+      is uploaded to AppEvol.
+    </p>
+
+    <h2>6. Data Deletion</h2>
+    <p>
+      You can delete all local app data at any time by clearing AgentsTerm's storage in Android Settings or
+      uninstalling the app. To delete VM-side state managed by the daemon, remove <code>$HOME/.agents-term/</code> on
+      your VM.
+    </p>
+
+    <h2>7. Changes &amp; Contact</h2>
+    <p>
+      AgentsTerm is open source at
+      <a href="https://github.com/AppEvol/agents-term">github.com/AppEvol/agents-term</a>.
+      Material changes to this policy will be published at this URL. For privacy questions or requests, open an issue
+      at <a href="https://github.com/AppEvol/agents-term/issues">github.com/AppEvol/agents-term/issues</a>.
+    </p>
+  </main>
+</body>
+</html>

@@ -127,6 +127,39 @@ class SettingsAndConnectUxTest {
     }
 
     @Test
+    fun settingsHidesRemoteScreenRecordingToggleWhenUnsupported() {
+        composeRule.setContent {
+            AgentsTermTheme {
+                SettingsScreen(
+                    workspaceState = connectedState,
+                    onBack = {},
+                    onOpenVmConnection = {},
+                    debugState =
+                        SettingsDebugState(
+                            settings =
+                                DebugSharingSettings(
+                                    enabled = true,
+                                    remoteInspectionEnabled = true,
+                                ),
+                            screenRecordingSupported = false,
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_list").performScrollToKey("debug_sharing")
+        composeRule
+            .onNodeWithTag("debug_remote_inspection_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("debug_remote_control_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("debug_remote_recording_switch").assertDoesNotExist()
+    }
+
+    @Test
     fun settingsDebugDumpPrefersCachedWorkspaceScreenshotAndShowsHint() {
         var uploadedNote: String? = null
         var uploadedScreenshot: String? = null

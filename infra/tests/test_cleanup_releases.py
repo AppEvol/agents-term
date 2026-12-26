@@ -25,6 +25,7 @@ from infra.release.cleanup import (
     parse_release_record,
     plan_release_cleanup,
 )
+from infra.release.play_upload import ActivePlayRelease
 
 
 def _make_release(
@@ -572,6 +573,131 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         rc_err = main(["--repo", "AppEvol/agents-term"], now=now, run_cmd=fake_run_official_error)
         self.assertEqual(rc_err, 1)
         self.assertEqual(deleted_tags, [])
+
+    def test_play_active_track_releases_are_protected_and_fail_safe(self) -> None:
+        now = datetime(2026, 12, 26, 12, 0, 0, tzinfo=timezone.utc)
+        releases = [
+            # Old official release still live on Play beta track (matched by tag name) -> KEEP
+            _make_release(
+                release_id=10,
+                tag_name="v0.8.1400-aaaaaaa",
+                published_at=now - timedelta(days=90),
+                has_official_apk=True,
+            ),
+            # Old official release renamed in Play Console (matched by versionCode 1410) -> KEEP
+            _make_release(
+                release_id=11,
+                tag_name="v0.8.1410-bbbbbbb",
+                published_at=now - timedelta(days=75),
+                has_official_apk=True,
+            ),
+            # Old official release not on any Play track -> DELETE
+            _make_release(
+                release_id=12,
+                tag_name="v0.8.1420-ccccccc",
+                published_at=now - timedelta(days=60),
+                has_official_apk=True,
+            ),
+            # Newest official release of 0.8 -> KEEP
+            _make_release(
+                release_id=13,
+                tag_name="v0.8.1450-ddddddd",
+                published_at=now - timedelta(days=1),
+                has_official_apk=True,
+            ),
+            # Old non-official debug release -> DELETE even in Play-query fail-safe mode
+            _make_release(
+                release_id=14,
+                tag_name="v0.8.1425-eeeeeee",
+                published_at=now - timedelta(days=5),
+                has_official_apk=False,
+            ),
+        ]
+
+        plan = plan_release_cleanup(
+            releases,
+            now=now,
+            protected_play_tags=("v0.8.1400-aaaaaaa",),
+            protected_play_version_codes=(1410,),
+        )
+        kept = {d.release.tag_name: d.reason for d in plan.kept}
+        deleted = {d.release.tag_name for d in plan.to_delete}
+        self.assertEqual(kept["v0.8.1400-aaaaaaa"], "active Google Play release")
+        self.assertEqual(kept["v0.8.1410-bbbbbbb"], "active Google Play versionCode 1410")
+        self.assertEqual(deleted, {"v0.8.1420-ccccccc", "v0.8.1425-eeeeeee"})
+
+        # End-to-end via main() with a mocked Play fetcher & fail-safe fallback on Play error.
+        api_releases = [
+            {
+                "id": rel.release_id,
+                "tag_name": rel.tag_name,
+                "name": rel.name,
+                "draft": False,
+                "prerelease": False,
+                "published_at": rel.published_at.strftime("%Y-%m-%dT%H:%M:%SZ") if rel.published_at else None,
+                "created_at": rel.created_at.strftime("%Y-%m-%dT%H:%M:%SZ") if rel.created_at else None,
+                "assets": [{"name": "AgentsTerm-release.apk", "size": 1024}] if rel.has_official_apk else [],
+            }
+            for rel in releases
+        ]
+        deleted_tags: List[str] = []
+
+        def fake_run(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            cmd_list = list(cmd)
+            if "--slurp" in cmd_list:
+                return subprocess.CompletedProcess(cmd_list, 0, stdout=json.dumps(api_releases), stderr="")
+            if cmd_list[-1].endswith("/releases/latest"):
+                return subprocess.CompletedProcess(cmd_list, 1, stdout="", stderr="HTTP 404 Not Found")
+            if cmd_list[:3] == ["gh", "release", "delete"]:
+                deleted_tags.append(cmd_list[3])
+                return subprocess.CompletedProcess(cmd_list, 0, stdout="", stderr="")
+            raise AssertionError(f"Unexpected command: {cmd_list}")
+
+        prev_sa = os.environ.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")
+        try:
+            os.environ["GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"] = '{"fake": true}'
+
+            rc_ok = main(
+                ["--repo", "AppEvol/agents-term"],
+                now=now,
+                run_cmd=fake_run,
+                fetch_play_releases=lambda _sa, _pkg: [
+                    ActivePlayRelease(
+                        track="beta",
+                        release_name="v0.8.1400-aaaaaaa",
+                        status="completed",
+                        version_codes=(1400,),
+                    ),
+                    ActivePlayRelease(
+                        track="production",
+                        release_name="0.8 Public Beta",
+                        status="completed",
+                        version_codes=(1410,),
+                    ),
+                ],
+            )
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(deleted_tags, ["v0.8.1420-ccccccc", "v0.8.1425-eeeeeee"])
+
+            # Transient Play API error preserves ALL official releases while still pruning old debug releases.
+            deleted_tags.clear()
+
+            def failing_play_fetch(_sa: str, _pkg: str) -> Sequence[ActivePlayRelease]:
+                raise RuntimeError("Play API 503")
+
+            rc_fail_safe = main(
+                ["--repo", "AppEvol/agents-term"],
+                now=now,
+                run_cmd=fake_run,
+                fetch_play_releases=failing_play_fetch,
+            )
+            self.assertEqual(rc_fail_safe, 0)
+            self.assertEqual(deleted_tags, ["v0.8.1425-eeeeeee"])
+        finally:
+            if prev_sa is None:
+                os.environ.pop("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", None)
+            else:
+                os.environ["GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"] = prev_sa
 
     def test_cli_help_and_missing_repo_validation(self) -> None:
         env = dict(os.environ)

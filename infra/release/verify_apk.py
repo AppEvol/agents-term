@@ -54,6 +54,16 @@ FORBIDDEN_ACTIVITY_SUFFIXES = (
     "EmptyActivity",
     "BootstrapActivity",
 )
+FORBIDDEN_RELEASE_PERMISSIONS = frozenset(
+    {
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+    }
+)
+FORBIDDEN_RELEASE_SERVICES = frozenset(
+    {
+        "com.appevol.agentsterm.debug.ScreenRecordingService",
+    }
+)
 
 _ELEMENT_RE = re.compile(r"^(?P<indent>\s*)E:\s+(?P<name>[^\s(]+)")
 _ATTR_RE = re.compile(
@@ -93,6 +103,8 @@ class ParsedManifest:
     package: str
     debuggable: bool
     activities: Tuple[ManifestActivity, ...]
+    permissions: Tuple[str, ...] = ()
+    services: Tuple[str, ...] = ()
 
 
 def _version_sort_key(path: Path) -> Tuple[int, ...]:
@@ -165,12 +177,16 @@ def parse_manifest_xmltree(xmltree_output: str) -> ParsedManifest:
     package = ""
     debuggable = False
     activities: List[ManifestActivity] = []
+    permissions: List[str] = []
+    services: List[str] = []
 
     stack: List[Tuple[int, str]] = []
     current_activity_indent: Optional[int] = None
     current_activity_name = ""
     current_activity_exported: Optional[bool] = None
     current_activity_has_intent_filter = False
+    current_permission_indent: Optional[int] = None
+    current_service_indent: Optional[int] = None
 
     def flush_activity() -> None:
         nonlocal current_activity_indent, current_activity_name
@@ -199,11 +215,19 @@ def parse_manifest_xmltree(xmltree_output: str) -> ParsedManifest:
             elem_name = elem_match.group("name")
             if current_activity_indent is not None and indent <= current_activity_indent:
                 flush_activity()
+            if current_permission_indent is not None and indent <= current_permission_indent:
+                current_permission_indent = None
+            if current_service_indent is not None and indent <= current_service_indent:
+                current_service_indent = None
             while stack and stack[-1][0] >= indent:
                 stack.pop()
             parent = stack[-1][1] if stack else ""
             stack.append((indent, elem_name))
-            if parent == "application" and elem_name in ("activity", "activity-alias"):
+            if parent == "manifest" and elem_name == "uses-permission":
+                current_permission_indent = indent
+            elif parent == "application" and elem_name == "service":
+                current_service_indent = indent
+            elif parent == "application" and elem_name in ("activity", "activity-alias"):
                 current_activity_indent = indent
                 current_activity_name = ""
                 current_activity_exported = None
@@ -219,6 +243,10 @@ def parse_manifest_xmltree(xmltree_output: str) -> ParsedManifest:
         while stack and stack[-1][0] >= attr_indent:
             if current_activity_indent is not None and stack[-1][0] == current_activity_indent:
                 flush_activity()
+            if current_permission_indent is not None and stack[-1][0] == current_permission_indent:
+                current_permission_indent = None
+            if current_service_indent is not None and stack[-1][0] == current_service_indent:
+                current_service_indent = None
             stack.pop()
         if not stack:
             continue
@@ -232,6 +260,18 @@ def parse_manifest_xmltree(xmltree_output: str) -> ParsedManifest:
             parsed = _parse_bool_attr(raw_value)
             if parsed is not None:
                 debuggable = parsed
+        elif current_permission_indent is not None and owner_indent == current_permission_indent:
+            if attr_name == "name":
+                perm_name = _parse_string_attr(raw_value)
+                if perm_name:
+                    permissions.append(perm_name)
+        elif current_service_indent is not None and owner_indent == current_service_indent:
+            if attr_name == "name":
+                service_name = _parse_string_attr(raw_value)
+                if service_name.startswith(".") and package:
+                    service_name = f"{package}{service_name}"
+                if service_name:
+                    services.append(service_name)
         elif current_activity_indent is not None and owner_indent == current_activity_indent:
             if attr_name == "name":
                 current_activity_name = _parse_string_attr(raw_value)
@@ -239,7 +279,13 @@ def parse_manifest_xmltree(xmltree_output: str) -> ParsedManifest:
                 current_activity_exported = _parse_bool_attr(raw_value)
 
     flush_activity()
-    return ParsedManifest(package=package, debuggable=debuggable, activities=tuple(activities))
+    return ParsedManifest(
+        package=package,
+        debuggable=debuggable,
+        activities=tuple(activities),
+        permissions=tuple(permissions),
+        services=tuple(services),
+    )
 
 
 def validate_manifest(manifest: ParsedManifest, *, expected_package: str) -> List[str]:
@@ -273,6 +319,18 @@ def validate_manifest(manifest: ParsedManifest, *, expected_package: str) -> Lis
 
     if not exported_activities:
         errors.append("Manifest has no exported launcher activity (failed to parse manifest or missing MainActivity)")
+
+    for perm in manifest.permissions:
+        if perm in FORBIDDEN_RELEASE_PERMISSIONS:
+            errors.append(
+                f"Manifest declares debug-only permission '{perm}'; official Play release builds must omit it"
+            )
+
+    for service in manifest.services:
+        if service in FORBIDDEN_RELEASE_SERVICES:
+            errors.append(
+                f"Manifest registers debug-only service '{service}'; official Play release builds must omit it"
+            )
 
     return errors
 

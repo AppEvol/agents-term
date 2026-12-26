@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ConnectionState
@@ -127,6 +128,7 @@ data class SettingsDebugState(
     val hasLastCrash: Boolean = false,
     val cachedWorkspaceScreenshotBase64: String? = null,
     val recentEventsProvider: () -> List<DebugEvent> = { emptyList() },
+    val screenRecordingSupported: Boolean = !BuildConfig.OFFICIAL_RELEASE_BUILD,
 )
 
 data class SettingsDebugActions(
@@ -583,23 +585,28 @@ fun SettingsScreen(
                                 testTag = "debug_remote_control_switch",
                             )
 
-                            SettingsSwitchRow(
-                                title =
-                                    stringResource(R.string.settings_debug_remote_recording_title),
-                                subtitle =
-                                    stringResource(
-                                        R.string.settings_debug_remote_recording_subtitle,
-                                    ),
-                                checked = debugSettings.remoteRecordingEnabled,
-                                enabled =
-                                    debugSettings.enabled && debugSettings.remoteInspectionEnabled,
-                                onCheckedChange = { checked ->
-                                    onUpdateDebugSettings {
-                                        it.copy(remoteRecordingEnabled = checked)
-                                    }
-                                },
-                                testTag = "debug_remote_recording_switch",
-                            )
+                            if (debugState.screenRecordingSupported) {
+                                SettingsSwitchRow(
+                                    title =
+                                        stringResource(
+                                            R.string.settings_debug_remote_recording_title,
+                                        ),
+                                    subtitle =
+                                        stringResource(
+                                            R.string.settings_debug_remote_recording_subtitle,
+                                        ),
+                                    checked = debugSettings.remoteRecordingEnabled,
+                                    enabled =
+                                        debugSettings.enabled &&
+                                            debugSettings.remoteInspectionEnabled,
+                                    onCheckedChange = { checked ->
+                                        onUpdateDebugSettings {
+                                            it.copy(remoteRecordingEnabled = checked)
+                                        }
+                                    },
+                                    testTag = "debug_remote_recording_switch",
+                                )
+                            }
 
                             // VM destination path indicator
                             Surface(

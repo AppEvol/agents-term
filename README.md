@@ -111,3 +111,4 @@ For token rotation, manual daemon setup, and other VM issues, see [VM Daemon Set
 - [CI Test ROI & Bug Catches](https://appevol.github.io/agents-term/test-roi.html) — Records of tests catching bugs on work branches (`pull_request`) and the merge queue (`merge_group`), paired with CI cost and flake rates
 - [Performance Dashboard (Microbenchmarks)](https://appevol.github.io/agents-term/benchmarks.html) — Android Jetpack Microbenchmark median/min/max latency, allocation counts, and 30-run trends from `main`
 - [Performance Dashboard (Macrobenchmarks)](https://appevol.github.io/agents-term/macrobenchmarks.html) — Android Jetpack Macrobenchmark cold startup and UI scrolling/tab-switching frame timing (P50/P90/P95/P99) trends from `main`
+- [Privacy Policy](https://appevol.github.io/agents-term/privacy/) — AgentsTerm privacy policy ([source](docs/privacy/index.html))

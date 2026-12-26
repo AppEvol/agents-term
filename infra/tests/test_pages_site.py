@@ -94,6 +94,64 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertFalse((out_dir / "view" / "tests").exists())
             self.assertFalse((out_dir / "stale.txt").exists())
 
+    def test_stages_privacy_policy_in_stage_and_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            privacy_dir = root / "privacy"
+            out_dir = root / "pages-site"
+
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+            privacy_dir.mkdir()
+            (privacy_dir / "index.html").write_text("<html>Privacy Policy</html>", encoding="utf-8")
+
+            code, _stdout, stderr = self._run_stage(
+                allure_dir,
+                viewer_dir,
+                out_dir,
+                argv=("--privacy-dir", str(privacy_dir)),
+            )
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual(
+                (out_dir / "privacy" / "index.html").read_text(encoding="utf-8"),
+                "<html>Privacy Policy</html>",
+            )
+
+            # Overlay also refreshes /privacy/index.html from --privacy-dir.
+            overlay_out = root / "overlay-site"
+            base_zip = _make_pages_zip({"index.html": b"<html>Allure</html>"})
+            payload = {
+                "artifacts": [
+                    {
+                        "id": 42,
+                        "name": "github-pages",
+                        "expired": False,
+                        "workflow_run": {"head_branch": "main"},
+                    }
+                ]
+            }
+            rc = overlay_pages_main(
+                [
+                    "--repo",
+                    "AppEvol/agents-term",
+                    "--output-dir",
+                    str(overlay_out),
+                    "--privacy-dir",
+                    str(privacy_dir),
+                ],
+                run_cmd=lambda cmd: subprocess.CompletedProcess(list(cmd), 0, json.dumps(payload), ""),
+                run_bytes=lambda cmd: subprocess.CompletedProcess(list(cmd), 0, base_zip, b""),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                (overlay_out / "privacy" / "index.html").read_text(encoding="utf-8"),
+                "<html>Privacy Policy</html>",
+            )
+
     def test_fails_when_allure_index_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

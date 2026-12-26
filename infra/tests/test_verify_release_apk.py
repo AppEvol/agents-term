@@ -27,7 +27,7 @@ N: android=http://schemas.android.com/apk/res/android (line=2)
           E: action (line=40)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
       E: service (line=58)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.appevol.agentsterm.debug.ScreenRecordingService"
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.appevol.agentsterm.reminders.alarm.ReminderAlarmService"
         A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
 """
 
@@ -149,6 +149,27 @@ E: activity (line=100)
         errors = v.validate_manifest(manifest, expected_package="com.appevol.agentsterm")
         self.assertTrue(any("Expected package" in err for err in errors), errors)
         self.assertTrue(any("no exported launcher activity" in err for err in errors), errors)
+
+    def test_validate_manifest_rejects_media_projection_and_screen_recording_service(self) -> None:
+        xmltree = VALID_XMLTREE.replace(
+            "    E: application (line=19)\n",
+            "    E: uses-permission (line=10)\n"
+            '      A: android:name(0x01010003)="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"\n'
+            "    E: application (line=19)\n",
+        ) + textwrap.indent(
+            """\
+E: service (line=70)
+  A: android:name(0x01010003)=".debug.ScreenRecordingService"
+  A: android:exported(0x01010010)=false
+""",
+            "      ",
+        )
+        manifest = v.parse_manifest_xmltree(xmltree)
+        self.assertIn("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", manifest.permissions)
+        self.assertIn("com.appevol.agentsterm.debug.ScreenRecordingService", manifest.services)
+        errors = v.validate_manifest(manifest, expected_package="com.appevol.agentsterm")
+        self.assertTrue(any("FOREGROUND_SERVICE_MEDIA_PROJECTION" in err for err in errors), errors)
+        self.assertTrue(any("ScreenRecordingService" in err for err in errors), errors)
 
     def test_verify_signature_accepts_release_cert_and_rejects_debug_cert(self) -> None:
         ok_signer = self._make_fake_tool("apksigner-ok", VALID_APKSIGNER_STDOUT)

@@ -22,6 +22,7 @@ from infra.reporting.http_fetch import fetch_bytes
 
 DEFAULT_ALLURE_REPORT_DIR = "allure-report"
 DEFAULT_VIEWER_DIR = "artifact-viewer"
+DEFAULT_PRIVACY_DIR = "docs/privacy"
 DEFAULT_PAGES_OUT_DIR = "pages-site"
 PAGES_ARTIFACT_NAME = "github-pages"
 GH_CURRENT_REPO = "{owner}/{repo}"
@@ -114,6 +115,21 @@ def download_and_unpack_pages_bundle(
     return art_id
 
 
+def _stage_privacy_policy(privacy_dir: Optional[Path], pages_out_dir: Path) -> None:
+    if privacy_dir is None:
+        return
+    privacy_index = privacy_dir / "index.html"
+    if not privacy_index.is_file():
+        return
+    target_dir = pages_out_dir / "privacy"
+    if target_dir.is_symlink() or target_dir.is_file():
+        target_dir.unlink()
+    elif target_dir.exists():
+        shutil.rmtree(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(privacy_index, target_dir / "index.html")
+
+
 def overlay_pages_bundle(
     repo: str,
     pages_out_dir: Path,
@@ -122,6 +138,7 @@ def overlay_pages_bundle(
     microbenchmark_results_dir: Optional[Path] = None,
     macrobenchmark_results_dir: Optional[Path] = None,
     traces_artifacts_dir: Optional[Path] = None,
+    privacy_dir: Optional[Path] = None,
     recorded_at: str = "",
     source_run_id: str = "",
     env: Optional[Mapping[str, str]] = None,
@@ -179,6 +196,8 @@ def overlay_pages_bundle(
             shutil.move(str(staged_traces_dir), str(existing_traces_dir))
         print(render_traces_summary(manifest, pages_url, run_id))
 
+    _stage_privacy_policy(privacy_dir, pages_out_dir)
+
     (pages_out_dir / ".nojekyll").write_text("", encoding="utf-8")
     print(f"Overlaid outputs onto latest github-pages artifact ({art_id}) in {pages_out_dir}.")
     return True
@@ -233,6 +252,7 @@ def stage_pages_site(
     allure_report_dir: Path,
     viewer_dir: Path,
     pages_out_dir: Path,
+    privacy_dir: Optional[Path] = None,
     microbenchmark_results_dir: Optional[Path] = None,
     macrobenchmark_results_dir: Optional[Path] = None,
     test_roi_results_dir: Optional[Path] = None,
@@ -262,6 +282,8 @@ def stage_pages_site(
         shutil.rmtree(view_dir)
     view_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(viewer_index, view_dir / "index.html")
+
+    _stage_privacy_policy(privacy_dir, pages_out_dir)
 
     _copy_optional_suite_artifacts(
         microbenchmark_results_dir,
@@ -323,6 +345,11 @@ def build_parser(env: Optional[Mapping[str, str]] = None) -> argparse.ArgumentPa
         "--viewer-dir",
         default=source_env.get("VIEWER_DIR") or DEFAULT_VIEWER_DIR,
         help="HTML artifact viewer directory containing index.html (default: $VIEWER_DIR or artifact-viewer).",
+    )
+    parser.add_argument(
+        "--privacy-dir",
+        default=source_env.get("PRIVACY_DIR") or DEFAULT_PRIVACY_DIR,
+        help="Static privacy policy directory containing index.html (default: $PRIVACY_DIR or docs/privacy).",
     )
     parser.add_argument(
         "--microbenchmark-results-dir",
@@ -393,6 +420,11 @@ def build_overlay_parser(env: Optional[Mapping[str, str]] = None) -> argparse.Ar
         help="Optional folder holding downloaded app-traces-* / daemon-traces-* artifacts.",
     )
     parser.add_argument(
+        "--privacy-dir",
+        default=source_env.get("PRIVACY_DIR") or DEFAULT_PRIVACY_DIR,
+        help="Optional static privacy policy directory containing index.html (default: $PRIVACY_DIR or docs/privacy).",
+    )
+    parser.add_argument(
         "--recorded-at",
         default="",
         help="Optional UTC ISO-8601 timestamp for staged Perfetto trace metadata.",
@@ -429,6 +461,7 @@ def overlay_pages_main(
                 Path(args.macrobenchmark_results_dir) if args.macrobenchmark_results_dir else None
             ),
             traces_artifacts_dir=Path(args.traces_artifacts_dir) if args.traces_artifacts_dir else None,
+            privacy_dir=Path(args.privacy_dir) if args.privacy_dir else None,
             recorded_at=args.recorded_at,
             source_run_id=args.source_run_id,
             run_cmd=run_cmd,
@@ -453,6 +486,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             allure_report_dir=Path(args.allure_report_dir),
             viewer_dir=Path(args.viewer_dir),
             pages_out_dir=Path(args.pages_out_dir),
+            privacy_dir=Path(args.privacy_dir) if args.privacy_dir else None,
             microbenchmark_results_dir=(
                 Path(args.microbenchmark_results_dir) if args.microbenchmark_results_dir else None
             ),

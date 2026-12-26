@@ -5,6 +5,8 @@ Keeps:
 - The rolling ``latest`` alias release (reused by PR CI daemon binary caching)
 - The rolling ``official`` alias release (the official app's update channel)
 - The release tag pinned by ``official/official-release-tag.txt`` (protects rolled-back targets)
+- Any release currently active on any Google Play track (internal/closed/open/production),
+  matched by release tag or ``versionCode`` (and all official releases if the Play query fails)
 - The newest official release build of each ``<major>.<minor>`` series (a release
   that carries ``AgentsTerm-release.apk``)
 - All other official release builds within the official retention window (default: 30 days)
@@ -29,6 +31,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from infra.release.play_upload import (
+    DEFAULT_PACKAGE_NAME as DEFAULT_PLAY_PACKAGE_NAME,
+)
+from infra.release.play_upload import (
+    DEFAULT_SERVICE_ACCOUNT_ENV as DEFAULT_PLAY_SERVICE_ACCOUNT_ENV,
+)
+from infra.release.play_upload import (
+    ActivePlayRelease,
+    extract_protected_play_refs,
+    list_active_play_releases,
+    parse_service_account_json,
+)
 
 DEFAULT_RETENTION_HOURS = 48.0
 DEFAULT_OFFICIAL_RETENTION_DAYS = 30.0
@@ -104,6 +119,7 @@ class CleanupResult:
 
 CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess]
 DeleteFn = Callable[[str, str, bool], None]
+PlayReleaseFetcher = Callable[[str, str], Sequence[ActivePlayRelease]]
 
 
 def is_major_release_tag(tag_name: str) -> bool:
@@ -203,6 +219,9 @@ def plan_release_cleanup(
     latest_release_id: Optional[int] = None,
     latest_release_tag: Optional[str] = None,
     official_release_tag: Optional[str] = None,
+    protected_play_tags: Optional[Sequence[str]] = None,
+    protected_play_version_codes: Optional[Sequence[int]] = None,
+    protect_all_official_releases: bool = False,
 ) -> CleanupPlan:
     """Classify each release as ``keep`` or ``delete`` according to retention policy."""
     if not math.isfinite(retention_hours) or retention_hours < 0:
@@ -214,6 +233,8 @@ def plan_release_cleanup(
     official_retention_delta = timedelta(days=official_retention_days)
     normalized_latest_tag = (latest_release_tag or "").strip()
     normalized_official_tag = (official_release_tag or "").strip()
+    normalized_play_tags = frozenset(tag.strip() for tag in (protected_play_tags or ()) if tag and tag.strip())
+    normalized_play_vcs = frozenset(int(vc) for vc in (protected_play_version_codes or ()))
 
     official_tags = newest_official_release_tags(releases)
 
@@ -232,6 +253,29 @@ def plan_release_cleanup(
             continue
         if normalized_official_tag and release.tag_name == normalized_official_tag:
             kept.append(CleanupDecision(release=release, reason="pinned by official/official-release-tag.txt"))
+            continue
+        if normalized_play_tags and release.tag_name in normalized_play_tags:
+            kept.append(CleanupDecision(release=release, reason="active Google Play release"))
+            continue
+        if normalized_play_vcs:
+            tag_match = VERSIONED_RELEASE_TAG_RE.match(release.tag_name)
+            if tag_match is not None:
+                tag_vc = int(tag_match.group(3))
+                if tag_vc in normalized_play_vcs:
+                    kept.append(
+                        CleanupDecision(
+                            release=release,
+                            reason=f"active Google Play versionCode {tag_vc}",
+                        )
+                    )
+                    continue
+        if protect_all_official_releases and release.has_official_apk:
+            kept.append(
+                CleanupDecision(
+                    release=release,
+                    reason="official release preserved (Google Play track query unavailable)",
+                )
+            )
             continue
         if release.tag_name in official_tags:
             kept.append(CleanupDecision(release=release, reason="newest official release build of its series"))
@@ -514,6 +558,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print what would be kept/deleted without deleting anything.",
     )
     parser.add_argument(
+        "--play-package-name",
+        default=DEFAULT_PLAY_PACKAGE_NAME,
+        help=(
+            "Google Play Android package name to query for active track releases "
+            f"(default: {DEFAULT_PLAY_PACKAGE_NAME})."
+        ),
+    )
+    parser.add_argument(
+        "--play-service-account-env",
+        default=DEFAULT_PLAY_SERVICE_ACCOUNT_ENV,
+        help=(
+            "Environment variable holding Google Play service account JSON for active-track "
+            f"protection (default: {DEFAULT_PLAY_SERVICE_ACCOUNT_ENV})."
+        ),
+    )
+    parser.add_argument(
         "--summary-file",
         default=os.environ.get("GITHUB_STEP_SUMMARY", ""),
         help="Optional Markdown summary output file (defaults to $GITHUB_STEP_SUMMARY).",
@@ -521,11 +581,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_fetch_play_releases(raw_service_account_json: str, package_name: str) -> Sequence[ActivePlayRelease]:
+    creds = parse_service_account_json(raw_service_account_json)
+    return list_active_play_releases(creds, package_name=package_name)
+
+
 def main(
     argv: Optional[Sequence[str]] = None,
     *,
     now: Optional[datetime] = None,
     run_cmd: CommandRunner = _default_run_command,
+    fetch_play_releases: PlayReleaseFetcher = _default_fetch_play_releases,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -570,6 +636,26 @@ def main(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    protected_play_tags: frozenset[str] = frozenset()
+    protected_play_version_codes: frozenset[int] = frozenset()
+    protect_all_official_releases = False
+    raw_play_sa = os.environ.get(args.play_service_account_env, "").strip()
+    if raw_play_sa:
+        try:
+            active_play_releases = fetch_play_releases(raw_play_sa, args.play_package_name)
+            protected_play_tags, protected_play_version_codes = extract_protected_play_refs(active_play_releases)
+            print(
+                f"Protecting {len(protected_play_tags)} Google Play release tag(s) and "
+                f"{len(protected_play_version_codes)} versionCode(s) across active Play tracks."
+            )
+        except (ValueError, RuntimeError) as exc:
+            protect_all_official_releases = True
+            print(
+                f"WARNING: Could not query Google Play active tracks ({exc}); "
+                "preserving all official releases for this run.",
+                file=sys.stderr,
+            )
+
     plan = plan_release_cleanup(
         releases,
         now=current_time,
@@ -578,6 +664,9 @@ def main(
         latest_release_id=latest.release_id if latest else None,
         latest_release_tag=latest.tag_name if latest else None,
         official_release_tag=official_release_tag,
+        protected_play_tags=tuple(sorted(protected_play_tags)),
+        protected_play_version_codes=tuple(sorted(protected_play_version_codes)),
+        protect_all_official_releases=protect_all_official_releases,
     )
 
     for decision in plan.kept:

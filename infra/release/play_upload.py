@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 DEFAULT_PACKAGE_NAME = "com.appevol.agentsterm"
 DEFAULT_TRACK = "internal"
@@ -52,6 +52,16 @@ class PlayUploadResult:
     version_code: int
     release_name: str
     edit_id: str
+
+
+@dataclass(frozen=True)
+class ActivePlayRelease:
+    """Release currently present on a Google Play track (any status)."""
+
+    track: str
+    release_name: str
+    status: str
+    version_codes: Tuple[int, ...]
 
 
 class PlayApiError(RuntimeError):
@@ -368,6 +378,98 @@ def upload_aab_to_play(
                 )
             except (PlayApiError, RuntimeError):
                 pass
+
+
+def list_active_play_releases(
+    creds: ServiceAccountCredentials,
+    *,
+    package_name: str = DEFAULT_PACKAGE_NAME,
+    api_base_url: str = DEFAULT_API_BASE_URL,
+    token_uri_override: Optional[str] = None,
+    timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+) -> List[ActivePlayRelease]:
+    """Query Google Play tracks and return all releases currently assigned to any track.
+
+    Creates a temporary read-only edit, reads ``edits.tracks.list``, and deletes the edit
+    in a ``finally`` block without committing any changes.
+    """
+    base_root = _validate_endpoint_url(api_base_url, label="Google Play API")
+    quoted_pkg = urllib.parse.quote(package_name, safe="")
+    edits_base = f"{base_root}/androidpublisher/v3/applications/{quoted_pkg}/edits"
+
+    access_token = fetch_access_token(creds, token_uri_override=token_uri_override, timeout=timeout)
+    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
+    _, edit_raw = _http_request(
+        "POST",
+        edits_base,
+        headers={**auth_headers, "Content-Type": "application/json"},
+        body=b"{}",
+        timeout=timeout,
+    )
+    edit_id = str(_parse_json_response(edit_raw, context="Play edits.insert").get("id") or "").strip()
+    if not edit_id:
+        raise RuntimeError("Play edits.insert response did not include an edit 'id'")
+    quoted_edit = urllib.parse.quote(edit_id, safe="")
+
+    try:
+        _, tracks_raw = _http_request(
+            "GET",
+            f"{edits_base}/{quoted_edit}/tracks",
+            headers=auth_headers,
+            body=None,
+            timeout=timeout,
+        )
+        payload = _parse_json_response(tracks_raw, context="Play edits.tracks.list")
+        tracks = payload.get("tracks")
+        results: List[ActivePlayRelease] = []
+        for entry in tracks if isinstance(tracks, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            track_name = str(entry.get("track") or "").strip()
+            releases = entry.get("releases")
+            for rel in releases if isinstance(releases, list) else []:
+                if not isinstance(rel, dict):
+                    continue
+                rel_name = str(rel.get("name") or "").strip()
+                rel_status = str(rel.get("status") or "").strip()
+                raw_vcs = rel.get("versionCodes")
+                version_codes: List[int] = []
+                for vc in raw_vcs if isinstance(raw_vcs, list) else []:
+                    try:
+                        version_codes.append(int(str(vc).strip()))
+                    except ValueError:
+                        continue
+                if version_codes or rel_name:
+                    results.append(
+                        ActivePlayRelease(
+                            track=track_name,
+                            release_name=rel_name,
+                            status=rel_status,
+                            version_codes=tuple(version_codes),
+                        )
+                    )
+        return results
+    finally:
+        try:
+            _http_request(
+                "DELETE",
+                f"{edits_base}/{quoted_edit}",
+                headers=auth_headers,
+                body=None,
+                timeout=min(timeout, 30.0),
+            )
+        except (PlayApiError, RuntimeError):
+            pass
+
+
+def extract_protected_play_refs(
+    releases: Sequence[ActivePlayRelease],
+) -> Tuple[frozenset[str], frozenset[int]]:
+    """Return ``(release_names, version_codes)`` referenced by active Google Play tracks."""
+    names = frozenset(rel.release_name.strip() for rel in releases if rel.release_name.strip())
+    version_codes = frozenset(vc for rel in releases for vc in rel.version_codes)
+    return names, version_codes
 
 
 def _append_step_summary(result: PlayUploadResult, env: Mapping[str, str]) -> None:

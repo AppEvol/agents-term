@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.debug
 
 import android.app.Activity
+import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.artifacts.ArtifactPreviewCommands
 import com.appevol.agentsterm.connect.BootstrapUiState
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -59,6 +60,7 @@ class DebugController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val screenRecordingSupported: Boolean = !BuildConfig.OFFICIAL_RELEASE_BUILD,
 ) {
     private val lastAutoUploadMs = AtomicLong(NEVER_MS)
     private val lastControlNoticeMs = AtomicLong(NEVER_MS)
@@ -115,11 +117,17 @@ class DebugController(
                 ),
             isControlEnabled = { _debugSettings.value.remoteControlActive },
             recording =
-                ScreenRecordingCommands(
-                    recorder = platform.recording.createRecorder(),
-                    encodeBase64 = platform::encodeBase64,
-                ),
-            isRecordingEnabled = { _debugSettings.value.remoteRecordingActive },
+                if (screenRecordingSupported) {
+                    ScreenRecordingCommands(
+                        recorder = platform.recording.createRecorder(),
+                        encodeBase64 = platform::encodeBase64,
+                    )
+                } else {
+                    null
+                },
+            isRecordingEnabled = {
+                screenRecordingSupported && _debugSettings.value.remoteRecordingActive
+            },
             artifactPreview =
                 ArtifactPreviewCommands(
                     renderer =
@@ -199,7 +207,7 @@ class DebugController(
         ) {
             repo.sendAppHello()
         }
-        if (!updated.remoteRecordingActive) {
+        if (screenRecordingSupported && !updated.remoteRecordingActive) {
             platform.recording.stopAndDiscard("recording_disabled")
         }
     }
@@ -273,7 +281,9 @@ class DebugController(
     fun onCleared() {
         debugRecorder.setChangeListener(null)
         _cachedSettingsScreenshot.value = null
-        platform.recording.discardFinished()
+        if (screenRecordingSupported) {
+            platform.recording.discardFinished()
+        }
     }
 
     private fun tryBeginUpload(): Boolean {
