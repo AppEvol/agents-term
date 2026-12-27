@@ -90,6 +90,7 @@ Play Console will still ask for declarations for the **Reminders** feature (`and
 
 - **`FOREGROUND_SERVICE_MEDIA_PLAYBACK` (`ReminderAlarmService`):**
   - *Justification:* Plays user-configured ringing alarm audio continuously in the foreground when a user-scheduled reminder fires until the user snoozes or dismisses it, with an ongoing notification showing snooze/dismiss actions.
-  - *Demo video:* Record a short (15–30s) screen video scheduling a reminder 1 minute ahead and showing the alarm ringing with the foreground notification and snooze/dismiss controls.
+  - *Demo video:* [reminders-alarm-demo.mp4](reminders-alarm-demo.mp4) — direct HTTPS URL for Play Console:
+    `https://raw.githubusercontent.com/AppEvol/agents-term/main/docs/play-store/reminders-alarm-demo.mp4`
 - **`USE_FULL_SCREEN_INTENT` & `SCHEDULE_EXACT_ALARM`:**
   - *Justification:* Used exclusively for user-scheduled reminder alarms so time-sensitive reminders ring on time and can present a dismiss/snooze alarm screen when the user opts into the permission in Android Settings.
