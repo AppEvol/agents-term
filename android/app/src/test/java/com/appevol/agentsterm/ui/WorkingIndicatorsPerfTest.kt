@@ -181,37 +181,4 @@ class WorkingIndicatorsPerfTest {
             compositions,
         )
     }
-
-    @Test
-    fun thinkingRobotIndicatorRendersAcrossAllDotStepsWithoutRecomposing() {
-        var compositions = 0
-        composeRule.mainClock.autoAdvance = false
-
-        composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
-                CompositionLocalProvider(
-                    LocalWorkingIndicatorCompositionObserver provides { compositions += 1 },
-                ) {
-                    ThinkingRobotIndicator(
-                        color = Color.Green,
-                        modifier = Modifier.size(width = 28.dp, height = 18.dp),
-                    )
-                }
-            }
-        }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        drawCurrentFrame()
-        // Step through a full 1520ms cycle (0..3 dots and wrap-around).
-        repeat(22) {
-            composeRule.mainClock.advanceTimeBy(80L)
-            drawCurrentFrame()
-        }
-
-        assertEquals(
-            "ThinkingRobotIndicator should not recompose during animation frames",
-            1,
-            compositions,
-        )
-    }
 }

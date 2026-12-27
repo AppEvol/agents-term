@@ -46,8 +46,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Feed-relevant projection of a [TabRecord] so unrelated tab chrome churn (`title`, `updatedAt`,
- * `queuedMessages`, or ephemeral `statusDetail` when a live status-detail flow is wired) never
- * invalidates or rebuilds the chat feed.
+ * `queuedMessages`, or ephemeral `statusDetail`) never invalidates or rebuilds the chat feed.
  */
 @Immutable
 internal data class ChatFeedTabContext(
@@ -56,13 +55,11 @@ internal data class ChatFeedTabContext(
     val agentLabel: String,
     val status: TabStatus,
     val permissionMode: PermissionMode,
-    val fallbackStatusDetail: String?,
 ) {
     companion object {
         fun from(
             tab: TabRecord,
             agentLabel: String = tab.agentLabel(emptyList()),
-            useLiveStatusDetailFlow: Boolean = false,
         ): ChatFeedTabContext =
             ChatFeedTabContext(
                 tabId = tab.id,
@@ -70,7 +67,6 @@ internal data class ChatFeedTabContext(
                 agentLabel = agentLabel,
                 status = tab.status,
                 permissionMode = tab.permissionMode,
-                fallbackStatusDetail = if (useLiveStatusDetailFlow) null else tab.statusDetail,
             )
     }
 }
@@ -92,14 +88,12 @@ internal data class ChatFeedInput(
             tabArtifacts: List<HtmlArtifact> = emptyList(),
             throughput: Map<String, String> = emptyMap(),
             agentLabel: String = tab.agentLabel(emptyList()),
-            useLiveStatusDetailFlow: Boolean = false,
         ): ChatFeedInput =
             ChatFeedInput(
                 tabContext =
                     ChatFeedTabContext.from(
                         tab = tab,
                         agentLabel = agentLabel,
-                        useLiveStatusDetailFlow = useLiveStatusDetailFlow,
                     ),
                 messages = messages,
                 pendingOutgoing = pendingOutgoing,
@@ -973,7 +967,6 @@ internal constructor(
                 pendingOutgoing = tabStore?.pendingOutgoing?.value.orEmpty(),
                 tabArtifacts = tabStore?.artifacts?.value.orEmpty(),
                 throughput = cachedThroughputLabels,
-                useLiveStatusDetailFlow = true,
             )
         val entry = entryFor(activeTab.id)
         val snapshot = entry.pipeline.update(input)

@@ -1343,7 +1343,6 @@ class TabHistorySyncPbtTest {
                     tab = activeRecord,
                     messages = fullServer,
                     tabArtifacts = api.artifactsByTab[tabId].orEmpty().toList(),
-                    useLiveStatusDetailFlow = true,
                 ),
             )
         coldPipeline.close()

@@ -224,7 +224,6 @@
     <string name="status_interrupted">Interrupted by user</string>
     <string name="tab_unread">Unread</string>
     <string name="status_working_badge">Working</string>
-    <string name="status_working_fallback">Working…</string>
     <string name="connect_mode_ssh_bootstrap">SSH Auto-Setup</string>
     <string name="connect_mode_direct">Direct / URI</string>
     <string name="ssh_bootstrap_banner_title">Zero-touch VM setup over SSH</string>

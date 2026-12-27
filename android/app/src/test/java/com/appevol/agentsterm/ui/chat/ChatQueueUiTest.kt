@@ -290,10 +290,14 @@ class ChatQueueUiTest {
             }
         }
 
-        // Empty streaming reply shows the live status inline once (not duplicated above composer).
+        // Empty streaming reply shows the Working badge in the header and live status above the
+        // composer, without an inline thinking indicator row in the feed.
         composeRule.onNodeWithTag("working_progress_bar").assertDoesNotExist()
-        composeRule.onNodeWithTag("composer_status_detail").assertDoesNotExist()
-        composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("streaming_activity_indicator").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("composer_status_detail")
+            .assertIsDisplayed()
+            .assertTextEquals("Antigravity is thinking…")
         composeRule.onAllNodesWithText("Antigravity is thinking…").assertCountEquals(1)
         composeRule
             .onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
@@ -301,8 +305,7 @@ class ChatQueueUiTest {
         composeRule.onNodeWithTag("streaming_working_badge").assertIsDisplayed()
         composeRule.onNodeWithText("50 tokens/s").assertIsDisplayed()
 
-        // Once streaming text arrives, the inline activity row disappears and the composer shows
-        // the live status line once.
+        // Once streaming text arrives, the composer continues showing the live status line once.
         streamingMsg = streamingMsg.copy(text = "Inspecting files…")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("streaming_activity_indicator").assertDoesNotExist()

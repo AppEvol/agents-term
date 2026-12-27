@@ -88,14 +88,12 @@ class ChatFeedPipelineTest {
                     ChatFeedInput.fromTab(
                         tab = tab.copy(title = "Original", updatedAt = 1L, statusDetail = "Step 1"),
                         messages = messages,
-                        useLiveStatusDetailFlow = true,
                     ),
                 )
             assertEquals(1, pipeline.feedBuildCount)
 
-            // Mutating title, updatedAt, queuedMessages, and ephemeral statusDetail (when live flow
-            // is
-            // wired) must not trigger a feed rebuild.
+            // Mutating title, updatedAt, queuedMessages, and ephemeral statusDetail must not
+            // trigger a feed rebuild.
             val snap2 =
                 pipeline.update(
                     ChatFeedInput.fromTab(
@@ -108,7 +106,6 @@ class ChatFeedPipelineTest {
                                     listOf(QueuedMessage(id = "q1", text = "Follow-up")),
                             ),
                         messages = messages,
-                        useLiveStatusDetailFlow = true,
                     ),
                 )
             assertEquals(1, pipeline.feedBuildCount)
@@ -134,7 +131,6 @@ class ChatFeedPipelineTest {
                         tab = tab,
                         messages = messages,
                         pendingOutgoing = queuedPending,
-                        useLiveStatusDetailFlow = true,
                     ),
                 )
             assertEquals(1, pipeline.feedBuildCount)
@@ -159,7 +155,6 @@ class ChatFeedPipelineTest {
                         tab = tab,
                         messages = messages,
                         pendingOutgoing = messagePending,
-                        useLiveStatusDetailFlow = true,
                     ),
                 )
             assertEquals(2, pipeline.feedBuildCount)
