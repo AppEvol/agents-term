@@ -1,0 +1,3 @@
+- **Allow screenshots on VM connection screen unless plaintext secrets are visible** ([PR #583](https://github.com/AppEvol/agents-term/pull/583)):
+  - Scoped `FLAG_SECURE` on `ConnectScreen` in non-debug/Play Store builds so screenshots and Recents thumbnails work normally in Tailscale SSH, masked password/token, and error states, engaging `FLAG_SECURE` only while a non-empty token/password/passphrase is revealed via the eye toggle or an SSH private key is entered.
+  - Applied the same visible-plaintext-secret policy to `BreakglassSshRollbackDialog` (securing the activity and dialog windows only while a private key is entered).

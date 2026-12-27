@@ -509,7 +509,6 @@ internal fun BreakglassSshRollbackDialog(
     tailscaleStatus: TailscaleStatus? = rememberTailscaleStatus(),
     secureWindowEnabled: Boolean = defaultSecureCredentialWindows(),
 ) {
-    SecureWindowEffect(enabled = secureWindowEnabled)
     val host =
         remember(sshProfile, connectionConfig) {
             sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
@@ -525,6 +524,10 @@ internal fun BreakglassSshRollbackDialog(
     var passphrase by remember { mutableStateOf("") }
     val needsPassword = sshProfile.authMethod == SshAuthMethod.PASSWORD
     val needsPrivateKey = sshProfile.authMethod == SshAuthMethod.PRIVATE_KEY
+    // Password and passphrase fields are always masked here; only a pasted private key is visible
+    // in plaintext on screen.
+    val secureWindowActive = secureWindowEnabled && needsPrivateKey && privateKey.isNotEmpty()
+    SecureWindowEffect(enabled = secureWindowActive)
 
     fun clearSecrets() {
         password = ""
@@ -569,7 +572,7 @@ internal fun BreakglassSshRollbackDialog(
         onDismissRequest = { if (!sshRollbackState.isRunning) onDismiss() },
         properties =
             DialogProperties(
-                securePolicy = credentialDialogSecurePolicy(secureWindowEnabled),
+                securePolicy = credentialDialogSecurePolicy(secureWindowActive),
             ),
         title = {
             Text(

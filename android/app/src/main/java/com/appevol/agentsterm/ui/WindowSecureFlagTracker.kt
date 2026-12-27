@@ -48,10 +48,10 @@ internal object WindowSecureFlagTracker {
 }
 
 /**
- * Default policy for protecting credential screens with [WindowManager.LayoutParams.FLAG_SECURE]:
- * enabled on non-debug builds (`release`, `benchmark`) to block Recents thumbnails, system
- * screenshots, and screen capture, while left off in `debug` builds so QA and debug E2E tooling can
- * screenshot credential flows.
+ * Default policy for protecting visible plaintext credentials with
+ * [WindowManager.LayoutParams.FLAG_SECURE]: enabled on non-debug builds (`release`, `benchmark`) to
+ * block Recents thumbnails, system screenshots, and screen capture while raw credentials are on
+ * screen, while left off in `debug` builds so QA and debug E2E tooling can screenshot flows.
  */
 internal fun defaultSecureCredentialWindows(): Boolean = !BuildConfig.DEBUG
 

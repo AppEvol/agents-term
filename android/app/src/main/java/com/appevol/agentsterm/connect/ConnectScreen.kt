@@ -200,7 +200,6 @@ fun ConnectScreen(
     tailscaleStatus: TailscaleStatus? = rememberTailscaleStatus(),
     secureWindowEnabled: Boolean = defaultSecureCredentialWindows(),
 ) {
-    SecureWindowEffect(enabled = secureWindowEnabled)
     val initialConfig = state.initialConfig
     val sshProfile = state.sshProfile
     val bootstrapState = state.bootstrapState
@@ -270,6 +269,22 @@ fun ConnectScreen(
     var sshAutofillFeedback by remember { mutableStateOf<String?>(null) }
     var sshFormInteracted by remember { mutableStateOf(false) }
     var directFormInteracted by remember { mutableStateOf(false) }
+
+    // Only block screenshots/Recents when an unmasked secret is actually visible on screen, so
+    // users can still screenshot setup errors, Tailscale SSH, or masked credential forms.
+    val hasVisiblePlaintextSecret =
+        when (mode) {
+            ConnectMode.DIRECT_URI -> showToken && token.isNotEmpty()
+            ConnectMode.SSH_BOOTSTRAP ->
+                when (sshAuthMethod) {
+                    SshAuthMethod.TAILSCALE_SSH -> false
+                    SshAuthMethod.PASSWORD -> showSshPassword && sshPassword.isNotEmpty()
+                    SshAuthMethod.PRIVATE_KEY ->
+                        sshPrivateKey.isNotEmpty() ||
+                            (showSshPassphrase && sshPassphrase.isNotEmpty())
+                }
+        }
+    SecureWindowEffect(enabled = secureWindowEnabled && hasVisiblePlaintextSecret)
 
     fun clearSshSecrets() {
         sshPassword = ""

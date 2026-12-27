@@ -44,8 +44,8 @@ import org.robolectric.annotation.GraphicsMode
  * - Token, SSH password, passphrase, and private key fields keep password semantics and never leak
  *   values into read-only UI snapshots even when eye toggles reveal plaintext.
  * - Visible bootstrap console and its Copy Logs button redact pairing tokens.
- * - `FLAG_SECURE` is applied while credential screens are open (when enabled) and reliably cleared
- *   on dispose.
+ * - `FLAG_SECURE` is applied only while plaintext credentials are actually visible on screen (when
+ *   enabled) and reliably cleared when hidden or disposed.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -260,19 +260,31 @@ class CredentialUiSecurityTest {
         }
 
         val flag = WindowManager.LayoutParams.FLAG_SECURE
-        assertTrue(
-            "Opening BreakglassSshRollbackDialog with secureWindowEnabled=true must set FLAG_SECURE",
-            (composeRule.activity.window.attributes.flags and flag) != 0,
+        assertFalse(
+            "Empty BreakglassSshRollbackDialog must allow screenshots before a private key is entered",
+            hasSecureWindow(composeRule.activity),
+        )
+
+        composeRule
+            .onNodeWithTag("breakglass_ssh_passphrase_input")
+            .performScrollTo()
+            .performTextInput(passphraseSecret)
+        composeRule.waitForIdle()
+        assertFalse(
+            "Masked passphrase alone must not set FLAG_SECURE",
+            hasSecureWindow(composeRule.activity),
         )
 
         composeRule
             .onNodeWithTag("breakglass_ssh_private_key_input")
             .performScrollTo()
             .performTextInput(keySecret)
-        composeRule
-            .onNodeWithTag("breakglass_ssh_passphrase_input")
-            .performScrollTo()
-            .performTextInput(passphraseSecret)
+        composeRule.waitForIdle()
+        assertTrue(
+            "Entering a plaintext private key with secureWindowEnabled=true must set FLAG_SECURE",
+            (composeRule.activity.window.attributes.flags and flag) != 0 &&
+                hasSecureWindow(composeRule.activity),
+        )
 
         val snap = snapshot()
         val keyNode = snap.nodes.single { it.tag == "breakglass_ssh_private_key_input" }
@@ -284,6 +296,26 @@ class CredentialUiSecurityTest {
         assertNoSecretInSnapshot(snap, "ROLLBACK_KEY_BODY_444", "breakglass private key")
         assertNoSecretInSnapshot(snap, passphraseSecret, "breakglass passphrase")
         assertNoSecretInSnapshot(snap, rawToken, "breakglass rollback logs")
+
+        composeRule
+            .onNodeWithTag("breakglass_ssh_private_key_input")
+            .performScrollTo()
+            .performTextReplacement("")
+        composeRule.waitForIdle()
+        assertFalse(
+            "Clearing the private key must clear FLAG_SECURE on both activity and dialog windows",
+            hasSecureWindow(composeRule.activity),
+        )
+
+        composeRule
+            .onNodeWithTag("breakglass_ssh_private_key_input")
+            .performScrollTo()
+            .performTextInput(keySecret)
+        composeRule.waitForIdle()
+        assertTrue(
+            "Re-entering a private key must re-apply FLAG_SECURE",
+            (composeRule.activity.window.attributes.flags and flag) != 0,
+        )
 
         showDialog = false
         composeRule.waitForIdle()
@@ -388,10 +420,12 @@ class CredentialUiSecurityTest {
     }
 
     @Test
-    fun connectScreenAppliesAndClearsFlagSecureBasedOnPolicy() {
+    fun connectScreenAppliesFlagSecureOnlyWhenPlaintextSecretIsVisible() {
         val flag = WindowManager.LayoutParams.FLAG_SECURE
         var showConnect by mutableStateOf(true)
-        var secureEnabled by mutableStateOf(false)
+        var secureEnabled by mutableStateOf(true)
+
+        fun isWindowSecure(): Boolean = (composeRule.activity.window.attributes.flags and flag) != 0
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -405,18 +439,98 @@ class CredentialUiSecurityTest {
             }
         }
 
-        // Debug policy (secureWindowEnabled = false) keeps window capturable for QA/E2E.
+        // Default Tailscale SSH screen has no plaintext secret -> screenshots stay allowed.
         composeRule.waitForIdle()
-        assertFalse((composeRule.activity.window.attributes.flags and flag) != 0)
+        assertFalse(isWindowSecure())
 
-        // Release/non-debug policy (secureWindowEnabled = true) sets FLAG_SECURE.
+        // Direct Connect: masked token stays capturable; revealing empty token stays capturable.
+        composeRule.onNodeWithTag("mode_direct_uri").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(isWindowSecure())
+
+        composeRule.onNodeWithTag("toggle_token_visibility").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse("Revealing an empty token must not set FLAG_SECURE", isWindowSecure())
+
+        // Typing a token while unmasked engages FLAG_SECURE; re-masking clears it.
+        composeRule.onNodeWithTag("token_input").performScrollTo().performTextInput("secret-token")
+        composeRule.waitForIdle()
+        assertTrue("Visible plaintext token must set FLAG_SECURE", isWindowSecure())
+
+        composeRule.onNodeWithTag("toggle_token_visibility").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse("Re-masking token must clear FLAG_SECURE", isWindowSecure())
+
+        // Unmask token again, then switch to SSH Bootstrap mode -> FLAG_SECURE clears because the
+        // Direct Connect token field is no longer on screen.
+        composeRule.onNodeWithTag("toggle_token_visibility").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(isWindowSecure())
+        composeRule.onNodeWithTag("mode_ssh_bootstrap").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse("Switching away from Direct Connect must clear FLAG_SECURE", isWindowSecure())
+
+        // SSH Password: masked stays capturable; revealing sets FLAG_SECURE.
+        composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("ssh_password_input")
+            .performScrollTo()
+            .performTextInput("ssh-pass")
+        composeRule.waitForIdle()
+        assertFalse("Masked SSH password must not set FLAG_SECURE", isWindowSecure())
+
+        composeRule.onNodeWithTag("toggle_ssh_password_visibility").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue("Revealed SSH password must set FLAG_SECURE", isWindowSecure())
+
+        // Switching to Private Key clears password -> FLAG_SECURE clears until a key or unmasked
+        // passphrase is shown.
+        composeRule.onNodeWithTag("auth_private_key").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertFalse(isWindowSecure())
+
+        composeRule
+            .onNodeWithTag("ssh_private_key_input")
+            .performScrollTo()
+            .performTextInput("-----BEGIN OPENSSH PRIVATE KEY-----")
+        composeRule.waitForIdle()
+        assertTrue("Non-empty SSH private key must set FLAG_SECURE", isWindowSecure())
+
+        // Debug policy (secureWindowEnabled = false) keeps window capturable even with a visible
+        // private key.
+        secureEnabled = false
+        composeRule.waitForIdle()
+        assertFalse(isWindowSecure())
+
+        // Re-enabling release policy restores FLAG_SECURE, and clearing the key drops it.
         secureEnabled = true
         composeRule.waitForIdle()
-        assertTrue((composeRule.activity.window.attributes.flags and flag) != 0)
+        assertTrue(isWindowSecure())
+        composeRule
+            .onNodeWithTag("ssh_private_key_input")
+            .performScrollTo()
+            .performTextReplacement("")
+        composeRule.waitForIdle()
+        assertFalse(isWindowSecure())
 
-        // Leaving ConnectScreen clears FLAG_SECURE so Workspace/Settings remain screenshot-able.
+        // Passphrase: masked stays capturable; revealing sets FLAG_SECURE; leaving ConnectScreen
+        // clears it so Workspace/Settings remain screenshot-able.
+        composeRule
+            .onNodeWithTag("ssh_passphrase_input")
+            .performScrollTo()
+            .performTextInput("key-passphrase")
+        composeRule.waitForIdle()
+        assertFalse("Masked passphrase must not set FLAG_SECURE", isWindowSecure())
+
+        composeRule
+            .onNodeWithTag("toggle_ssh_passphrase_visibility")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue("Revealed passphrase must set FLAG_SECURE", isWindowSecure())
+
         showConnect = false
         composeRule.waitForIdle()
-        assertFalse((composeRule.activity.window.attributes.flags and flag) != 0)
+        assertFalse("Leaving ConnectScreen must clear FLAG_SECURE", isWindowSecure())
     }
 }
