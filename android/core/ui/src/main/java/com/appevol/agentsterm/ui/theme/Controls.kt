@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,7 +68,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.error
@@ -82,8 +80,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
 
 /*
  * The app's controls, drawn the way the current theme wants them. Each one takes the same
@@ -1472,57 +1468,6 @@ private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
         errorLabelColor = inks.danger,
         errorSupportingTextColor = inks.danger,
     )
-
-/**
- * Theme-appropriate busy indicator driven by [phase] in `0f..1f`. [phase] is read only during draw
- * or graphicsLayer so animation frames never trigger recomposition.
- */
-@Composable
-fun ThemedWorkingIndicator(
-    phase: () -> Float,
-    modifier: Modifier = Modifier,
-    color: Color = AppTheme.colors.info,
-    dotSize: Dp = 5.dp,
-) {
-    when (AppTheme.chrome.panels) {
-        PanelStyle.Retro -> RetroMarquee(phase = phase, modifier = modifier)
-        PanelStyle.Material,
-        is PanelStyle.Inked ->
-            PulseDotsIndicator(phase = phase, color = color, dotSize = dotSize, modifier = modifier)
-    }
-}
-
-@Composable
-private fun PulseDotsIndicator(
-    phase: () -> Float,
-    color: Color,
-    dotSize: Dp,
-    modifier: Modifier,
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(dotSize * 0.7f),
-    ) {
-        for (i in 0..2) {
-            val dotOffset = i * 0.2f
-            Spacer(
-                modifier =
-                    Modifier.size(dotSize)
-                        .graphicsLayer {
-                            val shifted = (phase() - dotOffset + 1f) % 1f
-                            val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
-                            val scale = 0.72f + 0.36f * wave
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = 0.32f + 0.68f * wave
-                        }
-                        .clip(CircleShape)
-                        .background(color),
-            )
-        }
-    }
-}
 
 /**
  * Container for a horizontal row of mutually-exclusive mode tabs (segmented pill or desktop tab

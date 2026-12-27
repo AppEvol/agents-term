@@ -112,12 +112,11 @@ fun TabStatusDot(
 internal val LocalWorkingIndicatorCompositionObserver =
     staticCompositionLocalOf<(() -> Unit)?> { null }
 
-/** Three-dot wave animation showing live agent activity. */
+/** Animated busy indicator showing live agent activity in the current theme's style. */
 @Composable
 fun WorkingPulseDots(
     modifier: Modifier = Modifier,
     color: Color = AppTheme.colors.info,
-    dotSize: Dp = 5.dp,
 ) {
     LocalWorkingIndicatorCompositionObserver.current?.invoke()
     val transition = rememberInfiniteTransition(label = "working_pulse_dots")
@@ -137,7 +136,6 @@ fun WorkingPulseDots(
         phase = phaseProvider,
         modifier = modifier,
         color = color,
-        dotSize = dotSize,
     )
 }
 

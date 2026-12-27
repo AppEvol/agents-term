@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.connect.ConnectScreen
 import com.appevol.agentsterm.connect.ConnectScreenState
@@ -540,6 +542,27 @@ internal fun ControlsScene() {
             ThemedSwitch(checked = true, onCheckedChange = {}, enabled = false)
             ThemedRadioIndicator(selected = true)
             ThemedRadioIndicator(selected = false)
+        }
+        ControlsRow {
+            ThemedWorkingIndicator(phase = { 0f })
+            Surface(
+                shape = themedCorner(10.dp),
+                color = AppTheme.colors.info.copy(alpha = 0.14f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ThemedWorkingIndicator(phase = { 0f }, color = AppTheme.colors.info)
+                    Text(
+                        text = "Working",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.colors.info,
+                    )
+                }
+            }
         }
         ThemedTextField(
             value = "dev-vm.tailnet.ts.net",
