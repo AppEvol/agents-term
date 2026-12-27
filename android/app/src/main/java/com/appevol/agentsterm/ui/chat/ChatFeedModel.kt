@@ -190,22 +190,6 @@ internal sealed interface ChatFeedItem {
     }
 
     @Immutable
-    data class StreamingActivity(
-        override val key: String,
-        val statusDetail: String?,
-        val messageId: String = "",
-    ) : ChatFeedItem {
-        override val contentType: String
-            get() = "streaming_activity"
-
-        override val addMessageGap: Boolean
-            get() = false
-
-        override val actionMessageId: String?
-            get() = messageId.takeIf { it.isNotBlank() }
-    }
-
-    @Immutable
     data class EmptyAssistantResponse(
         override val key: String,
         val messageId: String = "",
@@ -537,7 +521,6 @@ internal class ChatFeedItemCache(
 internal class StreamingMessageFeed {
     private var cachedHeader: ChatFeedItem.AssistantHeader? = null
     private var cachedThinking: ChatFeedItem.AssistantThinking? = null
-    private var cachedStreamingActivity: ChatFeedItem.StreamingActivity? = null
     private val textBlockCaches = ArrayList<StreamingTextBlockCache?>()
     private val toolRunCaches = ArrayList<ChatFeedItem.ToolRun?>()
     private var cachedArtifacts: List<HtmlArtifact> = emptyList()
@@ -589,33 +572,12 @@ internal class StreamingMessageFeed {
         cachedThinking = null
     }
 
-    fun streamingActivityFor(
-        messageId: String,
-        statusDetail: String?,
-    ): ChatFeedItem.StreamingActivity {
-        val prev = cachedStreamingActivity
-        if (prev != null && prev.statusDetail == statusDetail) {
-            return prev
-        }
-        return ChatFeedItem.StreamingActivity(
-                key = "$messageId:activity",
-                statusDetail = statusDetail,
-                messageId = messageId,
-            )
-            .also { cachedStreamingActivity = it }
-    }
-
-    fun clearStreamingActivity() {
-        cachedStreamingActivity = null
-    }
-
     fun clearDisplayBlocks() {
         textBlockCaches.clear()
         toolRunCaches.clear()
     }
 
     fun prepareDisplayBlockSlots(blockCount: Int) {
-        cachedStreamingActivity = null
         if (textBlockCaches.size > blockCount) {
             textBlockCaches.subList(blockCount, textBlockCaches.size).clear()
         }

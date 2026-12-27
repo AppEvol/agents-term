@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
 import com.appevol.agentsterm.core.ui.R as CoreUiR
@@ -62,7 +61,6 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.canChangeFolder
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.MessageSkillsRow
-import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -79,7 +77,6 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun ScrollToBottomFab(
@@ -511,7 +508,6 @@ internal fun ChatFeedItemContent(
     markdownStyle: MarkdownStyle,
     actions: ChatWorkspaceActions,
     agentLabel: String = "Assistant",
-    activeStatusDetailFlow: StateFlow<String?>? = null,
     onSelectMessage: ((ChatMessage) -> Unit)? = null,
     onSelectMessageById: ((String) -> Unit)? = null,
     onJumpToMessage: ((String) -> Unit)? = null,
@@ -587,12 +583,6 @@ internal fun ChatFeedItemContent(
                 isLive = item.isLive,
                 onLoadToolDetails = actions.onLoadToolDetails,
                 modifier = Modifier.fillMaxWidth(),
-            )
-
-        is ChatFeedItem.StreamingActivity ->
-            AssistantStreamingActivity(
-                fallbackStatusDetail = item.statusDetail,
-                activeStatusDetailFlow = activeStatusDetailFlow,
             )
 
         is ChatFeedItem.EmptyAssistantResponse ->
@@ -727,38 +717,6 @@ private fun AssistantMessageHeader(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun AssistantStreamingActivity(
-    fallbackStatusDetail: String?,
-    activeStatusDetailFlow: StateFlow<String?>? = null,
-) {
-    val statusDetail =
-        if (activeStatusDetailFlow != null) {
-            activeStatusDetailFlow.collectAsStateWithLifecycle().value
-        } else {
-            fallbackStatusDetail
-        }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(vertical = 2.dp).testTag("streaming_activity_indicator"),
-    ) {
-        ThinkingRobotIndicator(
-            color = AppTheme.colors.info,
-            modifier = Modifier.size(width = 34.dp, height = 20.dp),
-        )
-        Text(
-            text =
-                statusDetail?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.status_working_fallback),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

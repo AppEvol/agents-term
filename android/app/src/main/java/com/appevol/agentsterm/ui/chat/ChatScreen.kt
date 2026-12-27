@@ -337,7 +337,6 @@ fun ChatWorkspace(
             artifacts = artifacts,
             throughput = throughput,
             agentLabel = agentLabel,
-            useLiveStatusDetailFlow = activeStatusDetailFlow != null,
         )
     ChatWorkspaceContent(
         tab = tab,
@@ -405,7 +404,6 @@ private fun rememberStandaloneChatFeed(
     artifacts: List<HtmlArtifact>,
     throughput: Map<String, String>,
     agentLabel: String,
-    useLiveStatusDetailFlow: Boolean,
 ): ActiveChatFeedState {
     val scope = rememberCoroutineScope()
     val parseDispatcher = LocalMarkdownParseDispatcher.current
@@ -418,7 +416,6 @@ private fun rememberStandaloneChatFeed(
             tabArtifacts = artifacts,
             throughput = throughput,
             agentLabel = agentLabel,
-            useLiveStatusDetailFlow = useLiveStatusDetailFlow,
         )
     if (LocalInspectionMode.current) {
         val previewCache = remember(tab.id) { MarkdownRenderCache() }
@@ -968,7 +965,6 @@ internal fun ChatWorkspaceContent(
                                                 markdownStyle = markdownStyle,
                                                 actions = actions,
                                                 agentLabel = agentLabel,
-                                                activeStatusDetailFlow = activeStatusDetailFlow,
                                                 onSelectMessage = openSelectionForMessage,
                                                 onSelectMessageById = openSelectionByMessageId,
                                                 onJumpToMessage =
@@ -982,7 +978,6 @@ internal fun ChatWorkspaceContent(
                                             markdownStyle = markdownStyle,
                                             actions = actions,
                                             agentLabel = agentLabel,
-                                            activeStatusDetailFlow = activeStatusDetailFlow,
                                             onSelectMessage = openSelectionForMessage,
                                             onSelectMessageById = openSelectionByMessageId,
                                             onJumpToMessage = jumpToMessage,
@@ -1206,13 +1201,9 @@ internal fun ChatWorkspaceContent(
                 },
             )
         } else {
-            val hasInlineStreamingActivity =
-                remember(feedItems) { feedItems.any { it is ChatFeedItem.StreamingActivity } }
             ActiveChatComposer(
                 baseState = baseComposerState,
                 activeStatusDetailFlow = activeStatusDetailFlow,
-                hasInlineStreamingActivity = hasInlineStreamingActivity,
-                autoScroll = autoScroll,
                 draft = draft,
                 keyboard = keyboard,
                 actions = composerActions,
@@ -1237,23 +1228,17 @@ internal fun ChatWorkspaceContent(
 private fun ActiveChatComposer(
     baseState: ChatComposerState,
     activeStatusDetailFlow: StateFlow<String?>?,
-    hasInlineStreamingActivity: Boolean,
-    autoScroll: ChatAutoScrollState,
     draft: TextFieldState,
     keyboard: ComposerKeyboard,
     actions: ChatComposerActions,
     attachments: ComposerAttachments?,
     skills: ComposerSkills?,
 ) {
-    // Avoid duplicating the live working status line when an empty streaming assistant reply is
-    // already displaying it inline at the bottom of the feed.
-    val suppressStatusDetail = hasInlineStreamingActivity && !autoScroll.showScrollToBottom
     val liveStatusDetail =
-        when {
-            suppressStatusDetail -> null
-            baseState.isWorking && activeStatusDetailFlow != null ->
-                activeStatusDetailFlow.collectAsStateWithLifecycle().value
-            else -> baseState.statusDetail
+        if (baseState.isWorking && activeStatusDetailFlow != null) {
+            activeStatusDetailFlow.collectAsStateWithLifecycle().value
+        } else {
+            baseState.statusDetail
         }
     val composerState =
         if (liveStatusDetail == baseState.statusDetail) {

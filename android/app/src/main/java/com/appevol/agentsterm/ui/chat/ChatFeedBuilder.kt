@@ -281,11 +281,6 @@ private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
         appendStreamingDisplayBlocks(this, message, displayBlocks, pipeline, streamingFeed)
     } else {
         streamingFeed.clearDisplayBlocks()
-        if (thinking.isNullOrBlank() && message.artifacts.isEmpty()) {
-            add(streamingFeed.streamingActivityFor(message.id, tabContext.fallbackStatusDetail))
-        } else {
-            streamingFeed.clearStreamingActivity()
-        }
     }
     val artifactItems = streamingFeed.artifactsFor(message.id, message.artifacts)
     if (artifactItems.isNotEmpty()) {

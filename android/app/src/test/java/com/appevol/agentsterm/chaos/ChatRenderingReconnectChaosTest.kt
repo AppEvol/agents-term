@@ -814,7 +814,6 @@ class ChatRenderingReconnectChaosTest {
                     tab = tab,
                     messages = finalTabStore.messages.value,
                     tabArtifacts = finalTabStore.artifacts.value,
-                    useLiveStatusDetailFlow = true,
                 ),
             )
         coldPipeline.close()

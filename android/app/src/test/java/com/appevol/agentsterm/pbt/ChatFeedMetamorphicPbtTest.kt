@@ -300,7 +300,6 @@ class ChatFeedMetamorphicPbtTest {
                             pendingOutgoing = tabStore?.pendingOutgoing?.value.orEmpty(),
                             tabArtifacts = tabStore?.artifacts?.value.orEmpty(),
                             throughput = formattedThroughput,
-                            useLiveStatusDetailFlow = true,
                         )
                     val cold = coldBuildSnapshot(scope, dispatcher, coldInput)
                     assertEquals(

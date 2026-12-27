@@ -162,7 +162,6 @@ private fun collectFeedItemSearchLeaves(
 
         is ChatFeedItem.AssistantHeader,
         is ChatFeedItem.CodeBlockHeader,
-        is ChatFeedItem.StreamingActivity,
         is ChatFeedItem.EmptyAssistantResponse,
         is ChatFeedItem.BlockedPermissions,
         is ChatFeedItem.SignInRequired,
