@@ -8,7 +8,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -46,12 +48,14 @@ class WorkingIndicatorsPerfTest {
     }
 
     @Test
-    fun workingPulseDotsDoesNotRecomposeAcrossFramesInStandardTheme() {
+    fun workingPulseDotsDoesNotRecomposeAcrossFramesInAllThemes() {
+        val concreteThemes = AppThemeId.entries.filter { it != AppThemeId.SYSTEM }
+        var activeTheme by mutableStateOf(concreteThemes.first())
         var compositions = 0
         composeRule.mainClock.autoAdvance = false
 
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+            AgentsTermTheme(theme = activeTheme) {
                 CompositionLocalProvider(
                     LocalWorkingIndicatorCompositionObserver provides { compositions += 1 },
                 ) {
@@ -60,55 +64,30 @@ class WorkingIndicatorsPerfTest {
             }
         }
 
-        composeRule.mainClock.advanceTimeByFrame()
-        drawCurrentFrame()
-        assertEquals("expected single initial composition", 1, compositions)
-
-        repeat(20) {
-            composeRule.mainClock.advanceTimeBy(16L)
+        for (theme in concreteThemes) {
+            activeTheme = theme
+            Snapshot.sendApplyNotifications()
+            composeRule.mainClock.advanceTimeByFrame()
             drawCurrentFrame()
-        }
+            val baselineCompositions = compositions
 
-        assertEquals(
-            "WorkingPulseDots should defer animation reads and never recompose on frame ticks",
-            1,
-            compositions,
-        )
-    }
-
-    @Test
-    fun workingPulseDotsDoesNotRecomposeAcrossFramesInRetroTheme() {
-        var compositions = 0
-        composeRule.mainClock.autoAdvance = false
-
-        composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
-                CompositionLocalProvider(
-                    LocalWorkingIndicatorCompositionObserver provides { compositions += 1 },
-                ) {
-                    WorkingPulseDots()
-                }
+            repeat(15) {
+                composeRule.mainClock.advanceTimeBy(16L)
+                drawCurrentFrame()
             }
+
+            assertEquals(
+                "WorkingPulseDots in $theme should defer animation reads and never recompose on frame ticks",
+                baselineCompositions,
+                compositions,
+            )
         }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        drawCurrentFrame()
-        assertEquals("expected single initial composition", 1, compositions)
-
-        repeat(20) {
-            composeRule.mainClock.advanceTimeBy(16L)
-            drawCurrentFrame()
-        }
-
-        assertEquals(
-            "WorkingPulseDots in RETRO_DESKTOP should pass phase provider and never recompose",
-            1,
-            compositions,
-        )
     }
 
     @Test
-    fun retroMarqueeDefersPhaseReadToDrawPhase() {
+    fun themedWorkingIndicatorDefersPhaseReadToDrawPhaseInAllThemes() {
+        val concreteThemes = AppThemeId.entries.filter { it != AppThemeId.SYSTEM }
+        var activeTheme by mutableStateOf(concreteThemes.first())
         var inComposition = false
         var readDuringComposition = false
         var phaseReads = 0
@@ -118,10 +97,11 @@ class WorkingIndicatorsPerfTest {
         composeRule.mainClock.autoAdvance = false
 
         composeRule.setContent {
+            val theme = activeTheme
             hostCompositions += 1
             inComposition = true
             SideEffect { inComposition = false }
-            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
+            AgentsTermTheme(theme = theme) {
                 ThemedWorkingIndicator(
                     phase = {
                         if (inComposition) readDuringComposition = true
@@ -132,24 +112,36 @@ class WorkingIndicatorsPerfTest {
             }
         }
 
-        composeRule.mainClock.advanceTimeByFrame()
-        drawCurrentFrame()
-        repeat(10) { step ->
-            phase = (step + 1) * 0.1f
-            composeRule.mainClock.advanceTimeBy(16L)
+        for (theme in concreteThemes) {
+            activeTheme = theme
+            phase = 0f
+            Snapshot.sendApplyNotifications()
+            composeRule.mainClock.advanceTimeByFrame()
             drawCurrentFrame()
-        }
+            readDuringComposition = false
+            phaseReads = 0
+            val baselineHostCompositions = hostCompositions
 
-        assertFalse(
-            "ThemedWorkingIndicator must not read phase() during composition",
-            readDuringComposition,
-        )
-        assertEquals(
-            "ThemedWorkingIndicator host must not recompose when phase changes",
-            1,
-            hostCompositions,
-        )
-        assertTrue("ThemedWorkingIndicator should read phase() during draw", phaseReads > 0)
+            repeat(8) { step ->
+                phase = (step + 1) * 0.125f
+                composeRule.mainClock.advanceTimeBy(16L)
+                drawCurrentFrame()
+            }
+
+            assertFalse(
+                "ThemedWorkingIndicator ($theme) must not read phase() during composition",
+                readDuringComposition,
+            )
+            assertEquals(
+                "ThemedWorkingIndicator ($theme) host must not recompose when phase changes",
+                baselineHostCompositions,
+                hostCompositions,
+            )
+            assertTrue(
+                "ThemedWorkingIndicator ($theme) should read phase() during draw",
+                phaseReads > 0,
+            )
+        }
     }
 
     @Test

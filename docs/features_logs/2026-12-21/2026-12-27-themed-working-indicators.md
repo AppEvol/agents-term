@@ -1,0 +1,3 @@
+- **Theme-specific working indicators** ([PR #584](https://github.com/AppEvol/agents-term/pull/584)):
+  - Added bespoke draw-phase animated `ThemedWorkingIndicator` designs for every app theme alongside Retro Desktop's marquee: Midnight glowing orbs, Daylight sliding capsule, 90s Hacking CRT phosphor bar, Comic ink-outlined bouncing dots, Steampunk counter-rotating brass gears, Cyberpunk chamfered HUD scanner, Christmas fairy-light garland, Garden Tea gilded botanical vine with blooming rosebuds, and Halftone Jellyfish (Dark & Light) square-tile wave matrices.
+  - Added `ThemedWorkingIndicator` to the `CONTROLS` Chrome golden snapshots across all 11 themes and expanded `WorkingIndicatorsPerfTest` to verify zero recompositions across every theme.

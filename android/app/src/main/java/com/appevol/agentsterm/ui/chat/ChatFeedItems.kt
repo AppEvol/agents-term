@@ -699,7 +699,6 @@ private fun AssistantMessageHeader(
                 ) {
                     WorkingPulseDots(
                         color = AppTheme.colors.info,
-                        dotSize = 4.dp,
                     )
                     Text(
                         text = stringResource(R.string.status_working_badge),
