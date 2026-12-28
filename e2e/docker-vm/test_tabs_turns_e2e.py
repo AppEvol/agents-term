@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import unittest
@@ -337,7 +338,7 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
 
         st, info = self.api("GET", "/api/info")
         self.assertEqual(st, 200)
-        self.assertEqual(info["attachments"]["maxBytes"], 25 * 1024 * 1024)
+        self.assertEqual(info["attachments"]["maxBytes"], 500 * 1024 * 1024)
         self.assertTrue(info["attachments"]["allowAnyFile"])
         self.assertIn("image/png", info["attachments"]["mimeTypes"])
 
@@ -376,12 +377,18 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         self.assertEqual(st, 400, raw)
         st, _, raw = self.api_bytes("POST", attachments_path, png, token="wrong-token")
         self.assertEqual(st, 401, raw)
-        st, _, raw = self.api_bytes(
-            "POST",
-            attachments_path,
-            b"\x89PNG\r\n\x1a\n" + b"0" * (25 * 1024 * 1024),
-        )
-        self.assertEqual(st, 413, raw)
+        conn = http.client.HTTPConnection("127.0.0.1", self.daemon_port, timeout=15)
+        try:
+            conn.putrequest("POST", attachments_path)
+            conn.putheader("Authorization", f"Bearer {self.token}")
+            conn.putheader("Content-Type", "video/mp4")
+            conn.putheader("Content-Length", str(500 * 1024 * 1024 + 1))
+            conn.endheaders()
+            resp = conn.getresponse()
+            raw = resp.read()
+            self.assertEqual(resp.status, 413, raw)
+        finally:
+            conn.close()
         self.assertEqual(self.docker_exec(f"ls {folder} | wc -l").stdout.strip(), "2")
 
         # General non-image files are stored privately (mode 0600, non-executable) and reach the agent.

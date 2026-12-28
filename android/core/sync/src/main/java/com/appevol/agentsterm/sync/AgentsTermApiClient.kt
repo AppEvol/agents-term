@@ -218,14 +218,35 @@ open class AgentsTermApiClient(
     private val attachmentUploadClient =
         httpClient
             .newBuilder()
-            .writeTimeout(DEFAULT_ATTACHMENT_UPLOAD_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .readTimeout(DEFAULT_ATTACHMENT_UPLOAD_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(
+                if (writeTimeoutMs == DEFAULT_WRITE_TIMEOUT_MS) {
+                    DEFAULT_ATTACHMENT_UPLOAD_WRITE_TIMEOUT_MS
+                } else {
+                    writeTimeoutMs
+                },
+                TimeUnit.MILLISECONDS,
+            )
+            .readTimeout(
+                if (readTimeoutMs == DEFAULT_READ_TIMEOUT_MS) {
+                    DEFAULT_ATTACHMENT_UPLOAD_READ_TIMEOUT_MS
+                } else {
+                    readTimeoutMs
+                },
+                TimeUnit.MILLISECONDS,
+            )
             .build()
 
     private val fileDownloadClient =
         httpClient
             .newBuilder()
-            .readTimeout(DEFAULT_FILE_DOWNLOAD_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(
+                if (readTimeoutMs == DEFAULT_READ_TIMEOUT_MS) {
+                    DEFAULT_FILE_DOWNLOAD_READ_TIMEOUT_MS
+                } else {
+                    readTimeoutMs
+                },
+                TimeUnit.MILLISECONDS,
+            )
             .build()
 
     /** Drains idle pooled REST connections without disturbing live WebSockets in [wsClient]. */
