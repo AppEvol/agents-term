@@ -2,6 +2,6 @@
   "name": "agentsterm-allure-cli",
   "private": true,
   "dependencies": {
-    "allure": "3.33.0"
+    "allure": "3.34.1"
   }
 }
