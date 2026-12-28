@@ -211,7 +211,7 @@ internal class OfflineBenchmarkApiClient(
         onEvent(sequenced)
     }
 
-    override suspend fun getInfo(config: ConnectionConfig): ServerInfo =
+    override suspend fun getInfo(config: ConnectionConfig, refresh: Boolean): ServerInfo =
         initialWorkspace.serverInfo ?: ServerInfo()
 
     override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit

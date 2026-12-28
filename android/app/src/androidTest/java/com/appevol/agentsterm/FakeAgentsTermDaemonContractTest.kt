@@ -191,12 +191,22 @@ class FakeAgentsTermDaemonContractTest {
             val republished = client.publishArtifactGist(cfg, agentTab.id, artifact.id)
             assertTrue(republished.alreadyPublished)
 
-            // Stdin & sign-in tab routes.
+            // Stdin, sign-in, and harness install tab routes.
             client.sendStdin(cfg, agentTab.id, data = "y\n", eof = false)
             assertEquals("y\n", daemon.recordedStdinByTab.single().second.data)
             val signInTab = client.openSignInTab(cfg, agentTab.id)
             assertEquals(AgentKind.Shell, signInTab.agent)
             assertEquals(ShellMode.PTY, signInTab.shellMode)
+            val installTab = client.openInstallHarnessTab(cfg, AgentKind.Claude)
+            assertEquals(AgentKind.Shell, installTab.agent)
+            assertEquals(ShellMode.PTY, installTab.shellMode)
+            assertEquals("Install · Claude", installTab.title)
+            val refreshedInfo = client.getInfo(cfg, refresh = true)
+            assertTrue(
+                refreshedInfo.agents.any {
+                    it.type == AgentKind.Claude && !it.installCommand.isNullOrBlank()
+                },
+            )
 
             // PTY WebSocket handshake + binary echo.
             daemon.seedPtyOutput(signInTab.id, "login$ ".toByteArray())

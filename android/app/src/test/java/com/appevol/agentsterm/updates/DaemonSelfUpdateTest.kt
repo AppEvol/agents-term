@@ -774,7 +774,7 @@ class DaemonSelfUpdateTest {
         var onGetDaemonUpdateStatus: (suspend (ConnectionConfig) -> DaemonUpdateStatus)? = null
         val openedSockets = mutableListOf<FakeSocketHandle>()
 
-        override suspend fun getInfo(config: ConnectionConfig): ServerInfo =
+        override suspend fun getInfo(config: ConnectionConfig, refresh: Boolean): ServerInfo =
             ServerInfo(
                 version = "0.3.0",
                 buildHash = if (config.host == "vm-a.ts.net") "a".repeat(40) else "b".repeat(40),

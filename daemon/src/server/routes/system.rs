@@ -9,24 +9,42 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::harnesses::install_startup_command;
 use crate::harnesses::models::get_agent_models;
 use crate::harnesses::usage::get_agent_usage;
 use crate::phone_bridge::DEFAULT_COMMAND_TIMEOUT_MS;
 use crate::protocol::{
-    AppCommandErrorResponse, AppCommandRequest, DaemonRollbackRequest, DaemonUpdateRequest,
-    DebugDumpUploadRequest, ErrorResponse, OkResponse, StartTraceRequest,
+    AgentKind, AppCommandErrorResponse, AppCommandRequest, DaemonRollbackRequest,
+    DaemonUpdateRequest, DebugDumpUploadRequest, ErrorResponse, OkResponse, ShellMode,
+    SingleTabResponse, StartTraceRequest, WsServerEvent,
 };
+use crate::store::StateStore;
 use crate::sys::config::traces_dir;
 use crate::sys::log::log_info;
 use crate::sys::trace;
 
-use super::super::auth::{error_status, json_status, parse_optional_json};
+use super::super::auth::{
+    error_status, json_status, parse_optional_json, reject_non_json_content_type,
+};
 use super::super::debug_dumps::{list_debug_dumps_async, save_debug_dump_async};
 use super::super::fs::list_directories_async;
 use super::super::{spawn_trace_sampler, start_trace_async, stop_trace_async, AppState, RequestId};
+use super::create_tab_error_response;
 
-pub(in crate::server) async fn get_info(State(st): State<Arc<AppState>>) -> Response {
-    json_status(StatusCode::OK, st.server_info().await)
+pub(in crate::server) async fn get_info(
+    State(st): State<Arc<AppState>>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = matches!(
+        params.get("refresh").map(String::as_str),
+        Some("1" | "true")
+    );
+    let info = if refresh {
+        st.server_info_refreshed().await
+    } else {
+        st.server_info().await
+    };
+    json_status(StatusCode::OK, info)
 }
 
 pub(in crate::server) async fn get_system_health(State(st): State<Arc<AppState>>) -> Response {
@@ -127,6 +145,47 @@ pub(in crate::server) async fn get_models(
 
 pub(in crate::server) async fn get_usage(AxumPath(agent): AxumPath<String>) -> Response {
     json_status(StatusCode::OK, get_agent_usage(&agent).await)
+}
+
+/// Opens a PTY terminal tab in the home folder that runs a coding-agent harness's official
+/// remote installer and then leaves an interactive shell.
+pub(in crate::server) async fn post_agent_install(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(agent): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
+    }
+    let Some(harness) = crate::harnesses::get(&agent) else {
+        return error_status(StatusCode::BAD_REQUEST, "Unknown or non-installable agent");
+    };
+    let title = format!("Install · {}", harness.label());
+    let resolved_cwd = match StateStore::resolve_new_tab_cwd_async(None).await {
+        Ok(cwd) => cwd,
+        Err(err) => return create_tab_error_response(err),
+    };
+    let startup_cmd = install_startup_command(harness);
+    let tab = {
+        let _ws_guard = st.store.lock_workspace_publish();
+        let tab = match st.store.create_tab_with_resolved_cwd(
+            AgentKind::SHELL,
+            Some(&title),
+            resolved_cwd,
+            None,
+            None,
+            None,
+            Some(ShellMode::Pty),
+        ) {
+            Ok(tab) => tab,
+            Err(err) => return create_tab_error_response(err),
+        };
+        st.pty.set_startup_command(&tab.id, &startup_cmd);
+        st.artifacts_cache.seed_empty(tab.id.clone());
+        st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+        tab
+    };
+    json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
 pub(in crate::server) async fn get_fs(Query(params): Query<HashMap<String, String>>) -> Response {
@@ -313,5 +372,149 @@ mod tests {
         assert!(!parsed2.truncated);
         assert_eq!(parsed2.total_count, 4);
         assert_eq!(parsed2.directories.len(), 4);
+    }
+
+    fn test_app_state(
+        tmp: &TempDirGuard,
+    ) -> (Arc<AppState>, Arc<std::sync::Mutex<Vec<WsServerEvent>>>) {
+        use crate::desktop::DesktopManager;
+        use crate::phone_bridge::PhoneBridge;
+        use crate::pty::PtyManager;
+        use crate::reminders::ReminderStore;
+        use crate::runner::{AgentRunner, BroadcastFn};
+        use crate::server::health::HostHealthMonitor;
+        use crate::server::info::ServerInfoProbeCache;
+        use crate::server::TabArtifactsCache;
+        use crate::update::UpdateManager;
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+
+        let store = StateStore::open_in(tmp.0.clone());
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+        let capture_broadcast: BroadcastFn = Arc::new(move |ev| {
+            events_sink.lock().unwrap().push(ev);
+        });
+        let runner = AgentRunner::new(store.clone(), capture_broadcast);
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            0,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: None,
+            store,
+            reminders: ReminderStore::load_in(tmp.0.clone(), &HashSet::new()),
+            phone_bridge: PhoneBridge::new(),
+            runner,
+            pty: PtyManager::new(),
+            desktop: DesktopManager::new(Arc::new(|_| {})),
+            host_health: HostHealthMonitor::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+        (state, events)
+    }
+
+    #[tokio::test]
+    async fn post_agent_install_opens_pty_tab_validates_agent_and_enforces_tab_limit() {
+        let tmp = TempDirGuard::new("agentsterm-route-agent-install");
+        let (state, _events) = test_app_state(&tmp);
+        let headers = HeaderMap::new();
+
+        // Unknown and shell agents are rejected with 400.
+        for bad in ["shell", "unknown", ""] {
+            let resp = post_agent_install(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath(bad.to_string()),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "agent={bad}");
+        }
+
+        // Valid harness creates a PTY shell tab titled "Install · <Label>".
+        let resp = post_agent_install(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath("claude".to_string()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let parsed: SingleTabResponse = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(parsed.tab.agent, AgentKind::shell());
+        assert_eq!(parsed.tab.shell_mode, Some(ShellMode::Pty));
+        assert_eq!(parsed.tab.title, "Install · Claude");
+
+        // Fill remaining tab slots up to MAX_OPEN_TABS and verify 409 Conflict.
+        for _ in 1..crate::store::MAX_OPEN_TABS {
+            state
+                .store
+                .create_tab("claude", None, None, None, None, None, None)
+                .expect("create tab");
+        }
+        let full =
+            post_agent_install(State(state.clone()), headers, AxumPath("codex".to_string())).await;
+        assert_eq!(full.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn get_info_includes_install_commands_and_supports_refresh_param() {
+        let tmp = TempDirGuard::new("agentsterm-route-info-refresh");
+        let (state, _events) = test_app_state(&tmp);
+
+        let mut params = HashMap::new();
+        params.insert("refresh".to_string(), "1".to_string());
+        let resp = get_info(State(state), Query(params)).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let info: crate::protocol::ServerInfo = serde_json::from_slice(&bytes).expect("json");
+        let claude = info
+            .agents
+            .iter()
+            .find(|a| a.agent_type == AgentKind::claude())
+            .expect("claude agent");
+        assert_eq!(
+            claude.install_command.as_deref(),
+            Some("curl -fsSL https://claude.ai/install.sh | bash")
+        );
+        let codex = info
+            .agents
+            .iter()
+            .find(|a| a.agent_type == AgentKind::codex())
+            .expect("codex agent");
+        assert_eq!(
+            codex.install_command.as_deref(),
+            Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh")
+        );
+        let agy = info
+            .agents
+            .iter()
+            .find(|a| a.agent_type == AgentKind::agy())
+            .expect("agy agent");
+        assert_eq!(
+            agy.install_command.as_deref(),
+            Some("curl -fsSL https://antigravity.google/cli/install.sh | bash")
+        );
+        let shell = info
+            .agents
+            .iter()
+            .find(|a| a.agent_type == AgentKind::shell())
+            .expect("shell agent");
+        assert_eq!(shell.install_command, None);
     }
 }

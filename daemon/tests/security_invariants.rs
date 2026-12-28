@@ -88,6 +88,11 @@ const ALL_ROUTES: &[RouteSpec] = &[
         kind: RouteKind::ReadOrDelete,
     },
     RouteSpec {
+        method: "POST",
+        pattern: "/api/agents/{agent}/install",
+        kind: RouteKind::JsonNoBody,
+    },
+    RouteSpec {
         method: "GET",
         pattern: "/api/fs",
         kind: RouteKind::ReadOrDelete,

@@ -1682,7 +1682,7 @@ internal class FakeViewModelApiClient(
         return onDesktopRequest()
     }
 
-    override suspend fun getInfo(config: ConnectionConfig): ServerInfo {
+    override suspend fun getInfo(config: ConnectionConfig, refresh: Boolean): ServerInfo {
         nextGetInfoError?.let { throw it }
         return ServerInfo(version = "0.3.0", hostname = config.host)
     }

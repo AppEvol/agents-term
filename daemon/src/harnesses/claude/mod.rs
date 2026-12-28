@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::models::LiveModelSource;
 use super::turn::{PreparedTurn, TurnRequest};
-use super::{BoxFuture, Harness, ModelList, OutputStream};
+use super::{BoxFuture, Harness, HarnessInstallSpec, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
 mod background;
@@ -73,5 +73,13 @@ impl Harness for Claude {
 
     fn sign_in_command(&self) -> &'static str {
         sign_in::COMMAND
+    }
+
+    fn install_spec(&self) -> HarnessInstallSpec {
+        HarnessInstallSpec {
+            display_command: "curl -fsSL https://claude.ai/install.sh | bash",
+            script_url: "https://claude.ai/install.sh",
+            shell: "bash",
+        }
     }
 }

@@ -426,7 +426,7 @@ private class RecordingApiClient(
     var initialActiveTabId: String? = null
     var sendAttempts = 0
 
-    override suspend fun getInfo(config: ConnectionConfig): ServerInfo =
+    override suspend fun getInfo(config: ConnectionConfig, refresh: Boolean): ServerInfo =
         ServerInfo(hostname = "test-vm", version = "0.6.0", protocolVersion = 1)
 
     override suspend fun getTabMessages(

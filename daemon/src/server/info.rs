@@ -33,6 +33,7 @@ pub struct AgentSpec {
     pub label: &'static str,
     pub description: &'static str,
     pub binary: &'static str,
+    pub install_command: Option<&'static str>,
 }
 
 /// The shell agent; coding-agent harnesses come from [`crate::harnesses`].
@@ -42,6 +43,7 @@ const SHELL_SPEC: AgentSpec = AgentSpec {
     label: "Shell",
     description: "Persistent bash (keeps directory, env vars, and stdin)",
     binary: "bash",
+    install_command: None,
 };
 
 /// Every agent the app can open, harnesses first and the shell last.
@@ -54,6 +56,7 @@ pub fn agent_specs() -> Vec<AgentSpec> {
             label: h.label(),
             description: h.description(),
             binary: h.binary(),
+            install_command: Some(h.install_spec().display_command),
         })
         .chain(std::iter::once(SHELL_SPEC))
         .collect()
@@ -67,6 +70,7 @@ pub struct ResolvedAgentBinary {
     pub description: &'static str,
     pub binary: &'static str,
     pub binary_path: Option<String>,
+    pub install_command: Option<&'static str>,
 }
 
 pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
@@ -105,6 +109,7 @@ pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
                 description: spec.description,
                 binary,
                 binary_path,
+                install_command: spec.install_command,
             }
         })
         .collect()
@@ -128,6 +133,7 @@ fn available_agents_from_binaries(binaries: &[ResolvedAgentBinary]) -> Vec<Avail
                 binary: spec.binary.to_string(),
                 available,
                 binary_path: spec.binary_path.clone(),
+                install_command: spec.install_command.map(str::to_string),
                 default_model: discovered.default_model,
                 models: discovered.models,
             }
@@ -214,6 +220,53 @@ impl ServerInfoProbeCache {
                 gist_publish_available: gist_publish_available(false),
             }
         })
+    }
+
+    /// Re-probes agent binaries immediately without waiting for the cache TTL. Reuses cached
+    /// tailscale/gist probes when still fresh, or runs a full probe if the cache is cold.
+    pub fn refresh_agent_binaries(&self) -> CachedServerProbes {
+        self.refresh_agent_binaries_with(ProbeEnvKey::current(), probe_agent_binaries, || {
+            CachedServerProbes {
+                tailscale_ip: detect_tailscale_ip(false),
+                agent_binaries: probe_agent_binaries(),
+                gist_publish_available: gist_publish_available(false),
+            }
+        })
+    }
+
+    fn refresh_agent_binaries_with(
+        &self,
+        env_key: ProbeEnvKey,
+        probe_agents: impl FnOnce() -> Vec<ResolvedAgentBinary>,
+        full_probe: impl FnOnce() -> CachedServerProbes,
+    ) -> CachedServerProbes {
+        let _probe_guard = lock_or_recover(&self.probe_lock);
+        let existing = self.get_fresh_for(&env_key);
+        if let Some(mut cached) = existing {
+            let generation = lock_or_recover(&self.inner).generation;
+            let _span = trace::span("server_info.refresh_agents");
+            cached.agent_binaries = probe_agents();
+            let mut guard = lock_or_recover(&self.inner);
+            if guard.generation == generation {
+                guard.entry = Some(CachedProbesEntry {
+                    fetched_at: Instant::now(),
+                    env_key,
+                    probes: cached.clone(),
+                });
+            }
+            return cached;
+        }
+        let generation = lock_or_recover(&self.inner).generation;
+        let probes = full_probe();
+        let mut guard = lock_or_recover(&self.inner);
+        if guard.generation == generation {
+            guard.entry = Some(CachedProbesEntry {
+                fetched_at: Instant::now(),
+                env_key,
+                probes: probes.clone(),
+            });
+        }
+        probes
     }
 
     pub fn get_or_probe_with(
@@ -408,6 +461,78 @@ mod tests {
         assert!(
             cache.get_fresh_for(&env_key).is_none(),
             "in-flight probe result must not repopulate cache after invalidation"
+        );
+    }
+
+    #[test]
+    fn refresh_agent_binaries_updates_agents_without_rerunning_full_probe_when_warm() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = ServerInfoProbeCache::new(Duration::from_secs(30));
+        let env_key = ProbeEnvKey {
+            path: "/usr/bin:/bin".to_string(),
+            home: "/tmp/home-refresh".to_string(),
+            agents_term_home: String::new(),
+        };
+        let full_calls = AtomicUsize::new(0);
+        let agent_calls = AtomicUsize::new(0);
+        let make_agent = |path: Option<&str>| {
+            vec![ResolvedAgentBinary {
+                kind: "claude",
+                name: "Claude Code",
+                label: "Claude",
+                description: "Claude CLI",
+                binary: "claude",
+                binary_path: path.map(str::to_string),
+                install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            }]
+        };
+
+        // Cold cache: refresh runs full probe.
+        let cold = cache.refresh_agent_binaries_with(
+            env_key.clone(),
+            || {
+                agent_calls.fetch_add(1, Ordering::SeqCst);
+                make_agent(Some("/home/dev/.local/bin/claude"))
+            },
+            || {
+                full_calls.fetch_add(1, Ordering::SeqCst);
+                CachedServerProbes {
+                    tailscale_ip: Some("100.64.0.7".to_string()),
+                    agent_binaries: make_agent(None),
+                    gist_publish_available: true,
+                }
+            },
+        );
+        assert_eq!(full_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(agent_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(cold.agent_binaries[0].binary_path, None);
+
+        // Warm cache: refresh re-probes only agent binaries and keeps tailscale/gist probes.
+        let warm = cache.refresh_agent_binaries_with(
+            env_key.clone(),
+            || {
+                agent_calls.fetch_add(1, Ordering::SeqCst);
+                make_agent(Some("/home/dev/.local/bin/claude"))
+            },
+            || {
+                full_calls.fetch_add(1, Ordering::SeqCst);
+                unreachable!("warm refresh should not re-run full probe");
+            },
+        );
+        assert_eq!(full_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(agent_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(warm.tailscale_ip.as_deref(), Some("100.64.0.7"));
+        assert!(warm.gist_publish_available);
+        assert_eq!(
+            warm.agent_binaries[0].binary_path.as_deref(),
+            Some("/home/dev/.local/bin/claude")
+        );
+        assert_eq!(
+            cache.get_fresh_for(&env_key).unwrap().agent_binaries[0]
+                .binary_path
+                .as_deref(),
+            Some("/home/dev/.local/bin/claude")
         );
     }
 }

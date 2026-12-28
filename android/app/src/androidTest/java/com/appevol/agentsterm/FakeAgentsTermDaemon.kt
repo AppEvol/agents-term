@@ -374,6 +374,8 @@ class FakeAgentsTermDaemon(
                         description = "Antigravity CLI",
                         binary = "agy",
                         available = true,
+                        installCommand =
+                            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
                         defaultModel = "gemini-4-neon-high",
                         models =
                             listOf(
@@ -396,6 +398,7 @@ class FakeAgentsTermDaemon(
                         description = "Claude CLI",
                         binary = "claude",
                         available = true,
+                        installCommand = "curl -fsSL https://claude.ai/install.sh | bash",
                         defaultModel = null,
                         models =
                             listOf(
@@ -423,6 +426,7 @@ class FakeAgentsTermDaemon(
                         description = "Codex CLI",
                         binary = "codex",
                         available = true,
+                        installCommand = "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
                         defaultModel = "gpt-6-astra",
                         models =
                             listOf(
@@ -598,6 +602,7 @@ class FakeAgentsTermDaemon(
             ?: extraRoutes.handleCoreExtraRoute(method, path, request)
             ?: handleAgentModelsRoute(method, path)
             ?: handleAgentUsageRoute(method, path)
+            ?: handleAgentInstallRoute(method, path)
             ?: handleTabsCollectionRoute(method, path, request)
             ?: handleClosedTabsRoute(method, path)
             ?: handleToolCallRoute(method, path)
@@ -698,6 +703,42 @@ class FakeAgentsTermDaemon(
                 models = found?.models.orEmpty(),
             )
         return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleAgentInstallRoute(method: String, path: String): MockResponse? {
+        val match = Regex("^/api/agents/([^/]+)/install$").matchEntire(path) ?: return null
+        if (method != "POST") return jsonResponse(405, """{"error":"Method not allowed"}""")
+        val agentType = AgentKind.fromWireValue(match.groupValues[1])
+        val label =
+            when (agentType) {
+                AgentKind.Agy -> "Antigravity"
+                AgentKind.Claude -> "Claude"
+                AgentKind.Codex -> "Codex"
+                AgentKind.Shell,
+                is AgentKind.Other ->
+                    return jsonResponse(400, """{"error":"Unknown or non-installable agent"}""")
+            }
+        val now = System.currentTimeMillis()
+        val installTab =
+            TabRecord(
+                id = "tab_${tabCounter.incrementAndGet()}",
+                title = "Install · $label",
+                agent = AgentKind.Shell,
+                cwd = serverInfo.defaultCwd,
+                shellMode = ShellMode.PTY,
+                status = TabStatus.IDLE,
+                createdAt = now,
+                updatedAt = now,
+            )
+        synchronized(lock) {
+            if (tabs.size >= MAX_OPEN_TABS) {
+                return jsonResponse(409, """{"error":"Open tab limit reached"}""")
+            }
+            tabs.add(installTab)
+            messagesByTab[installTab.id] = mutableListOf()
+        }
+        broadcast(WsServerEvent.TabCreated(tab = installTab))
+        return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(installTab)))
     }
 
     private fun handleTabsCollectionRoute(

@@ -36,6 +36,9 @@ pub struct AvailableAgentInfo {
     pub available: bool,
     #[serde(default)]
     pub binary_path: Option<String>,
+    /// Official shell command to install this harness when missing (`None` for shell or older daemons).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_command: Option<String>,
     #[serde(default)]
     pub default_model: Option<String>,
     #[serde(default)]
