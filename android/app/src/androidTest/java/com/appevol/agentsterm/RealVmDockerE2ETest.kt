@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -201,11 +202,11 @@ class RealVmDockerE2ETest {
             .onNodeWithTag("pty_terminal_canvas")
             .performSemanticsAction(SemanticsActions.PasteText)
         composeRule.waitForIdle()
-        InstrumentationRegistry.getInstrumentation()
-            .uiAutomation
-            .executeShellCommand("input keyevent 66")
-            .close()
-        closeSoftKeyboard()
+        val pfd =
+            InstrumentationRegistry.getInstrumentation()
+                .uiAutomation
+                .executeShellCommand("input keyevent 66")
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
     }
 
     private fun waitForPtyText(expected: String, timeoutMs: Long = 20_000L) {
@@ -222,6 +223,7 @@ class RealVmDockerE2ETest {
         createPtyShellTab("Real Shell")
         runPtyCommand("echo REAL_DOCKER_SHELL_\$(uname -s)")
         waitForPtyText("REAL_DOCKER_SHELL_Linux", timeoutMs = 20_000L)
+        closeSoftKeyboard()
 
         // 2. Real Claude runner executing the deterministic fake CLI inside Docker.
         createTab("claude", "Real Claude")
