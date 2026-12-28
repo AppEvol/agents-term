@@ -1158,4 +1158,141 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("new_tab_dir_filter_input").assertDoesNotExist()
         composeRule.onNodeWithTag("new_tab_dir_chip_beta").assertIsDisplayed()
     }
+
+    @Test
+    fun selectingMissingHarnessShowsInstallCardAndTriggersInstallAndRecheck() {
+        var agentsState by
+            mutableStateOf(
+                listOf(
+                    AvailableAgentInfo(
+                        type = AgentKind.Agy,
+                        name = "Antigravity",
+                        label = "Antigravity",
+                        description = "Antigravity CLI",
+                        binary = "agy",
+                        available = true,
+                        installCommand =
+                            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                    ),
+                    AvailableAgentInfo(
+                        type = AgentKind.Claude,
+                        name = "Claude Code",
+                        label = "Claude",
+                        description = "Claude CLI",
+                        binary = "claude",
+                        available = false,
+                        installCommand = "curl -fsSL https://claude.ai/install.sh | bash",
+                    ),
+                    AvailableAgentInfo(
+                        type = AgentKind.Shell,
+                        name = "Shell",
+                        label = "Shell",
+                        description = "Persistent bash",
+                        binary = "bash",
+                        available = true,
+                    ),
+                ),
+            )
+        var installedAgent: AgentKind? = null
+        var recheckCount = 0
+        var createCount = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = agentsState,
+                    defaultCwd = "/home/ned",
+                    canCreateTab = true,
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> createCount++ },
+                    onInstallAgent = { installedAgent = it },
+                    onRecheckAgents = { recheckCount++ },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Initial selection picks the first available agent (agy), not the missing one.
+        composeRule.onNodeWithTag("new_tab_missing_harness_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("create_tab_button").assertTextEquals("Create Tab")
+
+        // Selecting the missing Claude harness swaps to the install card and Install CTA.
+        composeRule.onNodeWithTag("agent_option_claude").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_missing_harness_card").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("new_tab_install_command")
+            .assertIsDisplayed()
+            .assertTextEquals("curl -fsSL https://claude.ai/install.sh | bash")
+        composeRule.onNodeWithTag("new_tab_name_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("new_tab_model_default").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("new_tab_recheck_agents_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, recheckCount)
+
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .assertIsEnabled()
+            .assertTextEquals("Install Claude Code")
+            .performClick()
+        assertEquals(AgentKind.Claude, installedAgent)
+        assertEquals(0, createCount)
+
+        // Once re-check discovers the binary, normal tab creation controls reappear in place.
+        agentsState = agentsState.map {
+            if (it.type == AgentKind.Claude) it.copy(available = true) else it
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_tab_missing_harness_card").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .assertIsEnabled()
+            .assertTextEquals("Create Tab")
+    }
+
+    @Test
+    fun missingHarnessWithoutInstallCommandDisablesInstallButtonForOlderDaemon() {
+        val olderDaemonAgents =
+            listOf(
+                AvailableAgentInfo(
+                    type = AgentKind.Codex,
+                    name = "Codex",
+                    label = "Codex",
+                    description = "Codex CLI",
+                    binary = "codex",
+                    available = false,
+                    installCommand = null,
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = olderDaemonAgents,
+                    defaultCwd = "/home/ned",
+                    canCreateTab = true,
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onInstallAgent = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_missing_harness_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_tab_install_command").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .assertIsNotEnabled()
+            .assertTextEquals("Install Codex")
+    }
 }

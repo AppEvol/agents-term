@@ -200,7 +200,10 @@ class VmSwitcherAndConnectUiTest {
         val gateA = CompletableDeferred<ServerInfo>()
         val fakeApi =
             object : AgentsTermApiClient() {
-                override suspend fun getInfo(config: ConnectionConfig): ServerInfo =
+                override suspend fun getInfo(
+                    config: ConnectionConfig,
+                    refresh: Boolean,
+                ): ServerInfo =
                     if (config.host == towerVm.host) {
                         gateA.await()
                     } else {

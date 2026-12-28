@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::models::LiveModelSource;
 use super::turn::{PreparedTurn, TurnRequest};
-use super::{BoxFuture, Harness, ModelList, OutputStream};
+use super::{BoxFuture, Harness, HarnessInstallSpec, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
 mod models;
@@ -64,5 +64,13 @@ impl Harness for Codex {
 
     fn sign_in_command(&self) -> &'static str {
         sign_in::COMMAND
+    }
+
+    fn install_spec(&self) -> HarnessInstallSpec {
+        HarnessInstallSpec {
+            display_command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            script_url: "https://chatgpt.com/codex/install.sh",
+            shell: "sh",
+        }
     }
 }

@@ -140,7 +140,10 @@ internal fun WorkspaceModalHost(
                 (modal as? WorkspaceModal.ForkTabWithNotes)?.preselectedNoteIds.orEmpty()
             val createTabError by viewModel.createTabError.collectAsStateWithLifecycle()
             val isCreatingTab by viewModel.isCreatingTab.collectAsStateWithLifecycle()
+            val isRefreshingAgents by
+                viewModel.newTabController.isRefreshingAgents.collectAsStateWithLifecycle()
             val notes by viewModel.reminders.notes.collectAsStateWithLifecycle()
+            LaunchedEffect(modal) { viewModel.newTabController.refreshAgents() }
             val tabTitlesById = remember(state.tabs) { state.tabs.associate { it.id to it.title } }
             val defaultCwd =
                 resolvePreferredNewTabCwd(
@@ -256,6 +259,21 @@ internal fun WorkspaceModalHost(
                         )
                     }
                 }
+            val onInstallAgent =
+                remember(viewModel, dismissRequestedState) {
+                    { agent: AgentKind ->
+                        viewModel.newTabController.installAgent(
+                            agent = agent,
+                            onOpened = {
+                                viewModel.notesNav.exitNotes()
+                                viewModel.newTabController.clearError()
+                                dismissRequestedState.value = true
+                            },
+                        )
+                    }
+                }
+            val onRecheckAgents =
+                remember(viewModel) { { viewModel.newTabController.refreshAgents() } }
             NewTabSheet(
                 throughput = state.throughput,
                 agents = state.serverInfo?.agents.orEmpty(),
@@ -263,6 +281,7 @@ internal fun WorkspaceModalHost(
                 initialFsListing = initialFsListing,
                 createError = createTabError,
                 isCreating = isCreatingTab,
+                isRefreshingAgents = isRefreshingAgents,
                 dismissRequested = dismissRequestedState.value,
                 availableNotes = notes,
                 tabTitlesById = tabTitlesById,
@@ -275,6 +294,8 @@ internal fun WorkspaceModalHost(
                 onDismiss = onDismissNewTab,
                 onCreate = onCreate,
                 onCreateWithNotes = onCreateWithNotes,
+                onInstallAgent = onInstallAgent,
+                onRecheckAgents = onRecheckAgents,
             )
         }
 

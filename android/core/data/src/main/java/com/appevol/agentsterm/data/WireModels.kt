@@ -213,6 +213,11 @@ data class AvailableAgentInfo(
     val binary: String = "",
     val available: Boolean = true,
     val binaryPath: String? = null,
+    /**
+     * Official shell command to install this harness when missing (`None` for shell or older
+     * daemons).
+     */
+    val installCommand: String? = null,
     val defaultModel: String? = null,
     val models: List<AgentModelOption> = emptyList(),
 )

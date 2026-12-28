@@ -600,6 +600,7 @@
           "binaryPath": "/usr/local/bin/claude",
           "defaultModel": "sonnet",
           "description": "Claude Code CLI",
+          "installCommand": "curl -fsSL https://claude.ai/install.sh | bash",
           "label": "Claude",
           "models": [
             {

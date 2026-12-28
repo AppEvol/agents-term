@@ -1391,6 +1391,51 @@ class AgentsTermRepository(
             .onFailure { err -> showBanner(err.message ?: "Failed to open the sign-in terminal") }
     }
 
+    /**
+     * Refreshes [ServerInfo] from the daemon (re-probing installed agent binaries when requested).
+     */
+    suspend fun refreshServerInfo(refreshAgents: Boolean = true): Result<ServerInfo> =
+        withValidConfig { cfg ->
+            val info = api.getInfo(cfg, refresh = refreshAgents)
+            store.updateChrome { cur ->
+                if (cur.config == cfg) cur.copy(serverInfo = info) else cur
+            }
+            info
+        }
+
+    /** Opens and selects a terminal tab that runs the official remote installer for [agent]. */
+    suspend fun openInstallHarnessTab(
+        agent: AgentKind,
+        showErrorBanner: Boolean = false,
+    ): Result<TabRecord> = createTabMutex.withLock {
+        val chrome = store.chromeState.value
+        val cfg = chrome.config
+        debugRecorder?.record(
+            "ui",
+            "install_harness_tab",
+            "Opening install terminal for agent=${agent.wireValue}",
+        )
+        runCatchingCancellable {
+            check(chrome.canCreateTab) {
+                "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
+            }
+            val tab = api.openInstallHarnessTab(cfg, agent)
+            settings.saveLastTabId(cfg.host, cfg.port, tab.id)
+            tabMessageSync.markSyncedAndUpdate(
+                tabId = tab.id,
+                seq = tab.seq,
+            ) { targetStore ->
+                targetStore.applyTabCreated(tab, resolvedCwd = null, markSynced = true)
+            }
+            tab
+        }
+            .onFailure { err ->
+                if (showErrorBanner) {
+                    showBanner(err.message ?: "Failed to open the installer terminal")
+                }
+            }
+    }
+
     suspend fun updateTab(
         tabId: String,
         request: UpdateTabRequest,

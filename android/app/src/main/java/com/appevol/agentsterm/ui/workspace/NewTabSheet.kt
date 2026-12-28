@@ -115,6 +115,7 @@ fun NewTabSheet(
     initialFsListing: FsListResponse? = null,
     createError: String? = null,
     isCreating: Boolean = false,
+    isRefreshingAgents: Boolean = false,
     dismissRequested: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
     availableNotes: List<ReminderNote> = emptyList(),
@@ -132,6 +133,8 @@ fun NewTabSheet(
             attachedNoteIds: List<String>,
         ) -> Unit)? =
         null,
+    onInstallAgent: ((AgentKind) -> Unit)? = null,
+    onRecheckAgents: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
@@ -174,10 +177,13 @@ fun NewTabSheet(
             initialFsListing = initialFsListing,
             createError = createError,
             isCreating = isCreating || dismissRequested,
+            isRefreshingAgents = isRefreshingAgents,
             availableNotes = availableNotes,
             tabTitlesById = tabTitlesById,
             preselectedNoteIds = preselectedNoteIds,
             onCreateWithNotes = onCreateWithNotes,
+            onInstallAgent = onInstallAgent,
+            onRecheckAgents = onRecheckAgents,
         )
     }
 }
@@ -206,6 +212,7 @@ internal fun NewTabSheetContent(
     initialFsListing: FsListResponse? = null,
     createError: String? = null,
     isCreating: Boolean = false,
+    isRefreshingAgents: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
     availableNotes: List<ReminderNote> = emptyList(),
     tabTitlesById: Map<String, String> = emptyMap(),
@@ -222,6 +229,8 @@ internal fun NewTabSheetContent(
             attachedNoteIds: List<String>,
         ) -> Unit)? =
         null,
+    onInstallAgent: ((AgentKind) -> Unit)? = null,
+    onRecheckAgents: (() -> Unit)? = null,
 ) {
     var selectedAgent by remember {
         mutableStateOf(agents.firstOrNull { it.available }?.type ?: agents.firstOrNull()?.type)
@@ -256,8 +265,14 @@ internal fun NewTabSheetContent(
 
     val listState = rememberLazyListState()
 
+    val selectedAgentInfo = agents.firstOrNull { it.type == selectedAgent }
     val isShellSelected = selectedAgent?.isShell == true
     val isPtySelected = isShellSelected && selectedShellMode == ShellMode.PTY
+    val isMissingHarnessSelected =
+        selectedAgentInfo != null && !selectedAgentInfo.type.isShell && !selectedAgentInfo.available
+    val isAvailableCodingAgent = !isShellSelected && !isMissingHarnessSelected
+    val missingHarnessInstallCommand =
+        selectedAgentInfo?.installCommand?.trim()?.takeIf { it.isNotEmpty() }
 
     fun submitCreateTab() {
         val agent = selectedAgent ?: return
@@ -516,8 +531,20 @@ internal fun NewTabSheetContent(
                 }
             }
 
+            // Missing harness install card (shown instead of tab creation fields)
+            if (isMissingHarnessSelected && selectedAgentInfo != null) {
+                item(key = "missing_harness_install", contentType = "missing_harness_install") {
+                    MissingHarnessInstallCard(
+                        agent = selectedAgentInfo,
+                        installCommand = missingHarnessInstallCommand,
+                        isRefreshingAgents = isRefreshingAgents,
+                        onRecheckAgents = onRecheckAgents,
+                    )
+                }
+            }
+
             // Working directory browser on VM (PTY terminals always start in the home folder)
-            if (!isPtySelected) {
+            if (!isPtySelected && !isMissingHarnessSelected) {
                 item(key = "cwd_browser", contentType = "cwd_browser") {
                     VmDirectoryBrowserSection(
                         state = directoryBrowserState,
@@ -531,7 +558,7 @@ internal fun NewTabSheetContent(
 
             // Model selector (coding agents only)
             val activeAgent = selectedAgent
-            if (activeAgent != null && !activeAgent.isShell) {
+            if (activeAgent != null && !activeAgent.isShell && !isMissingHarnessSelected) {
                 item(key = "model_selector", contentType = "model_selector") {
                     val (availableModels, defaultModel) =
                         remember(activeAgent, agents) {
@@ -592,7 +619,7 @@ internal fun NewTabSheetContent(
             }
 
             // Permission mode (coding agents only)
-            if (!isShellSelected) {
+            if (!isShellSelected && !isMissingHarnessSelected) {
                 item(key = "permission_mode", contentType = "permission_mode") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -628,7 +655,7 @@ internal fun NewTabSheetContent(
             }
 
             // System prompt (coding agents only)
-            if (!isShellSelected) {
+            if (!isShellSelected && !isMissingHarnessSelected) {
                 item(key = "system_prompt", contentType = "system_prompt") {
                     val activeDefaultSystemPrompt = defaultSystemPromptForMode(permissionMode)
                     val trimmedPrompt = systemPromptText.trim()
@@ -777,7 +804,8 @@ internal fun NewTabSheetContent(
             }
 
             // Optional attached notes (coding agents only)
-            if (!isShellSelected && (availableNotes.isNotEmpty() || selectedNoteIds.isNotEmpty())) {
+            val hasNotesToAttach = availableNotes.isNotEmpty() || selectedNoteIds.isNotEmpty()
+            if (isAvailableCodingAgent && hasNotesToAttach) {
                 item(key = "attached_notes", contentType = "attached_notes") {
                     val selectedNotes =
                         remember(availableNotes, selectedNoteIds) {
@@ -791,18 +819,20 @@ internal fun NewTabSheetContent(
                 }
             }
 
-            item(key = "tab_name", contentType = "tab_name") {
-                ThemedTextField(
-                    value = customTitle,
-                    onValueChange = { customTitle = it },
-                    label = { Text(stringResource(R.string.new_tab_name_label)) },
-                    placeholder = { Text(stringResource(R.string.new_tab_name_placeholder)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submitCreateTab() }),
-                    modifier = Modifier.fillMaxWidth().testTag("new_tab_name_input"),
-                    shape = themedCorner(12.dp),
-                )
+            if (!isMissingHarnessSelected) {
+                item(key = "tab_name", contentType = "tab_name") {
+                    ThemedTextField(
+                        value = customTitle,
+                        onValueChange = { customTitle = it },
+                        label = { Text(stringResource(R.string.new_tab_name_label)) },
+                        placeholder = { Text(stringResource(R.string.new_tab_name_placeholder)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submitCreateTab() }),
+                        modifier = Modifier.fillMaxWidth().testTag("new_tab_name_input"),
+                        shape = themedCorner(12.dp),
+                    )
+                }
             }
         }
 
@@ -842,18 +872,45 @@ internal fun NewTabSheetContent(
                 }
             }
 
+            val canInstallMissingHarness =
+                isMissingHarnessSelected &&
+                    canCreateTab &&
+                    !isCreating &&
+                    missingHarnessInstallCommand != null &&
+                    onInstallAgent != null
             ThemedButton(
-                onClick = ::submitCreateTab,
-                enabled = canCreateTab && !isCreating && selectedAgent != null,
+                onClick = {
+                    if (isMissingHarnessSelected && selectedAgentInfo != null) {
+                        if (canInstallMissingHarness) {
+                            onInstallAgent?.invoke(selectedAgentInfo.type)
+                        }
+                    } else {
+                        submitCreateTab()
+                    }
+                },
+                enabled =
+                    if (isMissingHarnessSelected) {
+                        canInstallMissingHarness
+                    } else {
+                        canCreateTab && !isCreating && selectedAgent != null
+                    },
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("create_tab_button"),
                 shape = themedCorner(14.dp),
             ) {
                 Text(
                     text =
-                        if (isCreating) {
-                            stringResource(R.string.new_tab_creating_button)
-                        } else {
-                            newTabButtonLabel(canCreateTab, R.string.new_tab_create_button)
+                        when {
+                            isMissingHarnessSelected && isCreating ->
+                                stringResource(R.string.new_tab_installing_button)
+                            isMissingHarnessSelected && !canCreateTab ->
+                                stringResource(R.string.tab_limit_reached, MAX_OPEN_TABS)
+                            isMissingHarnessSelected && selectedAgentInfo != null ->
+                                stringResource(
+                                    R.string.new_tab_install_button,
+                                    selectedAgentInfo.name,
+                                )
+                            isCreating -> stringResource(R.string.new_tab_creating_button)
+                            else -> newTabButtonLabel(canCreateTab, R.string.new_tab_create_button)
                         },
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -861,7 +918,7 @@ internal fun NewTabSheetContent(
         }
     }
 
-    if (showNotePicker && !isShellSelected) {
+    if (showNotePicker && !isShellSelected && !isMissingHarnessSelected) {
         NotePickerSheet(
             notes = availableNotes,
             initialSelectedIds = selectedNoteIds,
@@ -873,5 +930,110 @@ internal fun NewTabSheetContent(
             },
             onDismiss = { showNotePicker = false },
         )
+    }
+}
+
+@Composable
+private fun MissingHarnessInstallCard(
+    agent: AvailableAgentInfo,
+    installCommand: String?,
+    isRefreshingAgents: Boolean,
+    onRecheckAgents: (() -> Unit)?,
+) {
+    Surface(
+        shape = themedCorner(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("new_tab_missing_harness_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = AppIcons.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.new_tab_missing_agent_title, agent.name),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (installCommand != null) {
+                                stringResource(
+                                    R.string.new_tab_missing_agent_body,
+                                    agent.name,
+                                    agent.binary,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.new_tab_missing_agent_update_daemon_body,
+                                    agent.name,
+                                    agent.binary,
+                                )
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (installCommand != null) {
+                Surface(
+                    shape = themedCorner(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = installCommand,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = MonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier =
+                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("new_tab_install_command"),
+                    )
+                }
+            }
+
+            if (onRecheckAgents != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    ThemedTextButton(
+                        onClick = onRecheckAgents,
+                        enabled = !isRefreshingAgents,
+                        modifier = Modifier.testTag("new_tab_recheck_agents_button"),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text =
+                                if (isRefreshingAgents) {
+                                    stringResource(R.string.new_tab_rechecking_agents)
+                                } else {
+                                    stringResource(R.string.new_tab_recheck_agents)
+                                },
+                        )
+                    }
+                }
+            }
+        }
     }
 }

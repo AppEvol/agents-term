@@ -180,6 +180,13 @@
     <string name="new_tab_name_placeholder">Auto-named from first prompt</string>
     <string name="new_tab_create_button">Create Tab</string>
     <string name="new_tab_creating_button">Creating…</string>
+    <string name="new_tab_missing_agent_title">%1$s is not installed</string>
+    <string name="new_tab_missing_agent_body">%1$s (%2$s) was not found on PATH on this VM. Installing opens a terminal tab running the official installer below into ~/.local/bin and leaves the shell ready so you can sign in afterward.</string>
+    <string name="new_tab_missing_agent_update_daemon_body">%1$s (%2$s) was not found on PATH on this VM. Update the VM daemon to install harnesses from the app, or install it manually in a Shell tab.</string>
+    <string name="new_tab_install_button">Install %1$s</string>
+    <string name="new_tab_installing_button">Opening installer…</string>
+    <string name="new_tab_recheck_agents">Re-check</string>
+    <string name="new_tab_rechecking_agents">Checking…</string>
     <string name="status_connected_to">Connected to %1$s</string>
     <string name="status_connecting_to">Connecting to %1$s…</string>
     <string name="status_disconnected_default">Disconnected — check Tailscale</string>

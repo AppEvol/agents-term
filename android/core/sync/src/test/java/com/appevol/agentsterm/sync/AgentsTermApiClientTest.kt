@@ -10,6 +10,7 @@ import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendStdinRequest
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.debug.DebugRecorder
@@ -262,6 +263,40 @@ class AgentsTermApiClientTest {
             runBlocking { api.deleteTab(config, "tab_bad") }
         }
         Unit
+    }
+
+    @Test
+    fun getInfoRefreshAndOpenInstallHarnessTabSendExpectedRequests() = runBlocking {
+        val api = AgentsTermApiClient()
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"version":"0.7.0","hostname":"vm","agents":[{"type":"codex","name":"Codex","label":"Codex","binary":"codex","available":false,"installCommand":"curl -fsSL https://chatgpt.com/codex/install.sh | sh"}]}""",
+                ),
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"tab":{"id":"tab_inst","title":"Install · Codex","agent":"shell","cwd":"/home/dev","shellMode":"pty"}}""",
+                ),
+        )
+
+        val info = api.getInfo(config, refresh = true)
+        val infoReq = server.takeRequest()
+        assertEquals("GET", infoReq.method)
+        assertEquals("/api/info?refresh=1", infoReq.path)
+        assertEquals(
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            info.agents.single().installCommand,
+        )
+
+        val tab = api.openInstallHarnessTab(config, AgentKind.Codex)
+        val installReq = server.takeRequest()
+        assertEquals("POST", installReq.method)
+        assertEquals("/api/agents/codex/install", installReq.path)
+        assertEquals("tab_inst", tab.id)
+        assertEquals(AgentKind.Shell, tab.agent)
+        assertEquals(ShellMode.PTY, tab.shellMode)
     }
 
     @Test

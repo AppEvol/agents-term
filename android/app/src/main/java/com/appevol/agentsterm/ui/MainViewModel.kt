@@ -1013,6 +1013,9 @@ class NewTabController(
     private val _isCreating = MutableStateFlow(false)
     val isCreating: StateFlow<Boolean> = _isCreating.asStateFlow()
 
+    private val _isRefreshingAgents = MutableStateFlow(false)
+    val isRefreshingAgents: StateFlow<Boolean> = _isRefreshingAgents.asStateFlow()
+
     private val directoryCacheLock = Any()
     private var directoryCacheEndpoint: Pair<String, Int>? = null
     private val directoryCache =
@@ -1025,6 +1028,41 @@ class NewTabController(
     /** Opens a terminal tab that signs in to [tabId]'s agent. */
     fun openSignInTab(tabId: String) {
         scope.launch { repo.openSignInTab(tabId) }
+    }
+
+    /** Re-probes installed coding-agent binaries on the VM and updates [ServerInfo]. */
+    fun refreshAgents() {
+        if (_isRefreshingAgents.value) return
+        scope.launch {
+            _isRefreshingAgents.value = true
+            try {
+                repo.refreshServerInfo(refreshAgents = true)
+            } finally {
+                _isRefreshingAgents.value = false
+            }
+        }
+    }
+
+    /** Opens a terminal tab running the official remote installer for [agent]. */
+    fun installAgent(agent: AgentKind, onOpened: () -> Unit = {}) {
+        if (_isCreating.value) return
+        scope.launch {
+            _isCreating.value = true
+            _error.value = null
+            try {
+                repo
+                    .openInstallHarnessTab(agent)
+                    .onSuccess {
+                        _error.value = null
+                        onOpened()
+                    }
+                    .onFailure { err ->
+                        _error.value = err.message ?: "Failed to open the installer terminal"
+                    }
+            } finally {
+                _isCreating.value = false
+            }
+        }
     }
 
     suspend fun updateTabCwd(tabId: String, cwd: String): Result<TabRecord> =

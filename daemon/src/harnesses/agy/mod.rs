@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::turn::{PreparedTurn, TurnRequest};
-use super::{BoxFuture, Harness, ModelList, OutputStream};
+use super::{BoxFuture, Harness, HarnessInstallSpec, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
 mod dbus;
@@ -60,5 +60,13 @@ impl Harness for Agy {
 
     fn sign_in_command(&self) -> &'static str {
         sign_in::COMMAND
+    }
+
+    fn install_spec(&self) -> HarnessInstallSpec {
+        HarnessInstallSpec {
+            display_command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            script_url: "https://antigravity.google/cli/install.sh",
+            shell: "bash",
+        }
     }
 }

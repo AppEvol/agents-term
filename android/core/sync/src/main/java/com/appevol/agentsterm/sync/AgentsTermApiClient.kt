@@ -386,9 +386,15 @@ open class AgentsTermApiClient(
             decodeAgentsTermJson(bodyStr)
         }
 
-    open suspend fun getInfo(config: ConnectionConfig): ServerInfo {
-        val req =
-            Request.Builder().url(buildApiUrl(config, "api", "info")).withAuth(config).get().build()
+    open suspend fun getInfo(config: ConnectionConfig, refresh: Boolean = false): ServerInfo {
+        val url =
+            buildApiUrl(
+                config,
+                "api",
+                "info",
+                queryParams = if (refresh) mapOf("refresh" to "1") else emptyMap(),
+            )
+        val req = Request.Builder().url(url).withAuth(config).get().build()
         return executeJson(req)
     }
 
@@ -498,6 +504,17 @@ open class AgentsTermApiClient(
         val url = buildApiUrl(config, "api", "agents", agent.wireValue, "usage")
         val req = Request.Builder().url(url).withAuth(config).get().build()
         return executeJson(req)
+    }
+
+    /** Opens a terminal tab that runs the official remote installer for [agent]. */
+    open suspend fun openInstallHarnessTab(config: ConnectionConfig, agent: AgentKind): TabRecord {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "agents", agent.wireValue, "install"))
+                .withAuth(config)
+                .post(ByteArray(0).toRequestBody(jsonMediaType))
+                .build()
+        return executeJson<SingleTabResponse>(req).tab
     }
 
     suspend fun listTabs(config: ConnectionConfig): TabsResponse {
