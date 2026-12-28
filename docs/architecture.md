@@ -13,7 +13,7 @@ Android App ──HTTP/WS (Tailscale)──▶ agentsterm-daemon (Rust) ──sp
                                      agents_term_app_cli (read/control bridge)
 ```
 
-- **Android client (`android/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an opt-in interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
+- **Android client (`android/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
 - **VM daemon (`daemon/`):** Single static Rust binary (`agentsterm-daemon`) that owns tab lifecycle, message persistence, agent process execution, interactive Linux PTY sessions, the [virtual desktop](virtual-desktop.md), uploaded debug dumps, and the app-inspection/control bridge.
 - **VM CLI (`agents_term_app_cli`):** Symlink to `agentsterm-daemon` (dispatched via `argv[0]`) so agents running on the VM can inspect or drive the connected Android app through the daemon without duplicating binaries.
 
@@ -55,7 +55,7 @@ Top-level directories separate runtime code, cross-component contracts and forma
 │   │   ├── desktop/          # Virtual desktop processes and RFB client
 │   │   ├── harnesses/        # What differs per agent CLI (`agy`, `claude`, `codex`): arguments, output parsing, models, usage, sign-in
 │   │   ├── protocol/         # Wire types, and the generator for the Kotlin models and fixtures
-│   │   ├── pty/              # Interactive PTY sessions; `shell.rs` is the command-mode persistent shell
+│   │   ├── pty/              # Interactive PTY sessions (`libghostty-vt` peer)
 │   │   ├── reminders/        # Notes & reminders store, schedules, conflicts, CLI
 │   │   ├── runner/           # Runs turns: `control.rs` (submit, edit, interrupt, shutdown), `queue.rs` (queued prompts), `lifecycle.rs` (start, finalize), `harness_process.rs` (agent CLI process), `prompt.rs` (system prompt)
 │   │   ├── server/           # axum HTTP/WebSocket server; REST handlers in `routes/`
@@ -88,7 +88,6 @@ Top-level directories separate runtime code, cross-component contracts and forma
 - **`PhoneBridge` vs `AppState` (daemon):** `phone_bridge.rs` relays inspection and control commands to the phone. `AppState` in `server/mod.rs` is the server's shared state, passed to every route.
 - **`harnesses/` vs `runner/harness_process.rs`:** the first defines each agent CLI, the second spawns and streams whichever CLI a turn uses. Change one agent's behavior in `harnesses/<agent>/`.
 - **`runner/queue.rs` vs `store/queue.rs`:** the first decides when queued prompts run, the second edits the stored queue. Submit and interrupt are in `runner/control.rs`.
-- **`runner/shell.rs` vs `pty/shell.rs` vs `pty/mod.rs`:** turns of command-mode shell tabs, the persistent shell process they use, and interactive PTY terminals.
 - **`server/ws.rs` vs `server/pty_ws.rs` vs `server/desktop_ws.rs`:** the workspace/chat, terminal and desktop sockets. `protocol/ws.rs` holds the message types.
 - **Notes vs reminders:** one feature. The app shows "Notes"; the code, API and CLI say `reminder`. `store/notes.rs` only tracks which notes are attached to a tab.
 - **`:core-markdown` vs `:ui-markdown`:** package `com.appevol.agentsterm.markdown` parses, `com.appevol.agentsterm.ui.markdown` draws.

@@ -351,7 +351,7 @@ class AccessibilityAuditTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(path = "/home/user", exists = true))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }

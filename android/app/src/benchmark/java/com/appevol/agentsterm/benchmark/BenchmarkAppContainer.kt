@@ -286,7 +286,6 @@ internal class OfflineBenchmarkApiClient(
                         permissionMode = body.permissionMode ?: PermissionMode.FULL_ACCESS,
                         model = body.model,
                         systemPrompt = body.systemPrompt,
-                        shellMode = body.shellMode,
                         status = TabStatus.IDLE,
                         createdAt = nowMs,
                         updatedAt = nowMs,

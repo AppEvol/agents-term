@@ -15,8 +15,8 @@ use crate::harnesses::usage::get_agent_usage;
 use crate::phone_bridge::DEFAULT_COMMAND_TIMEOUT_MS;
 use crate::protocol::{
     AgentKind, AppCommandErrorResponse, AppCommandRequest, DaemonRollbackRequest,
-    DaemonUpdateRequest, DebugDumpUploadRequest, ErrorResponse, OkResponse, ShellMode,
-    SingleTabResponse, StartTraceRequest, WsServerEvent,
+    DaemonUpdateRequest, DebugDumpUploadRequest, ErrorResponse, OkResponse, SingleTabResponse,
+    StartTraceRequest, WsServerEvent,
 };
 use crate::store::StateStore;
 use crate::sys::config::traces_dir;
@@ -175,7 +175,6 @@ pub(in crate::server) async fn post_agent_install(
             None,
             None,
             None,
-            Some(ShellMode::Pty),
         ) {
             Ok(tab) => tab,
             Err(err) => return create_tab_error_response(err),
@@ -455,14 +454,14 @@ mod tests {
             .expect("body");
         let parsed: SingleTabResponse = serde_json::from_slice(&bytes).expect("json");
         assert_eq!(parsed.tab.agent, AgentKind::shell());
-        assert_eq!(parsed.tab.shell_mode, Some(ShellMode::Pty));
+        assert_eq!(parsed.tab.agent, AgentKind::shell());
         assert_eq!(parsed.tab.title, "Install · Claude");
 
         // Fill remaining tab slots up to MAX_OPEN_TABS and verify 409 Conflict.
         for _ in 1..crate::store::MAX_OPEN_TABS {
             state
                 .store
-                .create_tab("claude", None, None, None, None, None, None)
+                .create_tab("claude", None, None, None, None, None)
                 .expect("create tab");
         }
         let full =

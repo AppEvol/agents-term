@@ -170,17 +170,23 @@ fn reply_to_message_injects_prompt_context_persists_queues_and_rejects_shell_or_
     assert_eq!(st, 200);
     let agent_tab_id = agent_tab["tab"]["id"].as_str().unwrap().to_string();
 
+    let (st, other_agent_tab) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": work_dir.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    let other_agent_tab_id = other_agent_tab["tab"]["id"].as_str().unwrap().to_string();
+
     let (st, shell_tab) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(
-            json!({ "agent": "shell", "shellMode": "command", "cwd": work_dir.to_string_lossy() }),
-        ),
+        Some(json!({ "agent": "shell", "cwd": work_dir.to_string_lossy() })),
     );
     assert_eq!(st, 200);
     let shell_tab_id = shell_tab["tab"]["id"].as_str().unwrap().to_string();
 
-    // Seed initial message on both tabs.
+    // Seed initial message on both agent tabs.
     let (st, first_send) = daemon.api(
         "POST",
         &format!("/api/tabs/{agent_tab_id}/messages"),
@@ -193,31 +199,31 @@ fn reply_to_message_injects_prompt_context_persists_queues_and_rejects_shell_or_
         .to_string();
     wait_for_tab_idle(&daemon, &agent_tab_id, Duration::from_secs(10));
 
-    let (st, shell_first) = daemon.api(
+    let (st, other_first) = daemon.api(
         "POST",
-        &format!("/api/tabs/{shell_tab_id}/messages"),
-        Some(json!({ "text": "echo hi" })),
+        &format!("/api/tabs/{other_agent_tab_id}/messages"),
+        Some(json!({ "text": "Other tab prompt" })),
     );
     assert_eq!(st, 200);
-    let shell_msg_id = shell_first["userMessage"]["id"]
+    let other_msg_id = other_first["userMessage"]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    wait_for_tab_idle(&daemon, &shell_tab_id, Duration::from_secs(10));
+    wait_for_tab_idle(&daemon, &other_agent_tab_id, Duration::from_secs(10));
 
-    // Shell tabs must reject replyToMessageId with 400 so shell commands are never mutated.
+    // Shell tabs reject chat messages/replies with 400 (they use the PTY WebSocket).
     let (st, err_shell) = daemon.api(
         "POST",
         &format!("/api/tabs/{shell_tab_id}/messages"),
-        Some(json!({ "text": "pwd", "replyToMessageId": shell_msg_id })),
+        Some(json!({ "text": "pwd", "replyToMessageId": first_assistant_id })),
     );
-    assert_eq!(st, 400, "shell tab reply should be rejected: {err_shell}");
+    assert_eq!(st, 400, "shell tab message should be rejected: {err_shell}");
 
     // Unknown or cross-tab replyToMessageId must be rejected with 400.
     let (st, _) = daemon.api(
         "POST",
         &format!("/api/tabs/{agent_tab_id}/messages"),
-        Some(json!({ "text": "Follow up", "replyToMessageId": shell_msg_id })),
+        Some(json!({ "text": "Follow up", "replyToMessageId": other_msg_id })),
     );
     assert_eq!(st, 400);
     let (st, _) = daemon.api(

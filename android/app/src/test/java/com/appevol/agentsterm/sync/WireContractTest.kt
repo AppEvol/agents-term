@@ -56,9 +56,7 @@ import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.ScheduleRule
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
-import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleMessageResponse
 import com.appevol.agentsterm.data.SingleReminderResponse
@@ -650,7 +648,6 @@ class WireContractTest {
                         permissionMode = PermissionMode.FULL_ACCESS,
                         model = "sonnet",
                         systemPrompt = "Be concise",
-                        shellMode = null,
                     ),
                 ),
             "createPtyTab" to
@@ -659,7 +656,6 @@ class WireContractTest {
                         agent = AgentKind.Shell,
                         cwd = "/home/dev/repo",
                         permissionMode = PermissionMode.FULL_ACCESS,
-                        shellMode = ShellMode.PTY,
                     ),
                 ),
             "updateTab" to
@@ -706,7 +702,6 @@ class WireContractTest {
                         replyToMessageId = "msg_a0",
                     ),
                 ),
-            "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),
             "interruptTab" to
                 encodeAgentsTermJson(
                     InterruptTabRequest(
@@ -797,14 +792,6 @@ class WireContractTest {
                         ok = false,
                         error = "Control disabled",
                         code = "control_disabled",
-                    ),
-                ),
-            "wsSendStdin" to
-                encodeAgentsTermJson(
-                    WsClientMessage.SendStdin(
-                        tabId = "tab_abc123",
-                        data = "yes\n",
-                        eof = false,
                     ),
                 ),
         )

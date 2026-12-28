@@ -1,0 +1,3 @@
+- **PTY-only shell tabs** ([PR #588](https://github.com/AppEvol/agents-term/pull/588)):
+  - Removed command-mode shell tabs across the Android app, Rust VM daemon, and wire contract, keeping interactive PTY (`WS /api/tabs/:id/pty`) as the sole shell mode.
+  - Removed the Shell Mode selector from the New Tab sheet, `Queue`/`Stdin` (+ `EOF`) composer controls, `POST /api/tabs/:id/stdin` (`send_stdin`), `ShellMode`/`shellMode` wire fields, and the daemon's `PersistentShell` FIFO runner.

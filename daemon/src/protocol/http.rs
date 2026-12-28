@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::{
     deserialize_opt_trimmed_enum, AgentKind, ChatMessage, ClosedTabSummary, HtmlArtifact,
     MessageAttachment, MessageSkillInput, PatchOption, PermissionMode, PinnedMessageSummary,
-    QueuedMessage, ReminderNote, ShellMode, TabRecord, TabStatus, ToolCallItem, WhenBusy,
+    QueuedMessage, ReminderNote, TabRecord, TabStatus, ToolCallItem, WhenBusy,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -98,8 +98,6 @@ pub struct CreateTabRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
-    pub shell_mode: Option<ShellMode>,
     #[serde(default)]
     pub attached_note_ids: Option<Vec<String>>,
     /// Full note snapshots checked out from the phone when creating a tab with attached notes.
@@ -258,16 +256,6 @@ pub struct InterruptTabRequest {
     pub reply_to_message_id: Option<String>,
     #[serde(default)]
     pub client_mutation_id: Option<String>,
-}
-
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendStdinRequest {
-    #[serde(default)]
-    pub data: Option<String>,
-    #[serde(default)]
-    pub eof: Option<bool>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

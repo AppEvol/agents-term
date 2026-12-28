@@ -244,14 +244,6 @@ pub enum WsClientMessage {
         #[serde(default)]
         code: Option<String>,
     },
-    #[serde(rename_all = "camelCase")]
-    SendStdin {
-        tab_id: String,
-        #[serde(default)]
-        data: Option<String>,
-        #[serde(default)]
-        eof: bool,
-    },
     /// Atomically subscribes this socket to `tab_id`'s live tail (replacing any prior tab
     /// subscription) and requests an in-order `tab_sync` response on the same WS FIFO queue.
     #[serde(rename_all = "camelCase")]

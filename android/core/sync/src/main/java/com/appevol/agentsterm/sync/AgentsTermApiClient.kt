@@ -42,7 +42,6 @@ import com.appevol.agentsterm.data.RemindersResponse
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
-import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleMessageResponse
@@ -885,25 +884,6 @@ open class AgentsTermApiClient(
                 ),
             allowRetry = normalizedMutationId != null,
         )
-    }
-
-    open suspend fun sendStdin(
-        config: ConnectionConfig,
-        tabId: String,
-        data: String? = null,
-        eof: Boolean = false,
-    ) {
-        val url = buildApiUrl(config, "api", "tabs", tabId, "stdin")
-        val body = SendStdinRequest(data = data, eof = eof)
-        withContext(jsonDispatcher) {
-            val req =
-                Request.Builder()
-                    .url(url)
-                    .withAuth(config)
-                    .post(encodeAgentsTermJson(body).toRequestBody(jsonMediaType))
-                    .build()
-            executeRawJson(req)
-        }
     }
 
     private fun attachmentUploadUrl(

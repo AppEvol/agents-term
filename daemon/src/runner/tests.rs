@@ -16,7 +16,7 @@ use crate::harnesses;
 use crate::harnesses::turn::{GenerationSample, TurnRequest, TurnSink};
 use crate::protocol::{
     AgentSessionRef, ChatMessage, MessageRole, MessageSegment, MessageStatus, PermissionMode,
-    SendMessageResponse, ShellMode, TabPatch, TabStatus, UsageStats, WsServerEvent,
+    SendMessageResponse, TabPatch, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::store::StateStore;
 use crate::sys::util::{MutexExt, TempDirGuard};
@@ -49,7 +49,7 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("claude-test"), None, None)
+        .create_tab("claude", None, None, None, Some("claude-test"), None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = ChatMessage {
@@ -116,7 +116,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
     let harness = harnesses::get("claude").expect("claude harness");
@@ -261,7 +261,7 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("agy", None, None, None, None, None, None)
+        .create_tab("agy", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = AgentRunner::new_message(
@@ -315,7 +315,7 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("codex", None, None, None, None, None, None)
+        .create_tab("codex", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let stderr = "Reading additional input from stdin...";
@@ -392,31 +392,11 @@ fn bounded_line_splitter_discards_oversized_lines_and_resyncs() {
 }
 
 #[test]
-fn shell_output_tracker_truncates_cleanly_with_utf8_boundary_and_notice() {
-    let mut tracker = ShellOutputTracker::new(1024);
-    let first = tracker.push_chunk("hello\n").unwrap();
-    assert_eq!(first, "```text\nhello\n");
-
-    // Push a chunk that crosses the 1024-byte cap with a 3-byte char straddling the cut.
-    let mut big = "a".repeat(1017); // 6 + 1017 = 1023 bytes
-    big.push('€'); // 3 bytes -> straddles 1024
-    big.push_str("trailing");
-    let truncated = tracker.push_chunk(&big).unwrap();
-    assert!(truncated.starts_with(&"a".repeat(1017)));
-    assert!(!truncated.contains('€'));
-    assert!(truncated.contains("\n```\n\n*Output truncated at 1 KiB."));
-
-    // Subsequent chunks are ignored and close_fence is a no-op since fence is already closed.
-    assert!(tracker.push_chunk("more output").is_none());
-    assert!(tracker.close_fence().is_none());
-}
-
-#[test]
 fn model_command_rejects_invalid_model_names_and_accepts_valid_ones() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -462,7 +442,7 @@ fn persist_session_ref_rejects_invalid_session_ids() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("codex", None, None, None, None, None, None)
+        .create_tab("codex", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let mut current = None;
@@ -499,7 +479,7 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -590,7 +570,7 @@ async fn active_turn_count_tracks_active_turns() {
     assert_eq!(env.runner.active_turn_count(), 0);
     let tab = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let msg = AgentRunner::new_message(
         &tab.id,
@@ -641,7 +621,6 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
             Some(PermissionMode::FullAccess),
             Some("gemini-4-neon-high"),
             Some(&long_prompt),
-            None,
         )
         .unwrap();
     let _ = store.update_tab(
@@ -770,7 +749,7 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
     fs::create_dir_all(&env.root).unwrap();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = AgentRunner::new_message(
@@ -873,7 +852,7 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
     let env = ScratchRunner::new();
     let claude_tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
 
     // 1. `/model` command retry returns identical Immediate response without duplicating messages.
@@ -920,18 +899,10 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
     }
     assert_eq!(env.store.get_messages(&claude_tab.id).len(), 2);
 
-    // 2. Active shell turn retry returns identical Immediate response without spawning a second turn.
-    let shell_tab = env
+    // 2. Active turn retry returns identical Immediate response without spawning a second turn.
+    let active_tab = env
         .store
-        .create_tab(
-            "shell",
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(ShellMode::Command),
-        )
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let idle_notify = Arc::new(tokio::sync::Notify::new());
     let idle_notify_cb = Arc::clone(&idle_notify);
@@ -941,25 +912,25 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
     let r1 = env
         .runner
         .submit_message(
-            &shell_tab,
-            "echo hi_dedup",
+            &active_tab,
+            "hello dedup",
             None,
             &[],
             &[],
             None,
-            Some("mut-shell-1"),
+            Some("mut-turn-1"),
         )
         .unwrap();
     let r2 = env
         .runner
         .submit_message(
-            &shell_tab,
-            "echo hi_dedup",
+            &active_tab,
+            "hello dedup",
             None,
             &[],
             &[],
             None,
-            Some("mut-shell-1"),
+            Some("mut-turn-1"),
         )
         .unwrap();
     match (r1, r2) {
@@ -975,13 +946,13 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
         ) => {
             assert_eq!(u1.id, u2.id);
             assert_eq!(a1.id, a2.id);
-            assert_eq!(u1.client_mutation_id.as_deref(), Some("mut-shell-1"));
-            assert_eq!(u2.client_mutation_id.as_deref(), Some("mut-shell-1"));
+            assert_eq!(u1.client_mutation_id.as_deref(), Some("mut-turn-1"));
+            assert_eq!(u2.client_mutation_id.as_deref(), Some("mut-turn-1"));
         }
         other => panic!("expected Immediate for active turn and retry, got {other:?}"),
     }
-    assert_eq!(env.store.get_messages(&shell_tab.id).len(), 2);
-    // Wait until the short shell turn finishes `finalize_turn` (including `save_now_async`)
+    assert_eq!(env.store.get_messages(&active_tab.id).len(), 2);
+    // Wait until the short turn finishes `finalize_turn` (including `save_now_async`)
     // and drops its spawned task's `AgentRunner`/`StateStore` clone before cleanup.
     let _ = tokio::time::timeout(Duration::from_secs(2), idle_notify.notified()).await;
     env.runner.shutdown_active_turns("test_end").await;
@@ -993,7 +964,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -1107,7 +1078,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     // multi-item promotion directly on an agent tab with `/model` text!
     let combine_tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let active_m2 = AgentRunner::new_message(
         &combine_tab.id,
@@ -1173,7 +1144,7 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -1290,7 +1261,7 @@ async fn concurrent_submit_message_retries_create_single_turn() {
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let barrier = Arc::new(std::sync::Barrier::new(8));
     let mut handles = Vec::new();
@@ -1335,7 +1306,7 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -1460,26 +1431,20 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
     let env = ScratchRunner::new();
     let active_agent = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let user_stopped = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let idle_waiting = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
-    let active_shell = env
-        .store
-        .create_tab("shell", None, None, None, None, None, None)
-        .unwrap();
-
-    // Mark active_agent, user_stopped, and active_shell as running turns.
+    // Mark active_agent and user_stopped as running turns.
     for (tab, agent, msg_id) in [
         (&active_agent, "claude", "m_active_agent"),
         (&user_stopped, "claude", "m_user_stopped"),
-        (&active_shell, "shell", "m_active_shell"),
     ] {
         let mut msg = ChatMessage {
             id: msg_id.to_string(),
@@ -1565,7 +1530,7 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
         "user-stopped tab must never be marked interrupted_by_restart"
     );
 
-    // Daemon shuts down while active_agent and active_shell are still running.
+    // Daemon shuts down while active_agent is still running.
     env.runner
         .shutdown_active_turns("daemon update restart")
         .await;
@@ -1588,13 +1553,6 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
             .interrupted_by_restart,
         "idle tab waiting for user input must stay false across daemon shutdown"
     );
-    assert!(
-        !env.store
-            .get_tab(&active_shell.id)
-            .unwrap()
-            .interrupted_by_restart,
-        "shell tab must never be marked interrupted_by_restart"
-    );
 
     // Reloading the store from disk preserves the flag accurately.
     let reloaded = StateStore::open_in(env.root.clone());
@@ -1613,12 +1571,6 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
     assert!(
         !reloaded
             .get_tab(&idle_waiting.id)
-            .unwrap()
-            .interrupted_by_restart
-    );
-    assert!(
-        !reloaded
-            .get_tab(&active_shell.id)
             .unwrap()
             .interrupted_by_restart
     );
@@ -1804,7 +1756,7 @@ async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_ac
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = AgentRunner::new_message(
@@ -1874,7 +1826,7 @@ async fn finalize_turn_uses_last_text_segment_for_preview_and_never_marks_done_w
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("agy", None, None, None, None, None, None)
+        .create_tab("agy", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -1945,7 +1897,7 @@ async fn finalize_turn_uses_last_text_segment_for_preview_and_never_marks_done_w
     );
     let tab2 = env
         .store
-        .create_tab("agy", None, None, None, None, None, None)
+        .create_tab("agy", None, None, None, None, None)
         .unwrap();
     let tab2_id = tab2.id.clone();
     env.store
@@ -2021,11 +1973,11 @@ async fn per_tab_publish_locks_isolate_concurrent_tabs_and_workspace_snapshots()
     let env = ScratchRunner::new();
     let tab_a = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_b = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let msg_b = AgentRunner::new_message(
         &tab_b.id,
@@ -2071,7 +2023,7 @@ async fn active_turn_preserves_pins_and_artifacts_across_streaming_and_finalizat
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let tab_id = tab.id.clone();
 
@@ -2205,7 +2157,7 @@ async fn interrupted_turn_marks_post_interrupt_errors_and_running_tools_as_stopp
     let env = ScratchRunner::new();
     let tab = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = AgentRunner::new_message(
@@ -2320,7 +2272,7 @@ async fn run_json_lines_idle_poll_surfaces_agy_reply_while_background_tool_block
 
     let tab = env
         .store
-        .create_tab("agy", None, None, None, None, None, None)
+        .create_tab("agy", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
     let msg = AgentRunner::new_message(
@@ -2508,11 +2460,11 @@ fn effective_system_prompt_appends_background_task_guardrail_only_for_agy() {
     let env = ScratchRunner::new();
     let agy_tab = env
         .store
-        .create_tab("agy", None, None, None, None, None, None)
+        .create_tab("agy", None, None, None, None, None)
         .unwrap();
     let claude_tab = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
 
     assert!(effective_system_prompt(&agy_tab).contains(AGY_BACKGROUND_TASK_INSTRUCTION));
@@ -2524,11 +2476,11 @@ async fn shutdown_active_turns_updates_streaming_and_skips_complete_without_bump
     let env = ScratchRunner::new();
     let tab_streaming = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_done = env
         .store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
 
     let streaming_msg = AgentRunner::new_message(
@@ -2582,31 +2534,4 @@ async fn shutdown_active_turns_updates_streaming_and_skips_complete_without_bump
     assert_eq!(saved_done.status, MessageStatus::Complete);
     assert!(saved_done.error.is_none());
     assert_eq!(env.store.get_tab(&tab_done.id).unwrap().seq, seq_before);
-}
-
-#[tokio::test]
-async fn shell_pool_remove_if_same_reports_match_and_preserves_replacement() {
-    let tmp = TempDirGuard::new("agentsterm-shell-pool-remove");
-    let pool = super::shell::ShellSessionPool::default();
-    let entry_a = pool
-        .get_or_spawn("tab-a", tmp.to_str().unwrap())
-        .await
-        .unwrap();
-    let entry_b = super::shell::ShellSessionEntry {
-        pid: entry_a.pid,
-        session_dir: entry_a.session_dir.clone(),
-        shell: Arc::new(tokio::sync::Mutex::new(
-            crate::pty::shell::PersistentShell::spawn_async(
-                "tab-b".to_string(),
-                tmp.to_str().unwrap().to_string(),
-            )
-            .await
-            .unwrap(),
-        )),
-    };
-    assert!(!pool.remove_if_same("tab-a", &entry_b));
-    assert!(pool.remove_if_same("tab-a", &entry_a));
-    assert!(!pool.remove_if_same("tab-a", &entry_a));
-    entry_a.shell.lock().await.kill_and_cleanup_async().await;
-    entry_b.shell.lock().await.kill_and_cleanup_async().await;
 }

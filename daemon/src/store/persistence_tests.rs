@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::protocol::{
-    MessageRole, MessageSegment, MessageStatus, ShellMode, TabPatch, ToolCallItem, ToolCallStatus,
+    MessageRole, MessageSegment, MessageStatus, TabPatch, ToolCallItem, ToolCallStatus,
 };
 use crate::sys::config::{home_dir, write_atomic_file};
 use crate::sys::working_dir::{resolve_abs_path, validate_working_dir_async};
@@ -39,7 +39,7 @@ impl Drop for TestHome {
 
 fn create_tab(store: &StateStore) -> String {
     store
-        .create_tab("shell", None, None, None, None, None, None)
+        .create_tab("shell", None, None, None, None, None)
         .unwrap()
         .id
 }
@@ -968,19 +968,11 @@ async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
 
     let dir_str = home.0.to_string_lossy().into_owned();
     let t1 = store
-        .create_tab_async("claude", None, Some(&dir_str), None, None, None, None)
+        .create_tab_async("claude", None, Some(&dir_str), None, None, None)
         .await
         .expect("create_tab_async with valid dir");
     let t2 = store
-        .create_tab_async(
-            "shell",
-            None,
-            Some(&dir_str),
-            None,
-            None,
-            None,
-            Some(ShellMode::Pty),
-        )
+        .create_tab_async("shell", None, Some(&dir_str), None, None, None)
         .await
         .expect("create_tab_async pty");
     assert_eq!(store.open_tab_count(), 2);
@@ -1146,13 +1138,13 @@ fn startup_load_sanitizes_legacy_assistant_tags_and_previews_without_rewriting_c
     let store = StateStore::open(home.files());
 
     let legacy_tab = store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let token_only_preview_tab = store
-        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .create_tab("claude", None, None, None, Some("sonnet"), None)
         .unwrap();
     let shell_tab = store
-        .create_tab("shell", None, None, None, None, None, None)
+        .create_tab("shell", None, None, None, None, None)
         .unwrap();
 
     // User message mentioning prompt tags must stay untouched and still backfill task_summary.
@@ -1578,7 +1570,7 @@ fn truncate_messages_from_validates_rewrites_disk_and_forces_full_sync() {
     );
 
     let tab = store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
 

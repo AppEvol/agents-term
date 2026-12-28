@@ -41,7 +41,7 @@ const SHELL_SPEC: AgentSpec = AgentSpec {
     kind: AgentKind::SHELL,
     name: "Shell",
     label: "Shell",
-    description: "Persistent bash (keeps directory, env vars, and stdin)",
+    description: "Interactive Bash terminal (PTY)",
     binary: "bash",
     install_command: None,
 };

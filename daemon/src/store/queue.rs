@@ -117,6 +117,7 @@ impl StateStore {
         Some(updated)
     }
 
+    #[cfg(test)]
     pub fn pop_next_queued_message(
         &self,
         tab_id: &str,

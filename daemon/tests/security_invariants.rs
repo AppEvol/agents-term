@@ -268,11 +268,6 @@ const ALL_ROUTES: &[RouteSpec] = &[
         kind: RouteKind::JsonNoBody,
     },
     RouteSpec {
-        method: "POST",
-        pattern: "/api/tabs/{id}/stdin",
-        kind: RouteKind::JsonWithBody,
-    },
-    RouteSpec {
         method: "GET",
         pattern: "/api/tabs/{id}/pty",
         kind: RouteKind::WebSocket,
@@ -489,7 +484,7 @@ fn router_wide_origin_auth_and_content_type_security_invariants() {
     let (st, pty_tab_resp) = daemon.json_api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty", "title": "Security Sweep PTY" })),
+        Some(json!({ "agent": "shell", "title": "Security Sweep PTY" })),
     );
     assert_eq!(st, 200, "create pty tab failed: {pty_tab_resp}");
     let pty_tab_id = pty_tab_resp["tab"]["id"].as_str().unwrap().to_string();

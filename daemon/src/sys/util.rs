@@ -35,6 +35,51 @@ pub(crate) fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
     rc == 0
 }
 
+pub fn signal_process_group(pid: u32, sig: libc::c_int) {
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    let my_pid = std::process::id() as libc::pid_t;
+    if pid_t <= 1 || pid_t == my_pid {
+        return;
+    }
+    let my_pgid = unsafe { libc::getpgrp() };
+    unsafe {
+        if pid_t != my_pgid {
+            let _ = libc::kill(-pid_t, sig);
+        }
+        let _ = libc::kill(pid_t, sig);
+    }
+}
+
+pub(crate) fn drain_utf8_pending<F: FnMut(String)>(pending: &mut Vec<u8>, cb: &mut F) {
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(s) => {
+                if !s.is_empty() {
+                    cb(s.to_string());
+                }
+                pending.clear();
+                break;
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0 {
+                    let valid = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
+                    cb(valid);
+                    pending.drain(..valid_len);
+                }
+                if let Some(err_len) = err.error_len() {
+                    cb("\u{FFFD}".to_string());
+                    pending.drain(..err_len);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// Acquires a `std::sync::Mutex`, recovering the inner guard if a previous holder panicked
 /// instead of cascading a poison panic across the daemon.
 #[track_caller]
@@ -1377,5 +1422,13 @@ mod tests {
         assert_eq!(truncate_chars_with_ellipsis("hello world", 0), "");
         assert_eq!(truncate_chars_with_ellipsis("hello", 5), "hello");
         assert_eq!(truncate_chars_with_ellipsis("hello world", 7), "hello…");
+    }
+
+    #[test]
+    fn signal_process_group_ignores_pid_zero_one_and_self() {
+        signal_process_group(0, libc::SIGKILL);
+        signal_process_group(1, libc::SIGKILL);
+        signal_process_group(std::process::id(), libc::SIGKILL);
+        signal_process_group(u32::MAX, libc::SIGKILL);
     }
 }

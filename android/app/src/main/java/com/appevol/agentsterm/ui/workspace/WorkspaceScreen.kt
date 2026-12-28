@@ -882,7 +882,6 @@ private fun rememberWorkspaceChatActions(
                     rawText = rawText,
                 )
             },
-            onSendStdin = { data, eof -> viewModel.sendShellStdin(data = data, eof = eof) },
             onInterrupt = { viewModel.interruptActiveTab() },
             onForceInterrupt = { draftText ->
                 viewModel.interruptActiveTab(processQueue = true, text = draftText)

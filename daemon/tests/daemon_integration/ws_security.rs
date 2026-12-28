@@ -21,11 +21,7 @@ fn ws_rejects_query_token_and_origin_and_json_content_type_enforced() {
     drop(ok_ws);
 
     // Create a PTY shell tab and an agent tab for endpoint checks.
-    let (st, pty_created) = daemon.api(
-        "POST",
-        "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty" })),
-    );
+    let (st, pty_created) = daemon.api("POST", "/api/tabs", Some(json!({ "agent": "shell" })));
     assert_eq!(st, 200, "{pty_created}");
     let pty_tab_id = pty_created["tab"]["id"].as_str().unwrap().to_string();
 
@@ -218,13 +214,15 @@ fn ws_rejects_query_token_and_origin_and_json_content_type_enforced() {
 #[test]
 fn issue_186_ws_emits_tab_status_and_skips_redundant_read_broadcast() {
     let home = make_temp_dir("agentsterm-rs-186");
-    let daemon = TestDaemon::start(&home, None);
+    let fake_bin = home.join("fake-bin");
+    write_fake_claude(&fake_bin, &home.join("args.log"));
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
 
     let (st, created) = daemon.api(
         "POST",
         "/api/tabs",
         Some(json!({
-            "agent": "shell",
+            "agent": "claude",
             "title": "Status Test",
             "cwd": home.to_string_lossy(),
         })),
@@ -259,10 +257,7 @@ fn issue_186_ws_emits_tab_status_and_skips_redundant_read_broadcast() {
                 Some("tab_status") if v["tabId"].as_str() == Some(tab_id.as_str()) => {
                     assert_eq!(v["status"].as_str(), Some("working"));
                     assert!(
-                        v["statusDetail"]
-                            .as_str()
-                            .unwrap_or("")
-                            .contains("echo hi-186"),
+                        !v["statusDetail"].as_str().unwrap_or("").is_empty(),
                         "unexpected tab_status detail: {v}"
                     );
                     assert!(v.get("tab").is_none(), "tab_status must not embed full tab");
@@ -408,7 +403,7 @@ done
     let (st, pty_tab) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty", "cwd": work.to_string_lossy() })),
+        Some(json!({ "agent": "shell", "cwd": work.to_string_lossy() })),
     );
     assert_eq!(st, 200);
     let pty_tab_id = pty_tab["tab"]["id"].as_str().unwrap().to_string();

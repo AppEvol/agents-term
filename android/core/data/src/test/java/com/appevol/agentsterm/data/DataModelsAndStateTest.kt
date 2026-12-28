@@ -1308,7 +1308,6 @@ class DataModelsAndStateTest {
                 permissionMode = PermissionMode.FULL_ACCESS,
                 model = "gemini",
                 systemPrompt = "prompt",
-                shellMode = ShellMode.COMMAND,
                 status = TabStatus.IDLE,
                 statusDetail = "step 1",
                 sessionRef = AgentSessionRef(kind = "agy", value = "s1"),
@@ -1332,7 +1331,6 @@ class DataModelsAndStateTest {
                 "permissionMode" to base.copy(permissionMode = PermissionMode.PLAN),
                 "model" to base.copy(model = "opus"),
                 "systemPrompt" to base.copy(systemPrompt = "other"),
-                "shellMode" to base.copy(shellMode = ShellMode.PTY),
                 "status" to base.copy(status = TabStatus.WORKING),
                 "sessionRef" to base.copy(sessionRef = AgentSessionRef(kind = "agy", value = "s2")),
                 "unread" to base.copy(unread = true),
@@ -1404,24 +1402,11 @@ class DataModelsAndStateTest {
                 .canChangeFolder,
         )
 
-        val emptyCommandShell =
-            TabRecord(
-                id = "tab_cmd",
-                title = "Shell · repo",
-                agent = AgentKind.Shell,
-                shellMode = ShellMode.COMMAND,
-                cwd = "/home/dev/repo",
-                status = TabStatus.IDLE,
-            )
-        assertTrue(emptyCommandShell.canChangeFolder)
-        assertFalse(emptyCommandShell.copy(messageCount = 1).canChangeFolder)
-
         val ptyShell =
             TabRecord(
                 id = "tab_pty",
                 title = "Terminal",
                 agent = AgentKind.Shell,
-                shellMode = ShellMode.PTY,
                 cwd = "/home/dev",
                 status = TabStatus.IDLE,
             )

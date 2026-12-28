@@ -38,9 +38,7 @@ import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
-import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabMessagesResponse
@@ -138,7 +136,6 @@ class FakeAgentsTermDaemon(
     private val closedTabs = initialClosedTabs.toMutableList()
     private val closedMessagesByTab =
         initialClosedMessages.mapValues { it.value.toMutableList() }.toMutableMap()
-    val recordedStdinByTab: MutableList<Pair<String, SendStdinRequest>> = CopyOnWriteArrayList()
 
     private val extraRoutes =
         FakeDaemonExtraRoutes(
@@ -438,7 +435,7 @@ class FakeAgentsTermDaemon(
                         type = AgentKind.Shell,
                         name = "Shell",
                         label = "Shell",
-                        description = "Persistent bash",
+                        description = "Interactive Bash terminal (PTY)",
                         binary = "bash",
                         available = true,
                     ),
@@ -725,7 +722,6 @@ class FakeAgentsTermDaemon(
                 title = "Install · $label",
                 agent = AgentKind.Shell,
                 cwd = serverInfo.defaultCwd,
-                shellMode = ShellMode.PTY,
                 status = TabStatus.IDLE,
                 createdAt = now,
                 updatedAt = now,
@@ -768,10 +764,9 @@ class FakeAgentsTermDaemon(
 
     private fun defaultTabTitle(
         agent: AgentKind,
-        shellMode: ShellMode?,
         cwd: String,
     ): String {
-        if (agent.isShell && shellMode == ShellMode.PTY) return "Terminal"
+        if (agent.isShell) return "Terminal"
         val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
         val defaultLabel =
             when (agent) {
@@ -788,9 +783,8 @@ class FakeAgentsTermDaemon(
         val req = decodeAgentsTermJson<CreateTabRequest>(body)
         val id = "tab_${tabCounter.incrementAndGet()}"
         val agent = req.agent ?: AgentKind.Agy
-        val resolvedShellMode = if (agent.isShell) req.shellMode ?: ShellMode.COMMAND else null
         val cwd =
-            if (resolvedShellMode == ShellMode.PTY) {
+            if (agent.isShell) {
                 serverInfo.defaultCwd
             } else {
                 req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
@@ -799,15 +793,13 @@ class FakeAgentsTermDaemon(
         val tab =
             TabRecord(
                 id = id,
-                title =
-                    req.title?.ifBlank { null } ?: defaultTabTitle(agent, resolvedShellMode, cwd),
+                title = req.title?.ifBlank { null } ?: defaultTabTitle(agent, cwd),
                 agent = agent,
                 cwd = cwd,
                 permissionMode = req.permissionMode ?: PermissionMode.FULL_ACCESS,
                 model = req.model?.trim()?.ifEmpty { null },
                 systemPrompt =
                     if (agent.isShell) null else req.systemPrompt?.trim()?.ifEmpty { null },
-                shellMode = resolvedShellMode,
                 status = TabStatus.IDLE,
                 createdAt = now,
                 updatedAt = now,
@@ -845,7 +837,7 @@ class FakeAgentsTermDaemon(
     ): MockResponse? {
         val tabSubMatch =
             Regex(
-                    "^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue|stdin|sign-in)(?:/([^/]+))?)?$",
+                    "^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue|sign-in)(?:/([^/]+))?)?$",
                 )
                 .matchEntire(path) ?: return null
         val tabId = tabSubMatch.groupValues[1]
@@ -865,9 +857,6 @@ class FakeAgentsTermDaemon(
             "queue" -> handleTabQueueRoute(method, tabId, itemId)
             "interrupt" -> handleInterrupt(tabId, request.body.readUtf8())
             "read" -> handleMarkRead(tabId)
-            "stdin" ->
-                if (method == "POST") handleSendStdin(tabId, request.body.readUtf8())
-                else jsonResponse(405, """{"error":"Method not allowed"}""")
             "sign-in" ->
                 if (method == "POST") handleSignInTab(tabId)
                 else jsonResponse(405, """{"error":"Method not allowed"}""")
@@ -961,7 +950,7 @@ class FakeAgentsTermDaemon(
         requestedCwd: String?,
     ): MockResponse? {
         if (requestedCwd == null) return null
-        if (cur.agent.isShell && cur.shellMode == ShellMode.PTY) {
+        if (cur.agent.isShell) {
             return jsonResponse(
                 400,
                 """{"error":"Interactive PTY tabs always start in the home folder"}""",
@@ -993,8 +982,8 @@ class FakeAgentsTermDaemon(
     ): String =
         when {
             requestedTitle != null -> requestedTitle
-            nextCwd != cur.cwd && cur.title == defaultTabTitle(cur.agent, cur.shellMode, cur.cwd) ->
-                defaultTabTitle(cur.agent, cur.shellMode, nextCwd)
+            nextCwd != cur.cwd && cur.title == defaultTabTitle(cur.agent, cur.cwd) ->
+                defaultTabTitle(cur.agent, nextCwd)
             else -> cur.title
         }
 
@@ -1972,26 +1961,6 @@ class FakeAgentsTermDaemon(
         )
     }
 
-    private fun handleSendStdin(tabId: String, body: String): MockResponse {
-        val tab =
-            synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
-                ?: return jsonResponse(404, """{"error":"Tab not found"}""")
-        if (tab.agent.isShell && tab.shellMode == ShellMode.PTY) {
-            return jsonResponse(
-                400,
-                """{"error":"Interactive PTY tabs use the PTY WebSocket stream"}""",
-            )
-        }
-        val req =
-            if (body.isBlank()) SendStdinRequest() else decodeAgentsTermJson<SendStdinRequest>(body)
-        val hasData = !req.data.isNullOrEmpty()
-        if (!hasData && req.eof != true) {
-            return jsonResponse(400, """{"error":"Provide stdin data or eof: true"}""")
-        }
-        recordedStdinByTab.add(tabId to req)
-        return jsonResponse(200, """{"ok":true}""")
-    }
-
     private fun handleSignInTab(tabId: String): MockResponse {
         val agentTab =
             synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
@@ -2014,7 +1983,6 @@ class FakeAgentsTermDaemon(
                 title = "Sign in · $label",
                 agent = AgentKind.Shell,
                 cwd = serverInfo.defaultCwd,
-                shellMode = ShellMode.PTY,
                 status = TabStatus.IDLE,
                 createdAt = now,
                 updatedAt = now,
@@ -2093,8 +2061,7 @@ class FakeAgentsTermDaemon(
             is WsClientMessage.AppHello,
             is WsClientMessage.AppStateResponse,
             is WsClientMessage.HostHealthSubscribe,
-            is WsClientMessage.PhoneNotesResponse,
-            is WsClientMessage.SendStdin -> Unit
+            is WsClientMessage.PhoneNotesResponse -> Unit
         }
     }
 

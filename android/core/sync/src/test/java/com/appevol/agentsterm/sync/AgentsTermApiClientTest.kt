@@ -9,8 +9,6 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.SendMessageRequest
-import com.appevol.agentsterm.data.SendStdinRequest
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.debug.DebugRecorder
@@ -277,7 +275,7 @@ class AgentsTermApiClientTest {
         server.enqueue(
             MockResponse()
                 .setBody(
-                    """{"tab":{"id":"tab_inst","title":"Install · Codex","agent":"shell","cwd":"/home/dev","shellMode":"pty"}}""",
+                    """{"tab":{"id":"tab_inst","title":"Install · Codex","agent":"shell","cwd":"/home/dev"}}""",
                 ),
         )
 
@@ -296,7 +294,6 @@ class AgentsTermApiClientTest {
         assertEquals("/api/agents/codex/install", installReq.path)
         assertEquals("tab_inst", tab.id)
         assertEquals(AgentKind.Shell, tab.agent)
-        assertEquals(ShellMode.PTY, tab.shellMode)
     }
 
     @Test
@@ -773,36 +770,6 @@ class AgentsTermApiClientTest {
                 decodedReq,
             )
             assertEquals(2, jsonDispatcher.dispatchCount)
-            assertTrue(jsonDispatcher.executedThreadNames.all { it.startsWith("test-api-json") })
-        }
-
-        // 3. sendStdin
-        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-        withDedicatedDispatchers(gateOnDispatchNumber = 1) { callerDispatcher, jsonDispatcher ->
-            val api = AgentsTermApiClient(jsonDispatcher = jsonDispatcher)
-            withTimeout(5_000L) {
-                coroutineScope {
-                    val job =
-                        launch(callerDispatcher) {
-                            api.sendStdin(config, "t1", data = "y\n", eof = true)
-                        }
-                    assertTrue(jsonDispatcher.gateEntered.await(3, TimeUnit.SECONDS))
-                    val callerThread = withContext(callerDispatcher) { Thread.currentThread().name }
-                    assertTrue(
-                        "Expected callerDispatcher thread, got $callerThread",
-                        callerThread.startsWith("test-api-caller"),
-                    )
-                    assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
-                    jsonDispatcher.gateRelease.countDown()
-                    job.join()
-                }
-            }
-            val recordedReq = server.takeRequest(2, TimeUnit.SECONDS)!!
-            assertEquals("/api/tabs/t1/stdin", recordedReq.path)
-            assertEquals(
-                SendStdinRequest(data = "y\n", eof = true),
-                decodeAgentsTermJson<SendStdinRequest>(recordedReq.body.readUtf8()),
-            )
             assertTrue(jsonDispatcher.executedThreadNames.all { it.startsWith("test-api-json") })
         }
     }

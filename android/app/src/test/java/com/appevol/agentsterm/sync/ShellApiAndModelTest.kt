@@ -7,8 +7,6 @@ import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
-import com.appevol.agentsterm.data.SendStdinRequest
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -25,7 +23,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -76,45 +73,7 @@ class ShellApiAndModelTest {
     }
 
     @Test
-    fun sendStdinPostsDataAndEofPayloadsAndSurfacesErrors() = runBlocking {
-        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(409)
-                .setBody("""{"error":"No running shell command accepts stdin"}"""),
-        )
-
-        api.sendStdin(config, "tab_sh", data = "hello\n", eof = false)
-        api.sendStdin(config, "tab_sh", data = null, eof = true)
-
-        val dataReq = server.takeRequest()
-        assertEquals("POST", dataReq.method)
-        assertEquals("/api/tabs/tab_sh/stdin", dataReq.path)
-        assertEquals("Bearer secret-token", dataReq.getHeader("Authorization"))
-        assertEquals(
-            SendStdinRequest(data = "hello\n", eof = false),
-            decodeAgentsTermJson<SendStdinRequest>(dataReq.body.readUtf8()),
-        )
-
-        val eofReq = server.takeRequest()
-        assertEquals("POST", eofReq.method)
-        assertEquals("/api/tabs/tab_sh/stdin", eofReq.path)
-        assertEquals(
-            SendStdinRequest(data = null, eof = true),
-            decodeAgentsTermJson<SendStdinRequest>(eofReq.body.readUtf8()),
-        )
-
-        val err =
-            assertThrows(HttpStatusException::class.java) {
-                runBlocking { api.sendStdin(config, "tab_sh", data = "late\n", eof = false) }
-            }
-        assertEquals(409, err.statusCode)
-        assertEquals("No running shell command accepts stdin", err.message)
-    }
-
-    @Test
-    fun repositorySurfacesCreateTabAndSendStdinErrors() = runBlocking {
+    fun repositorySurfacesCreateTabErrors() = runBlocking {
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -126,7 +85,8 @@ class ShellApiAndModelTest {
                 .setResponseCode(400)
                 .setBody("""{"error":"Working directory does not exist: /bad/path"}"""),
         )
-        val createRes = repo.createTab(CreateTabRequest(agent = AgentKind.Shell, cwd = "/bad/path"))
+        val createRes =
+            repo.createTab(CreateTabRequest(agent = AgentKind.Claude, cwd = "/bad/path"))
         assertTrue(createRes.isFailure)
         assertEquals(
             "Working directory does not exist: /bad/path",
@@ -137,16 +97,6 @@ class ShellApiAndModelTest {
             repo.snapshotState().bannerMessage,
         )
         assertTrue(repo.snapshotState().tabs.isEmpty())
-
-        repo.clearBanner()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(409)
-                .setBody("""{"error":"No running shell command accepts stdin"}"""),
-        )
-        val stdinRes = repo.sendStdin("tab_sh", data = "yes\n", eof = false)
-        assertTrue(stdinRes.isFailure)
-        assertEquals("No running shell command accepts stdin", repo.snapshotState().bannerMessage)
     }
 
     @Test
@@ -219,14 +169,13 @@ class ShellApiAndModelTest {
         server.enqueue(
             MockResponse()
                 .setBody(
-                    """{"tab":{"id":"tab_pty","title":"Terminal","agent":"shell","shellMode":"pty","cwd":"/home/ned","status":"idle"}}""",
+                    """{"tab":{"id":"tab_pty","title":"Terminal","agent":"shell","cwd":"/home/ned","status":"idle"}}""",
                 ),
         )
         val ptyRes =
             repo.createTab(
                 CreateTabRequest(
                     agent = AgentKind.Shell,
-                    shellMode = ShellMode.PTY,
                 ),
             )
         assertTrue(ptyRes.isSuccess)

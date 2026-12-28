@@ -17,7 +17,6 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PermissionMode
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -283,16 +282,14 @@ class TabOptionsSheetUiTest {
             }
         }
 
-        composeRule
-            .onNodeWithTag("tab_option_folder")
-            .assertIsDisplayed()
-            .assertTextContains("/home/ned/repo")
         composeRule.onNodeWithTag("tab_option_rename").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_option_toggle_pin").assertIsDisplayed()
         composeRule.onNodeWithTag("tab_option_close").assertIsDisplayed()
-        composeRule.onNodeWithTag("tab_option_find").assertIsDisplayed()
         for (hiddenTag in
             listOf(
+                "tab_option_folder",
+                "tab_option_copy_folder",
+                "tab_option_find",
                 "tab_option_toggle_task_done",
                 "tab_option_permission",
             )) {
@@ -311,7 +308,6 @@ class TabOptionsSheetUiTest {
                 id = "tab_pty",
                 title = "Terminal",
                 agent = AgentKind.Shell,
-                shellMode = ShellMode.PTY,
                 cwd = "/home/ned",
                 status = TabStatus.IDLE,
             )

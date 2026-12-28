@@ -1,24 +1,18 @@
 # Interactive PTY Architecture
 
-This document describes the end-to-end architecture of AgentsTerm's opt-in interactive PTY terminal (`shellMode: "pty"`), spanning the Android Jetpack Compose UI, `libghostty-vt` native terminal emulation, the WebSocket wire protocol, and the Rust VM daemon's Linux PTY subsystem.
+This document describes the end-to-end architecture of AgentsTerm's interactive PTY shell terminal (`agent: "shell"`), spanning the Android Jetpack Compose UI, `libghostty-vt` native terminal emulation, the WebSocket wire protocol, and the Rust VM daemon's Linux PTY subsystem.
 
 ---
 
 ## Overview & Design Goals
 
-AgentsTerm offers two execution modes for `shell` tabs:
+All `shell` tabs run in a full interactive Linux pseudoterminal (`WS /api/tabs/:id/pty`) with `libghostty-vt` emulation, rendered on an interactive terminal canvas with a mobile extra-keys bar.
 
-| `shellMode` | Default? | Execution Model | UI |
-| :--- | :--- | :--- | :--- |
-| `"command"` | Yes | Turn-based persistent `bash` over pipes (`POST /api/tabs/:id/messages`, `POST /api/tabs/:id/stdin`) | Chat transcript view |
-| `"pty"` | Opt-in | Full interactive Linux pseudoterminal (`WS /api/tabs/:id/pty`) with `libghostty-vt` emulation | Interactive terminal canvas + mobile extra-keys bar |
+### Capabilities & Endpoint Isolation
 
-### Backward Compatibility
-
-- **Capability advertisement:** `GET /api/info` (and the initial `snapshot.server` frame on `WS /ws`) includes a `pty` capability block (`version`, `maxCols`, `maxRows`, `bufferBytes`). Older daemons omit `pty`.
-- **Client fallback:** When `ServerInfo.pty` is absent (`supportsPtyShell == false`), `NewTabSheet` hides the shell mode selector and omits `shellMode` from `POST /api/tabs`, keeping `"command"` mode intact.
-- **Server defaults & validation:** On PTY-capable daemons, `POST /api/tabs` with `agent: "shell"` defaults to `shellMode: "command"` when `shellMode` is omitted, rejects unsupported `shellMode` values with HTTP `400`, and names default PTY tabs `Terminal · <folder>` (versus `Shell · <folder>` for command mode).
-- **Endpoint isolation:** PTY tabs reject command-mode endpoints (`POST /api/tabs/:id/messages`, `POST /api/tabs/:id/stdin`, `POST /api/tabs/:id/interrupt`) with HTTP `400`, and image attachments (`POST /api/tabs/:id/attachments`) remain disabled for all shell tabs. Command-mode tabs similarly reject `WS /api/tabs/:id/pty` with HTTP `400`.
+- **Capability advertisement:** `GET /api/info` (and the initial `snapshot.server` frame on `WS /ws`) includes a `pty` capability block (`version`, `maxCols`, `maxRows`, `bufferBytes`).
+- **Server defaults:** `POST /api/tabs` with `agent: "shell"` always starts in `$HOME`, defaults its title to `Terminal`, and ignores `cwd`, `systemPrompt`, and `model`.
+- **Endpoint isolation:** Shell tabs reject chat endpoints (`POST /api/tabs/:id/messages`, `POST /api/tabs/:id/interrupt`, `POST /api/tabs/:id/attachments`, `PATCH /api/tabs/:id` with `cwd`, and note attachment) with HTTP `400`. Coding-agent tabs similarly reject `WS /api/tabs/:id/pty` with HTTP `400`.
 
 ### Privacy Boundary
 
@@ -59,7 +53,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
 │ VM Daemon (daemon/)                                                       │
 │                                                                           │
 │  server/pty_ws.rs (pty_ws_handler / handle_pty_ws)                        │
-│   ├── Bearer header auth, tab & shellMode validation                      │
+│   ├── Bearer header auth & shell tab validation                           │
 │   ├── 15s WS write timeout, 60s ping keepalive, ws_shutdown select        │
 │   └── PtyManager / PtySession (pty/mod.rs)                                │
 │        ├── Non-blocking AsyncFd<OwnedFd> master reader & writer tasks     │
@@ -76,7 +70,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
 
 ## Rust Daemon PTY Subsystem
 
-Implementation lives in [`daemon/src/pty/mod.rs`](../daemon/src/pty/mod.rs) (pure ring-buffer math in [`ring_math.rs`](../daemon/src/pty/ring_math.rs)), served over WebSocket by [`daemon/src/server/pty_ws.rs`](../daemon/src/server/pty_ws.rs), with tab persistence in [`daemon/src/store/`](../daemon/src/store/mod.rs) and capability reporting in [`daemon/src/server/info.rs`](../daemon/src/server/info.rs). `pty/shell.rs` is not part of this: it is the persistent shell behind command-mode shell tabs.
+Implementation lives in [`daemon/src/pty/mod.rs`](../daemon/src/pty/mod.rs) (pure ring-buffer math in [`ring_math.rs`](../daemon/src/pty/ring_math.rs)), served over WebSocket by [`daemon/src/server/pty_ws.rs`](../daemon/src/server/pty_ws.rs), with tab persistence in [`daemon/src/store/`](../daemon/src/store/mod.rs) and capability reporting in [`daemon/src/server/info.rs`](../daemon/src/server/info.rs).
 
 ### Key Constants
 
@@ -141,7 +135,7 @@ Implementation lives in [`daemon/src/pty/mod.rs`](../daemon/src/pty/mod.rs) (pur
 
 Endpoint: `WS /api/tabs/:id/pty`
 
-Authentication uses `Authorization: Bearer <token>` (query-string `?token=` is not accepted). Requests fail before WebSocket upgrade with HTTP `403` (browser `Origin` / cross-site `Sec-Fetch-Site`), `401` (unauthorized), `404` (tab missing), or `400` (tab is not `shellMode: "pty"`).
+Authentication uses `Authorization: Bearer <token>` (query-string `?token=` is not accepted). Requests fail before WebSocket upgrade with HTTP `403` (browser `Origin` / cross-site `Sec-Fetch-Site`), `401` (unauthorized), `404` (tab missing), or `400` (tab is not a `shell` tab).
 
 | Query Param | Default | Description |
 | :--- | :--- | :--- |
@@ -280,10 +274,10 @@ All PTY tests run in GitHub Actions (`.github/workflows/batch_submit_queue.yml` 
 | Layer | Suite / File | What It Verifies | CI Job |
 | :--- | :--- | :--- | :--- |
 | Rust daemon unit | [`daemon/src/pty/mod.rs`](../daemon/src/pty/mod.rs) | Echo, `stty size` resize, warm/cold replay, `terminate()` killing foreground + `trap '' HUP` background jobs, trailing output drained before `Exit`, `shutdown_all()` rejecting new spawns, lagging-subscriber eviction | `rust-daemon-build-and-test` |
-| Rust daemon integration | [`daemon/tests/daemon_integration/pty.rs`](../daemon/tests/daemon_integration/pty.rs) | `/api/info` `pty` capability, default `"command"` vs opt-in `"pty"`, HTTP `400` on command/stdin/interrupt APIs, auth enforcement, tab-completion, `Ctrl+C`, `stty -echo` secret non-echo, resize, warm reconnect, `?restart=1`, trailing output before `exit`, `DELETE /api/tabs/:id` killing active jobs | `rust-daemon-build-and-test` |
+| Rust daemon integration | [`daemon/tests/daemon_integration/pty.rs`](../daemon/tests/daemon_integration/pty.rs) | `/api/info` `pty` capability, shell tab defaults in `$HOME`, HTTP `400` on chat/interrupt APIs, auth enforcement, tab-completion, `Ctrl+C`, `stty -echo` secret non-echo, resize, warm reconnect, `?restart=1`, trailing output before `exit`, `DELETE /api/tabs/:id` killing active jobs | `rust-daemon-build-and-test` |
 | Android native JNI unit | [`GhosttyVtEngineTest.kt`](../android/feature/terminal/src/test/java/com/appevol/agentsterm/terminal/GhosttyVtEngineTest.kt) | Styled cells & dirty-row batching, live vs. replay `WRITE_PTY` reply suppression, mode-synchronized key encoding, JNI bounds checks, paste safety & bracketed paste, alternate screen, title, scrollback, snapshot round-trip (runs against real host `libghostty_vt_jni.so`) | `android-build-and-unit` |
 | Android session unit | [`PtySessionManagerTest.kt`](../android/feature/terminal/src/test/java/com/appevol/agentsterm/terminal/PtySessionManagerTest.kt) | Replay suppression & privacy check (no raw PTY bytes in `DebugRecorder`), warm reconnect with `afterSeq` + `sessionId`, non-retryable server errors & HTTP `404`, disconnected restart, server-switch isolation, latched `Ctrl` punctuation | `android-build-and-unit` |
-| Android Compose UI unit | [`PtyTerminalScreenTest.kt`](../android/feature/terminal/src/test/java/com/appevol/agentsterm/ui/terminal/PtyTerminalScreenTest.kt), [`NewTabSheetTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/ui/workspace/NewTabSheetTest.kt) | Extra-keys toolbar & `Ctrl` latch, IME `Enter` → CR & codepoint-safe emoji composing, `NewTabSheet` Command default vs. PTY opt-in and hiding selector on older daemons | `android-build-and-unit` |
+| Android Compose UI unit | [`PtyTerminalScreenTest.kt`](../android/feature/terminal/src/test/java/com/appevol/agentsterm/ui/terminal/PtyTerminalScreenTest.kt), [`NewTabSheetTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/ui/workspace/NewTabSheetTest.kt) | Extra-keys toolbar & `Ctrl` latch, IME `Enter` → CR & codepoint-safe emoji composing, `NewTabSheet` PTY-only Shell tab creation without mode selector or folder picker | `android-build-and-unit` |
 | Android Emulator ↔ Docker VM E2E | [`RealVmDockerE2ETest.kt`](../android/app/src/androidTest/java/com/appevol/agentsterm/RealVmDockerE2ETest.kt) (`test04_interactivePtyShellTabSupportsAutocompleteAndCtrlC`) | Real SSH bootstrap into Docker VM, creating an opt-in PTY tab, rendering live `bash` prompt on native `libghostty-vt` canvas, IME focus, and `Tab` / `^C` toolbar dispatch | `android-e2e` |
 
 ### CI Caching & Local Toolchains

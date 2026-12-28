@@ -194,7 +194,6 @@ internal data class WorkspaceActions(
 @Immutable
 internal data class WorkspaceChatActions(
     val onSendMessage: (String) -> Unit = {},
-    val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
     val onInterrupt: () -> Unit = {},
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},

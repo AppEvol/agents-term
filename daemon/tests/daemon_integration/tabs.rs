@@ -343,7 +343,9 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     fs::write(orphan_dir.join("messages.jsonl"), "").unwrap();
     seed_split_workspace(&custom_app_home, None, &[], &[], &serde_json::Map::new());
 
-    let daemon = TestDaemon::start_with_app_home(&home, Some(&custom_app_home), None);
+    let fake_bin = home.join("fake-bin");
+    write_fake_claude(&fake_bin, &home.join("args.log"));
+    let daemon = TestDaemon::start_with_app_home(&home, Some(&custom_app_home), Some(&fake_bin));
 
     // Orphaned per-tab directory should be cleaned up on startup.
     assert!(
@@ -377,18 +379,18 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
             .to_string()
     ));
 
-    // Create two tabs and run a shell turn in each so both have messages.jsonl on disk.
+    // Create two tabs and run a turn in each so both have messages.jsonl on disk.
     let (st, t1) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "title": "Tab A" })),
+        Some(json!({ "agent": "claude", "title": "Tab A" })),
     );
     assert_eq!(st, 200);
     let tab_a = t1["tab"]["id"].as_str().unwrap().to_string();
     let (st, t2) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "title": "Tab B" })),
+        Some(json!({ "agent": "claude", "title": "Tab B" })),
     );
     assert_eq!(st, 200);
     let tab_b = t2["tab"]["id"].as_str().unwrap().to_string();
@@ -674,13 +676,6 @@ fn patch_tab_rejects_non_string_title_and_permission_mode() {
     );
 
     let (st, err_body) = daemon.api(
-        "POST",
-        "/api/tabs",
-        Some(json!({ "agent": "shell", "cwd": home.to_string_lossy(), "shellMode": "bogus" })),
-    );
-    assert_eq!(st, 400, "expected 400 for invalid shellMode: {err_body}");
-
-    let (st, err_body) = daemon.api(
         "PATCH",
         &format!("/api/tabs/{tab_id}"),
         Some(json!({ "status": "bogus" })),
@@ -860,9 +855,9 @@ fn patch_tab_cwd_allowed_before_first_message_updates_default_title_and_blocks_a
     fs::create_dir_all(&dir_c).unwrap();
     let missing_dir = home.join("does-not-exist");
 
-    let daemon = TestDaemon::start(&home, None);
-
-    // 1. Agent tab with default title updates cwd and default title before first message.
+    let fake_bin = home.join("fake-bin");
+    write_fake_claude(&fake_bin, &home.join("args.log"));
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
     let (st, created) = daemon.api(
         "POST",
         "/api/tabs",
@@ -913,54 +908,35 @@ fn patch_tab_cwd_allowed_before_first_message_updates_default_title_and_blocks_a
     );
     assert_eq!(moved_custom["tab"]["title"].as_str(), Some("My Custom Tab"));
 
-    // 2. Command-mode shell tab can change folder before first command, then blocks with 409.
-    let (st, cmd_created) = daemon.api(
-        "POST",
-        "/api/tabs",
-        Some(json!({ "agent": "shell", "cwd": dir_a.to_string_lossy() })),
-    );
-    assert_eq!(st, 200);
-    let shell_tab_id = cmd_created["tab"]["id"].as_str().unwrap().to_string();
-    assert_eq!(cmd_created["tab"]["title"].as_str(), Some("Shell · alpha"));
-
-    let (st, shell_moved) = daemon.api(
-        "PATCH",
-        &format!("/api/tabs/{shell_tab_id}"),
-        Some(json!({ "cwd": dir_b.to_string_lossy() })),
-    );
-    assert_eq!(st, 200);
-    assert_eq!(shell_moved["tab"]["title"].as_str(), Some("Shell · beta"));
-
+    // 2. After the first message on an agent tab, PATCH cwd returns 409; same cwd is a no-op.
     let (st, _) = daemon.api(
         "POST",
-        &format!("/api/tabs/{shell_tab_id}/messages"),
-        Some(json!({ "text": "pwd" })),
+        &format!("/api/tabs/{agent_tab_id}/messages"),
+        Some(json!({ "text": "hello" })),
     );
     assert_eq!(st, 200);
-    wait_for_tab_idle(&daemon, &shell_tab_id, Duration::from_secs(10));
+    wait_for_tab_idle(&daemon, &agent_tab_id, Duration::from_secs(10));
 
     let (st, blocked) = daemon.api(
         "PATCH",
-        &format!("/api/tabs/{shell_tab_id}"),
-        Some(json!({ "cwd": dir_c.to_string_lossy() })),
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "cwd": dir_a.to_string_lossy() })),
     );
     assert_eq!(st, 409, "Expected 409 after first message: {blocked}");
 
-    // Sending the same cwd after the first message is a harmless no-op.
     let (st, noop) = daemon.api(
         "PATCH",
-        &format!("/api/tabs/{shell_tab_id}"),
-        Some(json!({ "cwd": dir_b.to_string_lossy() })),
+        &format!("/api/tabs/{agent_tab_id}"),
+        Some(json!({ "cwd": dir_c.to_string_lossy() })),
     );
     assert_eq!(st, 200, "No-op cwd patch should succeed: {noop}");
 
-    // 3. PTY tab always starts in home with default title "Terminal" and rejects PATCH cwd.
+    // 3. Shell (PTY) tab always starts in home with default title "Terminal" and rejects PATCH cwd.
     let (st, pty_created) = daemon.api(
         "POST",
         "/api/tabs",
         Some(json!({
             "agent": "shell",
-            "shellMode": "pty",
             "cwd": dir_a.to_string_lossy(),
         })),
     );
@@ -978,6 +954,133 @@ fn patch_tab_cwd_allowed_before_first_message_updates_default_title_and_blocks_a
         Some(json!({ "cwd": dir_b.to_string_lossy() })),
     );
     assert_eq!(st, 400, "Expected 400 when patching PTY cwd: {pty_patch}");
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn issue_49_agent_cwd_tilde_expansion_validation_and_no_home_fallback() {
+    let home = make_temp_dir("agentsterm-rs-49");
+    let project = home.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let plain_file = home.join("not-a-dir.txt");
+    fs::write(&plain_file, "hello").unwrap();
+
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin.join("claude"),
+        r#"#!/usr/bin/env sh
+printf '{"type":"stream_event","session_id":"sess-49","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cwd=%s"}}}\n' "$(pwd)"
+"#,
+    );
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+
+    // Missing absolute path fails POST /api/tabs with 400.
+    let missing_abs = home.join("does-not-exist-49");
+    let (st, err) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": missing_abs.to_string_lossy() })),
+    );
+    assert_eq!(st, 400, "{err}");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&missing_abs.display().to_string()),
+        "expected missing path in error: {err}"
+    );
+
+    // Missing ~/path expands ~ and fails POST /api/tabs with 400.
+    let (st, err) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": "~/missing-sub" })),
+    );
+    assert_eq!(st, 400, "{err}");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&home.join("missing-sub").display().to_string()),
+        "expected expanded path in error: {err}"
+    );
+
+    // Existing file (not a directory) fails POST /api/tabs with 400.
+    let (st, err) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": plain_file.to_string_lossy() })),
+    );
+    assert_eq!(st, 400, "{err}");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&plain_file.display().to_string()),
+        "expected file path in error: {err}"
+    );
+
+    // Existing ~/project expands against HOME and executes inside <home>/project.
+    let (st, created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": "~/project" })),
+    );
+    assert_eq!(st, 200, "{created}");
+    assert_eq!(
+        created["tab"]["cwd"].as_str(),
+        Some(project.to_string_lossy().as_ref())
+    );
+    let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "check cwd" })),
+    );
+    assert_eq!(st, 200);
+    let settled = daemon.wait_settled(&tab_id, 2);
+    assert_eq!(settled["tab"]["status"].as_str(), Some("idle"));
+    let msg1 = &settled["messages"].as_array().unwrap()[1];
+    assert!(
+        msg1["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains(project.to_string_lossy().as_ref()),
+        "Expected agent cwd output to contain {}, got: {:?}",
+        project.display(),
+        msg1["text"]
+    );
+
+    // Removing the directory after tab creation fails the turn with an actionable error
+    // naming the path and never silently falls back to or overwrites cwd with $HOME.
+    fs::remove_dir_all(&project).unwrap();
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "check cwd again" })),
+    );
+    assert_eq!(st, 200);
+    let settled = daemon.wait_settled(&tab_id, 4);
+    assert_eq!(settled["tab"]["status"].as_str(), Some("error"));
+    assert_eq!(
+        settled["tab"]["cwd"].as_str(),
+        Some(project.to_string_lossy().as_ref()),
+        "tab.cwd must not be overwritten with $HOME on missing cwd"
+    );
+    let msg2 = &settled["messages"].as_array().unwrap()[3];
+    assert_eq!(msg2["status"].as_str(), Some("error"));
+    assert!(
+        msg2["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&project.display().to_string()),
+        "expected missing cwd path in turn error: {msg2}"
+    );
 
     drop(daemon);
     let _ = fs::remove_dir_all(&home);

@@ -525,17 +525,11 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
     }));
     let pty_tab = daemon.create_tab(json!({
         "agent": "shell",
-        "shellMode": "pty",
         "cwd": cwd,
         "title": format!("Pty-{batch_idx}")
     }));
-    let cmd_shell_tab = daemon.create_tab(json!({
-        "agent": "shell",
-        "cwd": cwd,
-        "title": format!("CmdShell-{batch_idx}")
-    }));
 
-    // Kick off agent turns and command-mode shell turn in parallel.
+    // Kick off agent turns in parallel.
     let (st, _) = daemon.api(
         "POST",
         &format!("/api/tabs/{agent_done_tab}/messages"),
@@ -552,13 +546,6 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
         "POST",
         &format!("/api/tabs/{agent_second_tab}/messages"),
         Some(json!({ "text": second_prompt })),
-    );
-    assert_eq!(st, 200);
-
-    let (st, _) = daemon.api(
-        "POST",
-        &format!("/api/tabs/{cmd_shell_tab}/messages"),
-        Some(json!({ "text": format!("echo CMD_SOAK_{batch_idx}") })),
     );
     assert_eq!(st, 200);
 
@@ -639,18 +626,15 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
     daemon.wait_settled(&agent_done_tab, 2);
     daemon.delete_tab(&agent_done_tab);
 
-    daemon.wait_settled(&cmd_shell_tab, 2);
-    daemon.delete_tab(&cmd_shell_tab);
-
     // Periodically exercise closed-tab revive + re-delete lifecycle.
     if batch_idx.is_multiple_of(4) {
         let (st, revived) = daemon.api(
             "POST",
-            &format!("/api/tabs/closed/{cmd_shell_tab}/revive"),
+            &format!("/api/tabs/closed/{agent_done_tab}/revive"),
             Some(json!({})),
         );
-        assert_eq!(st, 200, "revive_tab({cmd_shell_tab}) failed: {revived}");
-        daemon.delete_tab(&cmd_shell_tab);
+        assert_eq!(st, 200, "revive_tab({agent_done_tab}) failed: {revived}");
+        daemon.delete_tab(&agent_done_tab);
     }
 
     // Alternate clean WS Close frames and abrupt TCP drops to exercise server socket cleanup.

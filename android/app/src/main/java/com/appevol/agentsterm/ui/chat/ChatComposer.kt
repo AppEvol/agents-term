@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -41,7 +40,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -119,16 +117,10 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.CompactFadeLength
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.StripFadeLength
-import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.verticalFadingEdges
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-internal enum class ShellComposerMode {
-    QUEUE,
-    STDIN,
-}
 
 /** Notes context option surfaced in the composer `+` menu on agent tabs. */
 @Immutable
@@ -148,16 +140,12 @@ internal data class ChatComposerState(
     val statusDetail: String?,
     val queuedMessages: List<QueuedMessage> = emptyList(),
     val pendingQueuedMessages: List<PendingOutgoingMessage> = emptyList(),
-    val showShellStdinControls: Boolean = false,
-    val shellComposerMode: ShellComposerMode = ShellComposerMode.QUEUE,
     val replyTarget: MessageReplyRef? = null,
     val replyAgentLabel: String = "",
 )
 
 @Immutable
 internal data class ChatComposerActions(
-    val onSelectShellMode: (ShellComposerMode) -> Unit = {},
-    val onSendEof: () -> Unit = {},
     val onSend: () -> Unit = {},
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
@@ -658,66 +646,6 @@ private fun PendingQueuedMessageRow(
     }
 }
 
-@Composable
-private fun ShellRunningControlRow(
-    mode: ShellComposerMode,
-    isConnected: Boolean,
-    onSelectMode: (ShellComposerMode) -> Unit,
-    onSendEof: () -> Unit,
-) {
-    val eofDescription = stringResource(R.string.action_send_stdin_eof)
-    Row(
-        modifier =
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 4.dp)
-                .selectableGroup()
-                .testTag("shell_running_controls"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ThemedFilterChip(
-            selected = mode == ShellComposerMode.QUEUE,
-            onClick = { onSelectMode(ShellComposerMode.QUEUE) },
-            label = {
-                Text(
-                    text = stringResource(R.string.shell_mode_queue),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            },
-            modifier = Modifier.testTag("shell_composer_mode_queue"),
-        )
-        ThemedFilterChip(
-            selected = mode == ShellComposerMode.STDIN,
-            onClick = { onSelectMode(ShellComposerMode.STDIN) },
-            label = {
-                Text(
-                    text = stringResource(R.string.shell_mode_stdin),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            },
-            modifier = Modifier.testTag("shell_composer_mode_stdin"),
-        )
-        if (mode == ShellComposerMode.STDIN) {
-            Spacer(Modifier.weight(1f))
-            AssistChip(
-                onClick = onSendEof,
-                enabled = isConnected,
-                label = {
-                    Text(
-                        text = stringResource(R.string.shell_stdin_eof),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                },
-                modifier =
-                    Modifier.semantics { contentDescription = eofDescription }
-                        .testTag("shell_stdin_eof_button"),
-            )
-        }
-    }
-}
-
 private fun isOutsideTouchBounds(pos: Offset, width: Int, height: Int, slop: Float): Boolean {
     val outsideX = pos.x < -slop || pos.x > width + slop
     val outsideY = pos.y < -slop || pos.y > height + slop
@@ -771,16 +699,12 @@ internal fun ChatComposer(
     val currentDraft by rememberUpdatedState(draft)
     val currentAttachments by rememberUpdatedState(attachments)
     val currentIsConnected by rememberUpdatedState(state.isConnected)
-    val isShellStdinActive =
-        state.showShellStdinControls && state.shellComposerMode == ShellComposerMode.STDIN
     // There is something to send once there is text or an uploaded image. Sending waits for
     // images that are still uploading, so a message never leaves without one of its images.
     val hasContent =
         (draft.text.isNotBlank() || attachments?.hasReady == true) &&
             attachments?.isUploading != true
-    val canSendWhileWorking = hasContent || isShellStdinActive
     val currentIsWorking by rememberUpdatedState(state.isWorking)
-    val currentIsShellStdinActive by rememberUpdatedState(isShellStdinActive)
     val currentHasQueued by rememberUpdatedState(state.queuedMessages.isNotEmpty())
     val currentOnSend by rememberUpdatedState(actions.onSend)
     val currentOnForceInterrupt by rememberUpdatedState(actions.onForceInterrupt)
@@ -848,8 +772,6 @@ internal fun ChatComposer(
             current?.isUploading != true
     }
 
-    fun liveCanSendWhileWorking(): Boolean = liveHasContent() || currentIsShellStdinActive
-
     fun handlePrimaryTap(): Boolean =
         when {
             !currentIsWorking -> {
@@ -864,7 +786,7 @@ internal fun ChatComposer(
                 }
             }
 
-            liveCanSendWhileWorking() -> {
+            liveHasContent() -> {
                 currentOnSend()
                 true
             }
@@ -876,12 +798,7 @@ internal fun ChatComposer(
         }
 
     fun handleForceInterrupt() {
-        val textToInclude =
-            if (currentIsShellStdinActive) {
-                null
-            } else {
-                currentDraft.text.toString().trim().takeIf { it.isNotEmpty() }
-            }
+        val textToInclude = currentDraft.text.toString().trim().takeIf { it.isNotEmpty() }
         currentOnForceInterrupt(textToInclude)
     }
 
@@ -1035,15 +952,6 @@ internal fun ChatComposer(
                     )
                 }
 
-                if (state.showShellStdinControls) {
-                    ShellRunningControlRow(
-                        mode = state.shellComposerMode,
-                        isConnected = state.isConnected,
-                        onSelectMode = actions.onSelectShellMode,
-                        onSendEof = actions.onSendEof,
-                    )
-                }
-
                 Surface(
                     shape = themedCorner(22.dp),
                     color = composer.inputColor,
@@ -1108,8 +1016,7 @@ internal fun ChatComposer(
                                 state.isWorking ||
                                     draft.text.isNotBlank() ||
                                     hasPendingAttachment ||
-                                    hasQueued ||
-                                    isShellStdinActive
+                                    hasQueued
 
                             ComposerMicButton(
                                 onClick = ::handleStartVoiceInput,
@@ -1120,12 +1027,10 @@ internal fun ChatComposer(
                                 Spacer(Modifier.width(2.dp))
                                 val canSendIdle =
                                     !state.isWorking && (hasDraft || hasQueued) && state.isConnected
-                                val showStopIcon =
-                                    state.isWorking && !canSendWhileWorking && !hasQueued
+                                val showStopIcon = state.isWorking && !hasDraft && !hasQueued
                                 val isPrimarySendActive =
                                     state.isConnected &&
-                                        ((state.isWorking && canSendWhileWorking && !isHolding) ||
-                                            canSendIdle)
+                                        ((state.isWorking && hasDraft && !isHolding) || canSendIdle)
                                 val sendBrush =
                                     if (isPrimarySendActive) composer.sendButtonBrush else null
                                 val buttonBg =
@@ -1137,7 +1042,7 @@ internal fun ChatComposer(
                                                 alpha = 0.22f + 0.78f * holdProgress.value,
                                             )
                                         sendBrush != null -> Color.Transparent
-                                        state.isWorking && canSendWhileWorking ->
+                                        state.isWorking && hasDraft ->
                                             MaterialTheme.colorScheme.primary
                                         state.isWorking && hasQueued ->
                                             MaterialTheme.colorScheme.primaryContainer
@@ -1150,10 +1055,7 @@ internal fun ChatComposer(
                                     when {
                                         !state.isConnected -> null
 
-                                        state.isWorking &&
-                                            !isHolding &&
-                                            !canSendWhileWorking &&
-                                            hasQueued ->
+                                        state.isWorking && !isHolding && !hasDraft && hasQueued ->
                                             BorderStroke(
                                                 1.dp,
                                                 MaterialTheme.colorScheme.primary.copy(
@@ -1161,10 +1063,7 @@ internal fun ChatComposer(
                                                 ),
                                             )
 
-                                        state.isWorking &&
-                                            !isHolding &&
-                                            !canSendWhileWorking &&
-                                            !hasQueued ->
+                                        state.isWorking && !isHolding && !hasDraft && !hasQueued ->
                                             BorderStroke(
                                                 1.dp,
                                                 AppTheme.colors.danger.copy(alpha = 0.45f),
@@ -1180,7 +1079,7 @@ internal fun ChatComposer(
                                             if (holdProgress.value > 0.35f) Color.White
                                             else AppTheme.colors.danger
                                         sendBrush != null -> Color.White
-                                        state.isWorking && canSendWhileWorking ->
+                                        state.isWorking && hasDraft ->
                                             MaterialTheme.colorScheme.onPrimary
                                         state.isWorking && hasQueued ->
                                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -1190,8 +1089,6 @@ internal fun ChatComposer(
                                     }
                                 val buttonDescription =
                                     when {
-                                        isShellStdinActive ->
-                                            stringResource(R.string.action_send_stdin)
                                         state.isWorking && hasDraft ->
                                             stringResource(R.string.action_queue_message)
                                         state.isWorking && hasQueued ->

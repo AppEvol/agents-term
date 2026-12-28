@@ -172,8 +172,6 @@
     <string name="new_tab_sheet_title">New Persistent Agent Tab</string>
     <string name="new_tab_shell_sheet_title">New Persistent Shell Tab</string>
     <string name="new_tab_agent_label">Tab Type</string>
-    <string name="new_tab_shell_description_fallback">Persistent bash (keeps directory, env vars, and stdin)</string>
-    <string name="new_tab_shell_capabilities_detail">Working directory, exported variables, and interactive stdin (via Stdin mode while a command runs) persist across commands in this tab.</string>
     <string name="new_tab_cwd_label">Working Directory on VM</string>
     <string name="new_tab_permission_label">Tool Permission Mode</string>
     <string name="new_tab_name_label">Tab Name (optional)</string>
@@ -197,9 +195,7 @@
     <string name="empty_workspace_description">Create a persistent tab to control Antigravity, Claude Code, Codex, or Shell. Agents stay alive on your VM even when you leave the app.</string>
     <string name="empty_workspace_auth_error_description">The saved pairing token was rejected by this VM. Re-pair over SSH or paste a new pairing URI to reconnect.</string>
     <string name="composer_reconnecting">Reconnecting to VM…</string>
-    <string name="composer_shell_placeholder">Run a command in %1$s…</string>
     <string name="composer_agent_placeholder">Message %1$s…</string>
-    <string name="composer_queue_shell_placeholder">Queue next command…</string>
     <string name="composer_queue_agent_placeholder">Queue next message…</string>
     <string name="queue_header_count">Queued (%1$d)</string>
     <string name="queue_hint_hold_to_run">Hold send to interrupt &amp; run</string>
@@ -432,15 +428,6 @@
     </plurals>
     <string name="snackbar_tab_revived">Revived \"%1$s\"</string>
     <string name="shell_exit_code">Exit %1$d</string>
-    <string name="shell_mode_queue">Queue</string>
-    <string name="shell_mode_stdin">Stdin</string>
-    <string name="shell_stdin_placeholder">Send input to running command…</string>
-    <string name="shell_stdin_eof">EOF</string>
-    <string name="action_send_stdin">Send input to command</string>
-    <string name="action_send_stdin_eof">Send EOF to command</string>
-    <string name="new_tab_shell_mode_label">Shell Mode</string>
-    <string name="new_tab_shell_mode_command">Command</string>
-    <string name="new_tab_shell_mode_pty">Interactive terminal (PTY)</string>
     <string name="new_tab_shell_pty_description">Interactive Bash terminal (PTY)</string>
     <string name="new_tab_shell_pty_capabilities_detail">Live VT terminal with Tab autocomplete, history arrows, Ctrl+C, no-echo password prompts, and full-screen tools like less.</string>
     <string name="status_daemon_outdated">VM daemon (%1$s) is older than this app — update recommended.</string>

@@ -41,16 +41,15 @@ use crate::protocol::{
     CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
     DebugDumpUploadRequest, DesktopStartRequest, InterruptTabRequest, MessageReplyRef, MessageRole,
     MessageStatus, PermissionMode, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
-    SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
-    TabStatus, UpdateArtifactRequest, UpdateMessageRequest, UpdateQueuedMessageRequest,
-    UpdateTabRequest, WsClientMessage,
+    SendMessageRequest, SessionUsageBaseline, StartTraceRequest, TabRecord, TabStatus,
+    UpdateArtifactRequest, UpdateMessageRequest, UpdateQueuedMessageRequest, UpdateTabRequest,
+    WsClientMessage,
 };
-use crate::pty::shell::drain_utf8_pending;
 use crate::pty::{
     clamp_cols, clamp_rows, encode_output_frame, parse_proc_stat, PtyRingBuffer, PTY_MAX_COLS,
     PTY_MAX_ROWS, PTY_MIN_COLS, PTY_MIN_ROWS,
 };
-use crate::runner::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
+use crate::runner::{push_capped_tail, BoundedLineSplitter};
 use crate::server::{
     accepts_gzip, check_browser_origin_headers, gunzip_bounded, is_authorized_request,
     is_json_content_type, parse_request_encoding, reject_non_json_content_type,
@@ -65,8 +64,8 @@ use crate::sys::install::{
     systemd_escape_env_line, systemd_escape_exec_arg,
 };
 use crate::sys::util::{
-    is_task_finished_response, summarize_command, summarize_task_prompt, truncate,
-    TaskSummaryStreamFilter, WorkDoneStreamFilter,
+    drain_utf8_pending, is_task_finished_response, summarize_command, summarize_task_prompt,
+    truncate, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 use crate::update::{
     extract_embedded_build_hash_from_bytes, parse_ed25519_public_key, parse_sha256_file_for_asset,
@@ -105,7 +104,6 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         permission_mode,
         model: Some("fuzz-model".to_string()),
         system_prompt: None,
-        shell_mode: None,
         status: TabStatus::Working,
         status_detail: None,
         session_ref,
@@ -319,7 +317,6 @@ pub fn fuzz_stream_filters(data: &[u8]) {
     let mut strip_filter = TaskSummaryStreamFilter::strip_only();
     let mut done_filter = WorkDoneStreamFilter::new();
     let mut line_splitter = BoundedLineSplitter::new(max_bytes);
-    let mut shell_tracker = ShellOutputTracker::new(max_bytes);
     let mut tail_buf = String::new();
 
     for chunk in &chunks {
@@ -337,7 +334,6 @@ pub fn fuzz_stream_filters(data: &[u8]) {
                 line.len()
             );
         });
-        let _ = shell_tracker.push_chunk(chunk);
         push_capped_tail(&mut tail_buf, chunk, max_bytes);
         assert!(
             tail_buf.len() <= max_bytes,
@@ -353,7 +349,6 @@ pub fn fuzz_stream_filters(data: &[u8]) {
     line_splitter.finish(|line| {
         assert!(line.len() <= max_bytes);
     });
-    let _ = shell_tracker.close_fence();
 
     let _ = is_task_finished_response(Some(&text));
     if let Some(summary) = summarize_task_prompt(&text, max_bytes) {
@@ -462,7 +457,6 @@ pub fn fuzz_protocol_wire(data: &[u8]) {
     let _ = serde_json::from_slice::<UpdateMessageRequest>(data);
     let _ = serde_json::from_slice::<UpdateQueuedMessageRequest>(data);
     let _ = serde_json::from_slice::<MessageReplyRef>(data);
-    let _ = serde_json::from_slice::<SendStdinRequest>(data);
     let _ = serde_json::from_slice::<DaemonUpdateRequest>(data);
     let _ = serde_json::from_slice::<DaemonRollbackRequest>(data);
     let _ = serde_json::from_slice::<CreateArtifactRequest>(data);

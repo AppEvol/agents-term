@@ -28,7 +28,6 @@ import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SanitizedWorkspaceSnapshot
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
@@ -546,7 +545,6 @@ class AndroidSecretRedactionSecurityTest {
                 title = "Shell",
                 agent = AgentKind.Shell,
                 cwd = "/home/ned",
-                shellMode = ShellMode.COMMAND,
             )
         val agentTab =
             TabRecord(

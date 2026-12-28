@@ -32,7 +32,7 @@ mod kotlin_codegen;
 pub use desktop::*;
 pub use enums::{
     AgentKind, DaemonUpdatePhase, MessageRole, MessageSegmentType, MessageStatus, PermissionMode,
-    ShellMode, TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,
+    TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,
 };
 pub use health::*;
 pub use http::*;

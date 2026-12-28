@@ -189,6 +189,48 @@ impl IsolatedEnv {
         }
     }
 
+    /// Installs a fake `claude` CLI under `$HOME/.local/bin/claude` for testing persisted turns
+    /// and busy-turn deferral across daemon self-updates.
+    ///
+    /// Prompts containing `GATE:<started>:<release>:<reply>` touch `<started>`, wait until
+    /// `<release>` exists, then emit `<reply>`. Prompts containing `SLEEP:<started>` touch
+    /// `<started>` and sleep 30s. All other prompts reply immediately with `SURVIVED_EXECV`.
+    fn install_fake_claude(&self) {
+        let bin = self.root.join(".local/bin/claude");
+        let script = r#"#!/usr/bin/env sh
+case "${1:-} ${2:-}" in
+  "-p --input-format"|"app-server --stdio") exit 0 ;;
+esac
+args="$*"
+case "$args" in
+  *GATE:*)
+    spec="${args#*GATE:}"
+    spec="${spec%% *}"
+    spec="${spec%%
+*}"
+    IFS=':' read -r started gate reply <<EOF
+$spec
+EOF
+    touch "$started"
+    while [ ! -f "$gate" ]; do sleep 0.1; done
+    printf '{"type":"stream_event","session_id":"sess-su","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"%s"}}}\n' "$reply"
+    ;;
+  *SLEEP:*)
+    started="${args#*SLEEP:}"
+    started="${started%% *}"
+    started="${started%%
+*}"
+    touch "$started"
+    sleep 30
+    ;;
+  *)
+    printf '{"type":"stream_event","session_id":"sess-su","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"SURVIVED_EXECV"}}}\n'
+    ;;
+esac
+"#;
+        write_exec_bytes(&bin, script.as_bytes());
+    }
+
     fn installed_bin(&self) -> PathBuf {
         self.app_home.join("bin/agentsterm-daemon")
     }
@@ -799,13 +841,14 @@ fn http_idle_self_update_execv_preserves_pid_token_tabs_and_rollback() {
     assert_eq!(no_rb_code, 409);
     assert_eq!(no_rb_body["code"].as_str(), Some("no_rollback_available"));
 
-    // Create a shell tab and run a command to verify persistence across in-place execv().
+    // Create an agent tab and run a turn to verify persistence across in-place execv().
+    iso.install_fake_claude();
     let (ct_code, created) = http_call(
         port,
         "POST",
         "/api/tabs",
         Some(&token),
-        Some(json!({ "agent": "shell", "title": "Update Persist", "cwd": iso.root.to_string_lossy() })),
+        Some(json!({ "agent": "claude", "title": "Update Persist", "cwd": iso.root.to_string_lossy() })),
     )
     .unwrap();
     assert_eq!(ct_code, 200);
@@ -816,7 +859,7 @@ fn http_idle_self_update_execv_preserves_pid_token_tabs_and_rollback() {
             "POST",
             &format!("/api/tabs/{tab_id}/messages"),
             Some(&token),
-            Some(json!({ "text": "echo SURVIVED_EXECV" })),
+            Some(json!({ "text": "persist check" })),
         )
         .unwrap()
         .0,
@@ -976,22 +1019,25 @@ fn http_active_turn_defer_cancel_and_auto_restart_on_idle() {
     let mock = MockReleaseServer::start(make_wrapper_bytes(&real_bin_path(), h2));
     let token = spawn_installed_daemon(&mut iso, port, &mock.base_url(), &[]);
 
+    iso.install_fake_claude();
     let (ct_code, created) = http_call(
         port,
         "POST",
         "/api/tabs",
         Some(&token),
-        Some(json!({ "agent": "shell", "title": "Busy Shell", "cwd": iso.root.to_string_lossy() })),
+        Some(
+            json!({ "agent": "claude", "title": "Busy Agent", "cwd": iso.root.to_string_lossy() }),
+        ),
     )
     .unwrap();
     assert_eq!(ct_code, 200);
     let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
 
-    // Start a long-running shell command that signals when started and waits for a gate file.
+    // Start a long-running turn that signals when started and waits for a gate file.
     let started_file = iso.root.join("turn1.started");
     let gate_file = iso.root.join("turn1.release");
     let cmd1 = format!(
-        "touch '{}'; while [ ! -f '{}' ]; do sleep 0.1; done; echo DEFERRED_TURN_DONE",
+        "GATE:{}:{}:DEFERRED_TURN_DONE",
         started_file.display(),
         gate_file.display()
     );
@@ -1196,19 +1242,20 @@ fn pending_restart_with_force_promotes_staged_immediately() {
     let mock = MockReleaseServer::start(make_wrapper_bytes(&real_bin_path(), h2));
     let token = spawn_installed_daemon(&mut iso, port, &mock.base_url(), &[]);
 
+    iso.install_fake_claude();
     let (ct_code, created) = http_call(
         port,
         "POST",
         "/api/tabs",
         Some(&token),
-        Some(json!({ "agent": "shell", "title": "Force Promote", "cwd": iso.root.to_string_lossy() })),
+        Some(json!({ "agent": "claude", "title": "Force Promote", "cwd": iso.root.to_string_lossy() })),
     )
     .unwrap();
     assert_eq!(ct_code, 200);
     let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
 
     let started_file = iso.root.join("force.started");
-    let cmd = format!("touch '{}'; sleep 30", started_file.display());
+    let cmd = format!("SLEEP:{}", started_file.display());
     assert_eq!(
         http_call(
             port,

@@ -1,9 +1,7 @@
-//! Size limits and buffering for process output: capped tails, bounded JSONL line splitting, and
-//! the Markdown fence and truncation applied to command-mode shell output.
+//! Size limits and buffering for process output: capped tails and bounded JSONL line splitting.
 //!
 //! Filtering of task-summary and work-done tags is per turn and lives in `turns.rs`.
 
-pub(crate) const MAX_SHELL_OUTPUT_BYTES: usize = 512 * 1024;
 /// Maximum trailing stderr bytes retained for error summaries on turn exit.
 pub(crate) const MAX_STDERR_SUMMARY_BYTES: usize = 64 * 1024;
 /// Maximum bytes buffered for a single unterminated JSONL stdout line from a harness CLI.
@@ -102,90 +100,5 @@ impl BoundedLineSplitter {
 
     pub(crate) fn dropped_lines(&self) -> usize {
         self.dropped_lines
-    }
-}
-
-fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
-    idx = idx.min(s.len());
-    while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
-}
-
-/// Bounds streamed command-mode shell output so runaway commands cannot OOM the daemon.
-pub(crate) struct ShellOutputTracker {
-    max_bytes: usize,
-    pub(super) emitted_bytes: usize,
-    pub(super) fence_open: bool,
-    truncated: bool,
-    last_ended_with_newline: bool,
-}
-
-impl ShellOutputTracker {
-    pub(crate) fn new(max_bytes: usize) -> Self {
-        Self {
-            max_bytes,
-            emitted_bytes: 0,
-            fence_open: false,
-            truncated: false,
-            last_ended_with_newline: false,
-        }
-    }
-
-    /// Consumes a stdout/stderr chunk and returns the Markdown delta to emit (if any).
-    pub(crate) fn push_chunk(&mut self, chunk: &str) -> Option<String> {
-        if chunk.is_empty() || self.truncated {
-            return None;
-        }
-        let remaining = self.max_bytes.saturating_sub(self.emitted_bytes);
-        let mut out = String::new();
-        if chunk.len() <= remaining {
-            if !self.fence_open {
-                self.fence_open = true;
-                out.push_str("```text\n");
-            }
-            out.push_str(chunk);
-            self.emitted_bytes += chunk.len();
-            self.last_ended_with_newline = chunk.ends_with('\n');
-            return Some(out);
-        }
-
-        let cut = floor_char_boundary(chunk, remaining);
-        let prefix = &chunk[..cut];
-        if !prefix.is_empty() {
-            if !self.fence_open {
-                self.fence_open = true;
-                out.push_str("```text\n");
-            }
-            out.push_str(prefix);
-            self.emitted_bytes += prefix.len();
-            self.last_ended_with_newline = prefix.ends_with('\n');
-        }
-        if self.fence_open {
-            if !self.last_ended_with_newline {
-                out.push('\n');
-            }
-            out.push_str("```\n\n");
-            self.fence_open = false;
-        }
-        self.truncated = true;
-        let limit_kib = self.max_bytes / 1024;
-        out.push_str(&format!(
-            "*Output truncated at {limit_kib} KiB. Use an interactive terminal tab for high-volume output.*"
-        ));
-        Some(out)
-    }
-
-    pub(crate) fn close_fence(&mut self) -> Option<&'static str> {
-        if !self.fence_open {
-            return None;
-        }
-        self.fence_open = false;
-        Some(if self.last_ended_with_newline {
-            "```"
-        } else {
-            "\n```"
-        })
     }
 }

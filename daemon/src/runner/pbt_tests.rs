@@ -323,39 +323,6 @@ proptest! {
     }
 
     #[test]
-    fn shell_output_tracker_respects_cap_utf8_and_chunk_equivalence(
-        input in arb_line_stream(),
-        chunk_lens in arb_chunk_lens(),
-        max_bytes in 8usize..96,
-    ) {
-        let mut single = ShellOutputTracker::new(max_bytes);
-        let mut single_out = String::new();
-        if let Some(d) = single.push_chunk(&input) {
-            single_out.push_str(&d);
-        }
-        if let Some(f) = single.close_fence() {
-            single_out.push_str(f);
-        }
-
-        let mut chunked = ShellOutputTracker::new(max_bytes);
-        let mut chunked_out = String::new();
-        for chunk in split_utf8_chunks(&input, &chunk_lens) {
-            if let Some(d) = chunked.push_chunk(&chunk) {
-                chunked_out.push_str(&d);
-            }
-        }
-        if let Some(f) = chunked.close_fence() {
-            chunked_out.push_str(f);
-        }
-
-        prop_assert!(single.emitted_bytes <= max_bytes);
-        prop_assert!(chunked.emitted_bytes <= max_bytes);
-        prop_assert!(!single.fence_open);
-        prop_assert!(!chunked.fence_open);
-        prop_assert_eq!(chunked_out, single_out);
-    }
-
-    #[test]
     fn push_capped_tail_matches_utf8_suffix_of_concatenation(
         chunks in prop::collection::vec(arb_line_stream(), 1..10),
         max_bytes in 0usize..48,
@@ -469,7 +436,7 @@ proptest! {
             }));
 
             let mut tab_id = store
-                .create_tab("claude", None, None, None, Some("claude-test"), None, None)
+                .create_tab("claude", None, None, None, Some("claude-test"), None)
                 .expect("create tab")
                 .id;
             let mut active_msg: Option<String> = None;
@@ -638,7 +605,7 @@ proptest! {
                         store.delete_tab(&tab_id);
                         // Intentionally leave any active_msg around to test finalize_turn after tab delete!
                         tab_id = store
-                            .create_tab("claude", None, None, None, Some("claude-test"), None, None)
+                            .create_tab("claude", None, None, None, Some("claude-test"), None)
                             .expect("recreate tab")
                             .id;
                     }

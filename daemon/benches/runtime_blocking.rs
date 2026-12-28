@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentsterm_daemon::bench_support::runtime_blocking::{
-    shell_spawn_run_cleanup, stage_sample_attachments, start_sighup_ignoring_job,
-    validate_resolve_remove_cycle, BenchCounterState, BenchPtyManager,
+    stage_sample_attachments, start_sighup_ignoring_job, validate_resolve_remove_cycle,
+    BenchCounterState, BenchPtyManager,
 };
 
 struct ProbeStats {
@@ -173,7 +173,6 @@ fn main() {
     let pty_iters = if smoke { 1 } else { 5 };
     let counter_iters = if smoke { 200 } else { 10_000 };
     let sampler_iters = if smoke { 5 } else { 100 };
-    let shell_iters = if smoke { 2 } else { 15 };
     let fs_iters = if smoke { 3 } else { 50 };
 
     println!("=== Daemon Async Runtime Blocking Benchmark (#328) ===");
@@ -334,29 +333,7 @@ fn main() {
         }
 
         // ------------------------------------------------------------------
-        // Bench 3: PersistentShell spawn + run_command + kill_and_cleanup
-        // ------------------------------------------------------------------
-        {
-            let cwd_cl = cwd.clone();
-            let (wall, stats) = measure_with_worker_probes(move || async move {
-                for i in 0..shell_iters {
-                    let tid = format!("shell_bench_{i}");
-                    shell_spawn_run_cleanup(&tid, &cwd_cl).await.unwrap();
-                }
-            })
-            .await;
-            println!(
-                "[3]  persistent_shell    (n={shell_iters}): wall_avg={:.2}ms | worker_ticks={} | max_hb_jitter={:.2}ms | p99_hb_jitter={:.2}ms | max_ping={:.2}ms",
-                wall.as_secs_f64() * 1000.0 / shell_iters as f64,
-                stats.ticks,
-                stats.max_jitter_ms,
-                stats.p99_jitter_ms,
-                stats.ping_max_ms,
-            );
-        }
-
-        // ------------------------------------------------------------------
-        // Bench 4: validate_working_dir + resolve_attachments (8) + remove_attachment_files
+        // Bench 3: validate_working_dir + resolve_attachments (8) + remove_attachment_files
         // ------------------------------------------------------------------
         {
             let tab_id = "att_bench_tab".to_string();

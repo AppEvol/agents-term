@@ -48,8 +48,7 @@ pub(super) use system::{
 };
 pub(super) use tabs::{
     delete_tab, delete_tab_queue_item, get_closed_tabs, get_tabs, patch_tab, patch_tab_queue_item,
-    post_revive_closed_tab, post_tab_interrupt, post_tab_read, post_tab_sign_in, post_tab_stdin,
-    post_tabs,
+    post_revive_closed_tab, post_tab_interrupt, post_tab_read, post_tab_sign_in, post_tabs,
 };
 
 /// Resolves the attachment ids a message refers to into the attachments staged for its tab.

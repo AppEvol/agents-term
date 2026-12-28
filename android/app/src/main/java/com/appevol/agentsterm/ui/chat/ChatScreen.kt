@@ -77,7 +77,6 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.derivePinnedMessages
-import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatMessagesForForward
 import com.appevol.agentsterm.data.hasServerHistory
 import com.appevol.agentsterm.data.isPtyShell
@@ -248,7 +247,6 @@ data class ChatSearchControl(
 @Immutable
 data class ChatWorkspaceActions(
     val onSendMessage: (String) -> Unit = {},
-    val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
     val onInterrupt: () -> Unit = {},
     val onForceInterrupt: ((String?) -> Unit)? = null,
     val onRemoveQueuedMessage: (String) -> Unit = {},
@@ -536,16 +534,6 @@ internal fun ChatWorkspaceContent(
             }
         }
     val isWorking = tab.status == TabStatus.WORKING
-    val showShellStdinControls = tab.agent.isShell && isWorking && actions.onSendStdin != null
-    var shellComposerMode by remember(tab.id) { mutableStateOf(ShellComposerMode.QUEUE) }
-    if (tab.agent.isShell) {
-        LaunchedEffect(tab.id, isWorking) {
-            if (!isWorking) {
-                shellComposerMode = ShellComposerMode.QUEUE
-            }
-        }
-    }
-    val isShellStdinActive = showShellStdinControls && shellComposerMode == ShellComposerMode.STDIN
     val forceInterruptAction =
         remember(actions) { actions.onForceInterrupt ?: { actions.onInterrupt() } }
 
@@ -1074,18 +1062,10 @@ internal fun ChatWorkspaceContent(
         }
 
         val placeholder =
-            when {
-                isShellStdinActive -> stringResource(R.string.shell_stdin_placeholder)
-
-                isWorking && tab.agent.isShell ->
-                    stringResource(R.string.composer_queue_shell_placeholder)
-
-                isWorking -> stringResource(R.string.composer_queue_agent_placeholder)
-
-                tab.agent.isShell ->
-                    stringResource(R.string.composer_shell_placeholder, tab.folderName)
-
-                else -> stringResource(R.string.composer_agent_placeholder, agentLabel)
+            if (isWorking) {
+                stringResource(R.string.composer_queue_agent_placeholder)
+            } else {
+                stringResource(R.string.composer_agent_placeholder, agentLabel)
             }
         val baseComposerState =
             ChatComposerState(
@@ -1097,8 +1077,6 @@ internal fun ChatWorkspaceContent(
                     if (isWorking && activeStatusDetailFlow == null) tab.statusDetail else null,
                 queuedMessages = tab.queuedMessages,
                 pendingQueuedMessages = pendingQueuedMessages,
-                showShellStdinControls = showShellStdinControls,
-                shellComposerMode = shellComposerMode,
                 replyTarget = effectiveReplyTarget,
                 replyAgentLabel = agentLabel,
             )
@@ -1106,31 +1084,21 @@ internal fun ChatWorkspaceContent(
             remember(
                 actions,
                 autoScroll,
-                isShellStdinActive,
                 draft,
                 attachments,
                 forceInterruptAction,
                 messageUi,
             ) {
                 ChatComposerActions(
-                    onSelectShellMode = { shellComposerMode = it },
-                    onSendEof = { actions.onSendStdin?.invoke(null, true) },
                     onSend = {
-                        if (isShellStdinActive) {
-                            val rawText = draft.text.toString()
+                        val text = draft.text.toString().trim()
+                        if (text.isNotEmpty() || attachments?.hasReady == true) {
                             draft.setTextAndPlaceCursorAtEnd("")
-                            autoScroll.onUserSentMessage()
-                            actions.onSendStdin("$rawText\n", false)
-                        } else {
-                            val text = draft.text.toString().trim()
-                            if (text.isNotEmpty() || attachments?.hasReady == true) {
-                                draft.setTextAndPlaceCursorAtEnd("")
-                                if (actions.onClearReplyTarget == null) {
-                                    messageUi.localReplyTarget = null
-                                }
-                                autoScroll.onUserSentMessage()
-                                actions.onSendMessage(text)
+                            if (actions.onClearReplyTarget == null) {
+                                messageUi.localReplyTarget = null
                             }
+                            autoScroll.onUserSentMessage()
+                            actions.onSendMessage(text)
                         }
                     },
                     onForceInterrupt = { draftText ->

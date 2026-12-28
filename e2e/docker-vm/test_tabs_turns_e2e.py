@@ -14,7 +14,7 @@ import vm_harness
 class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
     """Shell runner, message queue, coding-agent turns, attachments, and tab CRUD E2E tests."""
 
-    def test_05_shell_runner_multi_ws_broadcast_and_issue_52_cleanup(self) -> None:
+    def test_05_agent_runner_multi_ws_broadcast_and_issue_52_cleanup(self) -> None:
         self.ensure_bootstrapped()
         ws1 = vm_harness.MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", self.token)
         ws2 = vm_harness.MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", self.token)
@@ -25,7 +25,7 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             st, created = self.api(
                 "POST",
                 "/api/tabs",
-                {"agent": "shell", "title": "Docker Shell", "cwd": "/home/vmuser"},
+                {"agent": "claude", "title": "Docker Agent", "cwd": "/home/vmuser"},
             )
             self.assertEqual(st, 200)
             tab_id = created["tab"]["id"]
@@ -34,18 +34,15 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             ws1.recv_until(lambda e: e.get("type") == "tab_created" and e["tab"]["id"] == tab_id)
             ws2.recv_until(lambda e: e.get("type") == "tab_created" and e["tab"]["id"] == tab_id)
 
-            # Command stdout + stderr + cwd persistence + enriched PATH (~/.agents-term/bin).
+            # Normal turn succeeds and sets unread=true.
             st, _ = self.api(
                 "POST",
                 f"/api/tabs/{tab_id}/messages",
-                {"text": "cd /tmp && echo RUST_DOCKER_OK && echo STDERR_LINE >&2 && command -v agentsterm-daemon"},
+                {"text": "Run E2E_TOKEN_DOCKER_OK"},
             )
             self.assertEqual(st, 200)
             tab, msgs = self.wait_for_tab_idle(tab_id)
-            self.assertEqual(tab["cwd"], "/tmp")
-            self.assertIn("RUST_DOCKER_OK", msgs[-1]["text"])
-            self.assertIn("STDERR_LINE", msgs[-1]["text"])
-            self.assertIn(".agents-term/bin/agentsterm-daemon", msgs[-1]["text"])
+            self.assertIn("E2E_TOKEN_DOCKER_OK", msgs[-1]["text"])
             self.assertTrue(tab.get("unread"))
 
             # Mark read clears unread flag.
@@ -54,23 +51,20 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             read_tab = next(t for t in tabs_after_read["tabs"] if t["id"] == tab_id)
             self.assertFalse(read_tab.get("unread"))
 
-            # Non-zero exit code with stderr and partial stdout preserves text and attaches error banner.
+            # Non-zero exit code attaches error banner.
             self.assertEqual(
-                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "echo FAIL_OUT; echo FAIL_ERR >&2; exit 7"})[
-                    0
-                ],
+                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "FAIL_TURN"})[0],
                 200,
             )
             _, fail_msgs = self.wait_for_tab_idle(tab_id, allowed_statuses=("idle", "error"), min_messages=4)
-            self.assertIn("FAIL_OUT", fail_msgs[-1]["text"])
-            self.assertIn("Exited with code 7", fail_msgs[-1].get("error") or "")
+            self.assertIn("simulated claude CLI error", fail_msgs[-1].get("error") or "")
 
             # Issue #52: interrupting must kill child process group so `finished` never appears.
             self.docker_exec("rm -rf /tmp/issue52 && mkdir -p /tmp/issue52")
             st, _ = self.api(
                 "POST",
                 f"/api/tabs/{tab_id}/messages",
-                {"text": "sh -c 'touch /tmp/issue52/started && sleep 3 && touch /tmp/issue52/finished'"},
+                {"text": "ORPHAN_TEST:/tmp/issue52"},
             )
             self.assertEqual(st, 200)
             deadline = time.time() + 5
@@ -91,15 +85,13 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
                 "Issue #52 regression: orphaned child process created /tmp/issue52/finished after interrupt",
             )
 
-            # DELETE while a command is actively running must kill its child process group & broadcast tab_deleted.
+            # DELETE while a turn is actively running must kill its child process group & broadcast tab_deleted.
             self.docker_exec("rm -rf /tmp/delete_running && mkdir -p /tmp/delete_running")
             self.assertEqual(
                 self.api(
                     "POST",
                     f"/api/tabs/{tab_id}/messages",
-                    {
-                        "text": "sh -c 'touch /tmp/delete_running/started && sleep 3 && touch /tmp/delete_running/finished'"
-                    },
+                    {"text": "ORPHAN_TEST:/tmp/delete_running"},
                 )[0],
                 200,
             )
@@ -126,17 +118,17 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
 
     def test_06_message_queue_auto_drain_and_interrupt_with_queue(self) -> None:
         self.ensure_bootstrapped()
-        st, created = self.api("POST", "/api/tabs", {"agent": "shell", "title": "Queue Test", "cwd": "/home/vmuser"})
+        st, created = self.api("POST", "/api/tabs", {"agent": "claude", "title": "Queue Test", "cwd": "/home/vmuser"})
         self.assertEqual(st, 200)
         tab_id = created["tab"]["id"]
         try:
             # Start a short busy turn and enqueue 3 follow-ups; delete the middle one.
             self.assertEqual(
-                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "sleep 1.2 && echo TURN_ONE"})[0], 200
+                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "BRIEF_SLOW E2E_TOKEN_TURN_ONE"})[0], 200
             )
-            q1 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "echo QUEUED_PART_A"})[1]
-            q2 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "echo QUEUED_REMOVED"})[1]
-            q3 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "echo QUEUED_PART_B"})[1]
+            q1 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "E2E_TOKEN_QUEUED_PART_A"})[1]
+            q2 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "E2E_TOKEN_QUEUED_REMOVED"})[1]
+            q3 = self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "E2E_TOKEN_QUEUED_PART_B"})[1]
             self.assertTrue(q1.get("queued"))
             self.assertTrue(q2.get("queued"))
             self.assertTrue(q3.get("queued"))
@@ -146,37 +138,36 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             self.assertEqual(del_st, 200)
             self.assertEqual(len(del_resp["tab"]["queuedMessages"]), 2)
 
-            # Issue #53: shell drains queued commands one submission at a time (6 messages: U1, A1, U2, A2, U3, A3).
-            tab, msgs = self.wait_for_tab_idle(tab_id, timeout=15.0, min_messages=6)
+            # Agent tabs combine remaining queued prompts into one follow-up turn (4 messages: U1, A1, U2, A2).
+            tab, msgs = self.wait_for_tab_idle(tab_id, timeout=15.0, min_messages=4)
             self.assertEqual(tab["queuedMessages"], [])
-            self.assertIn("TURN_ONE", msgs[1]["text"])
-            self.assertIn("QUEUED_PART_A", msgs[3]["text"])
-            self.assertNotIn("QUEUED_PART_B", msgs[3]["text"])
-            self.assertIn("QUEUED_PART_B", msgs[5]["text"])
-            self.assertNotIn("QUEUED_REMOVED", "\n".join(m.get("text", "") for m in msgs))
+            self.assertIn("E2E_TOKEN_TURN_ONE", msgs[1]["text"])
+            self.assertIn("E2E_TOKEN_QUEUED_PART_A", msgs[3]["text"])
+            self.assertIn("E2E_TOKEN_QUEUED_PART_B", msgs[3]["text"])
+            self.assertNotIn("E2E_TOKEN_QUEUED_REMOVED", "\n".join(m.get("text", "") for m in msgs))
 
             # Interrupt active turn with processQueue=True + inline replacement text.
-            self.docker_exec("rm -f /tmp/q_int_started")
+            self.docker_exec("rm -rf /tmp/q_int_dir && mkdir -p /tmp/q_int_dir")
             self.assertEqual(
-                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "touch /tmp/q_int_started && sleep 8"})[0],
+                self.api("POST", f"/api/tabs/{tab_id}/messages", {"text": "ORPHAN_TEST:/tmp/q_int_dir"})[0],
                 200,
             )
             deadline = time.time() + 5
             while time.time() < deadline:
-                if self.docker_exec("test -f /tmp/q_int_started").returncode == 0:
+                if self.docker_exec("test -f /tmp/q_int_dir/started").returncode == 0:
                     break
                 time.sleep(0.1)
             self.assertEqual(
                 self.api(
                     "POST",
                     f"/api/tabs/{tab_id}/interrupt",
-                    {"processQueue": True, "text": "echo INTERRUPT_HANDOFF_OK"},
+                    {"processQueue": True, "text": "E2E_TOKEN_INTERRUPT_HANDOFF_OK"},
                 )[0],
                 200,
             )
-            _, msgs_handoff = self.wait_for_tab_idle(tab_id, timeout=15.0, min_messages=10)
-            self.assertEqual(msgs_handoff[7]["status"], "interrupted")
-            self.assertIn("INTERRUPT_HANDOFF_OK", msgs_handoff[-1]["text"])
+            _, msgs_handoff = self.wait_for_tab_idle(tab_id, timeout=15.0, min_messages=8)
+            self.assertEqual(msgs_handoff[5]["status"], "interrupted")
+            self.assertIn("E2E_TOKEN_INTERRUPT_HANDOFF_OK", msgs_handoff[-1]["text"])
 
             # Interrupting an idle tab is a safe 200 no-op.
             self.assertEqual(self.api("POST", f"/api/tabs/{tab_id}/interrupt", {})[0], 200)
@@ -474,37 +465,63 @@ class TabsAndTurnsDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         st, created = self.api(
             "POST",
             "/api/tabs",
-            {"agent": "shell", "cwd": "/tmp/../home/vmuser/projects", "systemPrompt": "ignored-for-shell"},
+            {"agent": "claude", "cwd": "/tmp/../home/vmuser/projects"},
         )
         self.assertEqual(st, 200)
         tab = created["tab"]
         tab_id = tab["id"]
+        shell_tab_id = None
         try:
             self.assertEqual(tab["cwd"], "/home/vmuser/projects")
-            self.assertEqual(tab["title"], "Shell · projects")
-            self.assertIsNone(tab["systemPrompt"])
+            self.assertEqual(tab["title"], "Claude · projects")
 
-            # PATCH title, cwd normalization, and verify shell keeps systemPrompt=null and ignores status=done.
+            # PATCH title, cwd normalization, and status=done on an agent tab.
             p_st, patched = self.api(
                 "PATCH",
                 f"/api/tabs/{tab_id}",
                 {
-                    "title": "Normalized Shell",
+                    "title": "Normalized Agent",
                     "cwd": "/home/vmuser/projects/..",
-                    "systemPrompt": "still-ignored",
                     "status": "done",
                 },
             )
             self.assertEqual(p_st, 200)
-            self.assertEqual(patched["tab"]["title"], "Normalized Shell")
+            self.assertEqual(patched["tab"]["title"], "Normalized Agent")
             self.assertEqual(patched["tab"]["cwd"], "/home/vmuser")
-            self.assertIsNone(patched["tab"]["systemPrompt"])
-            self.assertEqual(patched["tab"]["status"], "idle")
+            self.assertEqual(patched["tab"]["status"], "done")
+
+            # Shell tabs always start in $HOME with title "Terminal", ignore systemPrompt, and reject PATCH cwd.
+            sh_st, sh_created = self.api(
+                "POST",
+                "/api/tabs",
+                {"agent": "shell", "cwd": "/home/vmuser/projects", "systemPrompt": "ignored-for-shell"},
+            )
+            self.assertEqual(sh_st, 200)
+            shell_tab = sh_created["tab"]
+            shell_tab_id = shell_tab["id"]
+            self.assertEqual(shell_tab["cwd"], "/home/vmuser")
+            self.assertEqual(shell_tab["title"], "Terminal")
+            self.assertIsNone(shell_tab["systemPrompt"])
+
+            bad_cwd_st, _ = self.api("PATCH", f"/api/tabs/{shell_tab_id}", {"cwd": "/home/vmuser/projects"})
+            self.assertEqual(bad_cwd_st, 400)
+
+            p_sh_st, p_sh = self.api(
+                "PATCH",
+                f"/api/tabs/{shell_tab_id}",
+                {"title": "My Terminal", "systemPrompt": "still-ignored", "status": "done"},
+            )
+            self.assertEqual(p_sh_st, 200)
+            self.assertEqual(p_sh["tab"]["title"], "My Terminal")
+            self.assertIsNone(p_sh["tab"]["systemPrompt"])
+            self.assertEqual(p_sh["tab"]["status"], "idle")
 
             st_list, listed = self.api("GET", "/api/tabs")
             self.assertEqual(st_list, 200)
-            self.assertEqual(listed["activeTabId"], tab_id)
+            self.assertEqual(listed["activeTabId"], shell_tab_id)
         finally:
+            if shell_tab_id:
+                self.api("DELETE", f"/api/tabs/{shell_tab_id}")
             self.api("DELETE", f"/api/tabs/{tab_id}")
 
 

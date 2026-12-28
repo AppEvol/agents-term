@@ -1629,25 +1629,6 @@ class AgentsTermRepository(
             }
     }
 
-    suspend fun sendStdin(
-        tabId: String,
-        data: String? = null,
-        eof: Boolean = false,
-    ): Result<Unit> {
-        val cfg = store.chromeState.value.config
-        debugRecorder?.record(
-            "ui",
-            "send_stdin",
-            "Sending stdin to tab=$tabId len=${data?.length ?: 0} eof=$eof",
-        )
-        return runCatchingCancellable {
-            api.sendStdin(cfg, tabId, data = data, eof = eof)
-        }
-            .onFailure { err ->
-                showBanner(err.message ?: "Failed to send input")
-            }
-    }
-
     suspend fun interruptTab(
         tabId: String,
         processQueue: Boolean = false,

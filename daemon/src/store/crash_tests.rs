@@ -28,7 +28,7 @@ impl Drop for CrashHome {
 
 fn create_tab(store: &StateStore) -> String {
     store
-        .create_tab("shell", None, None, None, None, None, None)
+        .create_tab("shell", None, None, None, None, None)
         .unwrap()
         .id
 }
@@ -1064,11 +1064,11 @@ fn streaming_message_and_working_tab_heal_atomically_on_restart() {
     let home = CrashHome::new("streaming-heal");
     let store = StateStore::open(home.files());
     let tab_id = store
-        .create_tab("claude", Some("Agent"), None, None, None, None, None)
+        .create_tab("claude", Some("Agent"), None, None, None, None)
         .unwrap()
         .id;
     let idle_tab_id = store
-        .create_tab("claude", Some("Idle Agent"), None, None, None, None, None)
+        .create_tab("claude", Some("Idle Agent"), None, None, None, None)
         .unwrap()
         .id;
     let shell_tab_id = create_tab(&store);

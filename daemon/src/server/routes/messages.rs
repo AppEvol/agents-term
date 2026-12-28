@@ -209,7 +209,7 @@ pub(in crate::server) async fn post_tab_messages(
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if tab.is_pty_shell() {
+    if tab.is_shell() {
         return error_status(
             StatusCode::BAD_REQUEST,
             "Interactive PTY tabs use the PTY WebSocket stream",

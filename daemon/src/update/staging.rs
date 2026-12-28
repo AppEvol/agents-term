@@ -271,7 +271,7 @@ pub(super) fn run_command_with_timeout(
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    crate::pty::shell::signal_process_group(child.id(), libc::SIGKILL);
+                    crate::sys::util::signal_process_group(child.id(), libc::SIGKILL);
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
@@ -282,7 +282,7 @@ pub(super) fn run_command_with_timeout(
                 thread::sleep(Duration::from_millis(25));
             }
             Err(e) => {
-                crate::pty::shell::signal_process_group(child.id(), libc::SIGKILL);
+                crate::sys::util::signal_process_group(child.id(), libc::SIGKILL);
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("Failed while {action}: {e}"));

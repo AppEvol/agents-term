@@ -52,10 +52,7 @@ val DaemonUpdateStatus.isDismissibleTerminal: Boolean
             state is DaemonUpdatePhase.Unknown
 
 val TabRecord.isPtyShell: Boolean
-    get() = agent.isShell && shellMode == ShellMode.PTY
-
-val TabRecord.isCommandShell: Boolean
-    get() = agent.isShell && !isPtyShell
+    get() = agent.isShell
 
 /**
  * True when this tab's working directory can still be changed (non-PTY tabs before their first
@@ -135,7 +132,6 @@ fun ClosedTabSummary.toTabRecord(): TabRecord =
         agent = agent,
         cwd = cwd,
         model = model,
-        shellMode = shellMode,
         lastMessagePreview = lastMessagePreview,
         taskSummary = taskSummary,
         closedAt = closedAt,
@@ -149,7 +145,6 @@ fun TabRecord.toClosedTabSummary(): ClosedTabSummary =
         agent = agent,
         cwd = cwd,
         model = model,
-        shellMode = shellMode,
         lastMessagePreview = lastMessagePreview,
         taskSummary = taskSummary,
         closedAt = closedAt,

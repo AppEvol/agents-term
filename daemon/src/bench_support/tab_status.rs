@@ -106,7 +106,6 @@ impl BenchHarness {
                     Some(PermissionMode::FullAccess),
                     Some("gemini-4-neon-high"),
                     Some(REALISTIC_SYSTEM_PROMPT),
-                    None,
                 )
                 .expect("create bench tab");
             let status = if idx < 3 {

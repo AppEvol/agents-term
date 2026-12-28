@@ -32,7 +32,6 @@ import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PinnedMessageSummary
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -90,9 +89,8 @@ class ChatMessageActionsUiTest {
     private val shellTab =
         TabRecord(
             id = "tab_shell",
-            title = "Shell · repo",
+            title = "Terminal",
             agent = AgentKind.Shell,
-            shellMode = ShellMode.COMMAND,
             cwd = "/home/ned/repo",
             status = TabStatus.IDLE,
         )

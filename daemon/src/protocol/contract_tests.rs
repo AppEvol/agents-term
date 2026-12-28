@@ -124,7 +124,7 @@ fn sample_server_info() -> ServerInfo {
                 agent_type: AgentKind::shell(),
                 name: "Shell".to_string(),
                 label: "Shell".to_string(),
-                description: "Persistent bash shell".to_string(),
+                description: "Interactive Bash terminal (PTY)".to_string(),
                 binary: "bash".to_string(),
                 available: true,
                 binary_path: Some("/bin/bash".to_string()),
@@ -236,7 +236,6 @@ fn sample_open_tab() -> TabRecord {
         permission_mode: PermissionMode::FullAccess,
         model: Some("sonnet".to_string()),
         system_prompt: Some("Keep replies concise".to_string()),
-        shell_mode: None,
         status: TabStatus::Idle,
         status_detail: None,
         session_ref: Some(AgentSessionRef {
@@ -269,7 +268,6 @@ fn sample_pty_tab() -> TabRecord {
         permission_mode: PermissionMode::FullAccess,
         model: None,
         system_prompt: None,
-        shell_mode: Some(ShellMode::Pty),
         status: TabStatus::Idle,
         status_detail: None,
         session_ref: None,
@@ -299,7 +297,6 @@ fn sample_closed_tab() -> ClosedTabSummary {
         permission_mode: PermissionMode::Plan,
         model: Some("gpt-6.2-sol".to_string()),
         system_prompt: None,
-        shell_mode: None,
         status: TabStatus::Done,
         status_detail: Some("Task finished".to_string()),
         session_ref: Some(AgentSessionRef {
@@ -1220,12 +1217,10 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
     assert_eq!(create_tab.permission_mode, Some(PermissionMode::FullAccess));
     assert_eq!(create_tab.model.as_deref(), Some("sonnet"));
     assert_eq!(create_tab.system_prompt.as_deref(), Some("Be concise"));
-    assert_eq!(create_tab.shell_mode, None);
 
     let create_pty: CreateTabRequest =
         serde_json::from_value(root["createPtyTab"].clone()).expect("createPtyTab");
     assert_eq!(create_pty.agent, Some(AgentKind::shell()));
-    assert_eq!(create_pty.shell_mode, Some(ShellMode::Pty));
 
     let update_tab: UpdateTabRequest =
         serde_json::from_value(root["updateTab"].clone()).expect("updateTab");
@@ -1328,11 +1323,6 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
                     .to_string(),
         }])
     );
-
-    let send_stdin: SendStdinRequest =
-        serde_json::from_value(root["sendStdin"].clone()).expect("sendStdin");
-    assert_eq!(send_stdin.data.as_deref(), Some("yes\n"));
-    assert_eq!(send_stdin.eof, Some(false));
 
     let interrupt: InterruptTabRequest =
         serde_json::from_value(root["interruptTab"].clone()).expect("interruptTab");
@@ -1511,17 +1501,6 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
             result: None,
             error: Some("Control disabled".to_string()),
             code: Some("control_disabled".to_string()),
-        }
-    );
-
-    let ws_send_stdin: WsClientMessage =
-        serde_json::from_value(root["wsSendStdin"].clone()).expect("wsSendStdin");
-    assert_eq!(
-        ws_send_stdin,
-        WsClientMessage::SendStdin {
-            tab_id: "tab_abc123".to_string(),
-            data: Some("yes\n".to_string()),
-            eof: false,
         }
     );
 
@@ -1727,7 +1706,6 @@ fn closed_wire_enums_round_trip_and_reject_unknown_values() {
         (PermissionMode::Plan, "plan"),
         (PermissionMode::Default, "default"),
     ]);
-    check(&[(ShellMode::Command, "command"), (ShellMode::Pty, "pty")]);
     check(&[
         (TabSyncMode::UpToDate, "up_to_date"),
         (TabSyncMode::Delta, "delta"),
@@ -1818,12 +1796,10 @@ fn open_wire_types_preserve_unknown_and_custom_values_across_versions() {
 fn request_dto_enum_fields_trim_blanks_and_reject_invalid_values() {
     let trimmed_create: CreateTabRequest = serde_json::from_value(json!({
         "agent": "claude",
-        "permissionMode": "  plan  ",
-        "shellMode": "   "
+        "permissionMode": "  plan  "
     }))
     .expect("trimmed CreateTabRequest");
     assert_eq!(trimmed_create.permission_mode, Some(PermissionMode::Plan));
-    assert_eq!(trimmed_create.shell_mode, None);
 
     assert!(serde_json::from_value::<CreateTabRequest>(json!({
         "permissionMode": "bogus"
@@ -1831,10 +1807,6 @@ fn request_dto_enum_fields_trim_blanks_and_reject_invalid_values() {
     .is_err());
     assert!(serde_json::from_value::<CreateTabRequest>(json!({
         "permissionMode": { "bad": true }
-    }))
-    .is_err());
-    assert!(serde_json::from_value::<CreateTabRequest>(json!({
-        "shellMode": "invalid"
     }))
     .is_err());
 
@@ -1901,7 +1873,6 @@ fn persisted_tab_and_message_defaults_remain_compatible() {
     assert_eq!(minimal_tab.agent, AgentKind::from(""));
     assert_eq!(minimal_tab.permission_mode, PermissionMode::FullAccess);
     assert_eq!(minimal_tab.status, TabStatus::Idle);
-    assert_eq!(minimal_tab.shell_mode, None);
 
     let minimal_msg: ChatMessage = serde_json::from_value(json!({
         "id": "msg_min",

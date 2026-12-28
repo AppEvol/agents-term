@@ -24,7 +24,7 @@
       "binary": "bash",
       "binaryPath": "/bin/bash",
       "defaultModel": null,
-      "description": "Persistent bash shell",
+      "description": "Interactive Bash terminal (PTY)",
       "label": "Shell",
       "models": [],
       "name": "Shell",

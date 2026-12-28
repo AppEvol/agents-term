@@ -1,5 +1,5 @@
 //! The life of one turn: `start_turn*` records the user and assistant messages and launches the
-//! harness or shell, and `finalize_turn` stores the outcome and drains the queue. Also answers the
+//! harness, and `finalize_turn` stores the outcome and drains the queue. Also answers the
 //! `/model` command, which never starts a process.
 //!
 //! Requests that act on a turn from outside (submit, edit, interrupt, kill) live in `control.rs`.
@@ -19,18 +19,17 @@ use crate::harnesses::turn::{
     validate_model_name, GenerationSample, SessionUsageBaseline, TurnOutcome as HarnessTurnOutcome,
 };
 use crate::protocol::{
-    AgentKind, AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageReplyRef,
-    MessageRole, MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus,
-    PermissionMode, SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
+    AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageReplyRef, MessageRole,
+    MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, PermissionMode,
+    SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
 };
-use crate::pty::shell::signal_process_group;
 use crate::reminders::prompt_with_attached_notes;
 use crate::store::RESTART_INTERRUPTED_REASON;
 use crate::sys::config::home_dir;
 use crate::sys::log::{log_error, log_info};
 use crate::sys::util::{
-    now_ms, pad_first_prompt_for_task_summary, strip_work_done_token, summarize_task_prompt,
-    truncate, MutexExt,
+    now_ms, pad_first_prompt_for_task_summary, signal_process_group, strip_work_done_token,
+    summarize_task_prompt, truncate, MutexExt,
 };
 
 use super::harness_process::StartTurnRequest;
@@ -198,14 +197,13 @@ impl AgentRunner {
         if !skills.is_empty() {
             user_message.skills = skill_summaries(skills);
         }
-        let effective_reply = if !agent.is_shell() { reply_to } else { None };
-        let reply_excerpt = effective_reply.map(|r| {
+        let reply_excerpt = reply_to.map(|r| {
             self.store
                 .get_message(&tab_id, &r.message_id)
                 .map(|m| message_reply_excerpt(&m))
                 .unwrap_or_else(|| r.preview.clone())
         });
-        if let Some(r) = effective_reply {
+        if let Some(r) = reply_to {
             user_message.reply_to = Some(r.clone());
         }
         let mut distinct_muts: Vec<String> = Vec::with_capacity(mutation_ids.len());
@@ -225,23 +223,20 @@ impl AgentRunner {
             MessageStatus::Streaming,
             now + 1,
         );
-        if !agent.is_shell() {
-            assistant_message.model = tab.model.clone().or_else(|| {
-                crate::harnesses::models::get_cached_agent_models(&agent).default_model
-            });
-            assistant_message.permission_mode = Some(effective_mode);
-        }
-        if !agent.is_shell() {
-            if let Some(caps) = model_cmd_re().captures(prompt_text.trim()) {
-                let arg = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-                return self.handle_model_command(
-                    tab,
-                    user_message,
-                    assistant_message,
-                    arg,
-                    mutation_ids,
-                );
-            }
+        assistant_message.model = tab
+            .model
+            .clone()
+            .or_else(|| crate::harnesses::models::get_cached_agent_models(&agent).default_model);
+        assistant_message.permission_mode = Some(effective_mode);
+        if let Some(caps) = model_cmd_re().captures(prompt_text.trim()) {
+            let arg = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+            return self.handle_model_command(
+                tab,
+                user_message,
+                assistant_message,
+                arg,
+                mutation_ids,
+            );
         }
 
         let preview = if prompt_text.trim().is_empty() && !attachments.is_empty() {
@@ -313,7 +308,7 @@ impl AgentRunner {
         // Agents are handed any quoted reply excerpt, attached persistent notes, image file paths,
         // and active per-message skill instructions in the prompt sent to the CLI while keeping the
         // saved user message transcript clean.
-        let attached_notes = if !agent.is_shell() {
+        let attached_notes = {
             let note_ids = self
                 .store
                 .get_tab(&tab_id)
@@ -327,11 +322,8 @@ impl AgentRunner {
                     .map(|r| r.get_many(&note_ids))
                     .unwrap_or_default()
             }
-        } else {
-            Vec::new()
         };
-        let agent_prompt =
-            prompt_with_reply(prompt_text, effective_reply.zip(reply_excerpt.as_deref()));
+        let agent_prompt = prompt_with_reply(prompt_text, reply_to.zip(reply_excerpt.as_deref()));
         let agent_prompt = prompt_with_attached_notes(&agent_prompt, &attached_notes);
         let agent_prompt = prompt_with_attachments(&agent_prompt, attachments);
         let agent_prompt = prompt_with_skills(&agent_prompt, skills);
@@ -342,37 +334,32 @@ impl AgentRunner {
             tab.model.as_deref()
         ));
 
-        match agent.as_str() {
-            AgentKind::SHELL => {
-                self.run_shell_turn(tab.clone(), msg_id, prompt_text.to_string(), raw_cwd)
+        match harnesses::get(agent.as_str()) {
+            Some(harness) => {
+                // The first prompt asks for a task summary; subsequent turns still attach a
+                // strip-only summary filter because the first prompt stays in context.
+                let cli_prompt = if is_first_task_prompt {
+                    pad_first_prompt_for_task_summary(&agent_prompt)
+                } else {
+                    agent_prompt
+                };
+                self.run_harness_turn(StartTurnRequest {
+                    harness,
+                    tab: tab.clone(),
+                    msg_id,
+                    prompt: cli_prompt,
+                    cwd: raw_cwd,
+                    permission_mode: effective_mode,
+                    filters: TurnStreamFilters::new(is_first_task_prompt),
+                });
             }
-            other => match harnesses::get(other) {
-                Some(harness) => {
-                    // The first prompt asks for a task summary; subsequent turns still attach a
-                    // strip-only summary filter because the first prompt stays in context.
-                    let cli_prompt = if is_first_task_prompt {
-                        pad_first_prompt_for_task_summary(&agent_prompt)
-                    } else {
-                        agent_prompt
-                    };
-                    self.run_harness_turn(StartTurnRequest {
-                        harness,
-                        tab: tab.clone(),
-                        msg_id,
-                        prompt: cli_prompt,
-                        cwd: raw_cwd,
-                        permission_mode: effective_mode,
-                        filters: TurnStreamFilters::new(is_first_task_prompt),
-                    });
-                }
-                None => {
-                    self.finish_turn_with_error(
-                        &tab_id,
-                        &msg_id,
-                        &format!("Unsupported agent type: {other}"),
-                    );
-                }
-            },
+            None => {
+                self.finish_turn_with_error(
+                    &tab_id,
+                    &msg_id,
+                    &format!("Unsupported agent type: {agent}"),
+                );
+            }
         }
         response
     }
@@ -566,7 +553,6 @@ impl AgentRunner {
             },
         };
 
-        let is_shell = tab.is_shell();
         let failed = exit_code.map(|c| c != 0).unwrap_or(false);
         let sign_in = sign_in_required
             .then(|| harnesses::get(&tab.agent))
@@ -574,7 +560,7 @@ impl AgentRunner {
             .filter(|_| !interrupted);
         let is_shutdown_interrupt =
             shutdown_reason.is_some() || self.shutting_down.load(Ordering::SeqCst);
-        let interrupted_by_restart = interrupted && !is_shell && is_shutdown_interrupt;
+        let interrupted_by_restart = interrupted && is_shutdown_interrupt;
 
         struct FinalizedMeta {
             final_status: MessageStatus,
@@ -607,7 +593,7 @@ impl AgentRunner {
                             }
                         }
                     }
-                } else if !is_shell && strip_work_done_from_message(m) {
+                } else if strip_work_done_from_message(m) {
                     done_detected = true;
                 }
 
@@ -648,28 +634,6 @@ impl AgentRunner {
                             final_error = Some(RESTART_INTERRUPTED_REASON.to_string());
                         }
                     }
-                } else if is_shell {
-                    match exit_code {
-                        Some(0) => {
-                            final_status = MessageStatus::Complete;
-                            final_error = None;
-                            tab_status = TabStatus::Idle;
-                        }
-                        Some(code) => {
-                            final_status = MessageStatus::Error;
-                            final_error = Some(format!("Exited with code {code}"));
-                            tab_status = TabStatus::Idle;
-                        }
-                        None => {
-                            final_status = MessageStatus::Error;
-                            final_error = Some(if !stderr_text.trim().is_empty() {
-                                truncate(stderr_text.trim(), 240)
-                            } else {
-                                "Shell process terminated unexpectedly".to_string()
-                            });
-                            tab_status = TabStatus::Idle;
-                        }
-                    }
                 } else if !denied.is_empty() && !denied_under_full_access {
                     final_status = MessageStatus::Complete;
                     tab_status = TabStatus::Blocked;
@@ -701,11 +665,6 @@ impl AgentRunner {
                 m.status = final_status;
                 m.error = final_error;
                 m.sign_in_command = sign_in_command;
-                if is_shell && !interrupted {
-                    if let Some(code) = exit_code {
-                        m.exit_code = Some(code);
-                    }
-                }
                 m.usage = Some(final_usage);
                 m.updated_at = now_ms();
 
@@ -743,7 +702,7 @@ impl AgentRunner {
                         su.valid = false;
                     }
                     patch.session_usage = Some(Some(su));
-                } else if (interrupted || failed) && !is_shell {
+                } else if interrupted || failed {
                     if let Some(mut existing_su) = tab.session_usage.clone() {
                         if existing_su.valid {
                             existing_su.valid = false;

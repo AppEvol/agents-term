@@ -864,7 +864,6 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
         permission_mode: PermissionMode::FullAccess,
         model: model.map(str::to_string),
         system_prompt: None,
-        shell_mode: None,
         status: TabStatus::Idle,
         status_detail: None,
         session_ref: session_ref.map(|(k, v)| AgentSessionRef {
@@ -925,7 +924,7 @@ impl TestTurnEnv {
         let cleanup = crate::sys::util::TempDirGuard::uncreated("agentsterm-turn-test");
         let store = StateStore::open_in(cleanup.0.clone());
         let tab = store
-            .create_tab(agent, None, None, None, None, None, None)
+            .create_tab(agent, None, None, None, None, None)
             .unwrap();
         let tab_id = tab.id;
         let msg = ChatMessage {

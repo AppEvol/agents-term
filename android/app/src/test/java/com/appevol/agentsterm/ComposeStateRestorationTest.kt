@@ -22,7 +22,6 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.MessageReplyRef
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -72,7 +71,6 @@ class ComposeStateRestorationTest {
             agent = if (isPty) AgentKind.Shell else AgentKind.Claude,
             cwd = "/work",
             status = TabStatus.IDLE,
-            shellMode = if (isPty) ShellMode.PTY else null,
         )
 
     @Test

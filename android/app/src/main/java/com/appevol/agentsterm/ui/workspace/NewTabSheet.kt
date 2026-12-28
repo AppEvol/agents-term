@@ -61,7 +61,6 @@ import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ModelThroughput
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReminderNote
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.reminders.ui.NewTabAttachedNotesSection
@@ -107,7 +106,6 @@ fun NewTabSheet(
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
@@ -129,7 +127,6 @@ fun NewTabSheet(
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: ShellMode?,
             attachedNoteIds: List<String>,
         ) -> Unit)? =
         null,
@@ -204,7 +201,6 @@ internal fun NewTabSheetContent(
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     onFilterDirectories: (suspend (path: String?, query: String?) -> Result<FsListResponse>)? =
@@ -225,7 +221,6 @@ internal fun NewTabSheetContent(
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: ShellMode?,
             attachedNoteIds: List<String>,
         ) -> Unit)? =
         null,
@@ -236,7 +231,6 @@ internal fun NewTabSheetContent(
         mutableStateOf(agents.firstOrNull { it.available }?.type ?: agents.firstOrNull()?.type)
     }
     var selectedModel by remember { mutableStateOf<String?>(null) }
-    var selectedShellMode by remember { mutableStateOf(ShellMode.PTY) }
     val directoryBrowserState =
         rememberVmDirectoryBrowserState(
             defaultCwd = defaultCwd,
@@ -267,7 +261,6 @@ internal fun NewTabSheetContent(
 
     val selectedAgentInfo = agents.firstOrNull { it.type == selectedAgent }
     val isShellSelected = selectedAgent?.isShell == true
-    val isPtySelected = isShellSelected && selectedShellMode == ShellMode.PTY
     val isMissingHarnessSelected =
         selectedAgentInfo != null && !selectedAgentInfo.type.isShell && !selectedAgentInfo.available
     val isAvailableCodingAgent = !isShellSelected && !isMissingHarnessSelected
@@ -285,14 +278,7 @@ internal fun NewTabSheetContent(
             } else {
                 ""
             }
-        val effectiveShellMode =
-            if (agent.isShell) {
-                selectedShellMode
-            } else {
-                null
-            }
-        val effectiveCwd =
-            if (effectiveShellMode == ShellMode.PTY) "" else directoryBrowserState.currentPath
+        val effectiveCwd = if (agent.isShell) "" else directoryBrowserState.currentPath
         val effectiveNoteIds = if (agent.isShell) emptyList() else selectedNoteIds.toList()
         if (onCreateWithNotes != null) {
             onCreateWithNotes(
@@ -302,7 +288,6 @@ internal fun NewTabSheetContent(
                 customTitle.trim(),
                 if (agent.isShell) null else selectedModel,
                 effectiveSystemPrompt,
-                effectiveShellMode,
                 effectiveNoteIds,
             )
         } else {
@@ -313,7 +298,6 @@ internal fun NewTabSheetContent(
                 customTitle.trim(),
                 if (agent.isShell) null else selectedModel,
                 effectiveSystemPrompt,
-                effectiveShellMode,
             )
         }
     }
@@ -447,53 +431,11 @@ internal fun NewTabSheetContent(
                 }
             }
 
-            // Shell mode selector (PTY by default) and capability description
+            // Interactive PTY shell capability description
             if (isShellSelected) {
-                item(key = "shell_mode", contentType = "shell_mode") {
-                    val isPtyMode = selectedShellMode == ShellMode.PTY
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.new_tab_shell_mode_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            modifier = Modifier.selectableGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ThemedFilterChip(
-                                selected = isPtyMode,
-                                onClick = { selectedShellMode = ShellMode.PTY },
-                                label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
-                                modifier = Modifier.testTag("new_tab_shell_mode_pty"),
-                            )
-                            ThemedFilterChip(
-                                selected = !isPtyMode,
-                                onClick = { selectedShellMode = ShellMode.COMMAND },
-                                label = {
-                                    Text(stringResource(R.string.new_tab_shell_mode_command))
-                                },
-                                modifier = Modifier.testTag("new_tab_shell_mode_command"),
-                            )
-                        }
-                    }
-                }
                 item(key = "shell_description", contentType = "shell_description") {
-                    val isPtyMode = selectedShellMode == ShellMode.PTY
-                    val shellInfo = agents.firstOrNull { it.type.isShell }
-                    val shellDescription =
-                        if (isPtyMode) {
-                            stringResource(R.string.new_tab_shell_pty_description)
-                        } else {
-                            shellInfo?.description?.takeIf { it.isNotBlank() }
-                                ?: stringResource(R.string.new_tab_shell_description_fallback)
-                        }
-                    val shellDetail =
-                        if (isPtyMode) {
-                            stringResource(R.string.new_tab_shell_pty_capabilities_detail)
-                        } else {
-                            stringResource(R.string.new_tab_shell_capabilities_detail)
-                        }
+                    val shellDescription = stringResource(R.string.new_tab_shell_pty_description)
+                    val shellDetail = stringResource(R.string.new_tab_shell_pty_capabilities_detail)
                     Surface(
                         shape = themedCorner(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -543,8 +485,8 @@ internal fun NewTabSheetContent(
                 }
             }
 
-            // Working directory browser on VM (PTY terminals always start in the home folder)
-            if (!isPtySelected && !isMissingHarnessSelected) {
+            // Working directory browser on VM (shell PTY terminals always start in the home folder)
+            if (!isShellSelected && !isMissingHarnessSelected) {
                 item(key = "cwd_browser", contentType = "cwd_browser") {
                     VmDirectoryBrowserSection(
                         state = directoryBrowserState,

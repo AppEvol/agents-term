@@ -29,7 +29,6 @@ import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PinnedMessageSummary
 import com.appevol.agentsterm.data.QueuedMessage
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
@@ -666,12 +665,6 @@ class MainViewModel(
         }
     }
 
-    fun sendShellStdin(data: String? = null, eof: Boolean = false) {
-        val tab = chromeState.value.activeTab ?: return
-        if (!tab.agent.isShell) return
-        viewModelScope.launch { repo.sendStdin(tab.id, data = data, eof = eof) }
-    }
-
     /** Sends the active tab's last prompt again, optionally with a different permission mode. */
     fun retryLastUserPrompt(overridePermissionMode: PermissionMode? = null) {
         val currentState = chromeState.value
@@ -1161,7 +1154,6 @@ class NewTabController(
         title: String?,
         model: String? = null,
         systemPrompt: String? = null,
-        shellMode: ShellMode? = null,
         attachedNoteIds: List<String> = emptyList(),
         attachedNotes: List<com.appevol.agentsterm.data.ReminderNote> = emptyList(),
         onTabCreated: (com.appevol.agentsterm.data.TabRecord) -> Unit = {},
@@ -1172,9 +1164,8 @@ class NewTabController(
             _isCreating.value = true
             _error.value = null
             try {
-                val effectiveShellMode = if (agent.isShell) shellMode else null
                 val effectiveCwd =
-                    if (effectiveShellMode == ShellMode.PTY) {
+                    if (agent.isShell) {
                         null
                     } else {
                         cwd?.takeIf { it.isNotBlank() }
@@ -1189,7 +1180,6 @@ class NewTabController(
                             model = model?.trim()?.takeIf { it.isNotEmpty() },
                             systemPrompt =
                                 if (agent.isShell) null else systemPrompt?.trim().orEmpty(),
-                            shellMode = effectiveShellMode,
                             attachedNoteIds =
                                 if (agent.isShell || attachedNoteIds.isEmpty()) null
                                 else attachedNoteIds,

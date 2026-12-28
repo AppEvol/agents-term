@@ -19,36 +19,17 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
     assert_eq!(info["pty"]["version"].as_u64(), Some(1));
     assert!(info["pty"]["bufferBytes"].as_u64().unwrap_or(0) >= 1024 * 1024);
 
-    // 2. Default shell tab retains Command mode; invalid shellMode is rejected.
-    let (st, cmd_tab) = daemon.api(
-        "POST",
-        "/api/tabs",
-        Some(json!({ "agent": "shell", "cwd": work.to_string_lossy() })),
-    );
-    assert_eq!(st, 200);
-    assert_eq!(cmd_tab["tab"]["shellMode"].as_str(), Some("command"));
-    let cmd_tab_id = cmd_tab["tab"]["id"].as_str().unwrap().to_string();
-
-    let (st, _) = daemon.api(
-        "POST",
-        "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "bogus", "cwd": work.to_string_lossy() })),
-    );
-    assert_eq!(st, 400);
-
-    // 3. Opt-in PTY shell tab persists shellMode="pty" and rejects Command message/stdin APIs.
+    // 2. Shell tabs always use PTY in $HOME and reject chat message/interrupt APIs.
     let (st, pty_tab) = daemon.api(
         "POST",
         "/api/tabs",
         Some(json!({
             "agent": "shell",
-            "shellMode": "pty",
             "cwd": work.to_string_lossy(),
             "title": "PTY Test"
         })),
     );
     assert_eq!(st, 200);
-    assert_eq!(pty_tab["tab"]["shellMode"].as_str(), Some("pty"));
     assert_eq!(
         pty_tab["tab"]["cwd"].as_str(),
         Some(home.to_string_lossy().as_ref()),
@@ -64,12 +45,6 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
     assert_eq!(st, 400);
     let (st, _) = daemon.api(
         "POST",
-        &format!("/api/tabs/{pty_tab_id}/stdin"),
-        Some(json!({ "data": "nope\n" })),
-    );
-    assert_eq!(st, 400);
-    let (st, _) = daemon.api(
-        "POST",
         &format!("/api/tabs/{pty_tab_id}/interrupt"),
         Some(json!({ "text": "echo bypassed", "processQueue": true })),
     );
@@ -80,7 +55,8 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
         "PTY tab must never persist messages from rejected interrupt: {msgs_resp}"
     );
 
-    // 4. PTY WS enforces auth and rejects Command-mode tabs.
+    // 3. PTY WS enforces auth and rejects non-shell agent tabs.
+    let agent_tab_id = daemon.create_tab("claude", &work);
     assert_eq!(
         TestWsClient::connect(daemon.port, &format!("/api/tabs/{pty_tab_id}/pty"), None).err(),
         Some(401)
@@ -88,7 +64,7 @@ fn pty_shell_tab_autocomplete_ctrl_c_no_echo_resize_reconnect_and_restart() {
     assert_eq!(
         TestWsClient::connect(
             daemon.port,
-            &format!("/api/tabs/{cmd_tab_id}/pty"),
+            &format!("/api/tabs/{agent_tab_id}/pty"),
             Some(&daemon.token),
         )
         .err(),
@@ -242,7 +218,6 @@ fn pty_ws_query_restart_trailing_output_and_delete_kills_jobs() {
         "/api/tabs",
         Some(json!({
             "agent": "shell",
-            "shellMode": "pty",
             "cwd": work.to_string_lossy(),
             "title": "PTY Lifecycle"
         })),

@@ -87,10 +87,10 @@ mod tests {
         let store = StateStore::open_in(root.0.clone());
 
         let agent_tab = store
-            .create_tab("claude", Some("Agent"), Some(&cwd), None, None, None, None)
+            .create_tab("claude", Some("Agent"), Some(&cwd), None, None, None)
             .expect("create agent tab");
         let shell_tab = store
-            .create_tab("shell", Some("Shell"), Some(&cwd), None, None, None, None)
+            .create_tab("shell", Some("Shell"), Some(&cwd), None, None, None)
             .expect("create shell tab");
 
         let open_ids = store.open_tab_ids();
