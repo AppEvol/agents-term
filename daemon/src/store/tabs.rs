@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::protocol::{
-    AgentKind, ClosedTabSummary, MessageStatus, PermissionMode, ShellMode, TabPatch, TabRecord,
-    TabStatus, TabsResponse,
+    AgentKind, ClosedTabSummary, MessageStatus, PermissionMode, TabPatch, TabRecord, TabStatus,
+    TabsResponse,
 };
 use crate::sys::config::home_dir;
 use crate::sys::util::{lock_or_recover, now_ms, rand_hex};
@@ -92,14 +92,8 @@ impl StateStore {
         permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
-        let requested_cwd = if resolved_shell_mode == Some(ShellMode::Pty) {
-            None
-        } else {
-            cwd
-        };
+        let requested_cwd = if agent == AgentKind::SHELL { None } else { cwd };
         let resolved_cwd = match trim_non_empty(requested_cwd) {
             Some(raw_cwd) => validate_working_dir(&raw_cwd).map_err(CreateTabError::InvalidCwd)?,
             None => resolve_abs_path(&home_dir().to_string_lossy()),
@@ -111,7 +105,6 @@ impl StateStore {
             permission_mode,
             model,
             system_prompt,
-            resolved_shell_mode,
         )
     }
 
@@ -138,13 +131,8 @@ impl StateStore {
         permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let requested_cwd = if Self::resolve_shell_mode(agent, shell_mode) == Some(ShellMode::Pty) {
-            None
-        } else {
-            cwd
-        };
+        let requested_cwd = if agent == AgentKind::SHELL { None } else { cwd };
         let resolved_cwd = Self::resolve_new_tab_cwd_async(requested_cwd).await?;
         self.create_tab_with_resolved_cwd(
             agent,
@@ -153,7 +141,6 @@ impl StateStore {
             permission_mode,
             model,
             system_prompt,
-            shell_mode,
         )
     }
 
@@ -169,9 +156,7 @@ impl StateStore {
         permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
         self.create_tab_with_cwd(
             agent,
             title,
@@ -179,21 +164,11 @@ impl StateStore {
             permission_mode,
             model,
             system_prompt,
-            resolved_shell_mode,
         )
     }
 
-    fn resolve_shell_mode(agent: &str, shell_mode: Option<ShellMode>) -> Option<ShellMode> {
+    pub fn default_tab_title(agent: &str, cwd: &str) -> String {
         if agent == AgentKind::SHELL {
-            Some(shell_mode.unwrap_or(ShellMode::Command))
-        } else {
-            None
-        }
-    }
-
-    pub fn default_tab_title(agent: &str, shell_mode: Option<ShellMode>, cwd: &str) -> String {
-        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
-        if resolved_shell_mode == Some(ShellMode::Pty) {
             return "Terminal".to_string();
         }
         let folder = Path::new(cwd)
@@ -214,12 +189,11 @@ impl StateStore {
         permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        resolved_shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
         let now = now_ms();
         let tab_id = format!("tab_{}", rand_hex(6));
-        let resolved_title = trim_non_empty(title)
-            .unwrap_or_else(|| Self::default_tab_title(agent, resolved_shell_mode, &resolved_cwd));
+        let resolved_title =
+            trim_non_empty(title).unwrap_or_else(|| Self::default_tab_title(agent, &resolved_cwd));
         let resolved_perm = permission_mode.unwrap_or(PermissionMode::FullAccess);
         let resolved_model = trim_non_empty(model);
         let resolved_sp = if agent == AgentKind::SHELL {
@@ -236,7 +210,6 @@ impl StateStore {
             permission_mode: resolved_perm,
             model: resolved_model,
             system_prompt: resolved_sp,
-            shell_mode: resolved_shell_mode,
             status: TabStatus::Idle,
             status_detail: None,
             session_ref: None,
@@ -355,7 +328,7 @@ impl StateStore {
                 .find(|t| t.id == tab_id)
                 .ok_or(UpdateTabError::NotFound)?;
             if let Some(ref new_cwd) = patch.cwd {
-                if tab.is_pty_shell() {
+                if tab.is_shell() {
                     return Err(UpdateTabError::PtyFolderUnsupported);
                 }
                 if *new_cwd != tab.cwd {
@@ -369,14 +342,9 @@ impl StateStore {
                         return Err(UpdateTabError::HasMessages);
                     }
                     if patch.title.is_none()
-                        && tab.title
-                            == Self::default_tab_title(tab.agent.as_str(), tab.shell_mode, &tab.cwd)
+                        && tab.title == Self::default_tab_title(tab.agent.as_str(), &tab.cwd)
                     {
-                        patch.title = Some(Self::default_tab_title(
-                            tab.agent.as_str(),
-                            tab.shell_mode,
-                            new_cwd,
-                        ));
+                        patch.title = Some(Self::default_tab_title(tab.agent.as_str(), new_cwd));
                     }
                 }
             }

@@ -162,30 +162,6 @@ impl AgentRunner {
         &self,
         tab_id: &str,
     ) -> Option<SendMessageResponse> {
-        let is_shell = self.store.get_tab(tab_id)?.is_shell();
-        if is_shell {
-            loop {
-                let (updated_tab, item, item_skills) =
-                    self.store.pop_next_queued_message(tab_id)?;
-                let text = item.text.trim().to_string();
-                let override_mode = item.override_permission_mode;
-                let mutation_ids: Vec<String> = item.client_mutation_id.into_iter().collect();
-                self.broadcast_tab_updated(updated_tab.clone(), false);
-                if text.is_empty() && item.attachments.is_empty() {
-                    self.store.mark_mutations_removed(tab_id, &mutation_ids);
-                    continue;
-                }
-                return Some(self.start_turn_with_mutations(
-                    &updated_tab,
-                    &text,
-                    override_mode,
-                    &item.attachments,
-                    &item_skills,
-                    None,
-                    &mutation_ids,
-                ));
-            }
-        }
         let (updated_tab, popped) = self.store.pop_queued_messages(tab_id)?;
         if popped.is_empty() {
             return None;

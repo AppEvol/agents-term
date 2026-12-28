@@ -520,7 +520,7 @@ fn run_store_actions(actions: &[StoreAction]) {
         match action {
             StoreAction::CreateTab(agent_idx) => {
                 let agent = agents[(*agent_idx as usize) % agents.len()];
-                let res = store.create_tab(agent, None, None, None, None, None, None);
+                let res = store.create_tab(agent, None, None, None, None, None);
                 if open_tabs.len() >= MAX_OPEN_TABS {
                     assert_eq!(res.unwrap_err(), CreateTabError::OpenTabLimitReached);
                 } else {

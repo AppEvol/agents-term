@@ -10,8 +10,7 @@
   "createPtyTab": {
     "agent": "shell",
     "cwd": "/home/dev/repo",
-    "permissionMode": "full-access",
-    "shellMode": "pty"
+    "permissionMode": "full-access"
   },
   "updateTab": {
     "title": "Renamed Tab",
@@ -74,10 +73,6 @@
         "instructions": "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
       }
     ]
-  },
-  "sendStdin": {
-    "data": "yes\n",
-    "eof": false
   },
   "interruptTab": {
     "processQueue": true,
@@ -181,12 +176,6 @@
     "ok": false,
     "error": "Control disabled",
     "code": "control_disabled"
-  },
-  "wsSendStdin": {
-    "type": "send_stdin",
-    "tabId": "tab_abc123",
-    "data": "yes\n",
-    "eof": false
   },
   "createReminder": {
     "title": "Summer camp pickup",

@@ -60,34 +60,13 @@ fn daemon_lock_prevents_concurrent_instances_and_releases_on_exit() {
 }
 
 #[test]
-fn daemon_resource_bounds_shell_output_dumps_attachments_and_pty_ws() {
+fn daemon_resource_bounds_dumps_attachments_and_pty_ws() {
     let home = make_temp_dir("agentsterm-resource-bounds");
     let work = home.join("work");
     fs::create_dir_all(&work).unwrap();
     let daemon = TestDaemon::start(&home, None);
 
-    // 1. Runaway command-mode shell output truncates safely with a visible notice.
-    let shell_tab = daemon.create_tab("shell", &work);
-    let (st, _) = daemon.api(
-        "POST",
-        &format!("/api/tabs/{shell_tab}/messages"),
-        Some(json!({ "text": "head -c 700000 /dev/zero | tr '\\0' 'A'" })),
-    );
-    assert_eq!(st, 200);
-    let settled = daemon.wait_settled(&shell_tab, 2);
-    let assistant_text = settled["messages"][1]["text"].as_str().unwrap_or("");
-    assert!(
-        assistant_text.contains("Output truncated at 512 KiB"),
-        "expected truncation notice in shell output (len={})",
-        assistant_text.len()
-    );
-    assert!(
-        assistant_text.len() < 550 * 1024,
-        "truncated shell message grew too large: {} bytes",
-        assistant_text.len()
-    );
-
-    // 2. Debug dumps auto-prune beyond the 25-dump retention cap.
+    // 1. Debug dumps auto-prune beyond the 25-dump retention cap.
     for i in 0..27 {
         let (st, resp) = daemon.api(
             "POST",
@@ -120,7 +99,6 @@ fn daemon_resource_bounds_shell_output_dumps_attachments_and_pty_ws() {
         "/api/tabs",
         Some(json!({
             "agent": "shell",
-            "shellMode": "pty",
             "cwd": work.to_string_lossy()
         })),
     );
@@ -196,9 +174,11 @@ fn only_trace_file(dir: &Path) -> PathBuf {
 #[test]
 fn trace_start_and_stop_record_daemon_activity_without_user_content() {
     let home = make_temp_dir("agentsterm-rs-trace");
+    let fake_bin = home.join("fake-bin");
+    write_fake_claude(&fake_bin, &home.join("args.log"));
     // This test starts and stops the recording itself.
-    let daemon = TestDaemon::spawn(&home, None, None, &[]);
-    let tab_id = daemon.create_tab("shell", &home);
+    let daemon = TestDaemon::spawn(&home, None, Some(&fake_bin), &[]);
+    let tab_id = daemon.create_tab("claude", &home);
     let trace_path = "/api/debug/trace";
     let trace_dir = home.join("my-traces");
 
@@ -261,7 +241,7 @@ fn trace_start_and_stop_record_daemon_activity_without_user_content() {
         "GET /api/tabs/{id}/messages",
         "http",
         "turn",
-        "shell",
+        "claude",
         "ws.broadcast",
         "memory.rss_bytes",
         "turns.active",
@@ -295,12 +275,14 @@ fn trace_start_and_stop_record_daemon_activity_without_user_content() {
 #[test]
 fn serve_trace_dir_records_from_startup_and_survives_sigkill() {
     let home = make_temp_dir("agentsterm-rs-trace-startup");
+    let fake_bin = home.join("fake-bin");
+    write_fake_claude(&fake_bin, &home.join("args.log"));
     let trace_dir = home.join("startup-traces");
     let flag = ["--trace-dir", trace_dir.to_str().unwrap()];
 
-    let mut daemon = TestDaemon::spawn(&home, None, None, &flag);
+    let mut daemon = TestDaemon::spawn(&home, None, Some(&fake_bin), &flag);
     let file = only_trace_file(&trace_dir);
-    let tab_id = daemon.create_tab("shell", &home);
+    let tab_id = daemon.create_tab("claude", &home);
 
     // The recording is already running, so another one cannot start.
     let (status, body) = daemon.api("POST", "/api/debug/trace", None);
@@ -325,7 +307,7 @@ fn serve_trace_dir_records_from_startup_and_survives_sigkill() {
 
     // A restarted daemon records into a new file next to the old one, and a graceful stop
     // writes everything up to the end.
-    let daemon = TestDaemon::spawn(&home, None, None, &flag);
+    let daemon = TestDaemon::spawn(&home, None, Some(&fake_bin), &flag);
     let (status, _) = daemon.api(
         "POST",
         &format!("/api/tabs/{tab_id}/messages"),
@@ -407,7 +389,7 @@ exit 1
     );
 
     // Artifact listing cache stays coherent across create, update, gist publish, close, and revive.
-    let tab_id = daemon.create_tab("shell", &home);
+    let tab_id = daemon.create_tab("claude", &home);
     let (st, msgs0) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
     assert_eq!(st, 200);
     assert_eq!(msgs0["artifacts"].as_array().unwrap().len(), 0);

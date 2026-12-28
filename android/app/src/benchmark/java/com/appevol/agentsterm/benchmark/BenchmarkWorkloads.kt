@@ -11,7 +11,6 @@ import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
@@ -140,7 +139,6 @@ internal object BenchmarkWorkloads {
             id = TAB_PTY_SHELL_ID,
             title = "PTY",
             agent = AgentKind.Shell,
-            shellMode = ShellMode.PTY,
             cwd = "/workspace/agents-term",
             status = TabStatus.IDLE,
             createdAt = BASE_TIMESTAMP_MS + 3_000L,

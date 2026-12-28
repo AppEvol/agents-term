@@ -10,8 +10,8 @@ use crate::harnesses::turn::parse_optional_model_name;
 use crate::protocol::{
     normalize_client_mutation_id, AgentKind, ClosedTabsResponse, CreateTabRequest,
     DeleteTabResponse, InterruptTabRequest, OkResponse, PatchOption, QueueActionResponse,
-    ReviveTabResponse, SendStdinRequest, ShellMode, SingleTabResponse, TabPatch, TabStatus,
-    UpdateQueuedMessageRequest, UpdateTabRequest, WsServerEvent,
+    ReviveTabResponse, SingleTabResponse, TabPatch, TabStatus, UpdateQueuedMessageRequest,
+    UpdateTabRequest, WsServerEvent,
 };
 use crate::reminders::ReminderStoreError;
 use crate::runner::InterruptRequest;
@@ -105,8 +105,7 @@ pub(in crate::server) async fn post_tabs(
     if has_attached_notes && agent == AgentKind::SHELL {
         return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot attach notes");
     }
-    let is_pty_shell = agent == AgentKind::SHELL && req.shell_mode == Some(ShellMode::Pty);
-    let requested_cwd = if is_pty_shell {
+    let requested_cwd = if agent == AgentKind::SHELL {
         None
     } else {
         req.cwd.as_deref()
@@ -132,7 +131,6 @@ pub(in crate::server) async fn post_tabs(
             req.permission_mode,
             model.as_deref(),
             req.system_prompt.as_deref(),
-            req.shell_mode,
         ) {
             Ok(tab) => tab,
             Err(err) => return create_tab_error_response(err),
@@ -175,7 +173,7 @@ async fn resolve_patch_tab_cwd(
     let Some(cwd) = raw_cwd.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    if existing.is_pty_shell() {
+    if existing.is_shell() {
         return Err(Box::new(error_status(
             StatusCode::BAD_REQUEST,
             UpdateTabError::PtyFolderUnsupported.to_string(),
@@ -232,7 +230,6 @@ pub(in crate::server) async fn patch_tab(
         Ok(cwd) => cwd,
         Err(resp) => return *resp,
     };
-    let cwd_changed = new_cwd.is_some();
     patch.cwd = new_cwd;
     if let Some(pm) = req.permission_mode {
         patch.permission_mode = Some(pm);
@@ -291,9 +288,6 @@ pub(in crate::server) async fn patch_tab(
         Ok(updated) => {
             if system_prompt_changed {
                 st.runner.mark_system_prompt_updated(&tab_id);
-            }
-            if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
-                st.runner.reset_shell_session(&tab_id).await;
             }
             st.runner.clear_pending_status_detail(&tab_id, false);
             st.broadcast_event(&WsServerEvent::TabUpdated {
@@ -536,7 +530,6 @@ pub(in crate::server) async fn post_tab_sign_in(
             None,
             None,
             None,
-            Some(ShellMode::Pty),
         ) {
             Ok(tab) => tab,
             Err(err) => return create_tab_error_response(err),
@@ -559,7 +552,7 @@ pub(in crate::server) async fn post_tab_interrupt(
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if tab.is_pty_shell() {
+    if tab.is_shell() {
         return error_status(
             StatusCode::BAD_REQUEST,
             "Interactive PTY tabs use the PTY WebSocket stream",
@@ -632,37 +625,6 @@ pub(in crate::server) async fn post_tab_interrupt(
             tab: st.store.get_tab(&tab_id),
         },
     )
-}
-
-pub(in crate::server) async fn post_tab_stdin(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(tab_id): AxumPath<String>,
-    body: axum::body::Bytes,
-) -> Response {
-    let Some(tab) = st.store.get_tab(&tab_id) else {
-        return error_status(StatusCode::NOT_FOUND, "Tab not found");
-    };
-    if tab.is_pty_shell() {
-        return error_status(
-            StatusCode::BAD_REQUEST,
-            "Interactive PTY tabs use the PTY WebSocket stream",
-        );
-    }
-    let req: SendStdinRequest = match parse_optional_json(&headers, &body) {
-        Ok(r) => r,
-        Err(resp) => return *resp,
-    };
-    let data = req.data.as_deref();
-    let eof = req.eof.unwrap_or(false);
-    let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
-    if !has_data && !eof {
-        return error_status(StatusCode::BAD_REQUEST, "Provide stdin data or eof: true");
-    }
-    match st.runner.send_stdin(&tab_id, data, eof).await {
-        Ok(()) => json_status(StatusCode::OK, OkResponse { ok: true }),
-        Err(err) => error_status(StatusCode::CONFLICT, err),
-    }
 }
 
 pub(in crate::server) async fn post_tab_read(
@@ -748,18 +710,10 @@ mod tests {
         });
 
         let tab = store
-            .create_tab("claude", None, None, None, None, None, None)
+            .create_tab("claude", None, None, None, None, None)
             .unwrap();
         let shell_tab = store
-            .create_tab(
-                "shell",
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(ShellMode::Command),
-            )
+            .create_tab("shell", None, None, None, None, None)
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -933,7 +887,7 @@ mod tests {
         });
 
         let initial = store
-            .create_tab("claude", None, None, None, None, None, None)
+            .create_tab("claude", None, None, None, None, None)
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(

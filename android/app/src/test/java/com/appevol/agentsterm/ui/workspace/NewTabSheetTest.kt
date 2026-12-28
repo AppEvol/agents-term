@@ -30,7 +30,6 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import java.io.IOException
@@ -81,7 +80,7 @@ class NewTabSheetTest {
                 type = AgentKind.Shell,
                 name = "Shell",
                 label = "Shell",
-                description = "Persistent bash (keeps directory, env vars, and stdin)",
+                description = "Interactive Bash terminal (PTY)",
                 binary = "bash",
                 available = true,
             ),
@@ -99,7 +98,7 @@ class NewTabSheetTest {
                         onLoadDirectories = {
                             Result.success(FsListResponse(exists = true, path = "/home/ned"))
                         },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -129,7 +128,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/home/ned"))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -201,7 +200,7 @@ class NewTabSheetTest {
                                 )
                         }
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -257,7 +256,7 @@ class NewTabSheetTest {
                                 FsListResponse(exists = true, path = "/home/ned/work/repo"),
                             )
                         },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -289,7 +288,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/bad/path"))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                     createError = errorMsg,
                     isCreating = true,
                 )
@@ -320,7 +319,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/home/ned"))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -338,9 +337,8 @@ class NewTabSheetTest {
     }
 
     @Test
-    fun shellModeDefaultsToPtyFirstAndAllowsCommandMode() {
+    fun shellTabAlwaysUsesPtyWithoutModeSelectorOrCwdPicker() {
         var createdAgent: AgentKind? = null
-        var createdShellMode: ShellMode? = null
         var createdCwd: String? = null
         composeRule.setContent {
             AgentsTermTheme {
@@ -357,9 +355,8 @@ class NewTabSheetTest {
                             ),
                         )
                     },
-                    onCreate = { agent, cwd, _, _, _, _, shellMode ->
+                    onCreate = { agent, cwd, _, _, _, _ ->
                         createdAgent = agent
-                        createdShellMode = shellMode
                         createdCwd = cwd
                     },
                 )
@@ -370,29 +367,20 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
 
-        val ptyBounds =
-            composeRule
-                .onNodeWithTag("new_tab_shell_mode_pty")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
-        val commandBounds =
-            composeRule
-                .onNodeWithTag("new_tab_shell_mode_command")
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .boundsInRoot
         assertTrue(
-            "Expected PTY chip before Command chip, got pty=$ptyBounds command=$commandBounds",
-            ptyBounds.top < commandBounds.top ||
-                (ptyBounds.top == commandBounds.top && ptyBounds.left < commandBounds.left),
+            composeRule.onAllNodesWithTag("new_tab_shell_mode_pty").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("new_tab_shell_mode_command")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
         composeRule
             .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Interactive Bash terminal (PTY)", substring = true)
 
-        // Default selection is Interactive terminal (PTY), which has no folder picker and passes
-        // empty cwd.
+        // Shell tabs use interactive PTY, hide the folder picker, and pass empty cwd.
         assertTrue(
             "PTY mode should hide the working directory browser",
             composeRule.onAllNodesWithTag("new_tab_cwd_input").fetchSemanticsNodes().isEmpty(),
@@ -400,22 +388,7 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertEquals(AgentKind.Shell, createdAgent)
-        assertEquals(ShellMode.PTY, createdShellMode)
         assertEquals("", createdCwd)
-
-        // Switching to Command mode reveals the working directory browser and passes cwd +
-        // shellMode=COMMAND.
-        composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("new_tab_shell_description")
-            .assertTextContains("Stdin mode", substring = true)
-        composeRule.onNodeWithTag("new_tab_cwd_input").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("create_tab_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(AgentKind.Shell, createdAgent)
-        assertEquals(ShellMode.COMMAND, createdShellMode)
-        assertEquals("/home/ned/projects/agents-term", createdCwd)
     }
 
     @Test
@@ -442,7 +415,7 @@ class NewTabSheetTest {
                                 ),
                             )
                         },
-                        onCreate = { _, _, _, title, _, _, _ -> createdTitle = title },
+                        onCreate = { _, _, _, title, _, _ -> createdTitle = title },
                     )
                 }
             }
@@ -493,7 +466,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/home/ned/repo"))
                     },
-                    onCreate = { agent, cwd, _, title, _, _, _ ->
+                    onCreate = { agent, cwd, _, title, _, _ ->
                         createCount += 1
                         createdAgent = agent
                         createdCwd = cwd
@@ -559,7 +532,7 @@ class NewTabSheetTest {
                                 ),
                             )
                         },
-                        onCreate = { _, _, _, title, _, systemPrompt, _ ->
+                        onCreate = { _, _, _, title, _, systemPrompt ->
                             createdTitle = title
                             createdSystemPrompt = systemPrompt
                         },
@@ -627,7 +600,7 @@ class NewTabSheetTest {
                                 ),
                             )
                         },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -735,7 +708,7 @@ class NewTabSheetTest {
                             )
                         }
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -817,7 +790,7 @@ class NewTabSheetTest {
                             ),
                         )
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -881,7 +854,7 @@ class NewTabSheetTest {
                         defaultCwd = "/home/ned/project",
                         canCreateTab = true,
                         onLoadDirectories = { listingGate.await() },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -950,7 +923,7 @@ class NewTabSheetTest {
                     defaultCwd = "/home/ned/empty",
                     canCreateTab = true,
                     onLoadDirectories = { emptyGate.await() },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -985,7 +958,7 @@ class NewTabSheetTest {
                     defaultCwd = "/home/ned/offline",
                     canCreateTab = true,
                     onLoadDirectories = { errorGate.await() },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -1028,7 +1001,7 @@ class NewTabSheetTest {
                         filterCalls += 1
                         Result.success(cachedListing)
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -1081,7 +1054,7 @@ class NewTabSheetTest {
                             dismissCount += 1
                             sheetOpen = false
                         },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -1141,7 +1114,7 @@ class NewTabSheetTest {
                     canCreateTab = true,
                     initialFsListing = listing,
                     onLoadDirectories = { Result.success(listing) },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -1206,7 +1179,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/home/ned"))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> createCount++ },
+                    onCreate = { _, _, _, _, _, _ -> createCount++ },
                     onInstallAgent = { installedAgent = it },
                     onRecheckAgents = { recheckCount++ },
                 )
@@ -1281,7 +1254,7 @@ class NewTabSheetTest {
                     onLoadDirectories = {
                         Result.success(FsListResponse(exists = true, path = "/home/ned"))
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                     onInstallAgent = {},
                 )
             }

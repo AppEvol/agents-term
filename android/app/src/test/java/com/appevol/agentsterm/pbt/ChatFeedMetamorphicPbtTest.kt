@@ -16,7 +16,6 @@ import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
@@ -794,7 +793,6 @@ class ChatFeedMetamorphicPbtTest {
                     agent = AgentKind.Shell,
                     cwd = "/work/1",
                     status = TabStatus.WORKING,
-                    shellMode = ShellMode.PTY,
                 )
             val t2 =
                 TabRecord(
@@ -885,7 +883,6 @@ class ChatFeedMetamorphicPbtTest {
                     agent = if (action.isPty) AgentKind.Shell else AgentKind.Claude,
                     cwd = "/work/${action.tabIdx}",
                     status = TabStatus.IDLE,
-                    shellMode = if (action.isPty) ShellMode.PTY else null,
                 )
             ws.updateChrome { state ->
                 state.copy(tabs = state.tabs + tab, selectedTabId = targetId)

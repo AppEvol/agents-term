@@ -459,7 +459,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
                     return data
         return self._bootstrap_over_real_ssh()
 
-    def _create_tab(self, agent: str, title: str, *, shell_mode: str = "pty") -> str:
+    def _create_tab(self, agent: str, title: str) -> str:
         if self._ui_nodes(tag="empty_new_tab_button"):
             self._app_cli_json("tap", "--tag", "empty_new_tab_button")
         else:
@@ -467,9 +467,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._wait_for_tag(f"agent_option_{agent}")
         self._app_cli_json("tap", "--tag", f"agent_option_{agent}")
         if agent == "shell":
-            mode_tag = "new_tab_shell_mode_pty" if shell_mode == "pty" else "new_tab_shell_mode_command"
-            self._scroll_to_tag(mode_tag)
-            self._app_cli_json("tap", "--tag", mode_tag)
+            self._wait_for_tag("new_tab_shell_description")
         self._scroll_to_tag("new_tab_name_input")
         self._app_cli_json("type", "--tag", "new_tab_name_input", "--replace", title)
         if not self._ui_nodes(tag="create_tab_button"):
@@ -675,7 +673,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
     def test_05_ghostty_jni_pty_terminal_command_output_and_resize(self) -> None:
         """Verify libghostty-vt JNI PTY rendering, shell input/output, toolbar keys, and resize."""
         self._ensure_ready_on_workspace()
-        self._create_tab("shell", "Release PTY", shell_mode="pty")
+        self._create_tab("shell", "Release PTY")
 
         self._wait_for_tag("pty_terminal_canvas", timeout=20.0)
         self._wait_for_tag("pty_control_toolbar", timeout=10.0)

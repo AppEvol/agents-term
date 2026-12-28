@@ -1,11 +1,10 @@
-//! Runs agent and command-mode shell turns for tabs. [`AgentRunner`] is the entry point; its
+//! Runs coding-agent turns for tabs. [`AgentRunner`] is the entry point; its
 //! methods are split across the submodules:
 //!
 //! - `control`: submit, edit and restart, interrupt, stop for sign-in, kill, shut down
 //! - `lifecycle`: start and finalize one turn, and the `/model` command
 //! - `queue`: prompts waiting for the running turn (stored by `store/queue.rs`)
 //! - `harness_process`: runs an agent CLI process (the agents are defined in [`crate::harnesses`])
-//! - `shell`: runs command-mode shell turns (the bash process is `pty/shell.rs`)
 //! - `prompt`: system prompt and attachment folder for harness turns
 //! - `events`: stores and broadcasts updates from a running turn
 //! - `status`: throttles `tab_status` broadcasts
@@ -18,7 +17,6 @@ mod harness_process;
 mod lifecycle;
 mod prompt;
 mod queue;
-mod shell;
 mod status;
 mod stream;
 mod turns;
@@ -37,10 +35,9 @@ pub type OnIdleFn = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) use status::STATUS_DETAIL_THROTTLE;
 #[cfg(any(test, feature = "fuzzing"))]
-pub(crate) use stream::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
+pub(crate) use stream::{push_capped_tail, BoundedLineSplitter};
 
 use crate::protocol::{MessageAttachment, MessageReplyRef, MessageSkillInput, PermissionMode};
-use shell::ShellSessionPool;
 use status::StatusCoalescer;
 use turns::TurnRegistry;
 
@@ -79,11 +76,10 @@ pub struct AgentRunner {
     ///
     /// Lock ordering: `submit_lock` -> `workspace_publish_lock` -> `TabPublishLock` (at most one
     /// tab) -> `WorkspaceIndex` -> `TabMessageRegistry` -> `TabMessageSlot::state` ->
-    /// `ws_clients` / `turns` / `status` / `shell_pool`.
+    /// `ws_clients` / `turns` / `status`.
     /// Never hold this guard across `.await`.
     submit_lock: Arc<Mutex<()>>,
     turns: TurnRegistry,
-    shell_pool: ShellSessionPool,
     status: StatusCoalescer,
     shutting_down: Arc<AtomicBool>,
     on_idle: Arc<Mutex<Option<OnIdleFn>>>,
@@ -106,7 +102,6 @@ impl AgentRunner {
             broadcast,
             submit_lock: Arc::new(Mutex::new(())),
             turns: TurnRegistry::new(),
-            shell_pool: ShellSessionPool::new(),
             status,
             shutting_down: Arc::new(AtomicBool::new(false)),
             on_idle: Arc::new(Mutex::new(None)),

@@ -95,7 +95,7 @@ Never edit `WireModels.kt` by hand. If a new type is not picked up, add it to `r
 | `i64`, `u64` | `Long` |
 | `i32`, `u32`, `u16`, `usize` | `Int` |
 | `serde_json::Value` | `Any?` |
-| Closed string enum (`TabStatus`, `MessageStatus`, `ToolCallStatus`, `PermissionMode`, `ShellMode`, `MessageRole`, `MessageSegmentType`, `TabSyncMode`, `WhenBusy`) | Kotlin `enum class` with `@Json(name = ...)` and `wireValue` |
+| Closed string enum (`TabStatus`, `MessageStatus`, `ToolCallStatus`, `PermissionMode`, `MessageRole`, `MessageSegmentType`, `TabSyncMode`, `WhenBusy`) | Kotlin `enum class` with `@Json(name = ...)` and `wireValue` |
 | Open string enum (`AgentKind`, `DaemonUpdatePhase`) | Kotlin `sealed interface` with known singletons, fallback subtype (`Other` / `Unknown`), and custom Moshi `JsonAdapter` |
 | Internally-tagged enum (`#[serde(tag = "type")]`: `WsServerEvent`, `WsClientMessage`, `PtyServerControl`, `PtyClientCommand`) | Kotlin `sealed interface` with per-variant `@JsonClass(generateAdapter = true)` subtypes, `PolymorphicJsonAdapterFactory` registration in `addWireModelAdapters()`, and an `Unknown(type: String)` fallback on server envelopes |
 | Untagged object enum (`SendMessageResponse`) | One flat class with every variant's fields |

@@ -490,7 +490,6 @@ private fun ActiveTabChatContent(
         remember(tab.agent, chatActions) {
             ChatWorkspaceActions(
                 onSendMessage = chatActions.onSendMessage,
-                onSendStdin = if (tab.agent.isShell) chatActions.onSendStdin else null,
                 onInterrupt = chatActions.onInterrupt,
                 onForceInterrupt = chatActions.onForceInterrupt,
                 onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,

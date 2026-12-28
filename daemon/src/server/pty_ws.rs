@@ -167,7 +167,7 @@ pub(super) async fn pty_ws_handler(
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if !tab.is_pty_shell() {
+    if !tab.is_shell() {
         return error_status(
             StatusCode::BAD_REQUEST,
             "Tab is not an interactive PTY shell tab",
@@ -301,7 +301,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
         restart_on_connect,
     } = connect;
 
-    let Some(current_tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
+    let Some(current_tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_shell) else {
         let _ = send_pty_control(
             &mut socket,
             &PtyServerControl::Error {
@@ -338,7 +338,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
     if st
         .store
         .get_tab(&tab_id)
-        .filter(TabRecord::is_pty_shell)
+        .filter(TabRecord::is_shell)
         .is_none()
     {
         st.pty.kill_and_remove(&tab_id).await;
@@ -450,7 +450,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
                                         let new_cols = cols.unwrap_or(cur_cols);
                                         let new_rows = rows.unwrap_or(cur_rows);
                                         session.detach(snap.subscriber_id);
-                                        let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
+                                        let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_shell) else {
                                             let _ = send_pty_control(
                                                 &mut socket,
                                                 &PtyServerControl::Error {
@@ -471,7 +471,7 @@ async fn handle_pty_ws(st: Arc<AppState>, mut socket: HttpWebSocket, connect: Pt
                                             .await
                                         {
                                             Ok(new_sess) => {
-                                                if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
+                                                if st.store.get_tab(&tab_id).filter(TabRecord::is_shell).is_none() {
                                                     st.pty.kill_and_remove(&tab_id).await;
                                                     break;
                                                 }

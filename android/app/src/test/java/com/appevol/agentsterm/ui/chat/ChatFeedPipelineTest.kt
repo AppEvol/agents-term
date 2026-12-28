@@ -13,7 +13,6 @@ import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.QueuedMessage
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
@@ -45,7 +44,6 @@ class ChatFeedPipelineTest {
         id: String = "tab_1",
         agent: AgentKind = AgentKind.Claude,
         status: TabStatus = TabStatus.IDLE,
-        shellMode: ShellMode? = null,
     ): TabRecord =
         TabRecord(
             id = id,
@@ -54,7 +52,6 @@ class ChatFeedPipelineTest {
             cwd = "/work",
             permissionMode = PermissionMode.DEFAULT,
             status = status,
-            shellMode = shellMode,
         )
 
     private fun assistantMessage(
@@ -455,7 +452,7 @@ class ChatFeedPipelineTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val staticClockMs = 10_000L
         val chatTab = sampleTab(id = "tab_chat", agent = AgentKind.Claude)
-        val ptyTab = sampleTab(id = "tab_pty", agent = AgentKind.Shell, shellMode = ShellMode.PTY)
+        val ptyTab = sampleTab(id = "tab_pty", agent = AgentKind.Shell)
         val msgSonnet =
             assistantMessage("m_s", tabId = chatTab.id, text = "Sonnet", model = "sonnet")
         val msgOpus = assistantMessage("m_o", tabId = chatTab.id, text = "Opus", model = "opus")

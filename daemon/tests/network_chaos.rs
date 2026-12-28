@@ -126,7 +126,7 @@ fn pty_ws_silent_blackhole_reaps_subscriber_and_subsequent_attach_replays() {
     let (st, created) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty", "cwd": home.to_string_lossy() })),
+        Some(json!({ "agent": "shell", "cwd": home.to_string_lossy() })),
     );
     assert_eq!(st, 200, "{created}");
     let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
@@ -584,7 +584,7 @@ fn verify_fragmented_pty_reconnect(
     let (st, pty_created) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty", "cwd": cwd.to_string_lossy() })),
+        Some(json!({ "agent": "shell", "cwd": cwd.to_string_lossy() })),
     );
     assert_eq!(st, 200);
     let pty_tab_id = pty_created["tab"]["id"].as_str().unwrap().to_string();
@@ -1037,7 +1037,7 @@ fn pty_deflate_interactive_latency_burst_coalescing_and_seq_contiguity() {
     let (st, created) = daemon.api(
         "POST",
         "/api/tabs",
-        Some(json!({ "agent": "shell", "shellMode": "pty", "cwd": home.to_string_lossy() })),
+        Some(json!({ "agent": "shell", "cwd": home.to_string_lossy() })),
     );
     assert_eq!(st, 200, "{created}");
     let tab_id = created["tab"]["id"].as_str().unwrap().to_string();

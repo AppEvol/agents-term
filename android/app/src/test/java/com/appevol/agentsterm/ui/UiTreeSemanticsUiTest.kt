@@ -137,7 +137,7 @@ class UiTreeSemanticsUiTest {
                             ),
                         )
                     },
-                    onCreate = { _, _, _, _, _, _, _ -> },
+                    onCreate = { _, _, _, _, _, _ -> },
                 )
             }
         }
@@ -154,21 +154,17 @@ class UiTreeSemanticsUiTest {
         composeRule.onNodeWithTag("agent_option_codex").assertIsNotSelected()
         composeRule.onNodeWithTag("agent_option_shell").assertIsNotSelected()
 
-        // Switch to Shell and verify agent + shell mode selection semantics.
+        // Switch to Shell and verify agent selection semantics (PTY-only hides cwd browser).
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("agent_option_shell").assertIsSelected()
         composeRule.onNodeWithTag("agent_option_agy").assertIsNotSelected()
+        composeRule.onNodeWithTag("new_tab_shell_description").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("new_tab_shell_mode_pty").assertIsSelected()
-        composeRule.onNodeWithTag("new_tab_shell_mode_command").assertIsNotSelected()
-
-        composeRule.onNodeWithTag("new_tab_shell_mode_command").performClick()
+        // Switch to Claude and verify directory chips, model, & permission mode chips expose
+        // stable testTags and selected semantics.
+        composeRule.onNodeWithTag("agent_option_claude").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_shell_mode_command").assertIsSelected()
-        composeRule.onNodeWithTag("new_tab_shell_mode_pty").assertIsNotSelected()
-
-        // Directory chips expose stable testTags and selected semantics.
         composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("cwd_browser")
         composeRule
             .onNodeWithTag("new_tab_dir_chip_projects")
@@ -178,11 +174,6 @@ class UiTreeSemanticsUiTest {
             .onNodeWithTag("new_tab_dir_chip_notes")
             .assertIsDisplayed()
             .assertIsNotSelected()
-
-        // Switch to Claude and verify model & permission mode chips expose selected semantics.
-        composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("agent_selector")
-        composeRule.onNodeWithTag("agent_option_claude").performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("agent_option_claude").assertIsSelected()
 
         composeRule.onNodeWithTag("new_tab_sheet_list").performScrollToKey("model_selector")
@@ -326,7 +317,7 @@ class UiTreeSemanticsUiTest {
                             dismissCount++
                             sheetOpen = false
                         },
-                        onCreate = { _, _, _, _, _, _, _ -> },
+                        onCreate = { _, _, _, _, _, _ -> },
                     )
                 }
             }

@@ -3,7 +3,6 @@ package com.appevol.agentsterm.terminal
 import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.debug.DebugRecorder
@@ -1247,7 +1246,6 @@ class PtySessionManagerTest {
                 id = "pty-1",
                 title = "Shell",
                 agent = AgentKind.Shell,
-                shellMode = ShellMode.PTY,
                 cwd = "/tmp",
             )
         val chatTab =

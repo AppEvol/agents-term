@@ -152,10 +152,6 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("quick_tab_new_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
-        if (agentType == "shell") {
-            waitForTag("new_tab_shell_mode_command")
-            composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
-        }
         harness.enterNewTabName(name)
         composeRule
             .onNodeWithTag("create_tab_button")
@@ -167,14 +163,64 @@ class RealVmDockerE2ETest {
         waitForTag("composer_input")
     }
 
+    private fun createPtyShellTab(name: String) {
+        waitForTag("quick_tab_new_button")
+        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
+        waitForText("New Persistent Agent Tab")
+        composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
+        waitForTag("new_tab_shell_description")
+        harness.enterNewTabName(name)
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTagGone("create_tab_button")
+        waitForTag("pty_terminal_canvas", timeoutMs = 20_000L)
+        waitForCondition("initial PTY prompt output", timeoutMs = 20_000L) {
+            currentPtyPlainText().isNotBlank()
+        }
+    }
+
+    private fun currentPtyPlainText(): String =
+        composeRule
+            .onAllNodesWithTag("pty_terminal_canvas")
+            .fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .firstOrNull()
+            ?.config
+            ?.getOrNull(SemanticsProperties.Text)
+            ?.joinToString("") { it.text }
+            .orEmpty()
+
+    private fun runPtyCommand(command: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("pty_cmd", command))
+        }
+        composeRule.onNodeWithTag("pty_terminal_canvas").performClick()
+        composeRule
+            .onNodeWithTag("pty_terminal_canvas")
+            .performSemanticsAction(SemanticsActions.PasteText)
+        composeRule.waitForIdle()
+        InstrumentationRegistry.getInstrumentation()
+            .uiAutomation
+            .executeShellCommand("input keyevent 66")
+            .close()
+    }
+
+    private fun waitForPtyText(expected: String, timeoutMs: Long = 20_000L) {
+        waitForCondition("PTY canvas text containing '$expected'", timeoutMs = timeoutMs) {
+            currentPtyPlainText().contains(expected)
+        }
+    }
+
     @Test
     fun test01_sshBootstrapRealDockerVmAndRunShellAndClaudeTabs() {
         bootstrapOverRealSsh()
 
-        // 1. Real Linux shell tab executing inside the Docker container.
-        createTab("shell", "Real Shell")
-        sendComposerMessage("echo REAL_DOCKER_SHELL_\$(uname -s)")
-        waitForText("REAL_DOCKER_SHELL_Linux", substring = true, timeoutMs = 20_000L)
+        // 1. Real Linux PTY shell tab executing inside the Docker container.
+        createPtyShellTab("Real Shell")
+        runPtyCommand("echo REAL_DOCKER_SHELL_\$(uname -s)")
+        waitForPtyText("REAL_DOCKER_SHELL_Linux", timeoutMs = 20_000L)
 
         // 2. Real Claude runner executing the deterministic fake CLI inside Docker.
         createTab("claude", "Real Claude")
@@ -199,18 +245,14 @@ class RealVmDockerE2ETest {
         waitForTag("quick_tab_new_button")
 
         // Invoke native agents_term_app_cli symlink from inside the zero-dependency Docker VM via a
-        // real Shell tab.
+        // real PTY Shell tab.
         val daemonPort = arg("realVmDaemonPort", "7591")
         val cliCmd = arg("realVmAppStateCliCmd", "agents_term_app_cli")
-        createTab("shell", "Live Debug Shell")
-        sendComposerMessage("$cliCmd --port $daemonPort state --pretty")
-        waitForText("Exit 0", timeoutMs = 25_000L)
-        // Long JSON responses are virtualized into 20-line code block chunks; scroll the feed
-        // until the chunk containing connectionState is composed.
-        composeRule
-            .onNodeWithTag("chat_message_list")
-            .performScrollToNode(hasText("\"connectionState\": \"CONNECTED\"", substring = true))
-        waitForText("\"connectionState\": \"CONNECTED\"", substring = true, timeoutMs = 10_000L)
+        createPtyShellTab("Live Debug Shell")
+        runPtyCommand(
+            "$cliCmd --port $daemonPort state | grep -o '\"connectionState\":\"[^\"]*\"'",
+        )
+        waitForPtyText("\"connectionState\":\"CONNECTED\"", timeoutMs = 25_000L)
     }
 
     /** Puts a real PNG on the clipboard as a content URI, the way copying a screenshot does. */
@@ -354,38 +396,15 @@ class RealVmDockerE2ETest {
     fun test04_interactivePtyShellTabSupportsAutocompleteAndCtrlC() {
         bootstrapOverRealSsh()
 
-        // Create a Shell tab using the default Interactive terminal (PTY) mode.
-        waitForTag("quick_tab_new_button")
-        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
-        waitForText("New Persistent Agent Tab")
-        composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        waitForTag("new_tab_shell_mode_pty")
-        harness.enterNewTabName("Real PTY")
-        composeRule
-            .onNodeWithTag("create_tab_button")
-            .performSemanticsAction(SemanticsActions.OnClick)
-        waitForTagGone("create_tab_button")
+        // Create a Shell tab (always interactive PTY).
+        createPtyShellTab("Real PTY")
 
         // Verify the native libghostty-vt terminal canvas and mobile extra-keys bar render.
-        waitForTag("pty_terminal_canvas", timeoutMs = 20_000L)
         waitForTag("pty_control_toolbar", timeoutMs = 10_000L)
         waitForTag("pty_key_tab")
         waitForTag("pty_key_ctrl_c")
         waitForTag("pty_key_esc")
         waitForTag("pty_key_up")
-
-        // Wait for the live bash prompt from the Docker VM to render on Ghostty's grid.
-        waitForCondition("initial PTY prompt output", timeoutMs = 20_000L) {
-            composeRule
-                .onAllNodesWithTag("pty_terminal_canvas")
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .any { node ->
-                    node.config
-                        .getOrNull(SemanticsProperties.Text)
-                        ?.joinToString("") { it.text }
-                        ?.isNotBlank() == true
-                }
-        }
 
         // Tap the terminal canvas to focus the IME view and verify Ctrl+C & Tab toolbar keys work
         // without crashing.

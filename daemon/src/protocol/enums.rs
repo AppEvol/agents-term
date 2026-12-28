@@ -1,7 +1,7 @@
 //! Wire enums and extensible identifier types shared across the daemon and Android app.
 //!
 //! Closed enums (`TabStatus`, `MessageRole`, `MessageStatus`, `ToolCallStatus`, `PermissionMode`,
-//! `ShellMode`, `TabSyncMode`, `MessageSegmentType`, `WhenBusy`) represent fixed matching-version
+//! `TabSyncMode`, `MessageSegmentType`, `WhenBusy`) represent fixed matching-version
 //! contracts. Open wire types (`DaemonUpdatePhase`, `AgentKind`) tolerate unrecognized wire values
 //! because `ServerInfo` and `DaemonUpdateStatus` cross daemon versions during self-update and the
 //! harness registry is extensible.
@@ -292,52 +292,6 @@ impl FromStr for PermissionMode {
                 "PermissionMode",
                 other,
                 "'full-access', 'accept-edits', 'plan', or 'default'",
-            )),
-        }
-    }
-}
-
-/// Execution mode of a shell tab (`command` request/response or interactive `pty`).
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ShellMode {
-    Command,
-    Pty,
-}
-
-impl ShellMode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Command => "command",
-            Self::Pty => "pty",
-        }
-    }
-}
-
-impl AsRef<str> for ShellMode {
-    fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl fmt::Display for ShellMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for ShellMode {
-    type Err = ParseWireEnumError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "command" => Ok(Self::Command),
-            "pty" => Ok(Self::Pty),
-            other => Err(ParseWireEnumError::new(
-                "ShellMode",
-                other,
-                "'command' or 'pty'",
             )),
         }
     }

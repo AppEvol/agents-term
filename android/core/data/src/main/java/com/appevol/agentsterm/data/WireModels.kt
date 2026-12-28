@@ -288,7 +288,6 @@ data class ClosedTabSummary(
     val agent: AgentKind,
     val cwd: String,
     val model: String? = null,
-    val shellMode: ShellMode? = null,
     val lastMessagePreview: String? = null,
     val taskSummary: String? = null,
     val closedAt: Long? = null,
@@ -337,7 +336,6 @@ data class CreateTabRequest(
     val permissionMode: PermissionMode? = null,
     val model: String? = null,
     val systemPrompt: String? = null,
-    val shellMode: ShellMode? = null,
     val attachedNoteIds: List<String>? = null,
     /** Full note snapshots checked out from the phone when creating a tab with attached notes. */
     val attachedNotes: List<ReminderNote>? = null,
@@ -1152,12 +1150,6 @@ data class SendMessageResponse(
     val tab: TabRecord? = null,
 )
 
-@JsonClass(generateAdapter = true)
-data class SendStdinRequest(
-    val data: String? = null,
-    val eof: Boolean? = null,
-)
-
 /**
  * What the daemon reports about itself when the app connects.
  *
@@ -1186,17 +1178,6 @@ data class ServerInfo(
     val reminders: RemindersCapabilities = RemindersCapabilities(),
     val selfUpdate: DaemonSelfUpdateInfo = DaemonSelfUpdateInfo(),
 )
-
-/** Execution mode of a shell tab (`command` request/response or interactive `pty`). */
-@JsonClass(generateAdapter = false)
-enum class ShellMode(val wireValue: String) {
-    @Json(name = "command") COMMAND("command"),
-    @Json(name = "pty") PTY("pty");
-
-    companion object {
-        fun fromWireValue(raw: String): ShellMode? = entries.firstOrNull { it.wireValue == raw }
-    }
-}
 
 @JsonClass(generateAdapter = true)
 data class SingleArtifactResponse(
@@ -1262,7 +1243,6 @@ data class TabRecord(
     val permissionMode: PermissionMode = PermissionMode.FULL_ACCESS,
     val model: String? = null,
     val systemPrompt: String? = null,
-    val shellMode: ShellMode? = null,
     val status: TabStatus = TabStatus.IDLE,
     val statusDetail: String? = null,
     val sessionRef: AgentSessionRef? = null,
@@ -1482,13 +1462,6 @@ sealed interface WsClientMessage {
         val error: String? = null,
         val ok: Boolean = false,
         val result: Any? = null,
-    ) : WsClientMessage
-
-    @JsonClass(generateAdapter = true)
-    data class SendStdin(
-        val tabId: String,
-        val data: String? = null,
-        val eof: Boolean = false,
     ) : WsClientMessage
 
     /**
@@ -1788,7 +1761,6 @@ private fun wsClientMessageAdapterFactory(): PolymorphicJsonAdapterFactory<WsCli
     PolymorphicJsonAdapterFactory.of(WsClientMessage::class.java, "type")
         .withSubtype(WsClientMessage.AppHello::class.java, "app_hello")
         .withSubtype(WsClientMessage.AppStateResponse::class.java, "app_state_response")
-        .withSubtype(WsClientMessage.SendStdin::class.java, "send_stdin")
         .withSubtype(WsClientMessage.TabSubscribe::class.java, "tab_subscribe")
         .withSubtype(WsClientMessage.TabUnsubscribe::class.java, "tab_unsubscribe")
         .withSubtype(WsClientMessage.HostHealthSubscribe::class.java, "host_health_subscribe")

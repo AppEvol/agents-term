@@ -151,20 +151,14 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
    - Pause ~1.5 s as Codex captures a live debug dump from the phone in the
      background.
 
-6) **Interactive Shell PTY mode demo (opening `/tmp`):**
+6) **Interactive Shell PTY demo:**
    While Claude Code and Codex finish their deeper background turns:
    - Tap `quick_tab_new_button` and `wait --tag agent_option_shell`.
    - Tap **Shell (`bash`)** (`agent_option_shell`) and
-     `wait --tag new_tab_shell_mode_pty`.
-   - Tap **Interactive terminal (PTY)** (`new_tab_shell_mode_pty`) and pause
-     ~1 s so viewers see the mode toggle.
-   - Set the working directory to `/tmp`:
-     `agents_term_app_cli type "/tmp" --tag new_tab_cwd_input --replace`
-   - Scroll down inside the New Tab sheet (`scroll down --amount 0.8`; repeat
-     once if the soft keyboard is open) until `create_tab_button` is visible
-     (`wait --tag create_tab_button`), then tap `create_tab_button`.
+     `wait --tag new_tab_shell_description`.
+   - Tap `create_tab_button`.
    - Run `wait --tag pty_terminal_workspace` and pause ~1.2 s so viewers see
-     `Terminal · tmp` open at the `/tmp` bash prompt with the mobile extra-keys
+     `Terminal` open at the home bash prompt with the mobile extra-keys
      toolbar (`Tab`, `Ctrl`, `^C`, `Esc`, arrows, `Alt`).
    - **Type live interactive commands into the PTY:** Because
      `TerminalImeInputView` is a raw Android view (not a Compose editable text
@@ -188,10 +182,7 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
          headers={"Authorization": f"Bearer {token}"},
      )
      tabs = json.loads(urllib.request.urlopen(req).read())["tabs"]
-     pty_tabs = [
-         t for t in tabs
-         if t.get("agent") == "shell" and t.get("shellMode") == "pty" and t.get("cwd") == "/tmp"
-     ]
+     pty_tabs = [t for t in tabs if t.get("agent") == "shell"]
      tab_id = sorted(pty_tabs, key=lambda t: t.get("createdAt", 0))[-1]["id"]
 
      s = socket.create_connection((host, port), timeout=5)
@@ -275,8 +266,8 @@ so it fits cleanly inside a 5-minute 30 fps screen recording.
   `drawer_tab_<tab_id>`, `drawer_recently_closed_button`,
   `drawer_app_settings_button`
 - **New Tab sheet:** `agent_option_agy`, `agent_option_claude`,
-  `agent_option_codex`, `agent_option_shell`, `new_tab_shell_mode_command`,
-  `new_tab_shell_mode_pty`, `new_tab_cwd_input`, `parent_folder_button`,
+  `agent_option_codex`, `agent_option_shell`, `new_tab_shell_description`,
+  `new_tab_cwd_input`, `parent_folder_button`,
   `new_tab_model_default`, `new_tab_model_claude-opus-5-5`,
   `new_tab_model_gpt-6.2-astra`, `new_tab_permission_full-access`,
   `new_tab_name_input`, `create_tab_button`

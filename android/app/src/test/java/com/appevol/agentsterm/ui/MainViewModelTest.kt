@@ -38,7 +38,6 @@ import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SavedVmHost
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -660,7 +659,7 @@ class MainViewModelTest {
 
         val tabA = sampleTab(id = "tab-a")
         val tabB = sampleTab(id = "tab-b")
-        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell, shellMode = ShellMode.PTY)
+        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell)
         val socket = container.fakeApi.openedSockets.single()
         socket.deliverOpen()
         socket.deliverEvent(
@@ -775,7 +774,7 @@ class MainViewModelTest {
 
         val socket = container.fakeApi.openedSockets.single()
         socket.deliverOpen()
-        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell, shellMode = ShellMode.PTY)
+        val ptyTab = sampleTab(id = "tab-pty", agent = AgentKind.Shell)
         socket.deliverEvent(
             WsServerEvent.Snapshot(
                 tabs = listOf(ptyTab),
@@ -1191,7 +1190,6 @@ class MainViewModelTest {
         status: TabStatus = TabStatus.IDLE,
         pinned: Boolean = false,
         agent: AgentKind = AgentKind.Claude,
-        shellMode: ShellMode? = null,
     ): TabRecord =
         TabRecord(
             id = id,
@@ -1200,7 +1198,6 @@ class MainViewModelTest {
             cwd = "/tmp",
             status = status,
             pinned = pinned,
-            shellMode = shellMode,
         )
 }
 
@@ -1667,7 +1664,6 @@ internal class FakeViewModelApiClient(
             permissionMode = body.permissionMode ?: PermissionMode.FULL_ACCESS,
             model = body.model,
             systemPrompt = body.systemPrompt,
-            shellMode = body.shellMode,
             status = TabStatus.IDLE,
         )
     }

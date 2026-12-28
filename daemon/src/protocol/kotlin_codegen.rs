@@ -111,7 +111,6 @@ fn register_app_wire_types(
     add::<UpdateQueuedMessageRequest>(generator, field_orders);
     add::<SingleMessageResponse>(generator, field_orders);
     add::<InterruptTabRequest>(generator, field_orders);
-    add::<SendStdinRequest>(generator, field_orders);
     add::<TabsResponse>(generator, field_orders);
     add::<ClosedTabsResponse>(generator, field_orders);
     add::<SingleTabResponse>(generator, field_orders);
@@ -1314,7 +1313,6 @@ fn generated_kotlin_preserves_r8_enum_annotations_and_disambiguates_shadowed_var
         "MessageStatus",
         "ToolCallStatus",
         "PermissionMode",
-        "ShellMode",
         "TabSyncMode",
         "MessageSegmentType",
         "WhenBusy",

@@ -1,9 +1,7 @@
 //! Interactive terminal sessions on a real Linux PTY, with a replay buffer for reconnects.
-//! Shell tabs in the default `command` mode use pipes instead: see `shell.rs`. The WebSocket
-//! side is `server/pty_ws.rs`.
+//! The WebSocket side is `server/pty_ws.rs`.
 
 mod ring_math;
-pub(crate) mod shell;
 
 pub use ring_math::{clamp_cols, clamp_rows, PTY_MAX_COLS, PTY_MAX_ROWS};
 #[cfg(any(test, feature = "fuzzing"))]

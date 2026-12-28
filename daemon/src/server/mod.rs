@@ -80,7 +80,7 @@ use routes::{
     post_reminder_media_artifact, post_reminder_media_image, post_reminders,
     post_reminders_conflicts, post_revive_closed_tab, post_tab_artifact,
     post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt, post_tab_message_edit,
-    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
+    post_tab_messages, post_tab_notes, post_tab_read, post_tab_sign_in, post_tabs,
     put_reminder_media, put_tab_artifact,
 };
 use ws::ws_handler;
@@ -578,7 +578,6 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
         .route("/api/tabs/{id}/sign-in", post(post_tab_sign_in))
-        .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))
         .route("/api/tabs/{id}/notes", post(post_tab_notes))

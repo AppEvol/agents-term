@@ -4,7 +4,6 @@ import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import org.junit.Assert.assertEquals
@@ -84,15 +83,6 @@ class WorkspaceHeaderHelpersTest {
                 id = "tab_pty",
                 title = "Terminal · agents-term",
                 agent = AgentKind.Shell,
-                shellMode = ShellMode.PTY,
-                cwd = "/home/ned/projects/agents-term",
-                status = TabStatus.IDLE,
-            )
-        val shellTab =
-            TabRecord(
-                id = "tab_shell",
-                title = "Shell · agents-term",
-                agent = AgentKind.Shell,
                 cwd = "/home/ned/projects/agents-term",
                 status = TabStatus.IDLE,
             )
@@ -105,8 +95,6 @@ class WorkspaceHeaderHelpersTest {
         assertEquals("Codex", resolveTopBarHarnessLabel(codexTab, null))
         assertEquals("PTY Shell", resolveTopBarHarnessLabel(ptyTab, serverInfo))
         assertEquals("PTY Shell", resolveTopBarHarnessLabel(ptyTab, null))
-        assertEquals("Shell", resolveTopBarHarnessLabel(shellTab, serverInfo))
-        assertEquals("Shell", resolveTopBarHarnessLabel(shellTab, null))
     }
 
     @Test

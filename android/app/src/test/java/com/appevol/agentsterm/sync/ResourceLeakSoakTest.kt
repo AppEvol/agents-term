@@ -10,7 +10,6 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_CLOSED_TABS
 import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
@@ -544,7 +543,6 @@ class ResourceLeakSoakTest {
                             id = id,
                             title = "PTY $id",
                             agent = AgentKind.Shell,
-                            shellMode = ShellMode.PTY,
                             cwd = "/tmp",
                         )
                     }

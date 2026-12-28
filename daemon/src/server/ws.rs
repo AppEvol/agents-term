@@ -274,20 +274,6 @@ async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket, req_id: String)
 
 async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsClientMessage) {
     match msg {
-        WsClientMessage::SendStdin { tab_id, data, eof } => {
-            let tab_id = tab_id.trim();
-            if tab_id.is_empty() {
-                return;
-            }
-            let data = data.as_deref();
-            let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
-            if !has_data && !eof {
-                return;
-            }
-            if st.store.get_tab(tab_id).is_some() {
-                let _ = st.runner.send_stdin(tab_id, data, eof).await;
-            }
-        }
         WsClientMessage::TabSubscribe {
             tab_id,
             sync_id,

@@ -67,7 +67,6 @@ class SecurityAndUpdatesDockerVmE2ETest(vm_harness.BaseDockerVmTest):
             json.dumps(
                 {
                     "agent": "shell",
-                    "shellMode": "pty",
                     "cwd": "/home/vmuser",
                     "title": compressible_title,
                 }
@@ -263,12 +262,12 @@ cat "/opt/agentsterm-release/$ASSET.sha256"
             st, created = self.api(
                 "POST",
                 "/api/tabs",
-                {"agent": "shell", "title": "Self-Update Persist", "cwd": "/home/vmuser"},
+                {"agent": "claude", "title": "Self-Update Persist", "cwd": "/home/vmuser"},
             )
             self.assertEqual(st, 200)
             marker_tab_id = created["tab"]["id"]
             self.assertEqual(
-                self.api("POST", f"/api/tabs/{marker_tab_id}/messages", {"text": "echo E2E_EXECV_PERSIST"})[0],
+                self.api("POST", f"/api/tabs/{marker_tab_id}/messages", {"text": "E2E_TOKEN_EXECV_PERSIST"})[0],
                 200,
             )
             self.wait_for_tab_idle(marker_tab_id)
@@ -328,7 +327,7 @@ cat "/opt/agentsterm-release/$ASSET.sha256"
 
             st, msgs_resp = self.api("GET", f"/api/tabs/{marker_tab_id}/messages")
             self.assertEqual(st, 200)
-            self.assertTrue(any("E2E_EXECV_PERSIST" in m.get("text", "") for m in msgs_resp["messages"]))
+            self.assertTrue(any("E2E_TOKEN_EXECV_PERSIST" in m.get("text", "") for m in msgs_resp["messages"]))
         finally:
             if marker_tab_id:
                 try:

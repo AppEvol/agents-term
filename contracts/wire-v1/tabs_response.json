@@ -84,7 +84,6 @@
       "queuedMessages": [],
       "seq": 0,
       "sessionRef": null,
-      "shellMode": "pty",
       "status": "idle",
       "statusDetail": null,
       "systemPrompt": null,

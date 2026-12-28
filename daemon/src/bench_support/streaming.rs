@@ -168,7 +168,7 @@ pub fn run_streaming_io_window(
     });
 
     let tab = store
-        .create_tab("claude", Some("Bench"), None, None, None, None, None)
+        .create_tab("claude", Some("Bench"), None, None, None, None)
         .expect("create tab");
     let tab_id = tab.id;
     let text_part = msg_payload_bytes / 2;
@@ -283,7 +283,7 @@ impl SaveSnapshotBench {
             Ok(())
         });
         let tab = store
-            .create_tab("claude", Some("SnapBench"), None, None, None, None, None)
+            .create_tab("claude", Some("SnapBench"), None, None, None, None)
             .expect("create tab");
         let tab_id = tab.id;
         let text_part = msg_payload_bytes / 2;
@@ -419,7 +419,6 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         permission_mode: PermissionMode::FullAccess,
         model: Some("bench-model".to_string()),
         system_prompt: None,
-        shell_mode: None,
         status: TabStatus::Working,
         status_detail: None,
         session_ref: None,
@@ -490,7 +489,7 @@ impl ToolUpsertBench {
         let dir = TempBenchDir::new("tool-upsert");
         let store = StateStore::open_with_writer(dir.0.clone(), |_path, _bytes, _mode| Ok(()));
         let tab = store
-            .create_tab("claude", Some("ToolBench"), None, None, None, None, None)
+            .create_tab("claude", Some("ToolBench"), None, None, None, None)
             .expect("create tab");
         let tab_id = tab.id;
         let msg = make_populated_message(

@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     default_true, deserialize_opt_trimmed_enum, is_false, AgentKind, HtmlArtifact, MessageRole,
-    MessageSegmentType, MessageSkill, MessageStatus, PermissionMode, ShellMode, TabStatus,
-    ToolCallStatus,
+    MessageSegmentType, MessageSkill, MessageStatus, PermissionMode, TabStatus, ToolCallStatus,
 };
 
 /// Compact snapshot of the earlier message a user prompt is replying to.
@@ -128,12 +127,6 @@ pub struct TabRecord {
     pub model: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_opt_trimmed_enum"
-    )]
-    pub shell_mode: Option<ShellMode>,
     #[serde(default)]
     pub status: TabStatus,
     #[serde(default)]
@@ -189,12 +182,6 @@ pub struct ClosedTabSummary {
     pub cwd: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_opt_trimmed_enum"
-    )]
-    pub shell_mode: Option<ShellMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,7 +198,6 @@ impl From<&TabRecord> for ClosedTabSummary {
             agent: tab.agent.clone(),
             cwd: tab.cwd.clone(),
             model: tab.model.clone(),
-            shell_mode: tab.shell_mode,
             last_message_preview: tab.last_message_preview.clone(),
             task_summary: tab.task_summary.clone(),
             closed_at: tab.closed_at,
@@ -222,10 +208,6 @@ impl From<&TabRecord> for ClosedTabSummary {
 impl TabRecord {
     pub fn is_shell(&self) -> bool {
         self.agent.is_shell()
-    }
-
-    pub fn is_pty_shell(&self) -> bool {
-        self.agent.is_shell() && self.shell_mode == Some(ShellMode::Pty)
     }
 }
 

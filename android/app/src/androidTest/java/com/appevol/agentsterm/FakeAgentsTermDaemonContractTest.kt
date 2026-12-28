@@ -8,7 +8,6 @@ import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ModelThroughput
 import com.appevol.agentsterm.data.PtyServerControl
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodePtyServerControl
@@ -29,7 +28,6 @@ import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,7 +44,7 @@ class FakeAgentsTermDaemonContractTest {
     private val http = OkHttpClient()
 
     @Test
-    fun tabsLimitShellModeArchiveFsAndSnapshotMatchDaemonContract() = runBlocking {
+    fun tabsLimitArchiveFsAndSnapshotMatchDaemonContract() = runBlocking {
         val throughput =
             listOf(
                 ModelThroughput(
@@ -60,22 +58,18 @@ class FakeAgentsTermDaemonContractTest {
             daemon.start()
             val cfg = ConnectionConfig(host = daemon.host, port = daemon.port, token = daemon.token)
 
-            // POST /api/tabs normalizes shellMode and enforces MAX_OPEN_TABS (409).
+            // POST /api/tabs enforces MAX_OPEN_TABS (409) and shell tabs default to Terminal in
+            // home.
             val shellTab = client.createTab(cfg, CreateTabRequest(agent = AgentKind.Shell))
-            assertEquals(ShellMode.COMMAND, shellTab.shellMode)
-            val ptyTab =
-                client.createTab(
-                    cfg,
-                    CreateTabRequest(agent = AgentKind.Shell, shellMode = ShellMode.PTY),
-                )
-            assertEquals(ShellMode.PTY, ptyTab.shellMode)
+            assertEquals(AgentKind.Shell, shellTab.agent)
+            assertEquals("Terminal", shellTab.title)
             val agentTab =
                 client.createTab(
                     cfg,
-                    CreateTabRequest(agent = AgentKind.Claude, shellMode = ShellMode.PTY),
+                    CreateTabRequest(agent = AgentKind.Claude),
                 )
-            assertNull(agentTab.shellMode)
-            repeat(MAX_OPEN_TABS - 3) {
+            assertEquals(AgentKind.Claude, agentTab.agent)
+            repeat(MAX_OPEN_TABS - 2) {
                 client.createTab(cfg, CreateTabRequest(agent = AgentKind.Agy))
             }
             val limitError = runCatching {
@@ -191,15 +185,11 @@ class FakeAgentsTermDaemonContractTest {
             val republished = client.publishArtifactGist(cfg, agentTab.id, artifact.id)
             assertTrue(republished.alreadyPublished)
 
-            // Stdin, sign-in, and harness install tab routes.
-            client.sendStdin(cfg, agentTab.id, data = "y\n", eof = false)
-            assertEquals("y\n", daemon.recordedStdinByTab.single().second.data)
+            // Sign-in and harness install tab routes.
             val signInTab = client.openSignInTab(cfg, agentTab.id)
             assertEquals(AgentKind.Shell, signInTab.agent)
-            assertEquals(ShellMode.PTY, signInTab.shellMode)
             val installTab = client.openInstallHarnessTab(cfg, AgentKind.Claude)
             assertEquals(AgentKind.Shell, installTab.agent)
-            assertEquals(ShellMode.PTY, installTab.shellMode)
             assertEquals("Install · Claude", installTab.title)
             val refreshedInfo = client.getInfo(cfg, refresh = true)
             assertTrue(

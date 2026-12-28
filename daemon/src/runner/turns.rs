@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::pty::shell::{signal_process_group, StdinState};
-use crate::sys::util::{lock_or_recover, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter};
+use crate::sys::util::{
+    lock_or_recover, signal_process_group, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
+};
 
 /// Per-turn streaming filters owned directly by [`ActiveTurn`] so they are always created,
 /// flushed, and dropped atomically with the turn itself.
@@ -68,14 +69,14 @@ pub(super) struct ActiveTurn {
     pub(super) kill_scheduled: bool,
     pub(super) signal_on_spawn: Option<libc::c_int>,
     pub(super) escalation_handle: Option<tokio::task::JoinHandle<()>>,
-    pub(super) stdin_rx: Option<tokio::sync::watch::Receiver<StdinState>>,
     /// The agent CLI reported that it is not signed in; the turn is being stopped.
     pub(super) sign_in_required: bool,
-    /// Per-turn stream filters for coding-agent turns (`None` for shell turns).
+    /// Per-turn stream filters for coding-agent turns.
     pub(super) filters: Option<TurnStreamFilters>,
 }
 
 impl ActiveTurn {
+    #[cfg(test)]
     pub(super) fn new(assistant_msg_id: String, agent: String) -> Self {
         Self::with_filters(assistant_msg_id, agent, None)
     }
@@ -95,7 +96,6 @@ impl ActiveTurn {
             kill_scheduled: false,
             signal_on_spawn: None,
             escalation_handle: None,
-            stdin_rx: None,
             sign_in_required: false,
             filters,
         }
@@ -248,15 +248,6 @@ impl TurnRegistry {
         };
         let turn = turn_arc.lock_recovered();
         turn.assistant_msg_id == msg_id && turn.interrupted
-    }
-
-    pub(super) fn stdin_rx(
-        &self,
-        tab_id: &str,
-    ) -> Option<tokio::sync::watch::Receiver<StdinState>> {
-        let turn_arc = self.get(tab_id)?;
-        let turn = turn_arc.lock_recovered();
-        turn.stdin_rx.clone()
     }
 
     /// Runs the active turn's stream filters (if `tab_id` has an active turn matching `msg_id`

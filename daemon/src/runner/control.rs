@@ -13,12 +13,11 @@ use crate::protocol::{
     MessageAttachment, MessageReplyRef, MessageSkillInput, MessageStatus, PermissionMode,
     SendMessageResponse, TabPatch, TabRecord, TabStatus, WsServerEvent,
 };
-use crate::pty::shell::signal_process_group;
 use crate::store::{
     EnqueueMessageError, MutationOutcome, TruncateMessagesError, RESTART_INTERRUPTED_REASON,
 };
 use crate::sys::log::{log_info, log_warn};
-use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
+use crate::sys::util::{lock_or_recover, now_ms, signal_process_group, MutexExt};
 
 use super::{AgentRunner, EditMessageInput, InterruptRequest};
 
@@ -277,33 +276,24 @@ impl AgentRunner {
 
             if !turn.kill_scheduled {
                 turn.kill_scheduled = true;
-                let is_shell = turn.agent == crate::protocol::AgentKind::SHELL;
-                turn.send_signal(if is_shell {
-                    libc::SIGTERM
-                } else {
-                    libc::SIGINT
-                });
+                turn.send_signal(libc::SIGINT);
                 let weak_turn = Arc::downgrade(&turn_arc);
                 let tid_log = tab_id.to_string();
                 let handle = tokio::spawn(async move {
-                    if !is_shell {
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
-                        if let Some(t_arc) = weak_turn.upgrade() {
-                            let mut t = t_arc.lock_recovered();
-                            if t.pid.is_some() {
-                                log_warn(&format!(
-                                    "Escalating interrupt to SIGTERM for tab={tid_log} pid={:?}",
-                                    t.pid
-                                ));
-                                t.send_signal(libc::SIGTERM);
-                            }
-                        } else {
-                            return;
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    if let Some(t_arc) = weak_turn.upgrade() {
+                        let mut t = t_arc.lock_recovered();
+                        if t.pid.is_some() {
+                            log_warn(&format!(
+                                "Escalating interrupt to SIGTERM for tab={tid_log} pid={:?}",
+                                t.pid
+                            ));
+                            t.send_signal(libc::SIGTERM);
                         }
-                        tokio::time::sleep(Duration::from_millis(2000)).await;
                     } else {
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                        return;
                     }
+                    tokio::time::sleep(Duration::from_millis(2000)).await;
                     if let Some(t_arc) = weak_turn.upgrade() {
                         let mut t = t_arc.lock_recovered();
                         if t.pid.is_some() {
@@ -377,7 +367,6 @@ impl AgentRunner {
             turn.cancel_escalation();
             turn.send_signal(libc::SIGKILL);
         }
-        self.reset_shell_session(tab_id).await;
         self.notify_if_idle();
     }
 
@@ -389,15 +378,14 @@ impl AgentRunner {
                 "Stopping {} active turn(s) due to shutdown ({reason})",
                 entries.len()
             ));
-            let mut signalled: Vec<(String, String, Option<u32>, bool)> =
+            let mut signalled: Vec<(String, String, Option<u32>)> =
                 Vec::with_capacity(entries.len());
             for (tab_id, turn_arc) in entries {
-                let (msg_id, pid, is_shell) = {
+                let (msg_id, pid) = {
                     let mut turn = lock_or_recover(&turn_arc);
                     turn.cancel_escalation();
                     let msg_id = turn.assistant_msg_id.clone();
                     let pid = turn.pid;
-                    let is_shell = turn.agent == crate::protocol::AgentKind::SHELL;
                     log_warn(&format!(
                         "Stopping active turn tab={tab_id} msg={msg_id} agent={} pid={:?}",
                         turn.agent, pid,
@@ -405,19 +393,19 @@ impl AgentRunner {
                     turn.interrupted = true;
                     turn.interrupt_reason = Some(RESTART_INTERRUPTED_REASON.to_string());
                     turn.send_signal(libc::SIGTERM);
-                    (msg_id, pid, is_shell)
+                    (msg_id, pid)
                 };
-                signalled.push((tab_id, msg_id, pid, is_shell));
+                signalled.push((tab_id, msg_id, pid));
             }
-            if signalled.iter().any(|(_, _, pid, _)| pid.is_some()) {
+            if signalled.iter().any(|(_, _, pid)| pid.is_some()) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                for (_, _, pid, _) in &signalled {
+                for (_, _, pid) in &signalled {
                     if let Some(p) = *pid {
                         signal_process_group(p, libc::SIGKILL);
                     }
                 }
             }
-            for (tab_id, msg_id, _, is_shell) in signalled {
+            for (tab_id, msg_id, _) in signalled {
                 // Persist explicit restart interruption reason before daemon exits (#61).
                 let _ = self.store.update_message_if(&tab_id, &msg_id, |m| {
                     if m.status == MessageStatus::Streaming
@@ -436,14 +424,11 @@ impl AgentRunner {
                     TabPatch {
                         status: Some(TabStatus::Idle),
                         status_detail: Some(None),
-                        interrupted_by_restart: Some(!is_shell),
+                        interrupted_by_restart: Some(true),
                         ..Default::default()
                     },
                 );
             }
         }
-
-        // Clean up all persistent shell sessions (both active and idle) off Tokio workers.
-        self.shell_pool.shutdown_all().await;
     }
 }

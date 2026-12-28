@@ -9,7 +9,6 @@ use crate::content::attachments::{
     remove_attachment_files_async, resolve_attachments_async, stage_attachment,
 };
 use crate::protocol::PermissionMode;
-use crate::pty::shell::PersistentShell;
 use crate::pty::{PtyManager, PtyServerEvent, PtySession};
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::server::resident_memory_bytes_async;
@@ -109,7 +108,6 @@ impl BenchCounterState {
                     Some(PermissionMode::FullAccess),
                     Some("claude-sonnet-4-5"),
                     Some("Keep answers concise and well structured."),
-                    None,
                 )
                 .expect("create closed tab");
             let _ = store.delete_tab(&tab.id);
@@ -124,7 +122,6 @@ impl BenchCounterState {
                     Some(PermissionMode::FullAccess),
                     Some("claude-sonnet-4-5"),
                     Some("Keep answers concise and well structured."),
-                    None,
                 )
                 .expect("create open tab");
             for q in 0..3 {
@@ -154,15 +151,6 @@ impl BenchCounterState {
         let open_tabs = self.store.open_tab_count();
         (rss, active_turns, open_tabs)
     }
-}
-
-pub async fn shell_spawn_run_cleanup(tab_id: &str, cwd: &str) -> Result<(), String> {
-    let mut shell = PersistentShell::spawn_async(tab_id.to_string(), cwd.to_string()).await?;
-    let _outcome = shell
-        .run_command("echo bench_ok", |_| {}, |_| {}, |_| {})
-        .await?;
-    shell.kill_and_cleanup_async().await;
-    Ok(())
 }
 
 pub fn stage_sample_attachments(tab_id: &str, count: usize) -> Vec<String> {

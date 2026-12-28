@@ -558,7 +558,6 @@ async fn post_tab_messages_and_interrupt_validate_and_deduplicate_client_mutatio
             None,
             Some("sonnet"),
             None,
-            None,
         )
         .unwrap();
 
@@ -719,7 +718,7 @@ async fn post_tab_message_edit_validates_truncates_broadcasts_and_deduplicates()
     });
 
     let tab = store
-        .create_tab("claude", None, None, None, None, None, None)
+        .create_tab("claude", None, None, None, None, None)
         .unwrap();
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -1112,10 +1111,10 @@ fn file_attachments_stage_download_and_set_safe_headers() {
     rt.block_on(async {
         let store = StateStore::open_in(tmp.0.clone());
         let tab = store
-            .create_tab("claude", Some("Files"), None, None, None, None, None)
+            .create_tab("claude", Some("Files"), None, None, None, None)
             .unwrap();
         let shell_tab = store
-            .create_tab("shell", Some("Shell"), None, None, None, None, None)
+            .create_tab("shell", Some("Shell"), None, None, None, None)
             .unwrap();
         let phone_bridge = PhoneBridge::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);

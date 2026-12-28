@@ -50,7 +50,6 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PermissionMode
-import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
@@ -205,8 +204,7 @@ internal fun WorkspaceModalHost(
                         permMode: PermissionMode,
                         title: String,
                         model: String?,
-                        systemPrompt: String?,
-                        shellMode: ShellMode? ->
+                        systemPrompt: String? ->
                         viewModel.newTabController.createTab(
                             agent = agent,
                             cwd = cwd,
@@ -214,7 +212,6 @@ internal fun WorkspaceModalHost(
                             title = title,
                             model = model,
                             systemPrompt = systemPrompt,
-                            shellMode = shellMode,
                             onCreated = {
                                 viewModel.notesNav.exitNotes()
                                 viewModel.newTabController.clearError()
@@ -232,7 +229,6 @@ internal fun WorkspaceModalHost(
                         title: String,
                         model: String?,
                         systemPrompt: String?,
-                        shellMode: ShellMode?,
                         attachedNoteIds: List<String> ->
                         val checkoutNotes = viewModel.reminders.notesForCheckout(attachedNoteIds)
                         viewModel.newTabController.createTab(
@@ -242,7 +238,6 @@ internal fun WorkspaceModalHost(
                             title = title,
                             model = model,
                             systemPrompt = systemPrompt,
-                            shellMode = shellMode,
                             attachedNoteIds = attachedNoteIds,
                             attachedNotes = checkoutNotes,
                             onTabCreated = { createdTab ->

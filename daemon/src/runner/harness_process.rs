@@ -18,11 +18,12 @@ use crate::harnesses::turn::{
 };
 use crate::harnesses::{Harness, OutputStream};
 use crate::protocol::{PermissionMode, TabRecord};
-use crate::pty::shell::signal_process_group;
 use crate::sys::config::{enriched_path, resolve_binary};
 use crate::sys::log::log_warn;
 use crate::sys::trace;
-use crate::sys::util::{lock_or_recover, now_ms, open_pidfd, MutexExt};
+use crate::sys::util::{
+    drain_utf8_pending, lock_or_recover, now_ms, open_pidfd, signal_process_group, MutexExt,
+};
 use crate::sys::working_dir::validate_working_dir;
 
 use super::lifecycle::TurnOutcome;
@@ -252,7 +253,7 @@ impl AgentRunner {
                         let mut span = trace::span("turn.output_chunk");
                         span.arg_int("bytes", n as i64);
                         pending.extend_from_slice(&buf[..n]);
-                        crate::pty::shell::drain_utf8_pending(&mut pending, &mut cb);
+                        drain_utf8_pending(&mut pending, &mut cb);
                     }
                     Err(_) => break,
                 }
