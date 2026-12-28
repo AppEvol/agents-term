@@ -1,4 +1,4 @@
-- **Remote harness installation for missing coding agents**:
+- **Remote harness installation for missing coding agents** ([PR #585](https://github.com/AppEvol/agents-term/pull/585)):
   - Added official per-harness remote installer specs (`agy`, `claude`, `codex`) and `POST /api/agents/:agent/install` in the VM daemon to launch a PTY terminal tab (`Install · <Label>`) that downloads and runs the official installer into `~/.local/bin`, prints the installed version and sign-in hint, and leaves an interactive shell ready.
   - Added optional `installCommand` to `AvailableAgentInfo` and `?refresh=1` to `GET /api/info` to immediately re-probe installed agent binaries.
   - Updated `NewTabSheet` in the Android app to auto-refresh agent availability on open, show an inline install card with the exact command and **Re-check** action when a `not found` harness is selected, and turn the primary button into **Install `<Agent>`**.
