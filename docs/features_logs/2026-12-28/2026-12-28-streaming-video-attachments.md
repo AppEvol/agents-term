@@ -1,0 +1,3 @@
+- **Streaming video & large file attachments (up to 500 MB)** ([PR #587](https://github.com/AppEvol/agents-term/pull/587)):
+  - Raised the per-attachment cap from 25 MB to 500 MB (keeping inline chat images capped at 25 MB) and switched both the Rust daemon and Android app to stream uploads and downloads end-to-end without buffering whole files in RAM.
+  - Enabled video selection in the composer gallery picker (`Photos & videos`) and surfaced resolved filenames and actual failure reasons on failed file chips.
