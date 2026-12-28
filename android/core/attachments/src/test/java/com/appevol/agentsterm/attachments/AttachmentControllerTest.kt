@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -233,5 +235,99 @@ class AttachmentControllerTest {
         assertEquals("report.pdf", pending.fileName)
         assertTrue("Non-image uploads are not stored in thumbnail LRU", remembered.isEmpty())
         assertEquals(listOf("att_pdf1"), controller.takeReady("tab_1").map { it.id })
+    }
+
+    @Test
+    fun attachRoutesVideosToStreamingPipelineAndClosesStreamOnCancellation() = runTest {
+        val streamClosed = AtomicBoolean(false)
+        val streamUploads = mutableListOf<String>()
+        val streamGate = CompletableDeferred<Result<MessageAttachment>>()
+        val controller =
+            AttachmentController(
+                scope = backgroundScope,
+                open = { uri, _ ->
+                    val name = uri.lastPathSegment.orEmpty()
+                    val source: () -> PreparedImage = {
+                        PreparedImage(name.toByteArray(), "image/png", thumbnail())
+                    }
+                    source
+                },
+                openFile = { uri, _ ->
+                    val name = uri.lastPathSegment.orEmpty()
+                    val source: () -> PreparedAttachment = {
+                        if (name == "too_big") {
+                            throw AttachmentException("That file is too large (max 500 MB)")
+                        }
+                        val stream =
+                            object : ByteArrayInputStream("video-bytes".toByteArray()) {
+                                override fun close() {
+                                    streamClosed.set(true)
+                                    super.close()
+                                }
+                            }
+                        PreparedAttachment(
+                            body =
+                                AttachmentUploadBody.Streaming(
+                                    inputStream = stream,
+                                    contentLength = 11L,
+                                    maxBytes = 1024L,
+                                ),
+                            mimeType = "video/mp4",
+                            fileName = "clip.mp4",
+                            thumbnail = null,
+                        )
+                    }
+                    source
+                },
+                upload = { tabId, bytes, _, _ ->
+                    uploads += "$tabId:${String(bytes)}"
+                    Result.success(MessageAttachment(id = "att_img"))
+                },
+                uploadStream = { tabId, body, mimeType, fileName ->
+                    streamUploads += "$tabId:$fileName:$mimeType:${body.contentLength}"
+                    streamGate.await()
+                },
+                resolveMimeType = { uri ->
+                    if (uri.lastPathSegment == "3941" || uri.lastPathSegment == "too_big") {
+                        "video/mp4"
+                    } else {
+                        "image/png"
+                    }
+                },
+                resolveFileName = { uri ->
+                    when (uri.lastPathSegment) {
+                        "3941" -> "clip.mp4"
+                        "too_big" -> "giant_4k.mp4"
+                        else -> null
+                    }
+                },
+                onError = { errors += it },
+                workDispatcher = StandardTestDispatcher(testScheduler),
+            )
+
+        controller.attach(
+            "tab_1",
+            listOf(uri("photo.png"), uri("3941"), uri("too_big")),
+            limits,
+        )
+        runCurrent()
+
+        assertEquals(listOf("tab_1:photo.png"), uploads)
+        assertEquals(listOf("tab_1:clip.mp4:video/mp4:11"), streamUploads)
+
+        val pendingList = controller.pendingByTab.value.getValue("tab_1")
+        assertEquals(PendingAttachmentState.Ready, pendingList[0].state)
+        assertEquals(PendingAttachmentState.Uploading, pendingList[1].state)
+        assertEquals("clip.mp4", pendingList[1].fileName)
+
+        // Even when preparation fails, the chip keeps the resolved display filename.
+        assertEquals(PendingAttachmentState.Failed, pendingList[2].state)
+        assertEquals("giant_4k.mp4", pendingList[2].fileName)
+        assertEquals("That file is too large (max 500 MB)", pendingList[2].error)
+
+        // Removing the in-flight streaming upload cancels it and closes the InputStream.
+        controller.remove("tab_1", pendingList[1].localId)
+        runCurrent()
+        assertTrue("Streaming InputStream must be closed when cancelled", streamClosed.get())
     }
 }

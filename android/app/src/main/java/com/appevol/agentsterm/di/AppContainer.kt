@@ -230,6 +230,11 @@ class DefaultAppContainer(
             cacheDir = application.cacheDir,
             ioDispatcher = ioDispatcher,
             clockMs = clockMs,
+            downloadToFile = { tabId, attachmentId, target ->
+                runCatching {
+                    api.downloadAttachmentToFile(readConfig(), tabId, attachmentId, target)
+                }
+            },
         ) { tabId, attachmentId ->
             runCatching { api.downloadAttachment(readConfig(), tabId, attachmentId) }
         }
@@ -264,11 +269,25 @@ class DefaultAppContainer(
         showBanner: (String) -> Unit,
         readConfig: () -> ConnectionConfig,
     ): AttachmentController =
-        attachmentControllerFor(application, scope, images, showBanner) {
-            tabId,
-            bytes,
-            mimeType,
-            fileName ->
+        attachmentControllerFor(
+            context = application,
+            scope = scope,
+            images = images,
+            onError = showBanner,
+            uploadStream = { tabId, body, mimeType, fileName ->
+                runCatching {
+                    api.uploadAttachmentStream(
+                        config = readConfig(),
+                        tabId = tabId,
+                        inputStream = body.inputStream,
+                        contentLength = body.contentLength,
+                        maxBytes = body.maxBytes,
+                        mimeType = mimeType,
+                        fileName = fileName,
+                    )
+                }
+            },
+        ) { tabId, bytes, mimeType, fileName ->
             runCatching { api.uploadAttachment(readConfig(), tabId, bytes, mimeType, fileName) }
         }
 

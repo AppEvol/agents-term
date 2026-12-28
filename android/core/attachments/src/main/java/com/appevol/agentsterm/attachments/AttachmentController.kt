@@ -76,6 +76,16 @@ class AttachmentController(
     private val onError: (String) -> Unit,
     private val onUploaded: (MessageAttachment, Bitmap) -> Unit = { _, _ -> },
     private val workDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val uploadStream:
+        (suspend (
+            tabId: String,
+            body: AttachmentUploadBody.Streaming,
+            mimeType: String,
+            fileName: String?,
+        ) -> Result<MessageAttachment>)? =
+        null,
+    private val resolveMimeType: (Uri) -> String? = { null },
+    private val resolveFileName: (Uri) -> String? = { null },
 ) {
     private val _pendingByTab = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
     val pendingByTab: StateFlow<Map<String, List<PendingAttachment>>> = _pendingByTab.asStateFlow()
@@ -103,8 +113,14 @@ class AttachmentController(
             onError("A message can have at most ${formatAttachmentCount(limits.maxPerMessage)}")
         }
         uris.take(room.coerceAtLeast(0)).forEach { uri ->
-            startUpload(tabId, uri, limits, isFilePicker)
+            val useFilePipeline = isFilePicker || isNonImageMedia(uri)
+            startUpload(tabId, uri, limits, useFilePipeline)
         }
+    }
+
+    private fun isNonImageMedia(uri: Uri): Boolean {
+        val mime = runCatching { resolveMimeType(uri) }.getOrNull()?.trim().orEmpty()
+        return mime.isNotEmpty() && !mime.startsWith("image/", ignoreCase = true)
     }
 
     private fun startUpload(
@@ -114,7 +130,13 @@ class AttachmentController(
         isFilePicker: Boolean,
     ) {
         val localId = "local_${nextLocalId.incrementAndGet()}"
-        val initialFileName = if (isFilePicker) fallbackNameFor(uri) else null
+        val initialFileName =
+            if (isFilePicker) {
+                runCatching { resolveFileName(uri) }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: fallbackNameFor(uri)
+            } else {
+                null
+            }
         _pendingByTab.update { all ->
             all +
                 (tabId to
@@ -128,19 +150,21 @@ class AttachmentController(
         }
         val source = openSource(uri, limits, isFilePicker)
         jobs[localId] = scope.launch {
+            var prepared: PreparedAttachment? = null
             try {
                 // Reading and scaling is blocking work, so nothing in it can swallow this
                 // coroutine's cancellation.
-                val prepared =
+                val ready =
                     withContext(workDispatcher) { runCatching { source() } }
                         .getOrElse {
                             return@launch fail(tabId, localId, prepareFailure(it, isFilePicker))
                         }
-                markPrepared(tabId, localId, prepared)
-                upload(tabId, prepared.bytes, prepared.mimeType, prepared.fileName)
+                prepared = ready
+                markPrepared(tabId, localId, ready)
+                uploadPrepared(tabId, ready)
                     .fold(
                         onSuccess = { uploaded ->
-                            markUploaded(tabId, localId, prepared, uploaded)
+                            markUploaded(tabId, localId, ready, uploaded)
                         },
                         onFailure = {
                             val label = if (isFilePicker) "File" else "Image"
@@ -152,10 +176,28 @@ class AttachmentController(
                         },
                     )
             } finally {
+                prepared?.closeQuietly()
                 jobs.remove(localId)
             }
         }
     }
+
+    private suspend fun uploadPrepared(
+        tabId: String,
+        prepared: PreparedAttachment,
+    ): Result<MessageAttachment> =
+        when (val body = prepared.body) {
+            is AttachmentUploadBody.InMemory ->
+                upload(tabId, body.bytes, prepared.mimeType, prepared.fileName)
+            is AttachmentUploadBody.Streaming -> {
+                val streamer = uploadStream
+                if (streamer != null) {
+                    streamer(tabId, body, prepared.mimeType, prepared.fileName)
+                } else {
+                    Result.failure(IllegalStateException("Streaming upload is not configured"))
+                }
+            }
+        }
 
     private fun openSource(
         uri: Uri,
@@ -181,7 +223,7 @@ class AttachmentController(
             it.copy(
                 thumbnail = prepared.thumbnail,
                 fileName = prepared.fileName ?: it.fileName,
-                bytes = prepared.bytes.size.toLong(),
+                bytes = prepared.sizeBytes ?: it.bytes,
                 mimeType = prepared.mimeType,
                 isImage = prepared.thumbnail != null,
             )
@@ -308,6 +350,14 @@ fun attachmentControllerFor(
     scope: CoroutineScope,
     images: AttachmentImageStore,
     onError: (String) -> Unit,
+    uploadStream:
+        (suspend (
+            tabId: String,
+            body: AttachmentUploadBody.Streaming,
+            mimeType: String,
+            fileName: String?,
+        ) -> Result<MessageAttachment>)? =
+        null,
     upload:
         suspend (
             tabId: String,
@@ -328,5 +378,12 @@ fun attachmentControllerFor(
         onError = onError,
         onUploaded = { attachment, thumbnail ->
             images.rememberThumbnail(attachment.id, thumbnail)
+        },
+        uploadStream = uploadStream,
+        resolveMimeType = { uri ->
+            runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        },
+        resolveFileName = { uri ->
+            FileAttachmentPreparer.queryDisplayName(context.contentResolver, uri)
         },
     )

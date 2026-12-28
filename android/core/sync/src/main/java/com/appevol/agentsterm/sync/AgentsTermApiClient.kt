@@ -66,13 +66,16 @@ import com.appevol.agentsterm.data.debug.DebugRecorder
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.formatAttachmentBytes
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.REQUEST_ID_HEADER
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.trace.beginAsyncTrace
 import com.appevol.agentsterm.trace.endAsyncTrace
 import com.appevol.agentsterm.trace.generateRequestId
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -90,15 +93,21 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 
 const val HTTP_UNAUTHORIZED = 401
 const val HTTP_FORBIDDEN = 403
 const val HTTP_NOT_FOUND = 404
 private const val DEFAULT_ATTACHMENT_READ_TIMEOUT_MS = 10_000L
+private const val DEFAULT_ATTACHMENT_UPLOAD_WRITE_TIMEOUT_MS = 60_000L
+private const val DEFAULT_ATTACHMENT_UPLOAD_READ_TIMEOUT_MS = 120_000L
+private const val DEFAULT_FILE_DOWNLOAD_READ_TIMEOUT_MS = 60_000L
+private const val STREAM_BUFFER_BYTES = 64 * 1024
 private const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000L
 private const val DEFAULT_READ_TIMEOUT_MS = 30_000L
 private const val DEFAULT_WRITE_TIMEOUT_MS = 30_000L
@@ -206,6 +215,19 @@ open class AgentsTermApiClient(
     private val attachmentDownloadClient =
         httpClient.newBuilder().readTimeout(attachmentReadTimeoutMs, TimeUnit.MILLISECONDS).build()
 
+    private val attachmentUploadClient =
+        httpClient
+            .newBuilder()
+            .writeTimeout(DEFAULT_ATTACHMENT_UPLOAD_WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(DEFAULT_ATTACHMENT_UPLOAD_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+
+    private val fileDownloadClient =
+        httpClient
+            .newBuilder()
+            .readTimeout(DEFAULT_FILE_DOWNLOAD_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build()
+
     /** Drains idle pooled REST connections without disturbing live WebSockets in [wsClient]. */
     open fun evictIdleConnections() {
         httpClient.connectionPool.evictAll()
@@ -291,6 +313,7 @@ open class AgentsTermApiClient(
     private suspend fun executeRawJson(
         request: Request,
         logPayload: Boolean = true,
+        client: OkHttpClient = httpClient,
     ): String = suspendCancellableCoroutine { cont ->
         val (correlatedReq, reqId) = request.withCorrelationId()
         val traceCookie = reqId.hashCode()
@@ -303,7 +326,7 @@ open class AgentsTermApiClient(
         beginAsyncTrace(AppTrace.HTTP_REQUEST, traceCookie)
         val startMs = System.currentTimeMillis()
         val endpoint = "${correlatedReq.method} ${correlatedReq.url.encodedPath}"
-        val call = httpClient.newCall(correlatedReq)
+        val call = client.newCall(correlatedReq)
         cont.invokeOnCancellation {
             finishTrace()
             call.cancel()
@@ -352,10 +375,123 @@ open class AgentsTermApiClient(
         )
     }
 
+    private suspend fun executeAttachmentDownloadToFile(
+        request: Request,
+        targetFile: File,
+    ): Long = suspendCancellableCoroutine { cont ->
+        val (correlatedReq, reqId) = request.withCorrelationId()
+        val startMs = System.currentTimeMillis()
+        val endpoint = "${correlatedReq.method} ${correlatedReq.url.encodedPath}"
+        val call = fileDownloadClient.newCall(correlatedReq)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !cont.isActive) return
+                    val durationMs = System.currentTimeMillis() - startMs
+                    debugRecorder?.record(
+                        category = "http",
+                        event = "http_exception",
+                        detail =
+                            "$endpoint failed (${durationMs}ms, req=$reqId): ${e.message ?: e::class.java.simpleName}",
+                        requestId = reqId,
+                    )
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val written = response.use { resp ->
+                            writeAttachmentResponseToFile(
+                                resp,
+                                targetFile,
+                                endpoint,
+                                startMs,
+                                reqId,
+                            )
+                        }
+                        if (cont.isActive) cont.resume(written)
+                    } catch (err: HttpStatusException) {
+                        if (cont.isActive) cont.resumeWithException(err)
+                    } catch (err: IOException) {
+                        if (call.isCanceled() || !cont.isActive) return
+                        val durationMs = System.currentTimeMillis() - startMs
+                        debugRecorder?.record(
+                            category = "http",
+                            event = "http_exception",
+                            detail =
+                                "$endpoint failed (${durationMs}ms, req=$reqId): ${err.message ?: err::class.java.simpleName}",
+                            requestId = reqId,
+                        )
+                        if (cont.isActive) cont.resumeWithException(err)
+                    }
+                }
+            },
+        )
+    }
+
+    private fun writeAttachmentResponseToFile(
+        resp: Response,
+        targetFile: File,
+        endpoint: String,
+        startMs: Long,
+        reqId: String,
+    ): Long {
+        val durationMs = System.currentTimeMillis() - startMs
+        val resolvedId = resp.header(REQUEST_ID_HEADER)?.trim()?.takeIf { it.isNotEmpty() } ?: reqId
+        if (!resp.isSuccessful) {
+            val errMsg = "HTTP ${resp.code}: ${resp.message}"
+            debugRecorder?.record(
+                category = "http",
+                event = "http_error",
+                detail = "$endpoint -> ${resp.code} (${durationMs}ms, req=$resolvedId): $errMsg",
+                requestId = resolvedId,
+            )
+            throw HttpStatusException(resp.code, errMsg)
+        }
+        val stream = resp.body?.byteStream() ?: throw IOException("Empty attachment response")
+        val written = streamToFileAtomically(stream, targetFile)
+        debugRecorder?.record(
+            category = "http",
+            event = "http_ok",
+            detail = "$endpoint -> ${resp.code} (${durationMs}ms, ${written}B, req=$resolvedId)",
+            requestId = resolvedId,
+        )
+        return written
+    }
+
+    private fun streamToFileAtomically(stream: InputStream, targetFile: File): Long {
+        val parent = targetFile.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val temp = File.createTempFile("${targetFile.name}.", ".tmp", parent)
+        var moved = false
+        try {
+            val written = copyStreamToFile(stream, temp)
+            replaceFileFromTemp(temp, targetFile)
+            moved = true
+            return written
+        } finally {
+            if (!moved || temp.exists()) temp.delete()
+        }
+    }
+
+    private fun copyStreamToFile(stream: InputStream, dest: File): Long = stream.use { input ->
+        dest.outputStream().use { output -> input.copyTo(output, STREAM_BUFFER_BYTES) }
+    }
+
+    private fun replaceFileFromTemp(temp: File, targetFile: File) {
+        if (targetFile.exists()) targetFile.delete()
+        if (temp.renameTo(targetFile)) return
+        temp.inputStream().use { input ->
+            targetFile.outputStream().use { output -> input.copyTo(output) }
+        }
+    }
+
     private suspend inline fun <reified T> executeJson(
         request: Request,
         logPayload: Boolean = true,
         allowRetry: Boolean = request.method == "GET",
+        client: OkHttpClient = httpClient,
     ): T =
         withContext(jsonDispatcher) {
             val bodyStr =
@@ -363,7 +499,7 @@ open class AgentsTermApiClient(
                     val attemptReq =
                         if (forceClose) request.newBuilder().header("Connection", "close").build()
                         else request
-                    executeRawJson(attemptReq, logPayload)
+                    executeRawJson(attemptReq, logPayload, client)
                 }
             decodeAgentsTermJson(bodyStr)
         }
@@ -749,6 +885,18 @@ open class AgentsTermApiClient(
         }
     }
 
+    private fun attachmentUploadUrl(
+        config: ConnectionConfig,
+        tabId: String,
+        fileName: String?,
+    ): HttpUrl {
+        val baseUrl = buildApiUrl(config, "api", "tabs", tabId, "attachments")
+        return fileName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { baseUrl.newBuilder().addQueryParameter("filename", it).build() } ?: baseUrl
+    }
+
     /** Stores an image or file on the VM for [tabId]; a message then refers to it by id. */
     open suspend fun uploadAttachment(
         config: ConnectionConfig,
@@ -758,15 +906,66 @@ open class AgentsTermApiClient(
         fileName: String? = null,
     ): MessageAttachment {
         val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
-        val baseUrl = buildApiUrl(config, "api", "tabs", tabId, "attachments")
-        val url =
-            fileName
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { baseUrl.newBuilder().addQueryParameter("filename", it).build() } ?: baseUrl
+        val url = attachmentUploadUrl(config, tabId, fileName)
         val req =
             Request.Builder().url(url).withAuth(config).post(bytes.toRequestBody(mediaType)).build()
-        return executeJson<UploadAttachmentResponse>(req, logPayload = false).attachment
+        return executeJson<UploadAttachmentResponse>(
+                req,
+                logPayload = false,
+                client = attachmentUploadClient,
+            )
+            .attachment
+    }
+
+    /**
+     * Streams a file or video directly from [inputStream] to the VM without buffering the whole
+     * payload in memory. Closes [inputStream] once written or aborted.
+     */
+    open suspend fun uploadAttachmentStream(
+        config: ConnectionConfig,
+        tabId: String,
+        inputStream: InputStream,
+        contentLength: Long,
+        maxBytes: Long,
+        mimeType: String,
+        fileName: String? = null,
+    ): MessageAttachment {
+        val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        val url = attachmentUploadUrl(config, tabId, fileName)
+        val body =
+            object : RequestBody() {
+                override fun contentType() = mediaType
+
+                override fun contentLength(): Long = contentLength
+
+                override fun isOneShot(): Boolean = true
+
+                override fun writeTo(sink: BufferedSink) {
+                    inputStream.use { stream ->
+                        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                        var total = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (maxBytes > 0L && total > maxBytes) {
+                                throw IOException(
+                                    "That file is too large (max ${formatAttachmentBytes(maxBytes)})",
+                                )
+                            }
+                            sink.write(buffer, 0, read)
+                        }
+                    }
+                }
+            }
+        val req = Request.Builder().url(url).withAuth(config).post(body).build()
+        return executeJson<UploadAttachmentResponse>(
+                req,
+                logPayload = false,
+                allowRetry = false,
+                client = attachmentUploadClient,
+            )
+            .attachment
     }
 
     open suspend fun downloadAttachment(
@@ -788,6 +987,26 @@ open class AgentsTermApiClient(
                     .get()
                     .build()
             executeAttachmentDownload(req)
+        }
+    }
+
+    /** Streams a stored attachment directly to [targetFile] without buffering it in RAM. */
+    open suspend fun downloadAttachmentToFile(
+        config: ConnectionConfig,
+        tabId: String,
+        attachmentId: String,
+        targetFile: File,
+    ): Long {
+        val url = buildApiUrl(config, "api", "tabs", tabId, "attachments", attachmentId)
+        return executeWithStaleSocketRetry(allowRetry = true) { forceClose ->
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .withAuth(config)
+                    .apply { if (forceClose) header("Connection", "close") }
+                    .get()
+                    .build()
+            executeAttachmentDownloadToFile(req, targetFile)
         }
     }
 

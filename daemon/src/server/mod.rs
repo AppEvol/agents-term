@@ -539,10 +539,9 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/api/tabs/{id}/attachments",
-            // The limit sits just above the cap so an oversized image gets the JSON error.
-            post(post_tab_attachment).layer(DefaultBodyLimit::max(route_max_body_bytes(
-                "/api/tabs/{id}/attachments",
-            ))),
+            // Streamed directly to disk in `post_tab_attachment`, which enforces
+            // `MAX_ATTACHMENT_BYTES` without buffering the whole upload in RAM.
+            post(post_tab_attachment),
         )
         .route(
             "/api/tabs/{id}/attachments/{attachment}",

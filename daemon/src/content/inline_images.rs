@@ -18,10 +18,10 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::content::attachments::{sniff_image, MAX_ATTACHMENT_BYTES};
+use crate::content::attachments::sniff_image;
 use crate::sys::config::home_dir;
 
-pub const MAX_INLINE_IMAGE_BYTES: usize = MAX_ATTACHMENT_BYTES;
+pub const MAX_INLINE_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_INLINE_IMAGE_PATH_LEN: usize = 4096;
 const SNIFF_HEADER_LEN: usize = 32;
 

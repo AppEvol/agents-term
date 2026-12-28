@@ -18,8 +18,11 @@ use flate2::Compression;
 use std::io::{Read, Write};
 
 use crate::content::artifacts::MAX_ARTIFACT_REQUEST_BODY;
-use crate::content::attachments::MAX_ATTACHMENT_BYTES;
 use crate::reminders::{MAX_NOTE_HTML_REQUEST_BODY, MAX_NOTE_IMAGE_BYTES};
+
+/// Upper bound for gzip-compressed attachment bodies buffered in memory during decompression;
+/// uncompressed attachment uploads stream straight to disk up to `MAX_ATTACHMENT_BYTES`.
+const MAX_GZIP_ATTACHMENT_BODY: usize = 25 * 1024 * 1024;
 
 use super::auth::error_status;
 use super::MAX_DEBUG_DUMP_BODY;
@@ -46,7 +49,7 @@ pub(super) fn route_max_body_bytes(route: &str) -> usize {
             MAX_ARTIFACT_REQUEST_BODY
         }
         "/api/reminders/{id}/media/artifact" => MAX_NOTE_HTML_REQUEST_BODY,
-        "/api/tabs/{id}/attachments" => MAX_ATTACHMENT_BYTES + 1,
+        "/api/tabs/{id}/attachments" => MAX_GZIP_ATTACHMENT_BODY + 1,
         "/api/reminders/{id}/media/image" | "/api/reminders/{id}/media/{media}" => {
             MAX_NOTE_IMAGE_BYTES + 1
         }

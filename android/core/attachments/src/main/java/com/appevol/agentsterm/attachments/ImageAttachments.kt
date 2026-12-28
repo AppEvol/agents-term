@@ -29,13 +29,58 @@ class PreparedImage(
     val thumbnail: Bitmap,
 )
 
+/** Bytes or a live stream ready to upload without holding large files in memory. */
+sealed interface AttachmentUploadBody {
+    /** Exact byte length when known, or `-1L` when unknown (chunked streaming). */
+    val contentLength: Long
+
+    class InMemory(val bytes: ByteArray) : AttachmentUploadBody {
+        override val contentLength: Long
+            get() = bytes.size.toLong()
+    }
+
+    /** Streams directly from an already-opened [InputStream] up to [maxBytes]. */
+    class Streaming(
+        val inputStream: InputStream,
+        override val contentLength: Long,
+        val maxBytes: Long,
+    ) : AttachmentUploadBody
+}
+
 /** Any attachment (image or file) made ready for upload, with an optional thumbnail preview. */
 class PreparedAttachment(
-    val bytes: ByteArray,
+    val body: AttachmentUploadBody,
     val mimeType: String,
     val fileName: String? = null,
     val thumbnail: Bitmap? = null,
-)
+) {
+    constructor(
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String? = null,
+        thumbnail: Bitmap? = null,
+    ) : this(
+        body = AttachmentUploadBody.InMemory(bytes),
+        mimeType = mimeType,
+        fileName = fileName,
+        thumbnail = thumbnail,
+    )
+
+    val bytes: ByteArray
+        get() = (body as? AttachmentUploadBody.InMemory)?.bytes ?: ByteArray(0)
+
+    val sizeBytes: Long?
+        get() = body.contentLength.takeIf { it >= 0L }
+
+    fun closeQuietly() {
+        val stream = (body as? AttachmentUploadBody.Streaming)?.inputStream ?: return
+        try {
+            stream.close()
+        } catch (_: IOException) {
+            // Best-effort cleanup on cancellation or failed upload.
+        }
+    }
+}
 
 /** A problem with an attachment the user tried to add; [message] is shown to the user. */
 open class AttachmentException(message: String) : IOException(message)
@@ -230,6 +275,9 @@ class AttachmentImageStore(
     private val maxDiskCacheBytes: Long = DEFAULT_MAX_DISK_CACHE_BYTES,
     private val maxDiskCacheAgeMs: Long = DEFAULT_MAX_DISK_CACHE_AGE_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val downloadToFile:
+        (suspend (tabId: String, attachmentId: String, target: File) -> Result<Long>)? =
+        null,
     private val download: suspend (tabId: String, attachmentId: String) -> Result<ByteArray>,
 ) {
     private val thumbnails = LruCache<String, Bitmap>(THUMBNAIL_CACHE_ENTRIES)
@@ -266,6 +314,49 @@ class AttachmentImageStore(
         val folder = File(dir, CACHE_FOLDER)
         withContext(ioDispatcher) { pruneDiskCacheFolder(folder, protectedFile = null) }
     }
+
+    /**
+     * Writes an attachment directly to [target] without buffering large files in heap memory.
+     * Reuses the disk cache when present; otherwise streams from [downloadToFile] when available.
+     */
+    suspend fun exportToFile(tabId: String, attachmentId: String, target: File): Boolean {
+        val cached = cacheFile(attachmentId)
+        if (cached != null && copyValidCacheFile(cached, target)) {
+            return true
+        }
+        val streamDownload = downloadToFile
+        if (streamDownload != null) {
+            return streamDownload(tabId, attachmentId, target).isSuccess
+        }
+        val bytes = bytesFor(tabId, attachmentId) ?: return false
+        return withContext(ioDispatcher) {
+            runCatching {
+                target.parentFile?.mkdirs()
+                target.writeBytes(bytes)
+            }
+                .isSuccess
+        }
+    }
+
+    private suspend fun copyValidCacheFile(cached: File, target: File): Boolean =
+        withContext(ioDispatcher) {
+            runCatching {
+                    if (!cached.isFile) return@runCatching false
+                    val now = clockMs()
+                    if (isExpired(cached, now)) {
+                        cached.delete()
+                        return@runCatching false
+                    }
+                    if (cached.length() <= 0L) return@runCatching false
+                    target.parentFile?.mkdirs()
+                    cached.inputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    cached.setLastModified(now)
+                    true
+                }
+                .getOrDefault(false)
+        }
 
     suspend fun bytesFor(tabId: String, attachmentId: String): ByteArray? {
         val cached = cacheFile(attachmentId)

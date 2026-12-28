@@ -5,17 +5,21 @@
 //! itself, which works the same way for every agent CLI.
 
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::{Duration, SystemTime};
+
+use axum::body::{Body, HttpBody};
+use tokio::io::AsyncWriteExt;
 
 use crate::protocol::{ChatMessage, MessageAttachment, TabRecord};
 use crate::sys::config::{ensure_dir_0700, tab_attachments_dir};
 use crate::sys::util::rand_hex;
 
-pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: usize = 500 * 1024 * 1024;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 8;
 /// Maximum unreferenced (uploaded-but-unsent) attachment files allowed per tab at one time.
 pub const MAX_UNSTAGED_ATTACHMENTS_PER_TAB: usize = 32;
@@ -23,6 +27,7 @@ pub const MAX_UNSTAGED_ATTACHMENTS_PER_TAB: usize = 32;
 const STALE_UPLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Maximum length of the sanitized client filename stored on disk and returned to clients.
 const MAX_SANITIZED_FILENAME_LEN: usize = 96;
+const SNIFF_HEADER_LEN: usize = 32;
 
 /// Supported image types as `(file extension, MIME type)`.
 const IMAGE_TYPES: [(&str, &str); 5] = [
@@ -45,12 +50,13 @@ pub enum StageError {
     Io(String),
 }
 
-/// Result of reading a staged attachment from disk.
-pub struct ReadAttachment {
+/// An opened staged attachment file ready to be streamed to the caller.
+pub struct OpenedAttachment {
     pub mime_type: String,
     pub name: String,
     pub is_image: bool,
-    pub bytes: Vec<u8>,
+    pub len: u64,
+    pub file: File,
 }
 
 pub fn supported_mime_types() -> Vec<&'static str> {
@@ -215,6 +221,7 @@ fn mime_for_extension(ext: &str) -> &'static str {
         "webm" => "video/webm",
         "mkv" => "video/x-matroska",
         "avi" => "video/x-msvideo",
+        "3gp" => "video/3gpp",
         _ => "application/octet-stream",
     }
 }
@@ -258,6 +265,10 @@ fn fallback_ext_for_content_type(content_type: Option<&str>) -> &'static str {
         "audio/wav" => "wav",
         "audio/mp4" | "audio/x-m4a" => "m4a",
         "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "video/webm" => "webm",
+        "video/x-matroska" => "mkv",
+        "video/3gpp" => "3gp",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
@@ -287,27 +298,14 @@ fn describe(id: &str, name: String, mime: &str, bytes: u64, path: &Path) -> Mess
     }
 }
 
-/// Writes an uploaded image or file into the tab's attachment folder and returns its description.
-/// The attachment id prefix is always generated here and an existing file is never replaced.
-pub(crate) fn stage_attachment(
-    tab_id: &str,
-    bytes: &[u8],
+fn resolve_staged_metadata(
+    id: &str,
+    header: &[u8],
     filename: Option<&str>,
     content_type: Option<&str>,
-) -> Result<MessageAttachment, StageError> {
-    if bytes.is_empty() {
-        return Err(StageError::Empty);
-    }
-    if bytes.len() > MAX_ATTACHMENT_BYTES {
-        return Err(StageError::TooLarge);
-    }
-    let dir = tab_attachments_dir(tab_id).ok_or_else(|| StageError::Io("Invalid tab".into()))?;
-    ensure_dir_0700(&dir).map_err(|e| StageError::Io(e.to_string()))?;
-
-    let id = format!("att_{}", rand_hex(8));
+) -> (String, String, &'static str) {
     let sanitized = sanitize_attachment_filename(filename);
-
-    let (disk_name, display_name, mime) = if let Some((img_ext, img_mime)) = sniff_image(bytes) {
+    if let Some((img_ext, img_mime)) = sniff_image(header) {
         match sanitized {
             Some(clean) => {
                 let display = match clean.rsplit_once('.') {
@@ -353,7 +351,73 @@ pub(crate) fn stage_attachment(
                 (name.clone(), name, mime)
             }
         }
-    };
+    }
+}
+
+/// Removes an in-progress upload temp file if the stream fails, exceeds the size cap, or is
+/// cancelled mid-request.
+struct TempFileCleanup {
+    path: Option<PathBuf>,
+}
+
+impl TempFileCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileCleanup {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn prepare_streaming_temp_file(
+    tab_id: &str,
+    referenced: &HashSet<String>,
+) -> Result<(PathBuf, PathBuf, File), StageError> {
+    sweep_stale_uploads(tab_id, referenced);
+    check_unstaged_quota(tab_id, referenced)?;
+    let dir = tab_attachments_dir(tab_id).ok_or_else(|| StageError::Io("Invalid tab".into()))?;
+    ensure_dir_0700(&dir).map_err(|e| StageError::Io(e.to_string()))?;
+    let tmp_path = dir.join(format!(".att_upload_{}.tmp", rand_hex(8)));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&tmp_path)
+        .map_err(|e| StageError::Io(e.to_string()))?;
+    Ok((dir, tmp_path, file))
+}
+
+/// Writes an uploaded image or file into the tab's attachment folder and returns its description.
+/// The attachment id prefix is always generated here and an existing file is never replaced.
+#[cfg(feature = "bench-support")]
+pub(crate) fn stage_attachment(
+    tab_id: &str,
+    bytes: &[u8],
+    filename: Option<&str>,
+    content_type: Option<&str>,
+) -> Result<MessageAttachment, StageError> {
+    if bytes.is_empty() {
+        return Err(StageError::Empty);
+    }
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(StageError::TooLarge);
+    }
+    let dir = tab_attachments_dir(tab_id).ok_or_else(|| StageError::Io("Invalid tab".into()))?;
+    ensure_dir_0700(&dir).map_err(|e| StageError::Io(e.to_string()))?;
+
+    let id = format!("att_{}", rand_hex(8));
+    let (disk_name, display_name, mime) =
+        resolve_staged_metadata(&id, bytes, filename, content_type);
 
     let path = dir.join(&disk_name);
     let written = OpenOptions::new()
@@ -362,12 +426,116 @@ pub(crate) fn stage_attachment(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&path)
-        .and_then(|mut file| file.write_all(bytes));
+        .and_then(|mut file| std::io::Write::write_all(&mut file, bytes));
     if let Err(err) = written {
         let _ = fs::remove_file(&path);
         return Err(StageError::Io(err.to_string()));
     }
     Ok(describe(&id, display_name, mime, bytes.len() as u64, &path))
+}
+
+/// Streams an HTTP request body directly to disk inside the tab's attachment folder, bounding
+/// memory to a single chunk regardless of file size.
+pub async fn stage_attachment_stream_async(
+    tab_id: String,
+    body: Body,
+    filename: Option<String>,
+    content_type: Option<String>,
+    referenced: HashSet<String>,
+) -> Result<MessageAttachment, StageError> {
+    stage_attachment_stream_with_limit(
+        tab_id,
+        body,
+        filename,
+        content_type,
+        referenced,
+        MAX_ATTACHMENT_BYTES,
+    )
+    .await
+}
+
+async fn stage_attachment_stream_with_limit(
+    tab_id: String,
+    mut body: Body,
+    filename: Option<String>,
+    content_type: Option<String>,
+    referenced: HashSet<String>,
+    max_bytes: usize,
+) -> Result<MessageAttachment, StageError> {
+    let (dir, tmp_path, std_file) =
+        tokio::task::spawn_blocking(move || prepare_streaming_temp_file(&tab_id, &referenced))
+            .await
+            .map_err(|e| StageError::Io(e.to_string()))??;
+
+    let mut cleanup = TempFileCleanup::new(tmp_path.clone());
+    let mut async_file = tokio::fs::File::from_std(std_file);
+    let mut header = [0u8; SNIFF_HEADER_LEN];
+    let mut header_len = 0usize;
+    let mut total_bytes = 0usize;
+
+    while let Some(frame_res) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await
+    {
+        let frame = frame_res.map_err(|e| StageError::Io(e.to_string()))?;
+        let Ok(chunk) = frame.into_data() else {
+            continue;
+        };
+        if chunk.is_empty() {
+            continue;
+        }
+        total_bytes = total_bytes.saturating_add(chunk.len());
+        if total_bytes > max_bytes {
+            drop(async_file);
+            return Err(StageError::TooLarge);
+        }
+        if header_len < SNIFF_HEADER_LEN {
+            let take = (SNIFF_HEADER_LEN - header_len).min(chunk.len());
+            header[header_len..header_len + take].copy_from_slice(&chunk[..take]);
+            header_len += take;
+        }
+        async_file
+            .write_all(&chunk)
+            .await
+            .map_err(|e| StageError::Io(e.to_string()))?;
+    }
+
+    if total_bytes == 0 {
+        drop(async_file);
+        return Err(StageError::Empty);
+    }
+
+    async_file
+        .flush()
+        .await
+        .map_err(|e| StageError::Io(e.to_string()))?;
+    drop(async_file);
+
+    let id = format!("att_{}", rand_hex(8));
+    let (disk_name, display_name, mime) = resolve_staged_metadata(
+        &id,
+        &header[..header_len],
+        filename.as_deref(),
+        content_type.as_deref(),
+    );
+    let final_path = dir.join(&disk_name);
+    let tmp_for_link = tmp_path.clone();
+    let final_for_link = final_path.clone();
+    tokio::task::spawn_blocking(move || {
+        fs::hard_link(&tmp_for_link, &final_for_link)?;
+        let _ = fs::remove_file(&tmp_for_link);
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|e| StageError::Io(e.to_string()))?
+    .map_err(|e| StageError::Io(e.to_string()))?;
+
+    cleanup.disarm();
+    Ok(describe(
+        &id,
+        display_name,
+        mime,
+        total_bytes as u64,
+        &final_path,
+    ))
 }
 
 pub(crate) fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachment> {
@@ -417,47 +585,24 @@ pub(crate) fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachme
     Some(describe(id, display_name, mime, fmeta.len(), &path))
 }
 
-/// Sweeps stale uploads, enforces the unstaged quota, and stages a new attachment
-/// on Tokio's blocking pool.
-pub async fn stage_attachment_async(
-    tab_id: String,
-    bytes: impl AsRef<[u8]> + Send + 'static,
-    filename: Option<String>,
-    content_type: Option<String>,
-    referenced: HashSet<String>,
-) -> Result<MessageAttachment, StageError> {
-    tokio::task::spawn_blocking(move || {
-        sweep_stale_uploads(&tab_id, &referenced);
-        check_unstaged_quota(&tab_id, &referenced)?;
-        stage_attachment(
-            &tab_id,
-            bytes.as_ref(),
-            filename.as_deref(),
-            content_type.as_deref(),
-        )
-    })
-    .await
-    .unwrap_or_else(|e| Err(StageError::Io(e.to_string())))
-}
-
 /// Finds a staged attachment of a tab by id.
 fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
     let dir = tab_attachments_dir(tab_id)?;
     find_attachment_in(&dir, id)
 }
 
-/// Locates a staged attachment and reads its bytes on Tokio's blocking pool.
-pub async fn read_attachment_async(
+/// Locates a staged attachment and opens its file handle on Tokio's blocking pool for streaming.
+pub async fn open_attachment_async(
     tab_id: String,
     attachment_id: String,
-) -> Option<ReadAttachment> {
-    tokio::task::spawn_blocking(move || read_attachment(&tab_id, &attachment_id))
+) -> Option<OpenedAttachment> {
+    tokio::task::spawn_blocking(move || open_attachment(&tab_id, &attachment_id))
         .await
         .ok()
         .flatten()
 }
 
-fn read_attachment(tab_id: &str, attachment_id: &str) -> Option<ReadAttachment> {
+fn open_attachment(tab_id: &str, attachment_id: &str) -> Option<OpenedAttachment> {
     let found = find_attachment(tab_id, attachment_id)?;
     let path = found.path.as_deref()?;
     let mut file = OpenOptions::new()
@@ -465,17 +610,20 @@ fn read_attachment(tab_id: &str, attachment_id: &str) -> Option<ReadAttachment> 
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
         .ok()?;
-    if !file.metadata().ok()?.is_file() {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
         return None;
     }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    let is_image = sniff_image(&bytes).is_some();
-    Some(ReadAttachment {
+    let mut header = [0u8; SNIFF_HEADER_LEN];
+    let n = file.read(&mut header).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let is_image = sniff_image(&header[..n]).is_some();
+    Some(OpenedAttachment {
         mime_type: found.mime_type,
         name: found.name,
         is_image,
-        bytes,
+        len: meta.len(),
+        file,
     })
 }
 
@@ -617,6 +765,13 @@ fn count_unstaged_in_dir(dir: &Path, referenced: &HashSet<String>) -> usize {
                 return false;
             };
             if ft.is_symlink() || !ft.is_file() {
+                return false;
+            }
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with('.'))
+            {
                 return false;
             }
             let path = entry.path();
@@ -934,5 +1089,145 @@ mod tests {
         // Symlinks are ignored when counting unstaged uploads.
         let referenced = HashSet::new();
         assert_eq!(count_unstaged_in_dir(&att_dir, &referenced), 3);
+
+        // In-flight hidden .tmp upload files are ignored when counting unstaged uploads.
+        fs::write(att_dir.join(".att_upload_deadbeef.tmp"), b"partial").unwrap();
+        assert_eq!(count_unstaged_in_dir(&att_dir, &referenced), 3);
+    }
+
+    #[test]
+    fn streaming_stage_and_open_enforce_bounds_clean_up_temp_files_and_handle_videos() {
+        use axum::body::Bytes;
+        use futures_util::stream;
+
+        let _env_guard = crate::sys::failpoint::env_lock();
+        let tmp = crate::sys::util::TempDirGuard::new("agentsterm-att-stream");
+        let prev_home = std::env::var_os("AGENTSTERM_HOME");
+        std::env::set_var("AGENTSTERM_HOME", &tmp.0);
+        struct RestoreHome(Option<std::ffi::OsString>);
+        impl Drop for RestoreHome {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("AGENTSTERM_HOME", v),
+                    None => std::env::remove_var("AGENTSTERM_HOME"),
+                }
+            }
+        }
+        let _restore = RestoreHome(prev_home);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let tab_id = "tab_stream_test";
+            let att_dir = tab_attachments_dir(tab_id).unwrap();
+
+            // 1. Multi-chunk PNG split across magic header sniffs correctly and seeks back on open.
+            let png_chunks = vec![
+                Ok::<Bytes, std::io::Error>(Bytes::from_static(b"\x89PN")),
+                Ok(Bytes::from_static(b"G\r\n\x1a\n")),
+                Ok(Bytes::from_static(b"payload-bytes")),
+            ];
+            let staged_png = stage_attachment_stream_with_limit(
+                tab_id.to_string(),
+                Body::from_stream(stream::iter(png_chunks)),
+                Some("photo.png".to_string()),
+                Some("application/octet-stream".to_string()),
+                HashSet::new(),
+                1024,
+            )
+            .await
+            .unwrap();
+            assert_eq!(staged_png.mime_type, "image/png");
+            assert_eq!(staged_png.bytes, 21);
+
+            let mut opened = open_attachment_async(tab_id.to_string(), staged_png.id.clone())
+                .await
+                .unwrap();
+            assert!(opened.is_image);
+            assert_eq!(opened.len, 21);
+            let mut read_back = Vec::new();
+            opened.file.read_to_end(&mut read_back).unwrap();
+            assert_eq!(read_back, b"\x89PNG\r\n\x1a\npayload-bytes");
+
+            // 2. Video without filename falls back to video/mp4 extension from Content-Type.
+            let video_bytes = vec![0x42u8; 2048];
+            let staged_video = stage_attachment_stream_with_limit(
+                tab_id.to_string(),
+                Body::from(video_bytes.clone()),
+                None,
+                Some("video/mp4".to_string()),
+                HashSet::new(),
+                2048,
+            )
+            .await
+            .unwrap();
+            assert_eq!(staged_video.mime_type, "video/mp4");
+            assert!(staged_video.name.ends_with(".mp4"));
+            assert_eq!(staged_video.bytes, 2048);
+
+            // 3. Exceeding limit mid-stream fails with TooLarge and removes partial temp file.
+            let over_chunks = vec![
+                Ok::<Bytes, std::io::Error>(Bytes::from(vec![1u8; 600])),
+                Ok(Bytes::from(vec![2u8; 600])),
+            ];
+            let err = stage_attachment_stream_with_limit(
+                tab_id.to_string(),
+                Body::from_stream(stream::iter(over_chunks)),
+                Some("big.mp4".to_string()),
+                Some("video/mp4".to_string()),
+                HashSet::new(),
+                1024,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err, StageError::TooLarge);
+
+            // 4. Mid-stream IO error removes partial temp file.
+            let broken_chunks: Vec<Result<Bytes, std::io::Error>> = vec![
+                Ok(Bytes::from_static(b"partial-data")),
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "reset",
+                )),
+            ];
+            let io_err = stage_attachment_stream_with_limit(
+                tab_id.to_string(),
+                Body::from_stream(stream::iter(broken_chunks)),
+                Some("cut.mp4".to_string()),
+                Some("video/mp4".to_string()),
+                HashSet::new(),
+                1024,
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(io_err, StageError::Io(_)));
+
+            // 5. Empty stream returns Empty and removes temp file.
+            let empty_err = stage_attachment_stream_with_limit(
+                tab_id.to_string(),
+                Body::empty(),
+                Some("empty.mp4".to_string()),
+                Some("video/mp4".to_string()),
+                HashSet::new(),
+                1024,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(empty_err, StageError::Empty);
+
+            // Verify zero leftover temp files in attachments dir (only the 2 successful uploads).
+            let entries: Vec<String> = fs::read_dir(&att_dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(entries.len(), 2, "unexpected leftover files: {entries:?}");
+            assert!(
+                entries.iter().all(|name| !name.starts_with('.')),
+                "temp files leaked: {entries:?}"
+            );
+        });
     }
 }

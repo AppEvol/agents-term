@@ -134,11 +134,10 @@ internal fun createCameraCaptureUri(
     return FileProvider.getUriForFile(context, context.packageName + FILE_PROVIDER_SUFFIX, file)
 }
 
-/** Exports downloaded attachment bytes to a FileProvider-accessible cache file. */
-internal fun exportAttachmentCacheFile(
+/** Allocates a FileProvider-accessible cache destination for an exported attachment. */
+internal fun targetExportAttachmentCacheFile(
     context: Context,
     attachment: MessageAttachment,
-    bytes: ByteArray,
     nowMs: Long = System.currentTimeMillis(),
 ): File {
     val dir = File(context.cacheDir, SHARED_ATTACHMENTS_FOLDER).apply { mkdirs() }
@@ -151,10 +150,16 @@ internal fun exportAttachmentCacheFile(
         }
     val targetName =
         if (safeName.startsWith(attachment.id)) safeName else "${attachment.id}_$safeName"
-    val file = File(dir, targetName)
-    file.writeBytes(bytes)
-    return file
+    return File(dir, targetName)
 }
+
+/** Exports downloaded attachment bytes to a FileProvider-accessible cache file. */
+internal fun exportAttachmentCacheFile(
+    context: Context,
+    attachment: MessageAttachment,
+    bytes: ByteArray,
+    nowMs: Long = System.currentTimeMillis(),
+): File = targetExportAttachmentCacheFile(context, attachment, nowMs).also { it.writeBytes(bytes) }
 
 /** Opens an exported file in a system viewer, falling back to Android's Share Sheet. */
 internal fun openOrShareAttachmentFile(
@@ -317,7 +322,9 @@ private fun PendingFileAttachmentChip(item: PendingAttachment, onRemove: () -> U
     val subtitle =
         when (item.state) {
             PendingAttachmentState.Uploading -> stringResource(R.string.attachment_file_uploading)
-            PendingAttachmentState.Failed -> stringResource(R.string.attachment_file_failed)
+            PendingAttachmentState.Failed ->
+                item.error?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.attachment_file_failed)
             PendingAttachmentState.Ready -> {
                 val byteCount = item.uploaded?.bytes?.takeIf { it > 0L } ?: item.bytes
                 byteCount?.let(::formatAttachmentBytes) ?: ""
@@ -327,7 +334,7 @@ private fun PendingFileAttachmentChip(item: PendingAttachment, onRemove: () -> U
     Box(
         modifier =
             Modifier.height(72.dp)
-                .widthIn(min = 152.dp, max = 212.dp)
+                .widthIn(min = 152.dp, max = 236.dp)
                 .testTag("pending_attachment_${item.localId}")
                 .semantics { contentDescription = description },
     ) {
@@ -404,7 +411,7 @@ private fun PendingFileAttachmentChip(item: PendingAttachment, onRemove: () -> U
                             color =
                                 if (failed) AppTheme.colors.danger
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = if (failed) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -588,17 +595,21 @@ private fun MessageFileAttachmentCard(
                     scope.launch {
                         isOpening = true
                         try {
-                            val bytes = store.bytesFor(tabId, attachment.id)
-                            if (bytes == null) {
-                                Toast.makeText(context, unavailableText, Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            val exported =
+                            val target =
                                 withContext(Dispatchers.IO) {
                                     runCatching {
-                                        exportAttachmentCacheFile(context, attachment, bytes)
+                                        targetExportAttachmentCacheFile(context, attachment)
                                     }
                                         .getOrNull()
+                                }
+                            val exported =
+                                if (
+                                    target != null &&
+                                        store.exportToFile(tabId, attachment.id, target)
+                                ) {
+                                    target
+                                } else {
+                                    null
                                 }
                             if (
                                 exported == null ||

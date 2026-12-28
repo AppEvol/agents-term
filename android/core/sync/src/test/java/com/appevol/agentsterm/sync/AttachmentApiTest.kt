@@ -11,7 +11,10 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.testing.TestIo
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -110,6 +113,93 @@ class AttachmentApiTest {
                 runBlocking { api.uploadAttachment(config, "tab_9", ByteArray(8), "image/jpeg") }
             }
         assertEquals("Images can be at most 8 MB", err.message)
+    }
+
+    @Test
+    fun uploadStreamStreamsBytesWithContentLengthAndClosesInputStream() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"attachment":{"id":"att_vid1","name":"clip.mp4","mimeType":"video/mp4","bytes":131072,"path":"/vm/att_vid1_clip.mp4"}}""",
+                ),
+        )
+        val payload = ByteArray(128 * 1024) { (it % 251).toByte() }
+        val closed = AtomicBoolean(false)
+        val stream =
+            object : ByteArrayInputStream(payload) {
+                override fun close() {
+                    closed.set(true)
+                    super.close()
+                }
+            }
+
+        val attachment =
+            api.uploadAttachmentStream(
+                config = config,
+                tabId = "tab_9",
+                inputStream = stream,
+                contentLength = payload.size.toLong(),
+                maxBytes = 500L * 1024 * 1024,
+                mimeType = "video/mp4",
+                fileName = "clip.mp4",
+            )
+
+        assertEquals("att_vid1", attachment.id)
+        assertEquals("video/mp4", attachment.mimeType)
+        assertTrue("InputStream must be closed after upload", closed.get())
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/tabs/tab_9/attachments?filename=clip.mp4", request.path)
+        assertEquals("video/mp4", request.getHeader("Content-Type"))
+        assertEquals(payload.size.toString(), request.getHeader("Content-Length"))
+        assertArrayEquals(payload, request.body.readByteArray())
+    }
+
+    @Test
+    fun uploadStreamAbortsWhenUnknownLengthStreamExceedsMaxBytes() {
+        val payload = ByteArray(2048) { 0x2A }
+        val closed = AtomicBoolean(false)
+        val stream =
+            object : ByteArrayInputStream(payload) {
+                override fun close() {
+                    closed.set(true)
+                    super.close()
+                }
+            }
+
+        val err =
+            assertThrows(IOException::class.java) {
+                runBlocking {
+                    api.uploadAttachmentStream(
+                        config = config,
+                        tabId = "tab_9",
+                        inputStream = stream,
+                        contentLength = -1L,
+                        maxBytes = 1024L,
+                        mimeType = "video/mp4",
+                        fileName = "oversize.mp4",
+                    )
+                }
+            }
+
+        assertTrue(err.message.orEmpty().contains("too large", ignoreCase = true))
+        assertTrue("InputStream must be closed when aborted for size", closed.get())
+    }
+
+    @Test
+    fun downloadToFileStreamsBytesDirectlyToDisk() = runBlocking {
+        val bytes = ByteArray(96 * 1024) { (it % 239).toByte() }
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "video/mp4").setBody(Buffer().write(bytes)),
+        )
+        val target = TestIo.newTempFile("agentsterm_dl_", ".mp4")
+        try {
+            val written = api.downloadAttachmentToFile(config, "tab_9", "att_vid1", target)
+            assertEquals(bytes.size.toLong(), written)
+            assertArrayEquals(bytes, target.readBytes())
+        } finally {
+            target.delete()
+        }
     }
 
     @Test

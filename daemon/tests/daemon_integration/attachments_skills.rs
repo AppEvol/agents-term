@@ -16,7 +16,7 @@ fn image_attachments_are_validated_and_stored_privately_in_the_tab_folder() {
     assert_eq!(st, 200);
     assert_eq!(
         info["attachments"]["maxBytes"].as_u64(),
-        Some(25 * 1024 * 1024)
+        Some(500 * 1024 * 1024)
     );
     assert_eq!(info["attachments"]["maxPerMessage"].as_u64(), Some(8));
     assert_eq!(info["attachments"]["allowAnyFile"].as_bool(), Some(true));
@@ -116,14 +116,61 @@ fn image_attachments_are_validated_and_stored_privately_in_the_tab_folder() {
     );
     assert_eq!(body, pdf_body);
 
+    // Large video (>25 MB, previously rejected) streams cleanly to disk and back.
+    let large_video = vec![0x5Au8; 26 * 1024 * 1024];
+    let (st, _, raw_video_resp) = daemon.api_raw(
+        "POST",
+        &format!("/api/tabs/{tab_id}/attachments?filename=clip.mp4"),
+        Some(&daemon.token),
+        Some(&large_video),
+    );
+    assert_eq!(st, 200, "large video (>25 MB) must be accepted");
+    let uploaded_video: Value = serde_json::from_slice(&raw_video_resp).unwrap();
+    let video_id = uploaded_video["attachment"]["id"].as_str().unwrap();
+    assert_eq!(
+        uploaded_video["attachment"]["mimeType"].as_str(),
+        Some("video/mp4")
+    );
+    assert_eq!(
+        uploaded_video["attachment"]["bytes"].as_u64(),
+        Some(large_video.len() as u64)
+    );
+    let (st, head, body) = daemon.api_raw(
+        "GET",
+        &format!("/api/tabs/{tab_id}/attachments/{video_id}"),
+        Some(&daemon.token),
+        None,
+    );
+    assert_eq!(st, 200);
+    assert!(head.contains("content-type: video/mp4"), "{head}");
+    assert_eq!(body.len(), large_video.len());
+    assert_eq!(body, large_video);
+
     // Rejections.
     let (st, _) = daemon.upload_image(&tab_id, b"");
     assert_eq!(st, 400);
-    let (st, err) = daemon.upload_image(&tab_id, &fake_png(1, 25 * 1024 * 1024 + 1));
-    assert_eq!(st, 413, "{err}");
-    assert!(err["error"].as_str().unwrap().contains("25 MB"));
-    let (st, _) = daemon.upload_image(&tab_id, &fake_png(1, 25 * 1024 * 1024));
-    assert_eq!(st, 200, "an attachment of exactly the limit is accepted");
+    // Declared Content-Length above the 500 MB cap is rejected immediately with 413.
+    {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        let mut conn = TcpStream::connect(("127.0.0.1", daemon.port)).unwrap();
+        let over_len = 500u64 * 1024 * 1024 + 1;
+        let req = format!(
+            "POST /api/tabs/{tab_id}/attachments?filename=huge.mp4 HTTP/1.1\r\n\
+             Host: 127.0.0.1:{}\r\n\
+             Authorization: Bearer {}\r\n\
+             Content-Type: video/mp4\r\n\
+             Content-Length: {over_len}\r\n\
+             Connection: close\r\n\r\n",
+            daemon.port, daemon.token
+        );
+        conn.write_all(req.as_bytes()).unwrap();
+        let mut resp_bytes = Vec::new();
+        conn.read_to_end(&mut resp_bytes).unwrap();
+        let resp_str = String::from_utf8_lossy(&resp_bytes);
+        assert!(resp_str.starts_with("HTTP/1.1 413"), "{resp_str}");
+        assert!(resp_str.contains("500 MB"), "{resp_str}");
+    }
     let (st, _) = daemon.upload_image("tab_missing", &png);
     assert_eq!(st, 404);
     let (st, _, _) = daemon.api_raw(
