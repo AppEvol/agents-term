@@ -186,7 +186,7 @@ internal fun ComposerPlusButton(
                         launchOrExplain(R.string.attachment_no_picker) {
                             photoPicker.launch(
                                 PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                    ActivityResultContracts.PickVisualMedia.ImageAndVideo,
                                 ),
                             )
                         }

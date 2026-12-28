@@ -7,17 +7,23 @@ import com.appevol.agentsterm.data.PREVIEWABLE_IMAGE_MIME_TYPES
 import com.appevol.agentsterm.data.formatAttachmentBytes
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.PushbackInputStream
 
 /**
- * Reads an arbitrary file picked via Android's document picker without recompressing it.
+ * Prepares an arbitrary file or video picked via Android's document or media picker without
+ * recompressing it.
  *
  * Opens the input stream and queries display name / size immediately on the calling thread while
- * transient document URI permissions are active, then streams and bounds the bytes off the main
- * thread.
+ * transient URI permissions are active. Non-image files (including videos) stay streaming so large
+ * uploads never buffer their full payload into JVM heap memory.
  */
 object FileAttachmentPreparer {
     private const val FALLBACK_MIME_TYPE = "application/octet-stream"
     private const val READ_BUFFER_BYTES = 64 * 1024
+    private const val MAX_IN_MEMORY_THUMBNAIL_IMAGE_BYTES = 25L * 1024 * 1024
+
+    fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? =
+        queryMeta(resolver, uri).displayName
 
     fun open(resolver: ContentResolver, uri: Uri, maxBytes: Long): () -> PreparedAttachment {
         val meta = queryMeta(resolver, uri)
@@ -38,19 +44,72 @@ object FileAttachmentPreparer {
             opened.getOrElse {
                 throw AttachmentException("The app is not allowed to read that file")
             } ?: throw AttachmentException("That file could not be opened")
-        return input.use { stream ->
-            checkSizeCap(meta.size, maxBytes)
-            val bytes = readCapped(stream, maxBytes)
-            prepare(
-                bytes = bytes,
-                mimeType = mime,
-                fileName = meta.displayName,
-                maxBytes = maxBytes,
+        var handedOff = false
+        try {
+            checkReportedSize(meta.size, maxBytes)
+            val effectiveMime = mime.trim().ifEmpty { FALLBACK_MIME_TYPE }
+            val cleanName = meta.displayName?.trim()?.takeIf { it.isNotEmpty() }
+            if (shouldBufferForImageThumbnail(effectiveMime, meta.size, maxBytes)) {
+                val bytes = input.use { readCapped(it, maxBytes) }
+                handedOff = true
+                return prepare(
+                    bytes = bytes,
+                    mimeType = effectiveMime,
+                    fileName = cleanName,
+                    maxBytes = maxBytes,
+                )
+            }
+            val uploadStream = ensureNonEmptyStream(input, meta.size)
+            handedOff = true
+            return PreparedAttachment(
+                body =
+                    AttachmentUploadBody.Streaming(
+                        inputStream = uploadStream,
+                        contentLength = meta.size ?: -1L,
+                        maxBytes = maxBytes,
+                    ),
+                mimeType = effectiveMime,
+                fileName = cleanName,
+                thumbnail = null,
             )
+        } finally {
+            if (!handedOff) {
+                try {
+                    input.close()
+                } catch (_: java.io.IOException) {
+                    // Best-effort cleanup before rethrowing preparation failure.
+                }
+            }
         }
     }
 
-    private fun checkSizeCap(reportedSize: Long?, maxBytes: Long) {
+    private fun shouldBufferForImageThumbnail(
+        mime: String,
+        reportedSize: Long?,
+        maxBytes: Long,
+    ): Boolean {
+        if (mime.lowercase() !in PREVIEWABLE_IMAGE_MIME_TYPES) return false
+        val effectiveCap =
+            if (maxBytes > 0L) minOf(maxBytes, MAX_IN_MEMORY_THUMBNAIL_IMAGE_BYTES)
+            else MAX_IN_MEMORY_THUMBNAIL_IMAGE_BYTES
+        return reportedSize != null && reportedSize <= effectiveCap
+    }
+
+    private fun ensureNonEmptyStream(input: InputStream, reportedSize: Long?): InputStream {
+        if (reportedSize != null) return input
+        val pushback = PushbackInputStream(input, 1)
+        val firstByte = pushback.read()
+        if (firstByte < 0) {
+            throw AttachmentException("That file is empty")
+        }
+        pushback.unread(firstByte)
+        return pushback
+    }
+
+    private fun checkReportedSize(reportedSize: Long?, maxBytes: Long) {
+        if (reportedSize == 0L) {
+            throw AttachmentException("That file is empty")
+        }
         if (reportedSize != null && maxBytes > 0L && reportedSize > maxBytes) {
             throw AttachmentException(
                 "That file is too large (max ${formatAttachmentBytes(maxBytes)})",

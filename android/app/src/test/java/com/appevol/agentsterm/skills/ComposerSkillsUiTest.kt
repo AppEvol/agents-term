@@ -129,7 +129,7 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithTag("attach_camera").assertIsDisplayed()
         composeRule.onNodeWithText("Camera").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_photos").assertIsDisplayed()
-        composeRule.onNodeWithText("Photos").assertIsDisplayed()
+        composeRule.onNodeWithText("Photos & videos").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_files").assertIsDisplayed()
         composeRule.onNodeWithText("Files").assertIsDisplayed()
         composeRule.onNodeWithTag("composer_menu_skills").assertIsDisplayed()

@@ -144,7 +144,7 @@ class ChatAttachmentsUiTest {
         composeRule.onNodeWithTag("attach_camera").assertIsDisplayed()
         composeRule.onNodeWithText("Camera").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_photos").assertIsDisplayed()
-        composeRule.onNodeWithText("Photos").assertIsDisplayed()
+        composeRule.onNodeWithText("Photos & videos").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_files").assertIsDisplayed()
         composeRule.onNodeWithText("Files").assertIsDisplayed()
     }
@@ -489,6 +489,26 @@ class ChatAttachmentsUiTest {
         // Queued tray shows file and mixed attachment counts.
         composeRule.onNodeWithText("Parse data (1 file)").assertIsDisplayed()
         composeRule.onNodeWithText("2 attachments").assertIsDisplayed()
+    }
+
+    @Test
+    fun failedFileChipShowsResolvedFileNameAndActualErrorMessage() {
+        val failedVideo =
+            PendingAttachment(
+                localId = "v1",
+                state = PendingAttachmentState.Failed,
+                fileName = "PXL_20261228_145600.mp4",
+                error = "That file is too large (max 500 MB)",
+                mimeType = "video/mp4",
+                isImage = false,
+            )
+
+        setChat { composerAttachments(listOf(failedVideo)) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pending_attachment_v1").assertIsDisplayed()
+        composeRule.onNodeWithText("PXL_20261228_145600.mp4").assertIsDisplayed()
+        composeRule.onNodeWithText("That file is too large (max 500 MB)").assertIsDisplayed()
     }
 
     @Test

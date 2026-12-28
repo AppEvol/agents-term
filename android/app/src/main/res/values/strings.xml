@@ -80,7 +80,7 @@
     <string name="action_remove_queued">Remove queued message</string>
     <string name="action_composer_add">Add attachment or skill</string>
     <string name="composer_menu_camera">Camera</string>
-    <string name="composer_menu_photos">Photos</string>
+    <string name="composer_menu_photos">Photos &amp; videos</string>
     <string name="composer_menu_files">Files</string>
     <string name="composer_menu_skills">Skills</string>
     <string name="composer_menu_notes">Notes</string>

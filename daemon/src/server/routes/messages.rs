@@ -1,15 +1,19 @@
 //! REST handlers for a tab's messages, tool call details, attachments and inline images. Queue,
 //! interrupt and stdin handlers are in `tabs.rs`.
 
+use axum::body::{Body, Bytes};
 use axum::extract::{Extension, Path as AxumPath, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::stream;
 use serde::Deserialize;
 use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 
 use crate::content::attachments::{
-    read_attachment_async, referenced_attachment_ids, remove_attachment_files_async,
-    stage_attachment_async, StageError, MAX_ATTACHMENT_BYTES, MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
+    open_attachment_async, referenced_attachment_ids, remove_attachment_files_async,
+    stage_attachment_stream_async, StageError, MAX_ATTACHMENT_BYTES,
+    MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
 use crate::content::inline_images::{
     read_inline_image_async, InlineImageError, InlineImageOutcome, MAX_INLINE_IMAGE_BYTES,
@@ -273,12 +277,14 @@ pub(in crate::server) struct UploadAttachmentQuery {
     pub(in crate::server) filename: Option<String>,
 }
 
+const ATTACHMENT_STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
 pub(in crate::server) async fn post_tab_attachment(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
     Query(query): Query<UploadAttachmentQuery>,
-    body: axum::body::Bytes,
+    body: Body,
 ) -> Response {
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
@@ -289,12 +295,27 @@ pub(in crate::server) async fn post_tab_attachment(
             "Shell tabs cannot receive attachments",
         );
     }
+    let declared_len = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MAX_ATTACHMENT_BYTES as u64) {
+        return error_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "Files can be at most {} MB",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ),
+        );
+    }
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     let referenced = referenced_attachment_ids(&tab, &st.store.get_messages(&tab_id));
-    match stage_attachment_async(tab_id, body, query.filename, content_type, referenced).await {
+    match stage_attachment_stream_async(tab_id, body, query.filename, content_type, referenced)
+        .await
+    {
         Ok(attachment) => json_status(StatusCode::OK, UploadAttachmentResponse { attachment }),
         Err(StageError::Empty) => error_status(StatusCode::BAD_REQUEST, "The file is empty"),
         Err(StageError::TooLarge) => error_status(
@@ -323,20 +344,23 @@ pub(in crate::server) async fn post_tab_attachment(
 pub(in crate::server) async fn get_tab_attachment(
     AxumPath((tab_id, attachment_id)): AxumPath<(String, String)>,
 ) -> Response {
-    match read_attachment_async(tab_id, attachment_id).await {
+    match open_attachment_async(tab_id, attachment_id).await {
         Some(att) => {
             let mut resp_headers = HeaderMap::new();
-            if let Ok(ct) = axum::http::HeaderValue::from_str(&att.mime_type) {
+            if let Ok(ct) = HeaderValue::from_str(&att.mime_type) {
                 resp_headers.insert(axum::http::header::CONTENT_TYPE, ct);
+            }
+            if let Ok(cl) = HeaderValue::from_str(&att.len.to_string()) {
+                resp_headers.insert(axum::http::header::CONTENT_LENGTH, cl);
             }
             // An attachment never changes once stored, so the app may keep it.
             resp_headers.insert(
                 axum::http::header::CACHE_CONTROL,
-                axum::http::HeaderValue::from_static("private, max-age=31536000, immutable"),
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
             );
             resp_headers.insert(
                 axum::http::header::X_CONTENT_TYPE_OPTIONS,
-                axum::http::HeaderValue::from_static("nosniff"),
+                HeaderValue::from_static("nosniff"),
             );
             if !att.is_image {
                 let safe_name: String = att
@@ -349,13 +373,25 @@ pub(in crate::server) async fn get_tab_attachment(
                 } else {
                     safe_name
                 };
-                if let Ok(cd) = axum::http::HeaderValue::from_str(&format!(
-                    "attachment; filename=\"{header_name}\""
-                )) {
+                if let Ok(cd) =
+                    HeaderValue::from_str(&format!("attachment; filename=\"{header_name}\""))
+                {
                     resp_headers.insert(axum::http::header::CONTENT_DISPOSITION, cd);
                 }
             }
-            (StatusCode::OK, resp_headers, att.bytes).into_response()
+            let file = tokio::fs::File::from_std(att.file);
+            let body_stream = stream::unfold(file, |mut file| async move {
+                let mut buf = vec![0u8; ATTACHMENT_STREAM_CHUNK_BYTES];
+                match file.read(&mut buf).await {
+                    Ok(0) => None,
+                    Ok(n) => {
+                        buf.truncate(n);
+                        Some((Ok::<Bytes, std::io::Error>(Bytes::from(buf)), file))
+                    }
+                    Err(err) => Some((Err(err), file)),
+                }
+            });
+            (StatusCode::OK, resp_headers, Body::from_stream(body_stream)).into_response()
         }
         None => error_status(StatusCode::NOT_FOUND, "Attachment not found"),
     }

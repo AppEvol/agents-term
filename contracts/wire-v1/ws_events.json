@@ -635,7 +635,7 @@
       },
       "attachments": {
         "allowAnyFile": true,
-        "maxBytes": 26214400,
+        "maxBytes": 524288000,
         "maxPerMessage": 8,
         "mimeTypes": [
           "image/png",

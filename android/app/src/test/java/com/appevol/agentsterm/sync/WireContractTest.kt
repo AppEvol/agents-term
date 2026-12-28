@@ -161,7 +161,7 @@ class WireContractTest {
         assertEquals(5, info.skills.maxPerMessage)
         assertEquals(16_384, info.skills.maxInstructionBytes)
         assertTrue(info.supportsGistPublish)
-        assertEquals(25 * 1024 * 1024L, info.attachments.maxBytes)
+        assertEquals(500 * 1024 * 1024L, info.attachments.maxBytes)
         assertTrue(info.attachments.allowAnyFile)
         assertEquals(1000, info.reminders.maxNotes)
         assertEquals(16, info.reminders.maxMediaPerNote)
