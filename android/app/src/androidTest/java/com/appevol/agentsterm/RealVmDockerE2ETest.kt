@@ -205,6 +205,7 @@ class RealVmDockerE2ETest {
             .uiAutomation
             .executeShellCommand("input keyevent 66")
             .close()
+        closeSoftKeyboard()
     }
 
     private fun waitForPtyText(expected: String, timeoutMs: Long = 20_000L) {

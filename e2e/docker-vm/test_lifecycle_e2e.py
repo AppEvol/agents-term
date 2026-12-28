@@ -160,11 +160,11 @@ class LifecycleDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         self.assertIn(f"token={self.token}", pair.stdout)
 
         # Create a persistence marker tab before testing stop/ensure-running/token rotation.
-        st, created = self.api("POST", "/api/tabs", {"agent": "shell", "title": "Persist Across Lifecycle"})
+        st, created = self.api("POST", "/api/tabs", {"agent": "claude", "title": "Persist Across Lifecycle"})
         self.assertEqual(st, 200)
         marker_tab_id = created["tab"]["id"]
         self.assertEqual(
-            self.api("POST", f"/api/tabs/{marker_tab_id}/messages", {"text": "echo SURVIVED_LIFECYCLE"})[0], 200
+            self.api("POST", f"/api/tabs/{marker_tab_id}/messages", {"text": "E2E_TOKEN_SURVIVED_LIFECYCLE"})[0], 200
         )
         self.wait_for_tab_idle(marker_tab_id)
 
@@ -197,7 +197,7 @@ class LifecycleDockerVmE2ETest(vm_harness.BaseDockerVmTest):
         # Verify marker tab survived stop + ensure-running.
         st, msgs_resp = self.api("GET", f"/api/tabs/{marker_tab_id}/messages")
         self.assertEqual(st, 200)
-        self.assertTrue(any("SURVIVED_LIFECYCLE" in m.get("text", "") for m in msgs_resp["messages"]))
+        self.assertTrue(any("E2E_TOKEN_SURVIVED_LIFECYCLE" in m.get("text", "") for m in msgs_resp["messages"]))
 
         # Rotate token + restart daemon: old token must fail with 401, new token succeeds.
         old_token = self.token
