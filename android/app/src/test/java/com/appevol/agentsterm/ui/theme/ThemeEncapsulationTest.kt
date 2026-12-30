@@ -51,7 +51,7 @@ class ThemeEncapsulationTest {
                 name = "Fully-qualified ui.theme internal symbol",
                 regex =
                     Regex(
-                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|gildedSnowFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
+                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|Vacation|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|VacationTrim|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|vacationFrame|vacationBackdrop|vacationBar|vacationHeaderBand|vacationDoublePillRim|VacationNotchedShape|gildedSnowFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|VacationHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
                     ),
             ),
             Rule(
@@ -59,7 +59,7 @@ class ThemeEncapsulationTest {
                     "Direct AppThemeId enum reference (allowed only in ui/settings/ThemePicker.kt)",
                 regex =
                     Regex(
-                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|CYBERPUNK|CHRISTMAS|GARDEN_TEA|HALFTONE_JELLYFISH_DARK|HALFTONE_JELLYFISH_LIGHT|SYSTEM)\b""",
+                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|CYBERPUNK|CHRISTMAS|GARDEN_TEA|VACATION|HALFTONE_JELLYFISH_DARK|HALFTONE_JELLYFISH_LIGHT|SYSTEM)\b""",
                     ),
                 allowedPaths = setOf("ui/settings/ThemePicker.kt"),
             ),

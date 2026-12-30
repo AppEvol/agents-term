@@ -154,6 +154,7 @@ private fun MaterialThemedButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
@@ -224,6 +225,18 @@ private fun MaterialThemedButton(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isVacation && !isDefault ->
+                ButtonDefaults.buttonColors(
+                    containerColor = VacationEmerald,
+                    contentColor = VacationAlabasterLowest,
+                    disabledContainerColor = VacationSandDeep,
+                    disabledContentColor = VacationInkFaint,
+                )
+            isVacation ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = VacationSandDeep,
+                    disabledContentColor = VacationInkFaint,
+                )
             isPlain -> plainButtonColors()
             else -> colors
         }
@@ -242,6 +255,7 @@ private fun MaterialThemedButton(
                 )
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
             isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+            isVacation && !enabled -> BorderStroke(1.dp, VacationOutlineVariant)
             isPlain && !enabled -> plainDisabledBorder()
             halftone != null ->
                 BorderStroke(
@@ -282,12 +296,24 @@ private fun BrushButton(
     contentPadding: PaddingValues,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
     Row(
         modifier =
             modifier
                 .clip(shape)
                 .background(style.brush)
-                .then(style.border?.let { Modifier.border(1.25.dp, it, shape) } ?: Modifier)
+                .then(
+                    when {
+                        isVacation ->
+                            Modifier.vacationDoublePillRim(
+                                outerColor = VacationGold,
+                                innerColor = VacationGoldLight.copy(alpha = 0.85f),
+                                inset = 2.dp,
+                            )
+                        style.border != null -> Modifier.border(1.25.dp, style.border, shape)
+                        else -> Modifier
+                    },
+                )
                 .defaultMinSize(minWidth = 58.dp, minHeight = minHeight)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(contentPadding),
@@ -337,6 +363,7 @@ fun ThemedOutlinedButton(
             val backdrop = AppTheme.chrome.backdrop
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isCodeRain = backdrop is Backdrop.CodeRain
+            val isVacation = backdrop is Backdrop.Vacation
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             val effectiveShape =
                 when {
@@ -345,32 +372,86 @@ fun ThemedOutlinedButton(
                     halftone != null && shape == ButtonDefaults.outlinedShape -> themedCorner(8.dp)
                     else -> shape
                 }
+            val usesDefaultBorder = border == ButtonDefaults.outlinedButtonBorder(enabled)
+            val useVacationDoubleRim = isVacation && enabled && usesDefaultBorder
+            val effectiveColors =
+                if (isVacation && colors == ButtonDefaults.outlinedButtonColors()) {
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = VacationAlabasterLowest,
+                        contentColor = VacationGoldDeep,
+                    )
+                } else {
+                    colors
+                }
             val effectiveBorder =
                 when {
-                    isCyber && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
+                    useVacationDoubleRim -> null
+                    isVacation && usesDefaultBorder -> BorderStroke(1.dp, VacationOutlineVariant)
+                    isCyber && usesDefaultBorder ->
                         BorderStroke(
                             width = if (enabled) 1.25.dp else 1.dp,
                             color =
                                 if (enabled) CyberpunkCyan.copy(alpha = 0.62f)
                                 else CyberpunkOutlineVariant,
                         )
-                    halftone != null && border == ButtonDefaults.outlinedButtonBorder(enabled) ->
+                    halftone != null && usesDefaultBorder ->
                         BorderStroke(
                             width = 1.dp,
                             color = if (enabled) halftone.borderStrong else halftone.border,
                         )
                     else -> border
                 }
-            OutlinedButton(
-                onClick,
-                modifier,
-                enabled,
-                effectiveShape,
-                colors,
-                border = effectiveBorder,
-                contentPadding = contentPadding,
-                content = content,
-            )
+            if (useVacationDoubleRim) {
+                VacationDoubleRimOutlinedButton(
+                    onClick = onClick,
+                    modifier = modifier,
+                    shape = effectiveShape,
+                    contentPadding = contentPadding,
+                    content = content,
+                )
+            } else {
+                OutlinedButton(
+                    onClick,
+                    modifier = modifier,
+                    enabled,
+                    effectiveShape,
+                    effectiveColors,
+                    border = effectiveBorder,
+                    contentPadding = contentPadding,
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+/** Pill outlined button with crisp antique-gold double hairline matching `04_controls.jpg`. */
+@Composable
+private fun VacationDoubleRimOutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    shape: Shape,
+    contentPadding: PaddingValues,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier =
+            modifier
+                .clip(shape)
+                .background(VacationAlabasterLowest)
+                .vacationDoublePillRim(
+                    outerColor = VacationGold,
+                    innerColor = VacationGoldLight.copy(alpha = 0.9f),
+                    inset = 2.dp,
+                )
+                .defaultMinSize(minWidth = 58.dp, minHeight = 40.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(contentPadding),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides VacationGoldDeep) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge) { content() }
         }
     }
 }
@@ -416,6 +497,10 @@ fun ThemedTextButton(
                         ButtonDefaults.textButtonColors(contentColor = CyberpunkMagenta)
                     backdrop is Backdrop.Botanical && isDefault ->
                         ButtonDefaults.textButtonColors(contentColor = GardenTeaRosewood)
+                    backdrop is Backdrop.Vacation && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = VacationTerracottaText)
+                    backdrop is Backdrop.Vacation ->
+                        ButtonDefaults.textButtonColors(contentColor = VacationEmerald)
                     backdrop is Backdrop.CodeRain && isDefault ->
                         ButtonDefaults.textButtonColors(contentColor = Hacking90sGreen)
                     backdrop is Backdrop.CodeRain ->
@@ -534,6 +619,32 @@ private fun MaterialThemedFilterChip(
                         borderColor = scheme.outlineVariant,
                         selectedBorderColor = GardenTeaGilt,
                         borderWidth = 1.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
+            )
+        is Backdrop.Vacation ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = VacationAlabasterLowest,
+                        labelColor = VacationInk,
+                        iconColor = VacationEmerald,
+                        selectedContainerColor = VacationTerracottaBlush,
+                        selectedLabelColor = VacationOnTerracottaBlush,
+                        selectedLeadingIconColor = VacationTerracotta,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = VacationEmerald,
+                        selectedBorderColor = VacationTerracotta,
+                        borderWidth = 1.25.dp,
                         selectedBorderWidth = 1.25.dp,
                     ),
             )
@@ -687,6 +798,7 @@ private fun FilledActionButton(
     val isCodeRain = backdrop is Backdrop.CodeRain
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
@@ -720,6 +832,13 @@ private fun FilledActionButton(
                     disabledContainerColor = GardenTeaBiscuit,
                     disabledContentColor = GardenTeaInkFaint,
                 )
+            isVacation ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = VacationSandDeep,
+                    disabledContentColor = VacationInkFaint,
+                )
             isPlain -> plainButtonColors(style.fill, style.content)
             halftone != null ->
                 ButtonDefaults.buttonColors(
@@ -741,6 +860,7 @@ private fun FilledActionButton(
                 isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
                 isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
+                isVacation && !enabled -> BorderStroke(1.dp, VacationOutlineVariant)
                 isPlain && !enabled -> plainDisabledBorder()
                 halftone != null && !enabled -> BorderStroke(1.dp, halftone.border)
                 else -> null
@@ -776,6 +896,21 @@ private fun materialSwitchColors(): SwitchColors {
     val scheme = MaterialTheme.colorScheme
     return when (val backdrop = AppTheme.chrome.backdrop) {
         Backdrop.Plain -> plainSwitchColors()
+        is Backdrop.Vacation ->
+            SwitchDefaults.colors(
+                checkedThumbColor = VacationAlabasterLowest,
+                checkedTrackColor = VacationEmeraldBarBottom,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = VacationGold,
+                uncheckedTrackColor = VacationAlabasterLowest,
+                uncheckedBorderColor = VacationGold,
+                disabledCheckedThumbColor = VacationAlabasterLowest,
+                disabledCheckedTrackColor = VacationTerracottaBlushDisabled,
+                disabledCheckedBorderColor = Color.Transparent,
+                disabledUncheckedThumbColor = VacationGoldHairline,
+                disabledUncheckedTrackColor = VacationSandLow,
+                disabledUncheckedBorderColor = VacationGoldHairline,
+            )
         is Backdrop.Snowfall ->
             SwitchDefaults.colors(
                 uncheckedThumbColor = scheme.onSurfaceVariant,
@@ -829,7 +964,15 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
                     selected = selected,
                     onClick = null,
                     modifier = modifier,
-                    colors = RadioButtonDefaults.colors(),
+                    colors =
+                        if (AppTheme.chrome.backdrop is Backdrop.Vacation) {
+                            RadioButtonDefaults.colors(
+                                selectedColor = VacationEmeraldBarBottom,
+                                unselectedColor = VacationGold,
+                            )
+                        } else {
+                            RadioButtonDefaults.colors()
+                        },
                 )
             }
         is PanelStyle.Inked -> InkedRadioIndicator(selected, modifier, panels.inks)
@@ -1399,6 +1542,20 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorLabelColor = GardenTeaRosehipRed,
                         errorSupportingTextColor = GardenTeaRosehipRed,
                     )
+                is Backdrop.Vacation ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = VacationAlabasterLowest,
+                        unfocusedContainerColor = VacationAlabasterLowest,
+                        errorContainerColor = VacationAlabasterLowest,
+                        disabledContainerColor = VacationSandLow,
+                        focusedBorderColor = VacationEmerald,
+                        unfocusedBorderColor = VacationGold,
+                        errorBorderColor = VacationDanger,
+                        focusedLabelColor = VacationEmerald,
+                        unfocusedLabelColor = VacationGoldDeep,
+                        errorLabelColor = VacationDanger,
+                        errorSupportingTextColor = VacationDanger,
+                    )
                 is Backdrop.CodeRain ->
                     OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = Hacking90sSurfaceContainer,
@@ -1508,11 +1665,13 @@ fun ThemedSegmentedBar(
             }
         }
         PanelStyle.Material -> {
+            val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
             val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
             Surface(
                 shape = themedCorner(16.dp),
                 color =
                     when {
+                        isVacation -> VacationAlabaster
                         halftone != null -> halftone.elevatedSurface
                         // A sunken trough, in which the selected tab is the raised white piece.
                         isDaylight -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1521,7 +1680,11 @@ fun ThemedSegmentedBar(
                 border =
                     BorderStroke(
                         1.dp,
-                        halftone?.border ?: MaterialTheme.colorScheme.outlineVariant,
+                        when {
+                            isVacation -> VacationGoldHairline
+                            halftone != null -> halftone.border
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
                     ),
                 modifier = modifier.fillMaxWidth(),
             ) {
@@ -1547,6 +1710,7 @@ fun ThemedSegmentedTab(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isCyber = backdrop is Backdrop.CyberCircuit
+    val isVacation = backdrop is Backdrop.Vacation
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val cyberAction =
         if (isCyber && selected) AppTheme.chrome.primaryAction as? PrimaryActionStyle.Brushed
@@ -1557,6 +1721,7 @@ fun ThemedSegmentedTab(
             panels is PanelStyle.Inked -> if (selected) panels.inks.ink else panels.inks.inkMuted
             cyberAction != null -> cyberAction.content
             halftone != null && selected -> halftone.selectedChipContent
+            isVacation && selected -> VacationOnTerracottaBlush
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -1575,6 +1740,7 @@ fun ThemedSegmentedTab(
                     if (selected) panels.inks.accentPale else Color.Transparent
                 cyberAction != null -> Color.Transparent
                 halftone != null && selected -> halftone.selectedChipBg
+                isVacation && selected -> VacationTerracottaBlush
                 isDaylight && selected -> Color.White
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
@@ -1584,6 +1750,7 @@ fun ThemedSegmentedTab(
                 panels is PanelStyle.Inked && selected -> BorderStroke(1.5.dp, panels.inks.outline)
                 cyberAction != null -> BorderStroke(1.25.dp, CyberpunkActionEdge)
                 halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
+                isVacation && selected -> BorderStroke(1.25.dp, VacationTerracotta)
                 AppTheme.chrome.isPlain && selected ->
                     BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                 else -> null

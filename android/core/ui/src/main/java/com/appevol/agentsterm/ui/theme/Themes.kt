@@ -329,6 +329,43 @@ private val GardenTeaColors =
         onError = GardenTeaOnRosewood,
     )
 
+// Sun-baked ivory plaster and warm alabaster stationery, deep peacock-emerald bars and primary,
+// burnished Venetian terracotta actions, antique sunlit gold borders, and espresso-charcoal ink.
+private val VacationColors =
+    lightColorScheme(
+        primary = VacationEmerald,
+        onPrimary = VacationAlabasterLowest,
+        primaryContainer = VacationTerracottaBlush,
+        onPrimaryContainer = VacationOnTerracottaBlush,
+        inversePrimary = VacationTerracotta,
+        secondary = VacationTerracotta,
+        onSecondary = VacationAlabasterLowest,
+        secondaryContainer = VacationTerracottaBlush,
+        onSecondaryContainer = VacationOnTerracottaBlush,
+        tertiary = VacationGoldDeep,
+        onTertiary = VacationAlabasterLowest,
+        background = VacationPlaster,
+        onBackground = VacationInk,
+        surface = VacationSurface,
+        onSurface = VacationInk,
+        surfaceVariant = VacationSand,
+        onSurfaceVariant = VacationInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = VacationInverseSurface,
+        inverseOnSurface = VacationInverseOnSurface,
+        surfaceBright = VacationAlabasterLowest,
+        surfaceDim = VacationSandDeep,
+        surfaceContainerLowest = VacationAlabasterLowest,
+        surfaceContainerLow = VacationSandLow,
+        surfaceContainer = VacationAlabaster,
+        surfaceContainerHigh = VacationSand,
+        surfaceContainerHighest = VacationSandDeep,
+        outline = VacationOutline,
+        outlineVariant = VacationOutlineVariant,
+        error = VacationDanger,
+        onError = VacationAlabasterLowest,
+    )
+
 // Abyssal indigo and wisteria inspired by artem-kaseka/halftone-nature-theme (MIT).
 private val HalftoneJellyfishDarkColors =
     darkColorScheme(
@@ -499,6 +536,28 @@ private val GardenTeaSemantic =
         danger = GardenTeaRosehipRed,
         accent = GardenTeaLavenderPlum,
         idle = GardenTeaInkFaint,
+    )
+
+private val VacationSemantic =
+    SemanticColors(
+        info = VacationInfo,
+        success = VacationSuccess,
+        warning = VacationWarning,
+        onWarning = VacationAlabasterLowest,
+        danger = VacationDanger,
+        accent = VacationAccent,
+        idle = VacationInkFaint,
+    )
+
+private val VacationTitleBarSemantic =
+    SemanticColors(
+        info = VacationBarInfo,
+        success = VacationBarSuccess,
+        warning = VacationBarWarning,
+        onWarning = VacationInk,
+        danger = VacationBarDanger,
+        accent = VacationBarAccent,
+        idle = VacationOnEmeraldMuted,
     )
 
 private val HalftoneJellyfishDarkSemantic =
@@ -1183,6 +1242,68 @@ internal val GardenTeaTheme =
         terminalPalette = TerminalThemePalette.GardenTea,
     )
 
+private val VacationFlatChrome = flatChrome(VacationColors, VacationSemantic, isDark = false)
+
+internal val VacationTheme =
+    AppThemeSpec(
+        id = AppThemeId.VACATION,
+        isDark = false,
+        colorScheme = VacationColors,
+        colors = VacationSemantic,
+        chrome =
+            VacationFlatChrome.copy(
+                titleBar =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(VacationEmeraldBarTop, VacationEmeraldBarBottom),
+                            ),
+                        content = VacationOnEmerald,
+                        mutedContent = VacationOnEmeraldMuted,
+                        semantic = VacationTitleBarSemantic,
+                        vacation =
+                            VacationTrim(
+                                gold = VacationGold,
+                                goldLight = VacationGoldLight,
+                                lotus = VacationLotusIvory,
+                                lotusShade = VacationLotusShade,
+                            ),
+                    ),
+                panelHeader =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(listOf(VacationAlabaster, VacationSandLow)),
+                        content = VacationInk,
+                        mutedContent = VacationInkMuted,
+                        semantic = VacationSemantic,
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(
+                                listOf(VacationTerracotta, VacationTerracottaDeep),
+                            ),
+                        content = VacationAlabasterLowest,
+                        fill = VacationTerracotta,
+                        border = VacationGold,
+                    ),
+                lightStatusBarIcons = true,
+                backdrop =
+                    Backdrop.Vacation(
+                        VacationTexture(
+                            leaf = VacationWallpaperLeaf,
+                            lotusOutline = VacationWallpaperLotus,
+                            plasterGlow = VacationPlasterGlow,
+                            plasterShadow = VacationPlasterShadow,
+                        ),
+                    ),
+            ),
+        typography = GardenTeaTypography,
+        shapes = RoundedShapes,
+        fonts = FontStyle.SERIF,
+        terminalPalette = TerminalThemePalette.Vacation,
+    )
+
 private val HalftoneJellyfishDarkFlatChrome =
     flatChrome(HalftoneJellyfishDarkColors, HalftoneJellyfishDarkSemantic, isDark = true)
 
@@ -1371,6 +1492,7 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.CYBERPUNK -> CyberpunkTheme
         AppThemeId.CHRISTMAS -> ChristmasTheme
         AppThemeId.GARDEN_TEA -> GardenTeaTheme
+        AppThemeId.VACATION -> VacationTheme
         AppThemeId.HALFTONE_JELLYFISH_DARK -> HalftoneJellyfishDarkTheme
         AppThemeId.HALFTONE_JELLYFISH_LIGHT -> HalftoneJellyfishLightTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme

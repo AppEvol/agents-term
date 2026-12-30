@@ -99,6 +99,7 @@ internal fun Modifier.barBackground(style: BarStyle, barHeight: Dp = 64.dp): Mod
     val withSky = style.sky?.let { withDivider.skyBar(it, barHeight) } ?: withDivider
     val withGarland = style.garland?.let { withSky.garlandBar(it) } ?: withSky
     val withBotanical = style.botanical?.let { withGarland.botanicalBar(it) } ?: withGarland
-    val withCyber = style.cyber?.let { withBotanical.cyberpunkBar(it) } ?: withBotanical
+    val withVacation = style.vacation?.let { withBotanical.vacationBar(it) } ?: withBotanical
+    val withCyber = style.cyber?.let { withVacation.cyberpunkBar(it) } ?: withVacation
     return style.halftone?.let { withCyber.halftoneBar(it) } ?: withCyber
 }
