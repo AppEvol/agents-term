@@ -42,7 +42,7 @@ private const val VACATION_SEED = 2026
 private const val VACATION_DEG = (PI / 180.0).toFloat()
 private const val RAD_TO_DEG = (180.0 / PI).toFloat()
 private const val FRIEZE_REPEAT_DP = 52f
-private const val FRIEZE_BAND_DP = 9.5f
+private const val FRIEZE_BAND_DP = 9.2f
 private val PlasterFieldHeight = 1000.dp
 
 private class LotusFrame(val origin: Offset, val angle: Float, val scale: Float) {
@@ -55,14 +55,17 @@ private class LotusFrame(val origin: Offset, val angle: Float, val scale: Float)
 
 private fun Path.vMove(p: Offset) = moveTo(p.x, p.y)
 
-private fun Path.vLine(p: Offset) = lineTo(p.x, p.y)
-
 private fun Path.vQuad(c: Offset, p: Offset) = quadraticTo(c.x, c.y, p.x, p.y)
 
 private fun Path.vCubic(a: Offset, b: Offset, p: Offset) = cubicTo(a.x, a.y, b.x, b.y, p.x, p.y)
 
 /** Builds an axis-aligned rectangle path with inward concave quarter-circle corner notches. */
-internal fun buildNotchedRectPath(width: Float, height: Float, notch: Float, inset: Float = 0f): Path {
+internal fun buildNotchedRectPath(
+    width: Float,
+    height: Float,
+    notch: Float,
+    inset: Float = 0f,
+): Path {
     val maxR = (min(width, height) * 0.44f).coerceAtLeast(0f)
     val baseR = notch.coerceIn(0f, maxR)
     val d = inset.coerceIn(0f, maxR)
@@ -168,7 +171,8 @@ private fun addPalmFrond(
         val origin = spine(t)
         val env = sin(PI.toFloat() * (0.12f + 0.84f * i / pairs))
         val leafLen = length * (0.28f * env + 0.08f)
-        val leafW = leafLen * 0.12f
+        // Normalized to leafLen because LotusFrame.at scales both axes by leafLen.
+        val leafW = 0.088f
         val slope = 2f * curve * t
         val tangent = angle + kotlin.math.atan(slope)
         for (side in floatArrayOf(-1f, 1f)) {
@@ -270,17 +274,16 @@ internal fun Modifier.vacationBackdrop(background: Color, texture: VacationTextu
         val w = size.width
         val motifs = buildBackdropMotifs(w)
         val blotches = buildPlasterBlotches(w)
-        val blotchBrushes =
-            blotches.map { b ->
-                val tint =
-                    if (b.light) texture.plasterGlow.copy(alpha = 0.24f)
-                    else texture.plasterShadow.copy(alpha = 0.22f)
-                Brush.radialGradient(
-                    listOf(tint, Color.Transparent),
-                    center = b.center,
-                    radius = b.radius.coerceAtLeast(1f),
-                )
-            }
+        val blotchBrushes = blotches.map { b ->
+            val tint =
+                if (b.light) texture.plasterGlow.copy(alpha = 0.24f)
+                else texture.plasterShadow.copy(alpha = 0.22f)
+            Brush.radialGradient(
+                listOf(tint, Color.Transparent),
+                center = b.center,
+                radius = b.radius.coerceAtLeast(1f),
+            )
+        }
         val sunRadius = (w * 0.92f).coerceAtLeast(1f)
         val sunBrush =
             Brush.radialGradient(
@@ -410,11 +413,11 @@ internal fun Modifier.vacationBar(trim: VacationTrim): Modifier = drawWithCache 
     val w = size.width
     val h = size.height
     val dp = 1.dp.toPx()
-    val bandH = (FRIEZE_BAND_DP * dp).coerceAtMost(h * 0.24f)
+    val bandH = (FRIEZE_BAND_DP * dp).coerceAtMost(h * 0.28f)
     val ruleY = h - 0.6.dp.toPx()
-    val frieze = buildLotusFrieze(w, ruleY - 0.5.dp.toPx(), upDir = -1f, bandHeightPx = bandH)
-    val scrollStroke = Stroke(0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val petalStroke = Stroke(0.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val frieze = buildLotusFrieze(w, ruleY - 1.0.dp.toPx(), upDir = -1f, bandHeightPx = bandH)
+    val scrollStroke = Stroke(1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val petalStroke = Stroke(0.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val ruleColor = trim.gold
     val sheen =
         Brush.horizontalGradient(
@@ -445,19 +448,19 @@ private fun Density.buildHeaderCornerFlourishes(
     addPalmFrond(
         stems,
         leaves,
-        Offset(5f * dp, height - 3f * dp),
-        -50f * VACATION_DEG,
-        34f * dp,
-        0.22f,
+        Offset(4f * dp, height - 2.5f * dp),
+        -48f * VACATION_DEG,
+        26f * dp,
+        0.24f,
         6,
     )
     addPalmFrond(
         stems,
         leaves,
-        Offset(width - 5f * dp, height - 3f * dp),
-        -130f * VACATION_DEG,
-        34f * dp,
-        -0.22f,
+        Offset(width - 4f * dp, height - 2.5f * dp),
+        -132f * VACATION_DEG,
+        26f * dp,
+        -0.24f,
         6,
     )
     // Corner lotus blooms cradling the inner angles of the emerald header band.
@@ -465,17 +468,17 @@ private fun Density.buildHeaderCornerFlourishes(
         petals,
         shade,
         calyx,
-        Offset(15f * dp, height - 5f * dp),
+        Offset(12f * dp, height - 3.5f * dp),
         -56f * VACATION_DEG,
-        14f * dp,
+        12f * dp,
     )
     addLotusBlossom(
         petals,
         shade,
         calyx,
-        Offset(width - 15f * dp, height - 5f * dp),
+        Offset(width - 12f * dp, height - 3.5f * dp),
         -124f * VACATION_DEG,
-        14f * dp,
+        12f * dp,
     )
     return PlasterPaths(stems, leaves, petals, shade, calyx)
 }
@@ -489,8 +492,8 @@ internal fun Modifier.vacationHeaderBand(trim: VacationTrim): Modifier = drawWit
     val w = size.width
     val h = size.height
     val dp = 1.dp.toPx()
-    val bandH = (7.dp.toPx()).coerceAtMost(h * 0.2f)
-    val topFrieze = buildLotusFrieze(w, 5.2.dp.toPx(), upDir = 1f, bandHeightPx = bandH)
+    val bandH = (8.dp.toPx()).coerceAtMost(h * 0.22f)
+    val topFrieze = buildLotusFrieze(w, 4.8.dp.toPx(), upDir = 1f, bandHeightPx = bandH)
     val corners = buildHeaderCornerFlourishes(w, h)
     val scrollStroke = Stroke(0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val stemStroke = Stroke(0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -571,9 +574,7 @@ internal fun Modifier.vacationCornerWatermarks(watermarkTint: Color): Modifier =
     }
 }
 
-/**
- * Signature Vacation notched-corner double-rule antique-gold hotel-stationery frame.
- */
+/** Signature Vacation notched-corner double-rule antique-gold hotel-stationery frame. */
 internal fun Modifier.vacationFrame(
     notchRadius: Dp = 8.dp,
     outerColor: Color = VacationGold,

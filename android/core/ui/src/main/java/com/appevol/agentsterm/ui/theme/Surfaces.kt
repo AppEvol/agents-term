@@ -282,7 +282,11 @@ internal fun currentComposerChrome(): ComposerChrome {
                         else -> scheme.outlineVariant
                     },
                 inputBorderWidth =
-                    if (isCyber || isBotanical || isVacation || halftone != null) 1.25.dp else 1.dp,
+                    when {
+                        isCyber || isBotanical || isVacation -> 1.25.dp
+                        halftone != null -> 1.25.dp
+                        else -> 1.dp
+                    },
                 inputAlertBorderWidth = 1.5.dp,
                 actionButtonShape = if (isCyber) CyberpunkActionButtonShape else CircleShape,
                 actionButtonBorder =

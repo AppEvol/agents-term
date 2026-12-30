@@ -45,8 +45,7 @@ fun ThemedWorkingIndicator(
                     ChristmasWorkingIndicator(phase = phase, modifier = modifier)
                 is Backdrop.Botanical ->
                     GardenTeaWorkingIndicator(phase = phase, modifier = modifier)
-                is Backdrop.Vacation ->
-                    VacationWorkingIndicator(phase = phase, modifier = modifier)
+                is Backdrop.Vacation -> VacationWorkingIndicator(phase = phase, modifier = modifier)
                 is Backdrop.HalftoneJellyfish ->
                     HalftoneJellyfishWorkingIndicator(
                         phase = phase,
