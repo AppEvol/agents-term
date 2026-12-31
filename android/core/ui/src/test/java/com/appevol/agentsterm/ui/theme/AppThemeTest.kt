@@ -402,6 +402,68 @@ class AppThemeTest {
     }
 
     @Test
+    fun feverMuseumThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        var showsBackdrop = false
+        var isDark = false
+        var lightStatusIcons = false
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.FEVER_MUSEUM) {
+                palette = AppTheme.terminalPalette
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+                isDark = AppTheme.isDark
+                lightStatusIcons = AppTheme.lightStatusBarIcons
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.FeverMuseum, palette)
+            assertTrue(showsBackdrop)
+            assertTrue(isDark)
+            assertTrue(lightStatusIcons)
+        }
+        assertEquals(AppThemeId.FEVER_MUSEUM, AppThemeId.fromStorageKey("fever_museum"))
+
+        val scheme = FeverMuseumTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(FeverMuseumTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onSecondary, scheme.secondary) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 7f)
+        assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
+        assertTrue(contrast(FeverMuseumParchmentFaint, scheme.surfaceContainerHighest) >= 4.5f)
+        val chrome = FeverMuseumTheme.chrome
+        assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
+        assertTrue(contrast(chrome.primaryAction.content, FeverMuseumCrimson) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, FeverMuseumCrimsonDeep) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, FeverMuseumOxbloodTop) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, FeverMuseumOxbloodBottom) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, FeverMuseumOxbloodTop) >= 4.5f)
+        assertTrue(contrast(FeverMuseumVerdigris, FeverMuseumVerdigrisContainer) >= 4.5f)
+        assertTrue(contrast(FeverMuseumGoldLight, FeverMuseumPlaqueBg) >= 4.5f)
+        assertTrue(contrast(FeverMuseumOnCrimsonMuted, FeverMuseumCrimsonContainer) >= 4.5f)
+        assertTrue(chrome.titleBar.feverMuseum != null)
+        assertTrue(chrome.backdrop is Backdrop.FeverMuseum)
+    }
+
+    @Test
     fun halftoneJellyfishDarkThemeMaintainsReadableContrastAndTerminalPalette() {
         var palette: TerminalThemePalette? = null
         var showsBackdrop = false
@@ -747,6 +809,7 @@ class AppThemeTest {
                 AppThemeId.CHRISTMAS,
                 AppThemeId.GARDEN_TEA,
                 AppThemeId.VACATION,
+                AppThemeId.FEVER_MUSEUM,
                 AppThemeId.HALFTONE_JELLYFISH_DARK,
                 AppThemeId.HALFTONE_JELLYFISH_LIGHT,
             )) {

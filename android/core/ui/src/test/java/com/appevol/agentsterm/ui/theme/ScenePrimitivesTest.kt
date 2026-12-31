@@ -76,6 +76,7 @@ class ScenePrimitivesTest {
                 "christmasDrawer" to ThemeArtworkBenchmarks::bakeChristmasDrawer,
                 "gardenTeaDrawer" to ThemeArtworkBenchmarks::bakeGardenTeaDrawer,
                 "vacationDrawer" to ThemeArtworkBenchmarks::bakeVacationDrawer,
+                "feverMuseumDrawer" to ThemeArtworkBenchmarks::bakeFeverMuseumDrawer,
                 "cyberpunkDrawer" to ThemeArtworkBenchmarks::prepareCyberpunkDrawer,
                 "retroDeskDrawer" to ThemeArtworkBenchmarks::prepareRetroDeskDrawer,
                 "daylightDrawer" to ThemeArtworkBenchmarks::prepareDaylightDrawer,

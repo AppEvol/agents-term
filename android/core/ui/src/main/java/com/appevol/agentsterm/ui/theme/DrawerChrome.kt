@@ -142,6 +142,7 @@ internal fun currentDrawerChrome(): DrawerChrome {
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isBotanical = backdrop is Backdrop.Botanical
             val isVacation = backdrop is Backdrop.Vacation
+            val isFeverMuseum = backdrop is Backdrop.FeverMuseum
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             DrawerChrome(
                 finishedCountBadge =
@@ -150,12 +151,14 @@ internal fun currentDrawerChrome(): DrawerChrome {
                             when {
                                 isBotanical -> GardenTeaSageWash
                                 isVacation -> VacationLotusJade
+                                isFeverMuseum -> FeverMuseumVerdigrisContainer
                                 else -> semantic.success.copy(alpha = 0.16f)
                             },
                         contentColor = semantic.success,
                         border =
                             when {
                                 isVacation -> BorderStroke(1.dp, VacationLotusJadeBorder)
+                                isFeverMuseum -> BorderStroke(1.dp, FeverMuseumVerdigrisBorder)
                                 isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f))
                                 halftone != null ->
                                     BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
@@ -175,6 +178,12 @@ internal fun currentDrawerChrome(): DrawerChrome {
                                 containerColor = VacationGoldLight,
                                 contentColor = VacationInk,
                                 border = BorderStroke(1.dp, VacationGold),
+                            )
+                        isFeverMuseum ->
+                            StatusBadgeChrome(
+                                containerColor = FeverMuseumPlaqueBg,
+                                contentColor = FeverMuseumGoldLight,
+                                border = BorderStroke(1.dp, FeverMuseumGold),
                             )
                         halftone != null ->
                             StatusBadgeChrome(
@@ -218,6 +227,7 @@ fun ThemedPanelHeaderCard(
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
+    val isFeverMuseum = backdrop is Backdrop.FeverMuseum
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -225,6 +235,7 @@ fun ThemedPanelHeaderCard(
         when {
             panels is PanelStyle.Retro -> RetroHeaderShape
             isVacation -> VacationNotchedShape(8.dp)
+            isFeverMuseum -> FeverMuseumNotchedShape(8.dp)
             else -> themedCorner(16.dp)
         }
     val footerTokens =
@@ -259,7 +270,12 @@ fun ThemedPanelHeaderCard(
             when {
                 panels is PanelStyle.Inked -> null
                 panels is PanelStyle.Retro -> RetroHeaderBorderStroke
-                isBotanical || isVacation || isSnowfall || isCyber || halftone != null -> null
+                isBotanical ||
+                    isVacation ||
+                    isFeverMuseum ||
+                    isSnowfall ||
+                    isCyber ||
+                    halftone != null -> null
                 isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
@@ -274,11 +290,18 @@ fun ThemedPanelHeaderCard(
                     },
                 )
                 .clip(shape)
-                .then(if (isVacation) Modifier else Modifier.barBackground(header))
+                .then(
+                    when {
+                        isVacation -> Modifier
+                        isFeverMuseum -> Modifier.feverMuseumHeaderBand()
+                        else -> Modifier.barBackground(header)
+                    },
+                )
                 .then(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
                         isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
+                        isFeverMuseum -> Modifier.feverMuseumFrame(notchRadius = 8.dp)
                         isSnowfall -> Modifier.frostedPineFrame(16.dp)
                         isCyber -> Modifier.cyberpunkQuietFrame()
                         halftone != null ->
@@ -332,6 +355,7 @@ fun ThemedCompactActionChip(
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
+    val isFeverMuseum = backdrop is Backdrop.FeverMuseum
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = themedCorner(8.dp)
     Surface(
@@ -345,6 +369,7 @@ fun ThemedCompactActionChip(
                         isSnowfall -> ChristmasCrimsonContainer
                         isBotanical -> GardenTeaRoseBlushChip
                         isVacation -> VacationTerracottaBlush
+                        isFeverMuseum -> FeverMuseumSurfaceContainerHigh
                         halftone != null -> halftone.elevatedSurface
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     }
@@ -360,6 +385,7 @@ fun ThemedCompactActionChip(
                         isSnowfall -> BorderStroke(1.dp, ChristmasHollyRed.copy(alpha = 0.45f))
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
                         isVacation -> BorderStroke(1.dp, VacationTerracottaRim)
+                        isFeverMuseum -> BorderStroke(1.dp, FeverMuseumGoldHairline)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
                     }
@@ -396,6 +422,7 @@ fun ThemedCompactActionChip(
                             isSnowfall -> ChristmasOnCrimsonContainer
                             isBotanical -> GardenTeaOnRoseBlush
                             isVacation -> VacationTerracottaText
+                            isFeverMuseum -> FeverMuseumParchmentMuted
                             else -> AppTheme.colors.success
                         }
                 },
@@ -427,6 +454,7 @@ fun DrawerWhitespaceArtwork(
         is Backdrop.Snowfall -> ChristmasDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.Botanical -> GardenTeaDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.Vacation -> VacationDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.FeverMuseum -> FeverMuseumDrawerScene(availableTopOffsetPx, modifier)
         Backdrop.Plain ->
             when {
                 AppTheme.chrome.panels is PanelStyle.Retro ->
@@ -447,6 +475,7 @@ fun ThemedDrawerActionCard(
 ) {
     val panels = AppTheme.chrome.panels
     val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
+    val isFeverMuseum = AppTheme.chrome.backdrop is Backdrop.FeverMuseum
     val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape =
         when (panels) {
@@ -463,6 +492,7 @@ fun ThemedDrawerActionCard(
                 PanelStyle.Material ->
                     when {
                         isVacation -> VacationAlabaster
+                        isFeverMuseum -> FeverMuseumSurfaceContainer
                         halftone != null -> halftone.elevatedSurface
                         else -> MaterialTheme.colorScheme.surfaceContainer
                     }
@@ -476,6 +506,7 @@ fun ThemedDrawerActionCard(
                         1.dp,
                         when {
                             isVacation -> VacationGoldHairline
+                            isFeverMuseum -> FeverMuseumGoldHairline
                             halftone != null -> halftone.border
                             else -> MaterialTheme.colorScheme.outlineVariant
                         },
@@ -527,6 +558,7 @@ fun ThemedDrawerTabCard(
     val isSnowfall = chrome.backdrop is Backdrop.Snowfall
     val isBotanical = chrome.backdrop is Backdrop.Botanical
     val isVacation = chrome.backdrop is Backdrop.Vacation
+    val isFeverMuseum = chrome.backdrop is Backdrop.FeverMuseum
     val isPlain = chrome.backdrop is Backdrop.Plain
     val isCodeRain = chrome.backdrop is Backdrop.CodeRain
     val halftone = (chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -545,6 +577,7 @@ fun ThemedDrawerTabCard(
             selectedHalftone != null -> selectedHalftone.selectedChipContent.copy(alpha = 0.78f)
             isBotanical && selected -> GardenTeaOnRoseBlushMuted
             isVacation && selected -> VacationOnTerracottaBlushMuted
+            isFeverMuseum && selected -> FeverMuseumOnCrimsonMuted
             isCodeRain && selected -> Hacking90sOnGreenContainerMuted
             else -> scheme.onSurfaceVariant
         }
@@ -559,6 +592,7 @@ fun ThemedDrawerTabCard(
         when {
             panels is PanelStyle.Retro -> RetroCardShape
             isVacation -> VacationNotchedShape(6.dp)
+            isFeverMuseum -> FeverMuseumNotchedShape(6.dp)
             else -> themedCorner(14.dp)
         }
     val bg =
@@ -578,6 +612,14 @@ fun ThemedDrawerTabCard(
                             selected -> VacationTerracottaBlush
                             finished -> VacationLotusJade
                             else -> VacationAlabaster
+                        }
+                    isFeverMuseum ->
+                        when {
+                            selected -> FeverMuseumCrimsonContainer
+                            finished ->
+                                FeverMuseumVerdigrisContainer.copy(alpha = 0.55f)
+                                    .compositeOver(FeverMuseumSurfaceContainer)
+                            else -> FeverMuseumSurfaceContainer
                         }
                     isBotanical ->
                         when {
@@ -633,6 +675,7 @@ fun ThemedDrawerTabCard(
                 when {
                     selection != null -> null
                     isVacation -> null
+                    isFeverMuseum -> null
                     isBotanical ->
                         when {
                             selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
@@ -702,6 +745,9 @@ fun ThemedDrawerTabCard(
                             isVacation && selected -> VacationTerracotta
                             isVacation && finished -> VacationLotusJadeBorder
                             isVacation -> VacationGoldDeep
+                            isFeverMuseum && selected -> FeverMuseumGoldLight
+                            isFeverMuseum && finished -> FeverMuseumVerdigris
+                            isFeverMuseum -> FeverMuseumGold
                             else -> accentColor
                         },
                     unselectedTitleWeight = FontWeight.Medium,
@@ -753,6 +799,24 @@ fun ThemedDrawerTabCard(
                                                 finished ->
                                                     VacationLotusJadeBorder.copy(alpha = 0.58f)
                                                 else -> VacationGoldLight
+                                            },
+                                        gap = 2.dp,
+                                    )
+                                isFeverMuseum ->
+                                    Modifier.feverMuseumFrame(
+                                        notchRadius = 6.dp,
+                                        outerColor =
+                                            when {
+                                                selected -> FeverMuseumGoldLight
+                                                finished -> FeverMuseumVerdigrisBorder
+                                                else -> FeverMuseumGold
+                                            },
+                                        innerColor =
+                                            when {
+                                                selected -> FeverMuseumCrimson
+                                                finished ->
+                                                    FeverMuseumVerdigrisBorder.copy(alpha = 0.6f)
+                                                else -> FeverMuseumGoldDeep
                                             },
                                         gap = 2.dp,
                                     )

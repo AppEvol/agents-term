@@ -75,6 +75,11 @@ internal data class BarStyle(
      */
     val vacation: VacationTrim? = null,
     /**
+     * When set, the bar is trimmed with an antique-gold baroque scrollwork frieze and a miniature
+     * staring Renaissance eye over Venetian oxblood velvet. See FeverMuseum.kt.
+     */
+    val feverMuseum: FeverMuseumTrim? = null,
+    /**
      * When set, the bar is trimmed with a stepped neon cyan-to-magenta HUD divider line and micro
      * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
      */
@@ -137,6 +142,18 @@ internal data class VacationTrim(
     val goldLight: Color,
     val lotus: Color,
     val lotusShade: Color,
+)
+
+/**
+ * Ornate tarnished-gold baroque scrollwork frieze with a staring Renaissance eye along an oxblood
+ * velvet bar edge. See FeverMuseum.kt.
+ */
+@Immutable
+internal data class FeverMuseumTrim(
+    val gold: Color,
+    val goldLight: Color,
+    val goldDeep: Color,
+    val iris: Color,
 )
 
 /**
@@ -264,6 +281,17 @@ internal data class VacationTexture(
 )
 
 /**
+ * Moody chiaroscuro dark museum gallery backdrop with faint baroque margin filigree, aged varnish
+ * craquelure, and warm candlelight glow. See FeverMuseum.kt.
+ */
+@Immutable
+internal data class FeverMuseumTexture(
+    val filigree: Color,
+    val craquelure: Color,
+    val candleGlow: Color,
+)
+
+/**
  * Halftone jellyfish visual tokens shared across edge margin strips, the connect hero illustration,
  * and chrome framing. Both [tileRamp] lists run from low intensity (index 0) to high intensity.
  * [numeralFlipAt] is a 0..100 intensity threshold selecting between [numeralOnDarkTile] and
@@ -327,6 +355,9 @@ internal sealed interface Backdrop {
 
     /** Sun-baked ivory plaster with vintage palm/lotus margins and arched resort connect hero. */
     data class Vacation(val texture: VacationTexture) : Backdrop
+
+    /** Chiaroscuro museum gallery walls with baroque filigree and surreal Renaissance paintings. */
+    data class FeverMuseum(val texture: FeverMuseumTexture) : Backdrop
 
     /** Drifting halftone numeral strips and a glowing jellyfish hero. See HalftoneJellyfish.kt. */
     data class HalftoneJellyfish(val texture: HalftoneJellyfishTexture) : Backdrop
@@ -437,6 +468,7 @@ internal data class ChromeStyle(
                 is Backdrop.Snowfall,
                 is Backdrop.Botanical,
                 is Backdrop.Vacation,
+                is Backdrop.FeverMuseum,
                 is Backdrop.HalftoneJellyfish -> true
             }
 }

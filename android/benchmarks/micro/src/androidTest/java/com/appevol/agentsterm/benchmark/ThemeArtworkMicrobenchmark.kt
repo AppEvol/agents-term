@@ -15,8 +15,8 @@ import org.junit.runner.RunWith
  * Measures cold build/bake cost and steady-state redraw cost (latency + allocations) across every
  * procedural mascot and theme artwork pipeline in `:core-ui`:
  * - Inked vector mascots (`Comic`, `Steampunk`)
- * - Offscreen-baked `ImageBitmap` scenes (`Daylight` hero, `Christmas`, `Garden Tea`, & `Vacation`
- *   drawers)
+ * - Offscreen-baked `ImageBitmap` scenes (`Daylight` hero, `Christmas`, `Garden Tea`, `Vacation`, &
+ *   `Fever Museum` drawers)
  * - Unified `RecordedScene` vector scenes (`Cyberpunk`, `Retro Desktop`, `Daylight` isometric,
  *   `Comic` inked drawer)
  */
@@ -100,6 +100,14 @@ class ThemeArtworkMicrobenchmark {
         val target = ThemeArtworkCanvas(DRAWER_WIDTH_PX, DRAWER_HEIGHT_PX, BENCH_DENSITY)
         benchmarkRule.measureRepeated {
             ThemeArtworkBenchmarks.bakeVacationDrawer(target).draw()
+        }
+    }
+
+    @Test
+    fun feverMuseumDrawerBakeBitmap() {
+        val target = ThemeArtworkCanvas(DRAWER_WIDTH_PX, DRAWER_HEIGHT_PX, BENCH_DENSITY)
+        benchmarkRule.measureRepeated {
+            ThemeArtworkBenchmarks.bakeFeverMuseumDrawer(target).draw()
         }
     }
 
