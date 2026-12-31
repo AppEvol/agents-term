@@ -37,11 +37,12 @@ private val IndicatorWidth = 42.dp
 private val IndicatorHeight = 14.dp
 private const val TWO_PI = (2.0 * PI).toFloat()
 private const val LOTUS_COUNT = 3
-private const val LOTUS_PHASE_STEP = 0.28f
+private const val LOTUS_PHASE_STEP = 1f / LOTUS_COUNT
 
-// Tuned so frame 0f shows the center lotus in lush bloom while the flanking blooms gently unfurl.
-private const val LOTUS_INITIAL_PHASE = 0.28f
-private const val RIPPLE_GLINT_HALF_WIDTH_FRAC = 0.26f
+// Tuned so frame 0f shows the center lotus in lush bloom while the flanking blooms are buds.
+private const val LOTUS_INITIAL_PHASE = 1f / LOTUS_COUNT
+private const val RIPPLE_GLINT_HALF_WIDTH_FRAC = 0.24f
+private const val BLOOM_HALO_THRESHOLD = 0.35f
 
 private val PondEmeraldDeep = Color(0xFF114440)
 private val PondEmeraldMid = Color(0xFF1B5E58)
@@ -56,8 +57,8 @@ private val LotusHeartTerracotta = Color(0xFFC85432)
 private val LotusHeartSunlit = Color(0xFFF2BC57)
 
 private val LotusXFracs = floatArrayOf(0.185f, 0.50f, 0.815f)
-private val LotusYFracs = floatArrayOf(0.75f, 0.78f, 0.75f)
-private val LotusScales = floatArrayOf(0.84f, 1.04f, 0.84f)
+private val LotusYFracs = floatArrayOf(0.73f, 0.75f, 0.73f)
+private val LotusScales = floatArrayOf(0.86f, 1.02f, 0.86f)
 private val LotusNotchSigns = floatArrayOf(1f, -1f, -1f)
 private val LotusDrawOrder = intArrayOf(0, 2, 1)
 
@@ -69,6 +70,8 @@ private class LotusGlintSpec(
     val spanX: Float,
     val baseY: Float,
     val ampY: Float,
+    val dotX: FloatArray,
+    val dotY: FloatArray,
 )
 
 private class LotusWaterSpec(
@@ -78,7 +81,9 @@ private class LotusWaterSpec(
     val washSize: Size,
     val washBrush: Brush,
     val rippleStroke: Stroke,
+    val rippleBobAmp: Float,
     val glint: LotusGlintSpec,
+    val dotRadius: Float,
 )
 
 private class LotusPadSpec(
@@ -92,22 +97,21 @@ private class LotusBlossomSpec(
     val innerPetal: Path,
     val outerPetal: Path,
     val petalOutline: Stroke,
+    val bloomAuraBrush: Brush,
+    val bloomAuraRadius: Float,
     val heartRadius: Float,
     val heartHaloRadius: Float,
     val petalSpreadOffset: Float,
-    val bobAmplitude: Float,
 )
 
 private class LotusPondCache(
     val water: LotusWaterSpec,
     val pad: LotusPadSpec,
     val blossom: LotusBlossomSpec,
+    val bobAmplitude: Float,
     val lotusX: FloatArray,
     val lotusY: FloatArray,
     val lotusScale: FloatArray,
-    val glintX: FloatArray,
-    val glintY: FloatArray,
-    val glintRadius: Float,
 )
 
 private fun buildPointedLotusPetal(length: Float, halfWidth: Float): Path =
@@ -212,23 +216,27 @@ private fun Density.buildLotusWaterSpec(width: Float, height: Float): LotusWater
             ),
         rippleStroke =
             Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        rippleBobAmp = 0.42.dp.toPx(),
         glint =
             LotusGlintSpec(
                 arc = glintArc,
                 brush = glintBrush,
                 stroke =
-                    Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                startX = width * 0.12f,
-                spanX = width * 0.76f,
+                    Stroke(width = 0.80.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                startX = width * 0.14f,
+                spanX = width * 0.72f,
                 baseY = height * 0.86f,
                 ampY = height * 0.035f,
+                dotX = floatArrayOf(width * 0.34f, width * 0.66f),
+                dotY = floatArrayOf(height * 0.88f, height * 0.87f),
             ),
+        dotRadius = 0.85.dp.toPx(),
     )
 }
 
 private fun Density.buildLotusPondCache(width: Float, height: Float): LotusPondCache {
-    val padRx = 5.4.dp.toPx().coerceAtMost(width * 0.145f)
-    val padRy = 2.15.dp.toPx().coerceAtMost(height * 0.175f)
+    val padRx = 5.2.dp.toPx().coerceAtMost(width * 0.14f)
+    val padRy = 2.0.dp.toPx().coerceAtMost(height * 0.165f)
     val padHighlight =
         Path().apply {
             addOval(
@@ -240,7 +248,9 @@ private fun Density.buildLotusPondCache(width: Float, height: Float): LotusPondC
                 ),
             )
         }
-    val petalHeight = 6.7.dp.toPx().coerceAtMost(height * 0.54f)
+    val petalHeight = 6.3.dp.toPx().coerceAtMost(height * 0.51f)
+    val auraRadius = petalHeight * 0.95f
+    val auraCenter = Offset(0f, -petalHeight * 0.42f)
     return LotusPondCache(
         water = buildLotusWaterSpec(width, height),
         pad =
@@ -257,42 +267,64 @@ private fun Density.buildLotusPondCache(width: Float, height: Float): LotusPondC
                 outerPetal = buildPointedLotusPetal(petalHeight * 0.80f, petalHeight * 0.24f),
                 petalOutline =
                     Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                heartRadius = (petalHeight * 0.17f).coerceAtLeast(1.dp.toPx()),
-                heartHaloRadius = (petalHeight * 0.30f).coerceAtLeast(1.5.dp.toPx()),
+                bloomAuraBrush =
+                    Brush.radialGradient(
+                        0f to LotusHeartSunlit.copy(alpha = 0.46f),
+                        0.55f to LotusGoldSoft.copy(alpha = 0.18f),
+                        1f to Color.Transparent,
+                        center = auraCenter,
+                        radius = auraRadius.coerceAtLeast(1f),
+                    ),
+                bloomAuraRadius = auraRadius,
+                heartRadius = (petalHeight * 0.18f).coerceAtLeast(1.dp.toPx()),
+                heartHaloRadius = (petalHeight * 0.34f).coerceAtLeast(1.6.dp.toPx()),
                 petalSpreadOffset = petalHeight * 0.06f,
-                bobAmplitude = 0.65.dp.toPx(),
             ),
+        bobAmplitude = 1.10.dp.toPx(),
         lotusX = FloatArray(LOTUS_COUNT) { i -> width * LotusXFracs[i] },
         lotusY = FloatArray(LOTUS_COUNT) { i -> height * LotusYFracs[i] },
         lotusScale = LotusScales,
-        glintX = floatArrayOf(width * 0.34f, width * 0.66f),
-        glintY = floatArrayOf(height * 0.88f, height * 0.87f),
-        glintRadius = 0.85.dp.toPx(),
     )
 }
 
 private fun DrawScope.drawWaterRipples(cache: LotusPondCache, phase: Float) {
     val water = cache.water
     val glint = water.glint
+    val waveY = sin(phase * TWO_PI) * water.rippleBobAmp
     drawOval(brush = water.washBrush, topLeft = water.washTopLeft, size = water.washSize)
-    drawPath(water.primaryRipple, PondRippleTeal.copy(alpha = 0.72f), style = water.rippleStroke)
-    drawPath(water.secondaryRipple, PondEmeraldMid.copy(alpha = 0.45f), style = water.rippleStroke)
-
-    // Sunlit antique-gold ripple gleam sweeping smoothly along the water line.
-    val sweepT = (phase + 0.18f) % 1f
-    val glintCenterX = glint.startX + sweepT * glint.spanX
-    val glintCenterY = glint.baseY + sin(sweepT * TWO_PI) * glint.ampY
-    withTransform({ translate(left = glintCenterX, top = glintCenterY) }) {
-        drawPath(glint.arc, glint.brush, style = glint.stroke)
+    withTransform({ translate(top = waveY) }) {
+        drawPath(
+            water.primaryRipple,
+            PondRippleTeal.copy(alpha = 0.72f),
+            style = water.rippleStroke,
+        )
+    }
+    withTransform({ translate(top = -waveY * 0.8f) }) {
+        drawPath(
+            water.secondaryRipple,
+            PondEmeraldMid.copy(alpha = 0.45f),
+            style = water.rippleStroke,
+        )
     }
 
-    for (i in cache.glintX.indices) {
-        val shimmer = 0.5f + 0.5f * cos((phase - 0.16f - i * 0.42f) * TWO_PI)
+    // Sunlit antique-gold ripple gleam with a smooth sine fade so wrap-around never pops.
+    val sweepT = (phase + 0.18f) % 1f
+    val glintEnvelope = sin(sweepT * PI.toFloat()).coerceIn(0f, 1f)
+    if (glintEnvelope > 0.02f) {
+        val glintCenterX = glint.startX + sweepT * glint.spanX
+        val glintCenterY = glint.baseY + waveY + sin(sweepT * TWO_PI) * glint.ampY
+        withTransform({ translate(left = glintCenterX, top = glintCenterY) }) {
+            drawPath(glint.arc, glint.brush, alpha = glintEnvelope, style = glint.stroke)
+        }
+    }
+
+    for (i in glint.dotX.indices) {
+        val shimmer = 0.5f + 0.5f * cos((phase - 0.16f - i * 0.45f) * TWO_PI)
         drawCircle(
             color = LotusGoldSoft,
-            radius = cache.glintRadius * (0.55f + 0.55f * shimmer),
-            center = Offset(cache.glintX[i], cache.glintY[i]),
-            alpha = 0.25f + 0.65f * shimmer,
+            radius = water.dotRadius * (0.45f + 0.75f * shimmer),
+            center = Offset(glint.dotX[i], glint.dotY[i] + waveY * 0.6f),
+            alpha = 0.15f + 0.80f * shimmer,
         )
     }
 }
@@ -316,16 +348,25 @@ private fun DrawScope.drawLotusPetal(
 }
 
 private fun DrawScope.drawLotusBlossom(blossom: LotusBlossomSpec, bloom: Float) {
-    val outerAngle = 54f + 16f * bloom
-    val innerAngle = 25f + 10f * bloom
-    val petalLiftScale = 0.90f + 0.14f * bloom
-    val outerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.45f + 0.45f * bloom)
-    val innerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.72f + 0.25f * bloom)
-    val off = blossom.petalSpreadOffset
+    if (bloom > BLOOM_HALO_THRESHOLD) {
+        val auraAlpha = (bloom - BLOOM_HALO_THRESHOLD) / (1f - BLOOM_HALO_THRESHOLD)
+        drawCircle(
+            brush = blossom.bloomAuraBrush,
+            radius = blossom.bloomAuraRadius,
+            center = Offset(0f, -blossom.bloomAuraRadius * 0.44f),
+            alpha = auraAlpha,
+        )
+    }
+    val outerAngle = 28f + 42f * bloom
+    val innerAngle = 14f + 22f * bloom
+    val petalLiftScale = 0.84f + 0.22f * bloom
+    val outerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.25f + 0.70f * bloom)
+    val innerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.55f + 0.45f * bloom)
+    val off = blossom.petalSpreadOffset * (0.65f + 0.45f * bloom)
     val outline = blossom.petalOutline
 
-    drawLotusPetal(blossom.outerPetal, -off * 1.4f, -outerAngle, 0.96f, outerFill, outline)
-    drawLotusPetal(blossom.outerPetal, off * 1.4f, outerAngle, 0.96f, outerFill, outline)
+    drawLotusPetal(blossom.outerPetal, -off * 1.4f, -outerAngle, 0.94f, outerFill, outline)
+    drawLotusPetal(blossom.outerPetal, off * 1.4f, outerAngle, 0.94f, outerFill, outline)
     drawLotusPetal(blossom.innerPetal, -off * 0.7f, -innerAngle, petalLiftScale, innerFill, outline)
     drawLotusPetal(blossom.innerPetal, off * 0.7f, innerAngle, petalLiftScale, innerFill, outline)
     drawLotusPetal(blossom.centerPetal, 0f, 0f, petalLiftScale, LotusPetalIvory, outline)
@@ -333,13 +374,13 @@ private fun DrawScope.drawLotusBlossom(blossom: LotusBlossomSpec, bloom: Float) 
     val heartCenter = Offset(0f, -blossom.heartRadius * 1.45f)
     drawCircle(
         color = LotusHeartSunlit,
-        radius = blossom.heartHaloRadius * (0.78f + 0.30f * bloom),
+        radius = blossom.heartHaloRadius * (0.62f + 0.56f * bloom),
         center = heartCenter,
-        alpha = 0.30f + 0.45f * bloom,
+        alpha = 0.16f + 0.68f * bloom,
     )
     drawCircle(
-        color = lerp(LotusHeartTerracotta, LotusHeartSunlit, 0.25f + 0.45f * bloom),
-        radius = blossom.heartRadius * (0.85f + 0.22f * bloom),
+        color = lerp(LotusHeartTerracotta, LotusHeartSunlit, 0.18f + 0.58f * bloom),
+        radius = blossom.heartRadius * (0.72f + 0.40f * bloom),
         center = heartCenter,
     )
 }
@@ -352,23 +393,29 @@ private fun DrawScope.drawSingleLotus(
 ) {
     val cx = cache.lotusX[index]
     val cy = cache.lotusY[index] + bobY
-    val scale = cache.lotusScale[index]
+    val baseScale = cache.lotusScale[index]
+    val padScale = baseScale * (0.94f + 0.10f * bloom)
+    val blossomScale = baseScale * (0.64f + 0.44f * bloom)
     val pad = cache.pad
 
     // Lily pad beneath the blossom.
     withTransform({
         translate(cx, cy)
-        scale(scaleX = scale * LotusNotchSigns[index], scaleY = scale, pivot = Offset.Zero)
+        scale(scaleX = padScale * LotusNotchSigns[index], scaleY = padScale, pivot = Offset.Zero)
     }) {
         drawPath(pad.padPath, PondEmeraldDeep)
-        drawPath(pad.padHighlightPath, PondJadeHighlight.copy(alpha = 0.55f))
-        drawPath(pad.padPath, LotusGoldRich.copy(alpha = 0.62f), style = pad.rimStroke)
+        drawPath(pad.padHighlightPath, PondJadeHighlight.copy(alpha = 0.42f + 0.30f * bloom))
+        drawPath(
+            pad.padPath,
+            LotusGoldRich.copy(alpha = 0.48f + 0.32f * bloom),
+            style = pad.rimStroke,
+        )
     }
 
-    // Blooming white lotus petals unfurling smoothly with `bloom` (0f..1f).
+    // Blooming white lotus petals unfurling smoothly from a compact bud into full sunlit bloom.
     withTransform({
-        translate(cx, cy - 0.35f * scale)
-        scale(scale, scale, Offset.Zero)
+        translate(cx, cy - 0.35f * baseScale)
+        scale(blossomScale, blossomScale, Offset.Zero)
     }) {
         drawLotusBlossom(cache.blossom, bloom)
     }
@@ -381,7 +428,7 @@ private fun DrawScope.drawLotusPond(cache: LotusPondCache, rawPhase: Float) {
     for (idx in LotusDrawOrder) {
         val waveAngle = (phase + LOTUS_INITIAL_PHASE - idx * LOTUS_PHASE_STEP) * TWO_PI
         val bloom = 0.5f + 0.5f * cos(waveAngle)
-        val bobY = -sin(waveAngle) * cache.blossom.bobAmplitude
+        val bobY = -(bloom - 0.5f) * 2f * cache.bobAmplitude
         drawSingleLotus(cache, idx, bloom, bobY)
     }
 }
