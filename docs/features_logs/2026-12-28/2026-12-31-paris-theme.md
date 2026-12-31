@@ -1,4 +1,4 @@
-# Paris Theme
+# Paris Theme ([PR #594](https://github.com/AppEvol/agents-term/pull/594))
 
 - Added the **Paris** light app theme (`AppThemeId.PARIS`, `paris`), inspired by Haussmann limestone architecture, classic Parisian *Plaque de Rue* enamel street signs, Left Bank café bordeaux-rouge awnings, Seine *bouquiniste* green bookstalls, and brushed champagne brass trim, paired with a matching limestone editorial ANSI terminal palette.
 - Added procedural Compose Canvas artwork for the Connect hero (arched wrought-iron Parisian balcony overlooking the Eiffel Tower, blue-gray zinc mansard rooftops, striped bordeaux café awning, and glowing streetlamp), twilight Eiffel Tower drawer header band, Seine river & Pont Alexandre III drawer whitespace scene with *bouquiniste* stalls, and a sparkling Eiffel Tower (*scintillement* + twin lighthouse beacon) working indicator, along with expected design targets in `expected_golden_themes/paris/` and 15 Roborazzi Chrome goldens.
