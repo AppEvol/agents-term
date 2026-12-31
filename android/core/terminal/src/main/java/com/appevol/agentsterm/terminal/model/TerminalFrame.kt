@@ -765,6 +765,36 @@ data class TerminalThemePalette(
                     ),
             )
 
+        /**
+         * Moody chiaroscuro Renaissance gallery terminal: smoked umber canvas, warm parchment ink,
+         * antique gold, Venetian vermilion, copper verdigris, and Byzantine ultramarine.
+         */
+        val FeverMuseum =
+            TerminalThemePalette(
+                foregroundRgb = 0xF5E9D3,
+                backgroundRgb = 0x15110E,
+                cursorRgb = 0xD8A94F,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x221B17,
+                        0xE06250,
+                        0x72B380,
+                        0xE5B24C,
+                        0x7CA4E6,
+                        0xC68CB8,
+                        0x6FB5B0,
+                        0xD9C7AE,
+                        0x6E5B49,
+                        0xF08370,
+                        0x8FD19C,
+                        0xF2C872,
+                        0x9BBDF2,
+                        0xDCA7D0,
+                        0x8FD4CE,
+                        0xFAF0DC,
+                    ),
+            )
+
         /** Abyssal indigo and wisteria dark terminal inspired by halftone-nature-theme (MIT). */
         val HalftoneJellyfishDark =
             TerminalThemePalette(

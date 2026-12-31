@@ -155,6 +155,7 @@ private fun MaterialThemedButton(
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
+    val isFeverMuseum = backdrop is Backdrop.FeverMuseum
     val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val effectiveShape =
@@ -237,6 +238,18 @@ private fun MaterialThemedButton(
                     disabledContainerColor = VacationSandDeep,
                     disabledContentColor = VacationInkFaint,
                 )
+            isFeverMuseum && !isDefault ->
+                ButtonDefaults.buttonColors(
+                    containerColor = FeverMuseumCrimsonContainer,
+                    contentColor = FeverMuseumParchment,
+                    disabledContainerColor = FeverMuseumSurfaceContainer,
+                    disabledContentColor = FeverMuseumParchmentFaint,
+                )
+            isFeverMuseum ->
+                ButtonDefaults.buttonColors(
+                    disabledContainerColor = FeverMuseumSurfaceContainer,
+                    disabledContentColor = FeverMuseumParchmentFaint,
+                )
             isPlain -> plainButtonColors()
             else -> colors
         }
@@ -256,6 +269,11 @@ private fun MaterialThemedButton(
             isCodeRain && !enabled -> BorderStroke(1.dp, Hacking90sOutlineVariant)
             isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
             isVacation && !enabled -> BorderStroke(1.dp, VacationOutlineVariant)
+            isFeverMuseum ->
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (enabled) FeverMuseumGold else FeverMuseumOutlineVariant,
+                )
             isPlain && !enabled -> plainDisabledBorder()
             halftone != null ->
                 BorderStroke(
@@ -297,10 +315,12 @@ private fun BrushButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
+    val isFeverMuseum = AppTheme.chrome.backdrop is Backdrop.FeverMuseum
+    val effectiveShape = if (isFeverMuseum) FeverMuseumNotchedShape(5.dp) else shape
     Row(
         modifier =
             modifier
-                .clip(shape)
+                .clip(effectiveShape)
                 .background(style.brush)
                 .then(
                     when {
@@ -310,7 +330,16 @@ private fun BrushButton(
                                 innerColor = VacationGoldLight.copy(alpha = 0.85f),
                                 inset = 2.dp,
                             )
-                        style.border != null -> Modifier.border(1.25.dp, style.border, shape)
+                        isFeverMuseum ->
+                            Modifier.feverMuseumFrame(
+                                notchRadius = 5.dp,
+                                outerColor = FeverMuseumGoldLight,
+                                innerColor = FeverMuseumGoldDeep,
+                                gap = 1.8.dp,
+                                baroqueCorners = false,
+                            )
+                        style.border != null ->
+                            Modifier.border(1.25.dp, style.border, effectiveShape)
                         else -> Modifier
                     },
                 )
@@ -364,29 +393,41 @@ fun ThemedOutlinedButton(
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isCodeRain = backdrop is Backdrop.CodeRain
             val isVacation = backdrop is Backdrop.Vacation
+            val isFeverMuseum = backdrop is Backdrop.FeverMuseum
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             val effectiveShape =
                 when {
                     isCyber && shape == ButtonDefaults.outlinedShape -> CutCornerShape(8.dp)
                     isCodeRain && shape == ButtonDefaults.outlinedShape -> themedCorner(6.dp)
+                    isFeverMuseum && shape == ButtonDefaults.outlinedShape ->
+                        FeverMuseumNotchedShape(5.dp)
                     halftone != null && shape == ButtonDefaults.outlinedShape -> themedCorner(8.dp)
                     else -> shape
                 }
             val usesDefaultBorder = border == ButtonDefaults.outlinedButtonBorder(enabled)
             val useVacationDoubleRim = isVacation && enabled && usesDefaultBorder
             val effectiveColors =
-                if (isVacation && colors == ButtonDefaults.outlinedButtonColors()) {
-                    ButtonDefaults.outlinedButtonColors(
-                        containerColor = VacationAlabasterLowest,
-                        contentColor = VacationGoldDeep,
-                    )
-                } else {
-                    colors
+                when {
+                    isVacation && colors == ButtonDefaults.outlinedButtonColors() ->
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = VacationAlabasterLowest,
+                            contentColor = VacationGoldDeep,
+                        )
+                    isFeverMuseum && colors == ButtonDefaults.outlinedButtonColors() ->
+                        ButtonDefaults.outlinedButtonColors(
+                            containerColor = FeverMuseumSurfaceContainer,
+                            contentColor = FeverMuseumParchment,
+                            disabledContentColor = FeverMuseumParchmentFaint,
+                        )
+                    else -> colors
                 }
             val effectiveBorder =
                 when {
                     useVacationDoubleRim -> null
+                    isFeverMuseum && enabled && usesDefaultBorder -> null
                     isVacation && usesDefaultBorder -> BorderStroke(1.dp, VacationOutlineVariant)
+                    isFeverMuseum && usesDefaultBorder ->
+                        BorderStroke(1.dp, FeverMuseumOutlineVariant)
                     isCyber && usesDefaultBorder ->
                         BorderStroke(
                             width = if (enabled) 1.25.dp else 1.dp,
@@ -412,7 +453,18 @@ fun ThemedOutlinedButton(
             } else {
                 OutlinedButton(
                     onClick,
-                    modifier = modifier,
+                    modifier =
+                        if (isFeverMuseum && enabled && usesDefaultBorder) {
+                            modifier.feverMuseumFrame(
+                                notchRadius = 5.dp,
+                                outerColor = FeverMuseumGold,
+                                innerColor = FeverMuseumGoldDeep,
+                                gap = 1.8.dp,
+                                baroqueCorners = false,
+                            )
+                        } else {
+                            modifier
+                        },
                     enabled,
                     effectiveShape,
                     effectiveColors,
@@ -501,6 +553,10 @@ fun ThemedTextButton(
                         ButtonDefaults.textButtonColors(contentColor = VacationTerracottaText)
                     backdrop is Backdrop.Vacation ->
                         ButtonDefaults.textButtonColors(contentColor = VacationEmerald)
+                    backdrop is Backdrop.FeverMuseum && isDefault ->
+                        ButtonDefaults.textButtonColors(contentColor = FeverMuseumGoldLight)
+                    backdrop is Backdrop.FeverMuseum ->
+                        ButtonDefaults.textButtonColors(contentColor = FeverMuseumGold)
                     backdrop is Backdrop.CodeRain && isDefault ->
                         ButtonDefaults.textButtonColors(contentColor = Hacking90sGreen)
                     backdrop is Backdrop.CodeRain ->
@@ -645,6 +701,32 @@ private fun MaterialThemedFilterChip(
                         borderColor = VacationEmerald,
                         selectedBorderColor = VacationTerracotta,
                         borderWidth = 1.25.dp,
+                        selectedBorderWidth = 1.25.dp,
+                    ),
+            )
+        is Backdrop.FeverMuseum ->
+            FilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                leadingIcon = leadingIcon,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = FeverMuseumSurfaceContainer,
+                        labelColor = FeverMuseumParchmentMuted,
+                        iconColor = FeverMuseumGold,
+                        selectedContainerColor = FeverMuseumCrimson,
+                        selectedLabelColor = FeverMuseumOnCrimson,
+                        selectedLeadingIconColor = FeverMuseumGoldLight,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = FeverMuseumGoldHairline,
+                        selectedBorderColor = FeverMuseumGoldLight,
+                        borderWidth = 1.dp,
                         selectedBorderWidth = 1.25.dp,
                     ),
             )
@@ -799,9 +881,15 @@ private fun FilledActionButton(
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
+    val isFeverMuseum = backdrop is Backdrop.FeverMuseum
     val isPlain = backdrop is Backdrop.Plain
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
-    val shape = if (isCyber) CutCornerShape(corner) else RoundedCornerShape(corner)
+    val shape =
+        when {
+            isCyber -> CutCornerShape(corner)
+            isFeverMuseum -> FeverMuseumNotchedShape(5.dp)
+            else -> RoundedCornerShape(corner)
+        }
     val colors =
         when {
             isCodeRain ->
@@ -839,6 +927,13 @@ private fun FilledActionButton(
                     disabledContainerColor = VacationSandDeep,
                     disabledContentColor = VacationInkFaint,
                 )
+            isFeverMuseum ->
+                ButtonDefaults.buttonColors(
+                    containerColor = style.fill,
+                    contentColor = style.content,
+                    disabledContainerColor = FeverMuseumSurfaceContainer,
+                    disabledContentColor = FeverMuseumParchmentFaint,
+                )
             isPlain -> plainButtonColors(style.fill, style.content)
             halftone != null ->
                 ButtonDefaults.buttonColors(
@@ -861,6 +956,7 @@ private fun FilledActionButton(
                 isSnowfall && !enabled -> BorderStroke(1.dp, ChristmasOutlineVariant)
                 isBotanical && !enabled -> BorderStroke(1.dp, GardenTeaOutlineVariant)
                 isVacation && !enabled -> BorderStroke(1.dp, VacationOutlineVariant)
+                isFeverMuseum && !enabled -> BorderStroke(1.dp, FeverMuseumOutlineVariant)
                 isPlain && !enabled -> plainDisabledBorder()
                 halftone != null && !enabled -> BorderStroke(1.dp, halftone.border)
                 else -> null
@@ -937,16 +1033,19 @@ fun ThemedSwitch(
     when (val panels = AppTheme.chrome.panels) {
         is PanelStyle.Inked -> InkedSwitch(checked, onCheckedChange, modifier, enabled, panels.inks)
         PanelStyle.Material ->
-            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
-                CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
-            } else {
-                Switch(
-                    checked,
-                    onCheckedChange,
-                    modifier,
-                    enabled = enabled,
-                    colors = materialSwitchColors(),
-                )
+            when (AppTheme.chrome.backdrop) {
+                is Backdrop.CyberCircuit ->
+                    CyberpunkSwitch(checked, onCheckedChange, modifier, enabled)
+                is Backdrop.FeverMuseum ->
+                    FeverMuseumSwitch(checked, onCheckedChange, modifier, enabled)
+                else ->
+                    Switch(
+                        checked,
+                        onCheckedChange,
+                        modifier,
+                        enabled = enabled,
+                        colors = materialSwitchColors(),
+                    )
             }
         PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)
     }
@@ -957,23 +1056,24 @@ fun ThemedSwitch(
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material ->
-            if (AppTheme.chrome.backdrop is Backdrop.CyberCircuit) {
-                CyberpunkRadioIndicator(selected, modifier)
-            } else {
-                RadioButton(
-                    selected = selected,
-                    onClick = null,
-                    modifier = modifier,
-                    colors =
-                        if (AppTheme.chrome.backdrop is Backdrop.Vacation) {
-                            RadioButtonDefaults.colors(
-                                selectedColor = VacationEmeraldBarBottom,
-                                unselectedColor = VacationGold,
-                            )
-                        } else {
-                            RadioButtonDefaults.colors()
-                        },
-                )
+            when (AppTheme.chrome.backdrop) {
+                is Backdrop.CyberCircuit -> CyberpunkRadioIndicator(selected, modifier)
+                is Backdrop.FeverMuseum -> FeverMuseumRadioIndicator(selected, modifier)
+                else ->
+                    RadioButton(
+                        selected = selected,
+                        onClick = null,
+                        modifier = modifier,
+                        colors =
+                            if (AppTheme.chrome.backdrop is Backdrop.Vacation) {
+                                RadioButtonDefaults.colors(
+                                    selectedColor = VacationEmeraldBarBottom,
+                                    unselectedColor = VacationGold,
+                                )
+                            } else {
+                                RadioButtonDefaults.colors()
+                            },
+                    )
             }
         is PanelStyle.Inked -> InkedRadioIndicator(selected, modifier, panels.inks)
         PanelStyle.Retro -> RetroRadioIndicator(selected, modifier)
@@ -1350,6 +1450,7 @@ private fun effectiveFieldShape(shape: Shape): Shape {
     return when (AppTheme.chrome.backdrop) {
         is Backdrop.CyberCircuit -> CutCornerShape(8.dp)
         is Backdrop.CodeRain -> themedCorner(6.dp)
+        is Backdrop.FeverMuseum -> FeverMuseumNotchedShape(5.dp)
         is Backdrop.HalftoneJellyfish -> themedCorner(8.dp)
         is Backdrop.Paper,
         is Backdrop.Gearwork -> ComicButtonShape
@@ -1556,6 +1657,20 @@ private fun outlinedTextFieldColors(): TextFieldColors? =
                         errorLabelColor = VacationDanger,
                         errorSupportingTextColor = VacationDanger,
                     )
+                is Backdrop.FeverMuseum ->
+                    OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = FeverMuseumSurfaceContainer,
+                        unfocusedContainerColor = FeverMuseumSurfaceContainer,
+                        errorContainerColor = FeverMuseumErrorFieldContainer,
+                        disabledContainerColor = FeverMuseumSurfaceLow,
+                        focusedBorderColor = FeverMuseumGoldLight,
+                        unfocusedBorderColor = FeverMuseumGold,
+                        errorBorderColor = FeverMuseumScarlet,
+                        focusedLabelColor = FeverMuseumGoldLight,
+                        unfocusedLabelColor = FeverMuseumParchmentMuted,
+                        errorLabelColor = FeverMuseumScarlet,
+                        errorSupportingTextColor = FeverMuseumScarlet,
+                    )
                 is Backdrop.CodeRain ->
                     OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = Hacking90sSurfaceContainer,
@@ -1666,27 +1781,47 @@ fun ThemedSegmentedBar(
         }
         PanelStyle.Material -> {
             val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
+            val isFeverMuseum = AppTheme.chrome.backdrop is Backdrop.FeverMuseum
             val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
+            val barShape = if (isFeverMuseum) FeverMuseumNotchedShape(6.dp) else themedCorner(16.dp)
             Surface(
-                shape = themedCorner(16.dp),
+                shape = barShape,
                 color =
                     when {
                         isVacation -> VacationAlabaster
+                        isFeverMuseum -> FeverMuseumSurfaceContainer
                         halftone != null -> halftone.elevatedSurface
                         // A sunken trough, in which the selected tab is the raised white piece.
                         isDaylight -> MaterialTheme.colorScheme.surfaceContainerHigh
                         else -> MaterialTheme.colorScheme.surfaceContainer
                     },
                 border =
-                    BorderStroke(
-                        1.dp,
-                        when {
-                            isVacation -> VacationGoldHairline
-                            halftone != null -> halftone.border
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        },
-                    ),
-                modifier = modifier.fillMaxWidth(),
+                    if (isFeverMuseum) {
+                        null
+                    } else {
+                        BorderStroke(
+                            1.dp,
+                            when {
+                                isVacation -> VacationGoldHairline
+                                halftone != null -> halftone.border
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            },
+                        )
+                    },
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isFeverMuseum) {
+                                Modifier.feverMuseumFrame(
+                                    notchRadius = 6.dp,
+                                    gap = 2.dp,
+                                    baroqueCorners = false,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(PaddingValues(4.dp)),
@@ -1711,6 +1846,7 @@ fun ThemedSegmentedTab(
     val backdrop = AppTheme.chrome.backdrop
     val isCyber = backdrop is Backdrop.CyberCircuit
     val isVacation = backdrop is Backdrop.Vacation
+    val isFeverMuseum = backdrop is Backdrop.FeverMuseum
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val cyberAction =
         if (isCyber && selected) AppTheme.chrome.primaryAction as? PrimaryActionStyle.Brushed
@@ -1722,6 +1858,7 @@ fun ThemedSegmentedTab(
             cyberAction != null -> cyberAction.content
             halftone != null && selected -> halftone.selectedChipContent
             isVacation && selected -> VacationOnTerracottaBlush
+            isFeverMuseum && selected -> FeverMuseumOnCrimson
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
@@ -1729,7 +1866,8 @@ fun ThemedSegmentedTab(
         when (panels) {
             PanelStyle.Retro -> RectangleShape
             PanelStyle.Material,
-            is PanelStyle.Inked -> themedCorner(12.dp)
+            is PanelStyle.Inked ->
+                if (isFeverMuseum) FeverMuseumNotchedShape(4.dp) else themedCorner(12.dp)
         }
     Surface(
         shape = shape,
@@ -1741,6 +1879,7 @@ fun ThemedSegmentedTab(
                 cyberAction != null -> Color.Transparent
                 halftone != null && selected -> halftone.selectedChipBg
                 isVacation && selected -> VacationTerracottaBlush
+                isFeverMuseum && selected -> FeverMuseumCrimson
                 isDaylight && selected -> Color.White
                 selected -> MaterialTheme.colorScheme.primaryContainer
                 else -> Color.Transparent
@@ -1751,6 +1890,7 @@ fun ThemedSegmentedTab(
                 cyberAction != null -> BorderStroke(1.25.dp, CyberpunkActionEdge)
                 halftone != null && selected -> BorderStroke(1.dp, halftone.borderStrong)
                 isVacation && selected -> BorderStroke(1.25.dp, VacationTerracotta)
+                isFeverMuseum && selected -> BorderStroke(1.25.dp, FeverMuseumGoldLight)
                 AppTheme.chrome.isPlain && selected ->
                     BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                 else -> null

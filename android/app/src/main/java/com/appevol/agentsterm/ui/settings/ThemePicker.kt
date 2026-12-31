@@ -76,6 +76,7 @@ private fun AppThemeId.nameRes(): Int =
         AppThemeId.CHRISTMAS -> R.string.theme_christmas_name
         AppThemeId.GARDEN_TEA -> R.string.theme_garden_tea_name
         AppThemeId.VACATION -> R.string.theme_vacation_name
+        AppThemeId.FEVER_MUSEUM -> R.string.theme_fever_museum_name
         AppThemeId.HALFTONE_JELLYFISH_DARK -> R.string.theme_halftone_jellyfish_dark_name
         AppThemeId.HALFTONE_JELLYFISH_LIGHT -> R.string.theme_halftone_jellyfish_light_name
         AppThemeId.SYSTEM -> R.string.theme_system_name
@@ -94,6 +95,7 @@ private fun AppThemeId.descriptionRes(): Int =
         AppThemeId.CHRISTMAS -> R.string.theme_christmas_description
         AppThemeId.GARDEN_TEA -> R.string.theme_garden_tea_description
         AppThemeId.VACATION -> R.string.theme_vacation_description
+        AppThemeId.FEVER_MUSEUM -> R.string.theme_fever_museum_description
         AppThemeId.HALFTONE_JELLYFISH_DARK -> R.string.theme_halftone_jellyfish_dark_description
         AppThemeId.HALFTONE_JELLYFISH_LIGHT -> R.string.theme_halftone_jellyfish_light_description
         AppThemeId.SYSTEM -> R.string.theme_system_description

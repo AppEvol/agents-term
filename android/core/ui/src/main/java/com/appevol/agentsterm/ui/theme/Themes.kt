@@ -366,6 +366,42 @@ private val VacationColors =
         onError = VacationAlabasterLowest,
     )
 
+// Moody chiaroscuro Renaissance gallery: smoked umber walls, matte walnut frames, antique gold
+// leaf primary, Venetian crimson-velvet containers, copper verdigris, and candlelit parchment ink.
+private val FeverMuseumColors =
+    darkColorScheme(
+        primary = FeverMuseumGold,
+        onPrimary = FeverMuseumOnGold,
+        primaryContainer = FeverMuseumCrimsonContainer,
+        onPrimaryContainer = FeverMuseumOnCrimsonContainer,
+        inversePrimary = FeverMuseumCrimson,
+        secondary = FeverMuseumVermilion,
+        onSecondary = FeverMuseumOnGold,
+        secondaryContainer = FeverMuseumPlaqueBg,
+        onSecondaryContainer = FeverMuseumPlaqueText,
+        tertiary = FeverMuseumVerdigris,
+        onTertiary = FeverMuseumOnGold,
+        background = FeverMuseumObsidian,
+        onBackground = FeverMuseumParchment,
+        surface = FeverMuseumSurface,
+        onSurface = FeverMuseumParchment,
+        surfaceVariant = FeverMuseumSurfaceContainerHigh,
+        onSurfaceVariant = FeverMuseumParchmentMuted,
+        inverseSurface = FeverMuseumInverseSurface,
+        inverseOnSurface = FeverMuseumInverseOnSurface,
+        surfaceBright = FeverMuseumSurfaceContainerHighest,
+        surfaceDim = FeverMuseumObsidian,
+        surfaceContainerLowest = FeverMuseumSurfaceLowest,
+        surfaceContainerLow = FeverMuseumSurfaceLow,
+        surfaceContainer = FeverMuseumSurfaceContainer,
+        surfaceContainerHigh = FeverMuseumSurfaceContainerHigh,
+        surfaceContainerHighest = FeverMuseumSurfaceContainerHighest,
+        outline = FeverMuseumOutline,
+        outlineVariant = FeverMuseumOutlineVariant,
+        error = FeverMuseumScarlet,
+        onError = FeverMuseumOnGold,
+    )
+
 // Abyssal indigo and wisteria inspired by artem-kaseka/halftone-nature-theme (MIT).
 private val HalftoneJellyfishDarkColors =
     darkColorScheme(
@@ -558,6 +594,28 @@ private val VacationTitleBarSemantic =
         danger = VacationBarDanger,
         accent = VacationBarAccent,
         idle = VacationOnEmeraldMuted,
+    )
+
+private val FeverMuseumSemantic =
+    SemanticColors(
+        info = FeverMuseumUltramarine,
+        success = FeverMuseumVerdigris,
+        warning = FeverMuseumOchre,
+        onWarning = FeverMuseumOnGold,
+        danger = FeverMuseumScarlet,
+        accent = FeverMuseumMulberry,
+        idle = FeverMuseumParchmentFaint,
+    )
+
+private val FeverMuseumTitleBarSemantic =
+    SemanticColors(
+        info = FeverMuseumBarInfo,
+        success = FeverMuseumBarSuccess,
+        warning = FeverMuseumBarWarning,
+        onWarning = FeverMuseumOnGold,
+        danger = FeverMuseumBarDanger,
+        accent = FeverMuseumBarAccent,
+        idle = FeverMuseumOnOxbloodMuted,
     )
 
 private val HalftoneJellyfishDarkSemantic =
@@ -1304,6 +1362,70 @@ internal val VacationTheme =
         terminalPalette = TerminalThemePalette.Vacation,
     )
 
+private val FeverMuseumFlatChrome =
+    flatChrome(FeverMuseumColors, FeverMuseumSemantic, isDark = true)
+
+internal val FeverMuseumTheme =
+    AppThemeSpec(
+        id = AppThemeId.FEVER_MUSEUM,
+        isDark = true,
+        colorScheme = FeverMuseumColors,
+        colors = FeverMuseumSemantic,
+        chrome =
+            FeverMuseumFlatChrome.copy(
+                titleBar =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(FeverMuseumOxbloodTop, FeverMuseumOxbloodBottom),
+                            ),
+                        content = FeverMuseumOnOxblood,
+                        mutedContent = FeverMuseumOnOxbloodMuted,
+                        semantic = FeverMuseumTitleBarSemantic,
+                        feverMuseum =
+                            FeverMuseumTrim(
+                                gold = FeverMuseumGold,
+                                goldLight = FeverMuseumGoldLight,
+                                goldDeep = FeverMuseumGoldDeep,
+                                iris = FeverMuseumVerdigris,
+                            ),
+                    ),
+                panelHeader =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(FeverMuseumOxbloodTop, FeverMuseumOxbloodBottom),
+                            ),
+                        content = FeverMuseumOnOxblood,
+                        mutedContent = FeverMuseumOnOxbloodMuted,
+                        semantic = FeverMuseumTitleBarSemantic,
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.verticalGradient(
+                                listOf(FeverMuseumCrimson, FeverMuseumCrimsonDeep),
+                            ),
+                        content = FeverMuseumOnCrimson,
+                        fill = FeverMuseumCrimson,
+                        border = FeverMuseumGold,
+                    ),
+                lightStatusBarIcons = true,
+                backdrop =
+                    Backdrop.FeverMuseum(
+                        FeverMuseumTexture(
+                            filigree = FeverMuseumFiligree,
+                            craquelure = FeverMuseumCraquelure,
+                            candleGlow = FeverMuseumCandleGlow,
+                        ),
+                    ),
+            ),
+        typography = GardenTeaTypography,
+        shapes = RoundedShapes,
+        fonts = FontStyle.SERIF,
+        terminalPalette = TerminalThemePalette.FeverMuseum,
+    )
+
 private val HalftoneJellyfishDarkFlatChrome =
     flatChrome(HalftoneJellyfishDarkColors, HalftoneJellyfishDarkSemantic, isDark = true)
 
@@ -1493,6 +1615,7 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.CHRISTMAS -> ChristmasTheme
         AppThemeId.GARDEN_TEA -> GardenTeaTheme
         AppThemeId.VACATION -> VacationTheme
+        AppThemeId.FEVER_MUSEUM -> FeverMuseumTheme
         AppThemeId.HALFTONE_JELLYFISH_DARK -> HalftoneJellyfishDarkTheme
         AppThemeId.HALFTONE_JELLYFISH_LIGHT -> HalftoneJellyfishLightTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme

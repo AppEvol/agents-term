@@ -35,6 +35,12 @@ enum class AppThemeId(val storageKey: String) {
     /** Sun-baked resort plaster, deep peacock emerald, terracotta, antique gold and white lotus. */
     VACATION("vacation"),
 
+    /**
+     * Moody chiaroscuro Renaissance gallery: smoked umber, oxblood velvet, vermilion and antique
+     * gold.
+     */
+    FEVER_MUSEUM("fever_museum"),
+
     /** Abyssal indigo and wisteria halftone jellyfish with glowing square tiles. */
     HALFTONE_JELLYFISH_DARK("halftone_jellyfish_dark"),
 

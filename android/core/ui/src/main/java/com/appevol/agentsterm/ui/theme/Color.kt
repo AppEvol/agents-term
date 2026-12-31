@@ -633,6 +633,67 @@ internal val VacationPlasterShadow = Color(0xFFE8DAC0)
 internal val VacationHeroBadgeBg = Color(0xFF144A47)
 internal val VacationHeroBadgeText = Color(0xFFE8CFA0)
 
+// Fever Museum: moody chiaroscuro Renaissance gallery walls, Venetian oxblood-burgundy velvet
+// bars, burnished vermilion crimson CTAs, tarnished antique gold-leaf museum frames, copper
+// verdigris accents, and high-contrast candlelit parchment ink.
+internal val FeverMuseumObsidian = Color(0xFF15110E)
+internal val FeverMuseumSurface = Color(0xFF1A1411)
+internal val FeverMuseumSurfaceLowest = Color(0xFF120E0C)
+internal val FeverMuseumSurfaceLow = Color(0xFF1D1714)
+internal val FeverMuseumSurfaceContainer = Color(0xFF221B17)
+internal val FeverMuseumSurfaceContainerHigh = Color(0xFF2B221D)
+internal val FeverMuseumSurfaceContainerHighest = Color(0xFF352A24)
+internal val FeverMuseumParchment = Color(0xFFF5E9D3)
+internal val FeverMuseumParchmentMuted = Color(0xFFC8B296)
+internal val FeverMuseumParchmentFaint = Color(0xFFAD967A)
+
+internal val FeverMuseumOxbloodTop = Color(0xFF4D161C)
+internal val FeverMuseumOxbloodBottom = Color(0xFF2E0C10)
+internal val FeverMuseumOxbloodDeep = Color(0xFF21080B)
+internal val FeverMuseumOnOxblood = Color(0xFFF7ECDA)
+internal val FeverMuseumOnOxbloodMuted = Color(0xFFDBBFA5)
+
+internal val FeverMuseumCrimson = Color(0xFFB63526)
+internal val FeverMuseumCrimsonDeep = Color(0xFF8E251A)
+internal val FeverMuseumOnCrimson = Color(0xFFFAF0DC)
+internal val FeverMuseumCrimsonContainer = Color(0xFF521916)
+internal val FeverMuseumOnCrimsonContainer = Color(0xFFF8ECD6)
+internal val FeverMuseumOnCrimsonMuted = Color(0xFFDFC2A8)
+internal val FeverMuseumVermilion = Color(0xFFDE6D5A)
+internal val FeverMuseumErrorFieldContainer = Color(0xFF291614)
+
+internal val FeverMuseumGold = Color(0xFFD8A94F)
+internal val FeverMuseumGoldLight = Color(0xFFEBC87A)
+internal val FeverMuseumGoldDeep = Color(0xFF9C722B)
+internal val FeverMuseumGoldHairline = Color(0xFF7D5C28)
+internal val FeverMuseumOnGold = Color(0xFF1E1308)
+internal val FeverMuseumOutline = Color(0xFFB88C3E)
+internal val FeverMuseumOutlineVariant = Color(0xFF5D4627)
+
+internal val FeverMuseumVerdigris = Color(0xFF72B380)
+internal val FeverMuseumVerdigrisContainer = Color(0xFF1A3324)
+internal val FeverMuseumVerdigrisBorder = Color(0xFF4F825C)
+internal val FeverMuseumUltramarine = Color(0xFF7CA4E6)
+internal val FeverMuseumOchre = Color(0xFFE5B24C)
+internal val FeverMuseumScarlet = Color(0xFFEA6A56)
+internal val FeverMuseumMulberry = Color(0xFFC68CB8)
+
+internal val FeverMuseumBarInfo = Color(0xFF9AC0FF)
+internal val FeverMuseumBarSuccess = Color(0xFF83D196)
+internal val FeverMuseumBarWarning = Color(0xFFF3C669)
+internal val FeverMuseumBarDanger = Color(0xFFFF8F7D)
+internal val FeverMuseumBarAccent = Color(0xFFE0B1D6)
+
+internal val FeverMuseumInverseSurface = Color(0xFFF2E4CB)
+internal val FeverMuseumInverseOnSurface = Color(0xFF1B1410)
+internal val FeverMuseumFiligree = Color(0xFF8F7248)
+internal val FeverMuseumCraquelure = Color(0xFF6B5335)
+internal val FeverMuseumCandleGlow = Color(0xFF7D5124)
+internal val FeverMuseumHeroBadgeBg = Color(0xFF3B2B18)
+internal val FeverMuseumHeroBadgeText = Color(0xFFF2D8A3)
+internal val FeverMuseumPlaqueBg = Color(0xFF2B2016)
+internal val FeverMuseumPlaqueText = Color(0xFFE7C582)
+
 // Halftone Jellyfish Dark & Light: adapted from artem-kaseka/halftone-nature-theme (MIT License).
 // Dark ("Abyssal Indigo & Wisteria"): deep indigo abyss with luminous wisteria accents.
 internal val HalftoneJellyfishDarkBg = Color(0xFF08071B)
