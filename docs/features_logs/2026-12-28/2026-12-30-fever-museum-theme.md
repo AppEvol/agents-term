@@ -1,4 +1,4 @@
-# Fever Museum Theme
+# Fever Museum Theme ([PR #592](https://github.com/AppEvol/agents-term/pull/592))
 
 - Added the **Fever Museum** dark app theme (`AppThemeId.FEVER_MUSEUM`, `fever_museum`), inspired by surreal weird Renaissance oil paintings and chiaroscuro museum galleries: smoked-umber gallery walls with faint baroque margin filigree, Venetian oxblood-burgundy velvet top bars with an antique-gold scrollwork & staring-eye frieze, notched double-molded gold-leaf picture frames, burnished Venetian vermilion CTAs, custom brass-medallion switches/radios, and a matching chiaroscuro ANSI terminal palette.
 - Added procedural Compose Canvas artwork for the Connect hero (surreal eyeball-aristocrat in a pleated ruff with a perched fish, floating gilded eye, and dripping scarlet pomegranate), drawer VM header vignette and whitespace gallery scene (crowned winged fish-bird beneath a staring eye-moon), and a distinctive blinking all-seeing Renaissance eye working indicator, along with expected design targets in `expected_golden_themes/fever_museum/` and 15 Roborazzi Chrome goldens.
