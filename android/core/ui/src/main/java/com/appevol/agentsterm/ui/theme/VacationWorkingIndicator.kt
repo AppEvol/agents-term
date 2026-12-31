@@ -5,9 +5,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,7 +15,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Density
@@ -26,268 +24,372 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /*
- * Vacation theme busy indicator matching expected_golden_themes/vacation/04_controls.jpg: an
- * alabaster antique-gold-outlined capsule containing a deep peacock-emerald wave/shimmer bar on
- * the left and a tiny blooming antique-gold & creamy-ivory lotus blossom on the right.
+ * Vacation theme busy indicator: a miniature sunlit resort lotus pond with three white lotus
+ * blossoms resting on notched peacock-emerald lily pads above undulating teal-and-gold water
+ * ripples. A warm sunlit wave glides left-to-right across the pond, bobbing each pad, unfurling
+ * the creamy-ivory petals, and brightening each lotus's burnished terracotta-gold heart.
+ *
+ * All paths, brushes, and strokes are pre-built inside drawWithCache so per-frame phase redraws
+ * allocate nothing and never trigger recomposition.
  */
 
+private val IndicatorWidth = 42.dp
+private val IndicatorHeight = 14.dp
 private const val TWO_PI = (2.0 * PI).toFloat()
+private const val LOTUS_COUNT = 3
+private const val LOTUS_PHASE_STEP = 0.28f
 
-private val VacationIndicatorPillBg = Color(0xFFFBF6EA)
-private val VacationIndicatorGold = Color(0xFFBC8A33)
-private val VacationIndicatorGoldRich = Color(0xFFA77826)
-private val VacationIndicatorGoldLight = Color(0xFFD8AE58)
-private val VacationIndicatorEmeraldDeep = Color(0xFF134B46)
-private val VacationIndicatorEmerald = Color(0xFF1A5E57)
-private val VacationIndicatorEmeraldGleam = Color(0xFF479589)
+// Tuned so frame 0f shows the center lotus in lush bloom while the flanking blooms gently unfurl.
+private const val LOTUS_INITIAL_PHASE = 0.28f
+private const val RIPPLE_GLINT_HALF_WIDTH_FRAC = 0.26f
 
-private class IndicatorPillSpec(
-    val topLeft: Offset,
-    val size: Size,
-    val corner: CornerRadius,
-    val border: Stroke,
-)
+private val PondEmeraldDeep = Color(0xFF114440)
+private val PondEmeraldMid = Color(0xFF1B5E58)
+private val PondJadeHighlight = Color(0xFF34847A)
+private val PondRippleTeal = Color(0xFF216D66)
+private val LotusPetalIvory = Color(0xFFFFFDF7)
+private val LotusPetalCream = Color(0xFFF3E4C6)
+private val LotusOutlineBronze = Color(0xFF9A6D22)
+private val LotusGoldSoft = Color(0xFFE0B864)
+private val LotusGoldRich = Color(0xFFC6923A)
+private val LotusHeartTerracotta = Color(0xFFC85432)
+private val LotusHeartSunlit = Color(0xFFF2BC57)
 
-private class IndicatorBarSpec(
-    val topLeft: Offset,
-    val size: Size,
-    val corner: CornerRadius,
-    val clipPath: Path,
+private val LotusXFracs = floatArrayOf(0.185f, 0.50f, 0.815f)
+private val LotusYFracs = floatArrayOf(0.75f, 0.78f, 0.75f)
+private val LotusScales = floatArrayOf(0.84f, 1.04f, 0.84f)
+private val LotusNotchSigns = floatArrayOf(1f, -1f, -1f)
+private val LotusDrawOrder = intArrayOf(0, 2, 1)
+
+private class LotusGlintSpec(
+    val arc: Path,
     val brush: Brush,
-    val shimmerBrush: Brush,
-    val shimmerWidth: Float,
+    val stroke: Stroke,
+    val startX: Float,
+    val spanX: Float,
+    val baseY: Float,
+    val ampY: Float,
 )
 
-private class IndicatorLotusSpec(
-    val base: Offset,
-    val baseOffset: Float,
+private class LotusWaterSpec(
+    val primaryRipple: Path,
+    val secondaryRipple: Path,
+    val washTopLeft: Offset,
+    val washSize: Size,
+    val washBrush: Brush,
+    val rippleStroke: Stroke,
+    val glint: LotusGlintSpec,
+)
+
+private class LotusPadSpec(
+    val padPath: Path,
+    val padHighlightPath: Path,
+    val rimStroke: Stroke,
+)
+
+private class LotusBlossomSpec(
     val centerPetal: Path,
     val innerPetal: Path,
     val outerPetal: Path,
-    val petalGapStroke: Stroke,
+    val petalOutline: Stroke,
+    val heartRadius: Float,
+    val heartHaloRadius: Float,
+    val petalSpreadOffset: Float,
+    val bobAmplitude: Float,
 )
 
-private class VacationIndicatorCache(
-    val pill: IndicatorPillSpec,
-    val bar: IndicatorBarSpec,
-    val lotus: IndicatorLotusSpec,
+private class LotusPondCache(
+    val water: LotusWaterSpec,
+    val pad: LotusPadSpec,
+    val blossom: LotusBlossomSpec,
+    val lotusX: FloatArray,
+    val lotusY: FloatArray,
+    val lotusScale: FloatArray,
+    val glintX: FloatArray,
+    val glintY: FloatArray,
+    val glintRadius: Float,
 )
 
-private fun buildLotusPetal(length: Float, halfWidth: Float): Path =
+private fun buildPointedLotusPetal(length: Float, halfWidth: Float): Path =
     Path().apply {
         moveTo(0f, 0f)
-        cubicTo(-halfWidth, -length * 0.28f, -halfWidth * 0.72f, -length * 0.74f, 0f, -length)
-        cubicTo(halfWidth * 0.72f, -length * 0.74f, halfWidth, -length * 0.28f, 0f, 0f)
+        cubicTo(
+            -halfWidth * 1.06f,
+            -length * 0.30f,
+            -halfWidth * 0.74f,
+            -length * 0.76f,
+            0f,
+            -length,
+        )
+        cubicTo(
+            halfWidth * 0.74f,
+            -length * 0.76f,
+            halfWidth * 1.06f,
+            -length * 0.30f,
+            0f,
+            0f,
+        )
         close()
     }
 
-private fun Density.buildShimmerBarSpec(
+private fun buildNotchedLilyPad(rx: Float, ry: Float, notchSign: Float): Path {
+    // Elliptical lily pad centered at origin with a crisp resort-pond V-notch on one front edge.
+    val path = Path()
+    val notchCenter = if (notchSign >= 0f) 0.32f else PI.toFloat() - 0.32f
+    val notchHalf = 0.24f
+    val startAngle = notchCenter + notchHalf
+    val sweep = TWO_PI - notchHalf * 2f
+    val steps = 20
+    path.moveTo(0f, 0f)
+    for (i in 0..steps) {
+        val a = startAngle + sweep * (i.toFloat() / steps)
+        path.lineTo(cos(a) * rx, sin(a) * ry)
+    }
+    path.close()
+    return path
+}
+
+private fun buildWaterRipplePath(
     width: Float,
-    height: Float,
-    padX: Float,
-    padY: Float,
-): IndicatorBarSpec {
-    val barHeight = (height - padY * 2f).coerceAtLeast(2f)
-    val barWidth = (width * 0.43f).coerceAtLeast(barHeight)
-    val barTopLeft = Offset(padX, (height - barHeight) * 0.5f)
-    val barSize = Size(barWidth, barHeight)
-    val barCorner = CornerRadius(barHeight * 0.5f)
-    val barClipPath =
+    baseY: Float,
+    amp: Float,
+    insetFrac: Float,
+): Path {
+    val startX = width * insetFrac
+    val endX = width * (1f - insetFrac)
+    val span = endX - startX
+    return Path().apply {
+        moveTo(startX, baseY)
+        cubicTo(
+            startX + span * 0.17f,
+            baseY - amp,
+            startX + span * 0.33f,
+            baseY + amp,
+            startX + span * 0.50f,
+            baseY,
+        )
+        cubicTo(
+            startX + span * 0.67f,
+            baseY - amp,
+            startX + span * 0.83f,
+            baseY + amp,
+            endX,
+            baseY,
+        )
+    }
+}
+
+private fun Density.buildLotusWaterSpec(width: Float, height: Float): LotusWaterSpec {
+    val washCenter = Offset(width * 0.5f, height * 0.82f)
+    val washRadiusX = width * 0.48f
+    val washRadiusY = height * 0.24f
+    val shimmerHalfW = width * RIPPLE_GLINT_HALF_WIDTH_FRAC
+    val glintArc =
         Path().apply {
-            addRoundRect(
-                RoundRect(
-                    left = barTopLeft.x,
-                    top = barTopLeft.y,
-                    right = barTopLeft.x + barSize.width,
-                    bottom = barTopLeft.y + barSize.height,
-                    cornerRadius = barCorner,
+            moveTo(-shimmerHalfW, 0f)
+            quadraticTo(0f, -height * 0.03f, shimmerHalfW, 0f)
+        }
+    val glintBrush =
+        Brush.horizontalGradient(
+            0f to Color.Transparent,
+            0.5f to LotusGoldSoft.copy(alpha = 0.88f),
+            1f to Color.Transparent,
+            startX = -shimmerHalfW,
+            endX = shimmerHalfW,
+        )
+    return LotusWaterSpec(
+        primaryRipple = buildWaterRipplePath(width, height * 0.86f, height * 0.055f, 0.04f),
+        secondaryRipple = buildWaterRipplePath(width, height * 0.94f, -height * 0.04f, 0.16f),
+        washTopLeft = Offset(washCenter.x - washRadiusX, washCenter.y - washRadiusY),
+        washSize = Size(washRadiusX * 2f, washRadiusY * 2f),
+        washBrush =
+            Brush.radialGradient(
+                0f to PondEmeraldMid.copy(alpha = 0.26f),
+                0.65f to PondRippleTeal.copy(alpha = 0.12f),
+                1f to Color.Transparent,
+                center = washCenter,
+                radius = washRadiusX.coerceAtLeast(1f),
+            ),
+        rippleStroke =
+            Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        glint =
+            LotusGlintSpec(
+                arc = glintArc,
+                brush = glintBrush,
+                stroke =
+                    Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                startX = width * 0.12f,
+                spanX = width * 0.76f,
+                baseY = height * 0.86f,
+                ampY = height * 0.035f,
+            ),
+    )
+}
+
+private fun Density.buildLotusPondCache(width: Float, height: Float): LotusPondCache {
+    val padRx = 5.4.dp.toPx().coerceAtMost(width * 0.145f)
+    val padRy = 2.15.dp.toPx().coerceAtMost(height * 0.175f)
+    val padHighlight =
+        Path().apply {
+            addOval(
+                Rect(
+                    left = -padRx * 0.65f,
+                    top = -padRy * 0.72f,
+                    right = padRx * 0.55f,
+                    bottom = padRy * 0.18f,
                 ),
             )
         }
-    val shimmerWidth = barSize.width * 0.72f
-    val barBrush =
-        Brush.horizontalGradient(
-            listOf(
-                VacationIndicatorEmeraldDeep,
-                VacationIndicatorEmerald,
-                VacationIndicatorEmeraldDeep,
+    val petalHeight = 6.7.dp.toPx().coerceAtMost(height * 0.54f)
+    return LotusPondCache(
+        water = buildLotusWaterSpec(width, height),
+        pad =
+            LotusPadSpec(
+                padPath = buildNotchedLilyPad(padRx, padRy, notchSign = 1f),
+                padHighlightPath = padHighlight,
+                rimStroke =
+                    Stroke(width = 0.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             ),
-            startX = barTopLeft.x,
-            endX = barTopLeft.x + barSize.width,
-        )
-    val shimmerBrush =
-        Brush.horizontalGradient(
-            0f to Color.Transparent,
-            0.35f to VacationIndicatorEmeraldGleam.copy(alpha = 0.34f),
-            0.50f to VacationIndicatorEmeraldGleam.copy(alpha = 0.72f),
-            0.65f to VacationIndicatorEmeraldGleam.copy(alpha = 0.34f),
-            1f to Color.Transparent,
-            startX = 0f,
-            endX = shimmerWidth,
-        )
-    return IndicatorBarSpec(
-        topLeft = barTopLeft,
-        size = barSize,
-        corner = barCorner,
-        clipPath = barClipPath,
-        brush = barBrush,
-        shimmerBrush = shimmerBrush,
-        shimmerWidth = shimmerWidth,
+        blossom =
+            LotusBlossomSpec(
+                centerPetal = buildPointedLotusPetal(petalHeight * 1.06f, petalHeight * 0.30f),
+                innerPetal = buildPointedLotusPetal(petalHeight * 0.94f, petalHeight * 0.27f),
+                outerPetal = buildPointedLotusPetal(petalHeight * 0.80f, petalHeight * 0.24f),
+                petalOutline =
+                    Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                heartRadius = (petalHeight * 0.17f).coerceAtLeast(1.dp.toPx()),
+                heartHaloRadius = (petalHeight * 0.30f).coerceAtLeast(1.5.dp.toPx()),
+                petalSpreadOffset = petalHeight * 0.06f,
+                bobAmplitude = 0.65.dp.toPx(),
+            ),
+        lotusX = FloatArray(LOTUS_COUNT) { i -> width * LotusXFracs[i] },
+        lotusY = FloatArray(LOTUS_COUNT) { i -> height * LotusYFracs[i] },
+        lotusScale = LotusScales,
+        glintX = floatArrayOf(width * 0.34f, width * 0.66f),
+        glintY = floatArrayOf(height * 0.88f, height * 0.87f),
+        glintRadius = 0.85.dp.toPx(),
     )
 }
 
-private fun Density.buildVacationIndicatorCache(
-    width: Float,
-    height: Float,
-): VacationIndicatorCache {
-    val borderWidth = 0.85.dp.toPx()
-    val borderHalf = borderWidth * 0.5f
-    val pillSize =
-        Size((width - borderWidth).coerceAtLeast(1f), (height - borderWidth).coerceAtLeast(1f))
-    val pill =
-        IndicatorPillSpec(
-            topLeft = Offset(borderHalf, borderHalf),
-            size = pillSize,
-            corner = CornerRadius(pillSize.height * 0.5f),
-            border = Stroke(width = borderWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+private fun DrawScope.drawWaterRipples(cache: LotusPondCache, phase: Float) {
+    val water = cache.water
+    val glint = water.glint
+    drawOval(brush = water.washBrush, topLeft = water.washTopLeft, size = water.washSize)
+    drawPath(water.primaryRipple, PondRippleTeal.copy(alpha = 0.72f), style = water.rippleStroke)
+    drawPath(water.secondaryRipple, PondEmeraldMid.copy(alpha = 0.45f), style = water.rippleStroke)
+
+    // Sunlit antique-gold ripple gleam sweeping smoothly along the water line.
+    val sweepT = (phase + 0.18f) % 1f
+    val glintCenterX = glint.startX + sweepT * glint.spanX
+    val glintCenterY = glint.baseY + sin(sweepT * TWO_PI) * glint.ampY
+    withTransform({ translate(left = glintCenterX, top = glintCenterY) }) {
+        drawPath(glint.arc, glint.brush, style = glint.stroke)
+    }
+
+    for (i in cache.glintX.indices) {
+        val shimmer = 0.5f + 0.5f * cos((phase - 0.16f - i * 0.42f) * TWO_PI)
+        drawCircle(
+            color = LotusGoldSoft,
+            radius = cache.glintRadius * (0.55f + 0.55f * shimmer),
+            center = Offset(cache.glintX[i], cache.glintY[i]),
+            alpha = 0.25f + 0.65f * shimmer,
         )
-    val padX = 2.0.dp.toPx()
-    val padY = 2.4.dp.toPx()
-    val bar = buildShimmerBarSpec(width, height, padX, padY)
-    val lotusHeight = (height - padY * 1.9f).coerceAtLeast(4f)
-    val lotus =
-        IndicatorLotusSpec(
-            base = Offset(width * 0.735f, height * 0.78f),
-            baseOffset = lotusHeight * 0.04f,
-            centerPetal =
-                buildLotusPetal(length = lotusHeight * 0.90f, halfWidth = lotusHeight * 0.21f),
-            innerPetal =
-                buildLotusPetal(length = lotusHeight * 0.84f, halfWidth = lotusHeight * 0.19f),
-            outerPetal =
-                buildLotusPetal(length = lotusHeight * 0.72f, halfWidth = lotusHeight * 0.17f),
-            petalGapStroke =
-                Stroke(width = 0.45.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    return VacationIndicatorCache(pill = pill, bar = bar, lotus = lotus)
+    }
 }
 
-private fun DrawScope.drawVacationPetal(
-    petal: Path,
-    baseX: Float,
-    baseY: Float,
+private fun DrawScope.drawLotusPetal(
+    path: Path,
+    offsetX: Float,
     rotationDeg: Float,
-    scale: Float,
+    scaleY: Float,
     fill: Color,
-    gapStroke: Stroke,
+    outline: Stroke,
 ) {
     withTransform({
-        translate(baseX, baseY)
-        rotate(rotationDeg, Offset.Zero)
+        translate(left = offsetX, top = 0f)
+        rotate(degrees = rotationDeg, pivot = Offset.Zero)
+        scale(scaleX = 1f, scaleY = scaleY, pivot = Offset.Zero)
+    }) {
+        drawPath(path, fill)
+        drawPath(path, LotusOutlineBronze, style = outline)
+    }
+}
+
+private fun DrawScope.drawLotusBlossom(blossom: LotusBlossomSpec, bloom: Float) {
+    val outerAngle = 54f + 16f * bloom
+    val innerAngle = 25f + 10f * bloom
+    val petalLiftScale = 0.90f + 0.14f * bloom
+    val outerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.45f + 0.45f * bloom)
+    val innerFill = lerp(LotusPetalCream, LotusPetalIvory, 0.72f + 0.25f * bloom)
+    val off = blossom.petalSpreadOffset
+    val outline = blossom.petalOutline
+
+    drawLotusPetal(blossom.outerPetal, -off * 1.4f, -outerAngle, 0.96f, outerFill, outline)
+    drawLotusPetal(blossom.outerPetal, off * 1.4f, outerAngle, 0.96f, outerFill, outline)
+    drawLotusPetal(blossom.innerPetal, -off * 0.7f, -innerAngle, petalLiftScale, innerFill, outline)
+    drawLotusPetal(blossom.innerPetal, off * 0.7f, innerAngle, petalLiftScale, innerFill, outline)
+    drawLotusPetal(blossom.centerPetal, 0f, 0f, petalLiftScale, LotusPetalIvory, outline)
+
+    val heartCenter = Offset(0f, -blossom.heartRadius * 1.45f)
+    drawCircle(
+        color = LotusHeartSunlit,
+        radius = blossom.heartHaloRadius * (0.78f + 0.30f * bloom),
+        center = heartCenter,
+        alpha = 0.30f + 0.45f * bloom,
+    )
+    drawCircle(
+        color = lerp(LotusHeartTerracotta, LotusHeartSunlit, 0.25f + 0.45f * bloom),
+        radius = blossom.heartRadius * (0.85f + 0.22f * bloom),
+        center = heartCenter,
+    )
+}
+
+private fun DrawScope.drawSingleLotus(
+    cache: LotusPondCache,
+    index: Int,
+    bloom: Float,
+    bobY: Float,
+) {
+    val cx = cache.lotusX[index]
+    val cy = cache.lotusY[index] + bobY
+    val scale = cache.lotusScale[index]
+    val pad = cache.pad
+
+    // Lily pad beneath the blossom.
+    withTransform({
+        translate(cx, cy)
+        scale(scaleX = scale * LotusNotchSigns[index], scaleY = scale, pivot = Offset.Zero)
+    }) {
+        drawPath(pad.padPath, PondEmeraldDeep)
+        drawPath(pad.padHighlightPath, PondJadeHighlight.copy(alpha = 0.55f))
+        drawPath(pad.padPath, LotusGoldRich.copy(alpha = 0.62f), style = pad.rimStroke)
+    }
+
+    // Blooming white lotus petals unfurling smoothly with `bloom` (0f..1f).
+    withTransform({
+        translate(cx, cy - 0.35f * scale)
         scale(scale, scale, Offset.Zero)
     }) {
-        drawPath(petal, VacationIndicatorPillBg, style = gapStroke)
-        drawPath(petal, fill)
+        drawLotusBlossom(cache.blossom, bloom)
     }
 }
 
-private fun DrawScope.drawVacationPill(pill: IndicatorPillSpec) {
-    drawRoundRect(
-        color = VacationIndicatorPillBg,
-        topLeft = pill.topLeft,
-        size = pill.size,
-        cornerRadius = pill.corner,
-    )
-    drawRoundRect(
-        color = VacationIndicatorGold,
-        topLeft = pill.topLeft,
-        size = pill.size,
-        cornerRadius = pill.corner,
-        style = pill.border,
-    )
-}
-
-private fun DrawScope.drawVacationBar(bar: IndicatorBarSpec, phase: Float) {
-    drawRoundRect(
-        brush = bar.brush,
-        topLeft = bar.topLeft,
-        size = bar.size,
-        cornerRadius = bar.corner,
-    )
-    val travel = bar.size.width + bar.shimmerWidth
-    val shimmerX = bar.topLeft.x - bar.shimmerWidth + ((phase + 0.42f) % 1f) * travel
-    clipPath(bar.clipPath) {
-        withTransform({ translate(left = shimmerX, top = bar.topLeft.y) }) {
-            drawRect(
-                brush = bar.shimmerBrush,
-                topLeft = Offset.Zero,
-                size = Size(bar.shimmerWidth, bar.size.height),
-            )
-        }
+private fun DrawScope.drawLotusPond(cache: LotusPondCache, rawPhase: Float) {
+    val phase = ((rawPhase % 1f) + 1f) % 1f
+    drawWaterRipples(cache, phase)
+    // Draw flanking blossoms first, then the center hero lotus cleanly in front.
+    for (idx in LotusDrawOrder) {
+        val waveAngle = (phase + LOTUS_INITIAL_PHASE - idx * LOTUS_PHASE_STEP) * TWO_PI
+        val bloom = 0.5f + 0.5f * cos(waveAngle)
+        val bobY = -sin(waveAngle) * cache.blossom.bobAmplitude
+        drawSingleLotus(cache, idx, bloom, bobY)
     }
-}
-
-private fun DrawScope.drawVacationLotus(lotus: IndicatorLotusSpec, phase: Float) {
-    val wave = 0.5f + 0.5f * cos(phase * TWO_PI)
-    val sway = sin(phase * TWO_PI)
-    val outerDeg = 64f + sway * 4.5f
-    val innerDeg = 32f + sway * 2.5f
-    val outerFill = lerp(VacationIndicatorGoldRich, VacationIndicatorGold, 0.35f + 0.35f * wave)
-    val innerFill = lerp(VacationIndicatorGold, VacationIndicatorGoldLight, 0.15f + 0.28f * wave)
-    val centerFill = lerp(VacationIndicatorGold, VacationIndicatorGoldLight, 0.32f + 0.36f * wave)
-    val centerScale = 0.94f + 0.08f * wave
-    val bx = lotus.base.x
-    val by = lotus.base.y
-    val off = lotus.baseOffset
-
-    drawVacationPetal(
-        lotus.outerPetal,
-        bx - off * 1.4f,
-        by,
-        -outerDeg,
-        1f,
-        outerFill,
-        lotus.petalGapStroke,
-    )
-    drawVacationPetal(
-        lotus.outerPetal,
-        bx + off * 1.4f,
-        by,
-        outerDeg,
-        1f,
-        outerFill,
-        lotus.petalGapStroke,
-    )
-    drawVacationPetal(
-        lotus.innerPetal,
-        bx - off * 0.7f,
-        by,
-        -innerDeg,
-        1f,
-        innerFill,
-        lotus.petalGapStroke,
-    )
-    drawVacationPetal(
-        lotus.innerPetal,
-        bx + off * 0.7f,
-        by,
-        innerDeg,
-        1f,
-        innerFill,
-        lotus.petalGapStroke,
-    )
-    drawVacationPetal(lotus.centerPetal, bx, by, 0f, centerScale, centerFill, lotus.petalGapStroke)
-}
-
-private fun DrawScope.drawVacationIndicator(cache: VacationIndicatorCache, phase: Float) {
-    drawVacationPill(cache.pill)
-    drawVacationBar(cache.bar, phase)
-    drawVacationLotus(cache.lotus, phase)
 }
 
 /**
- * Vacation busy indicator: an alabaster antique-gold-outlined capsule pairing a deep
- * peacock-emerald shimmer bar with a blooming antique-gold & creamy-ivory lotus blossom. [phase]
- * runs `0f..1f` and is read only during draw so animation frames never trigger recomposition.
+ * Vacation busy indicator: a miniature resort lotus pond with three white lotus blossoms resting on
+ * notched peacock-emerald lily pads over shimmering turquoise-and-gold water ripples. [phase] runs
+ * `0f..1f` and is read only during draw so animation frames never trigger recomposition.
  */
 @Composable
 internal fun VacationWorkingIndicator(
@@ -295,9 +397,9 @@ internal fun VacationWorkingIndicator(
     modifier: Modifier = Modifier,
 ) {
     Spacer(
-        modifier.size(width = 38.dp, height = 13.dp).drawWithCache {
-            val cache = buildVacationIndicatorCache(size.width, size.height)
-            onDrawBehind { drawVacationIndicator(cache, phase()) }
+        modifier.size(width = IndicatorWidth, height = IndicatorHeight).drawWithCache {
+            val cache = buildLotusPondCache(size.width, size.height)
+            onDrawBehind { drawLotusPond(cache, phase()) }
         },
     )
 }
