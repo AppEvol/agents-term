@@ -70,6 +70,11 @@ internal data class BarStyle(
      */
     val botanical: BotanicalTrim? = null,
     /**
+     * When set, the bar is trimmed with a slim gilded lotus-scroll frieze over subtle lime-plaster
+     * emerald mottling. See Vacation.kt.
+     */
+    val vacation: VacationTrim? = null,
+    /**
      * When set, the bar is trimmed with a stepped neon cyan-to-magenta HUD divider line and micro
      * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
      */
@@ -120,6 +125,18 @@ internal data class BotanicalTrim(
     val accentEdge: Color,
     val headerWash: Color? = null,
     val subtle: Boolean = false,
+)
+
+/**
+ * Slim gilded frieze of curling gold scrollwork and white lotus blossoms along a peacock-emerald
+ * bar edge. See Vacation.kt.
+ */
+@Immutable
+internal data class VacationTrim(
+    val gold: Color,
+    val goldLight: Color,
+    val lotus: Color,
+    val lotusShade: Color,
 )
 
 /**
@@ -235,6 +252,18 @@ internal data class BotanicalTexture(
 )
 
 /**
+ * Sun-baked ivory Venetian plaster backdrop with whisper-soft palm fronds and white lotus
+ * silhouettes along outer margins. See Vacation.kt.
+ */
+@Immutable
+internal data class VacationTexture(
+    val leaf: Color,
+    val lotusOutline: Color,
+    val plasterGlow: Color,
+    val plasterShadow: Color,
+)
+
+/**
  * Halftone jellyfish visual tokens shared across edge margin strips, the connect hero illustration,
  * and chrome framing. Both [tileRamp] lists run from low intensity (index 0) to high intensity.
  * [numeralFlipAt] is a 0..100 intensity threshold selecting between [numeralOnDarkTile] and
@@ -295,6 +324,9 @@ internal sealed interface Backdrop {
 
     /** Sunlit botanical linen watermarks on screens and an afternoon tea garden connect hero. */
     data class Botanical(val texture: BotanicalTexture) : Backdrop
+
+    /** Sun-baked ivory plaster with vintage palm/lotus margins and arched resort connect hero. */
+    data class Vacation(val texture: VacationTexture) : Backdrop
 
     /** Drifting halftone numeral strips and a glowing jellyfish hero. See HalftoneJellyfish.kt. */
     data class HalftoneJellyfish(val texture: HalftoneJellyfishTexture) : Backdrop
@@ -404,6 +436,7 @@ internal data class ChromeStyle(
                 is Backdrop.CyberCircuit,
                 is Backdrop.Snowfall,
                 is Backdrop.Botanical,
+                is Backdrop.Vacation,
                 is Backdrop.HalftoneJellyfish -> true
             }
 }

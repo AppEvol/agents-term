@@ -32,6 +32,9 @@ enum class AppThemeId(val storageKey: String) {
     /** Sunlit English garden afternoon tea: porcelain cream, sage green, dusty rose and gilt. */
     GARDEN_TEA("garden_tea"),
 
+    /** Sun-baked resort plaster, deep peacock emerald, terracotta, antique gold and white lotus. */
+    VACATION("vacation"),
+
     /** Abyssal indigo and wisteria halftone jellyfish with glowing square tiles. */
     HALFTONE_JELLYFISH_DARK("halftone_jellyfish_dark"),
 

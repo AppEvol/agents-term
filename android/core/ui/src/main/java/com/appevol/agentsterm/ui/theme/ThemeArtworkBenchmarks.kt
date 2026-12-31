@@ -105,6 +105,14 @@ object ThemeArtworkBenchmarks {
         return PreparedThemeArtwork { target.drawIntoTarget { drawImage(baked) } }
     }
 
+    fun bakeVacationDrawer(target: ThemeArtworkCanvas): PreparedThemeArtwork {
+        val baked =
+            bakePaintedDrawer(target, SceneFade(sides = 22f, top = 26f, foot = 16f)) {
+                paintVacationResort()
+            }
+        return PreparedThemeArtwork { target.drawIntoTarget { drawImage(baked) } }
+    }
+
     fun prepareCyberpunkDrawer(target: ThemeArtworkCanvas): PreparedThemeArtwork {
         val scene = buildCyberpunkSkyline(target.sceneSize(), target.density())
         return PreparedThemeArtwork { target.drawIntoTarget { scene.draw(this) } }

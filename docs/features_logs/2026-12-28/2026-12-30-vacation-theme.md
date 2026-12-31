@@ -1,0 +1,4 @@
+- **Vacation theme** (`AppThemeId.VACATION`, [PR #589](https://github.com/AppEvol/agents-term/pull/589)):
+  - Added the resort-inspired Vacation theme featuring sun-baked ivory plaster (`#F5ECD8`), luminous alabaster cards (`#FBF6EA`), deep peacock-emerald bars with gilded lotus-scrollwork friezes, burnished terracotta primary CTAs, concave notched double-gold card frames, editorial serif headings, and matching light terminal ANSI colors.
+  - Added procedural Connect archway hero artwork (`VacationHero.kt`), tab drawer resort veranda & lotus pond scene (`VacationDrawerScene.kt`), and animated lotus working indicator (`VacationWorkingIndicator.kt`).
+  - Added `vacation` Chrome golden snapshots, theme contrast/encapsulation tests, and artwork microbenchmark coverage.

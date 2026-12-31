@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,10 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
@@ -138,16 +141,21 @@ internal fun currentDrawerChrome(): DrawerChrome {
             val backdrop = AppTheme.chrome.backdrop
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isBotanical = backdrop is Backdrop.Botanical
+            val isVacation = backdrop is Backdrop.Vacation
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             DrawerChrome(
                 finishedCountBadge =
                     StatusBadgeChrome(
                         containerColor =
-                            if (isBotanical) GardenTeaSageWash
-                            else semantic.success.copy(alpha = 0.16f),
+                            when {
+                                isBotanical -> GardenTeaSageWash
+                                isVacation -> VacationLotusJade
+                                else -> semantic.success.copy(alpha = 0.16f)
+                            },
                         contentColor = semantic.success,
                         border =
                             when {
+                                isVacation -> BorderStroke(1.dp, VacationLotusJadeBorder)
                                 isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f))
                                 halftone != null ->
                                     BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
@@ -161,6 +169,12 @@ internal fun currentDrawerChrome(): DrawerChrome {
                                 containerColor = GardenTeaSageWash,
                                 contentColor = GardenTeaSage,
                                 border = BorderStroke(1.dp, GardenTeaFrameSage.copy(alpha = 0.55f)),
+                            )
+                        isVacation ->
+                            StatusBadgeChrome(
+                                containerColor = VacationGoldLight,
+                                contentColor = VacationInk,
+                                border = BorderStroke(1.dp, VacationGold),
                             )
                         halftone != null ->
                             StatusBadgeChrome(
@@ -203,16 +217,17 @@ fun ThemedPanelHeaderCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape =
-        when (panels) {
-            PanelStyle.Retro -> RetroHeaderShape
-            PanelStyle.Material,
-            is PanelStyle.Inked -> themedCorner(16.dp)
+        when {
+            panels is PanelStyle.Retro -> RetroHeaderShape
+            isVacation -> VacationNotchedShape(8.dp)
+            else -> themedCorner(16.dp)
         }
-    val tokens =
+    val footerTokens =
         PanelHeaderTokens(
             content = header.content,
             mutedContent = header.mutedContent,
@@ -224,15 +239,27 @@ fun ThemedPanelHeaderCard(
                     PanelStyle.Retro -> null
                 },
         )
+    val vacationTrim = AppTheme.chrome.titleBar.vacation
+    val headerTokens =
+        if (isVacation) {
+            PanelHeaderTokens(
+                content = VacationOnEmerald,
+                mutedContent = VacationOnEmeraldMuted,
+                semantic = AppTheme.chrome.titleBar.semantic,
+                statusDotBorder = null,
+            )
+        } else {
+            footerTokens
+        }
     Surface(
         shape = shape,
-        color = Color.Transparent,
+        color = if (isVacation) VacationAlabaster else Color.Transparent,
         contentColor = header.content,
         border =
             when {
                 panels is PanelStyle.Inked -> null
                 panels is PanelStyle.Retro -> RetroHeaderBorderStroke
-                isBotanical || isSnowfall || isCyber || halftone != null -> null
+                isBotanical || isVacation || isSnowfall || isCyber || halftone != null -> null
                 isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
@@ -247,10 +274,11 @@ fun ThemedPanelHeaderCard(
                     },
                 )
                 .clip(shape)
-                .barBackground(header)
+                .then(if (isVacation) Modifier else Modifier.barBackground(header))
                 .then(
                     when {
                         isBotanical -> Modifier.porcelainFrame(16.dp)
+                        isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                         isSnowfall -> Modifier.frostedPineFrame(16.dp)
                         isCyber -> Modifier.cyberpunkQuietFrame()
                         halftone != null ->
@@ -262,23 +290,31 @@ fun ThemedPanelHeaderCard(
                 ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(contentPadding),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val showEmblem =
-                    when (panels) {
-                        is PanelStyle.Inked -> true
-                        PanelStyle.Material,
-                        PanelStyle.Retro -> false
-                    }
-                if (emblem != null && showEmblem) {
-                    emblem()
-                    Spacer(Modifier.width(8.dp))
+            val rowModifier =
+                if (isVacation && vacationTrim != null) {
+                    Modifier.fillMaxWidth().vacationHeaderBand(vacationTrim).padding(contentPadding)
+                } else {
+                    Modifier.fillMaxWidth().padding(contentPadding)
                 }
-                content(tokens)
+            CompositionLocalProvider(LocalContentColor provides headerTokens.content) {
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val showEmblem =
+                        when (panels) {
+                            is PanelStyle.Inked -> true
+                            PanelStyle.Material,
+                            PanelStyle.Retro -> false
+                        }
+                    if (emblem != null && showEmblem) {
+                        emblem()
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    content(headerTokens)
+                }
             }
-            footer?.invoke(tokens)
+            footer?.invoke(footerTokens)
         }
     }
 }
@@ -295,6 +331,7 @@ fun ThemedCompactActionChip(
     val isCyber = backdrop is Backdrop.CyberCircuit
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = themedCorner(8.dp)
     Surface(
@@ -307,6 +344,7 @@ fun ThemedCompactActionChip(
                     when {
                         isSnowfall -> ChristmasCrimsonContainer
                         isBotanical -> GardenTeaRoseBlushChip
+                        isVacation -> VacationTerracottaBlush
                         halftone != null -> halftone.elevatedSurface
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     }
@@ -321,6 +359,7 @@ fun ThemedCompactActionChip(
                         isCyber -> BorderStroke(1.dp, CyberpunkQuietCyan)
                         isSnowfall -> BorderStroke(1.dp, ChristmasHollyRed.copy(alpha = 0.45f))
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
+                        isVacation -> BorderStroke(1.dp, VacationTerracottaRim)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
                     }
@@ -356,6 +395,7 @@ fun ThemedCompactActionChip(
                             isCyber -> CyberpunkCyan
                             isSnowfall -> ChristmasOnCrimsonContainer
                             isBotanical -> GardenTeaOnRoseBlush
+                            isVacation -> VacationTerracottaText
                             else -> AppTheme.colors.success
                         }
                 },
@@ -386,6 +426,7 @@ fun DrawerWhitespaceArtwork(
         is Backdrop.Gearwork -> SteampunkDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.Snowfall -> ChristmasDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.Botanical -> GardenTeaDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Vacation -> VacationDrawerScene(availableTopOffsetPx, modifier)
         Backdrop.Plain ->
             when {
                 AppTheme.chrome.panels is PanelStyle.Retro ->
@@ -405,6 +446,7 @@ fun ThemedDrawerActionCard(
     content: @Composable () -> Unit,
 ) {
     val panels = AppTheme.chrome.panels
+    val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
     val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape =
         when (panels) {
@@ -419,14 +461,25 @@ fun ThemedDrawerActionCard(
                 PanelStyle.Retro,
                 is PanelStyle.Inked -> Color.Transparent
                 PanelStyle.Material ->
-                    halftone?.elevatedSurface ?: MaterialTheme.colorScheme.surfaceContainer
+                    when {
+                        isVacation -> VacationAlabaster
+                        halftone != null -> halftone.elevatedSurface
+                        else -> MaterialTheme.colorScheme.surfaceContainer
+                    }
             },
         border =
             when (panels) {
                 is PanelStyle.Inked -> null
                 PanelStyle.Retro -> RetroBeigeShadowBorderStroke
                 PanelStyle.Material ->
-                    BorderStroke(1.dp, halftone?.border ?: MaterialTheme.colorScheme.outlineVariant)
+                    BorderStroke(
+                        1.dp,
+                        when {
+                            isVacation -> VacationGoldHairline
+                            halftone != null -> halftone.border
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
+                    )
             },
         modifier =
             modifier
@@ -473,6 +526,7 @@ fun ThemedDrawerTabCard(
     val isCyber = chrome.backdrop is Backdrop.CyberCircuit
     val isSnowfall = chrome.backdrop is Backdrop.Snowfall
     val isBotanical = chrome.backdrop is Backdrop.Botanical
+    val isVacation = chrome.backdrop is Backdrop.Vacation
     val isPlain = chrome.backdrop is Backdrop.Plain
     val isCodeRain = chrome.backdrop is Backdrop.CodeRain
     val halftone = (chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -490,6 +544,7 @@ fun ThemedDrawerTabCard(
             selection != null -> selection.mutedContent
             selectedHalftone != null -> selectedHalftone.selectedChipContent.copy(alpha = 0.78f)
             isBotanical && selected -> GardenTeaOnRoseBlushMuted
+            isVacation && selected -> VacationOnTerracottaBlushMuted
             isCodeRain && selected -> Hacking90sOnGreenContainerMuted
             else -> scheme.onSurfaceVariant
         }
@@ -501,10 +556,10 @@ fun ThemedDrawerTabCard(
         }
 
     val shape =
-        when (panels) {
-            PanelStyle.Retro -> RetroCardShape
-            PanelStyle.Material,
-            is PanelStyle.Inked -> themedCorner(14.dp)
+        when {
+            panels is PanelStyle.Retro -> RetroCardShape
+            isVacation -> VacationNotchedShape(6.dp)
+            else -> themedCorner(14.dp)
         }
     val bg =
         when (panels) {
@@ -518,6 +573,12 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> Color.Transparent
+                    isVacation ->
+                        when {
+                            selected -> VacationTerracottaBlush
+                            finished -> VacationLotusJade
+                            else -> VacationAlabaster
+                        }
                     isBotanical ->
                         when {
                             selected -> scheme.primaryContainer
@@ -571,6 +632,7 @@ fun ThemedDrawerTabCard(
             PanelStyle.Material ->
                 when {
                     selection != null -> null
+                    isVacation -> null
                     isBotanical ->
                         when {
                             selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
@@ -634,7 +696,14 @@ fun ThemedDrawerTabCard(
                     semantic = semantic,
                     contentColor = contentColor,
                     mutedColor = mutedColor,
-                    pinnedIconTint = if (isCyber && selected) CyberpunkMagenta else accentColor,
+                    pinnedIconTint =
+                        when {
+                            isCyber && selected -> CyberpunkMagenta
+                            isVacation && selected -> VacationTerracotta
+                            isVacation && finished -> VacationLotusJadeBorder
+                            isVacation -> VacationGoldDeep
+                            else -> accentColor
+                        },
                     unselectedTitleWeight = FontWeight.Medium,
                     summaryFontStyle = null,
                 )
@@ -668,22 +737,40 @@ fun ThemedDrawerTabCard(
                             )
                         PanelStyle.Material,
                         PanelStyle.Retro ->
-                            if (isCyber && selected) {
-                                Modifier.background(CyberpunkSelectedRowBrush)
-                                    .cyberpunkHudFrame(
-                                        cut = CyberpunkMaxCut,
-                                        accentStart = CyberpunkNeonMagenta,
-                                        accentEnd = CyberpunkNeonCyan,
-                                        showTicks = false,
+                            when {
+                                isVacation ->
+                                    Modifier.vacationFrame(
+                                        notchRadius = 6.dp,
+                                        outerColor =
+                                            when {
+                                                selected -> VacationTerracotta
+                                                finished -> VacationLotusJadeBorder
+                                                else -> VacationGold
+                                            },
+                                        innerColor =
+                                            when {
+                                                selected -> VacationTerracottaRim.copy(alpha = 0.7f)
+                                                finished ->
+                                                    VacationLotusJadeBorder.copy(alpha = 0.58f)
+                                                else -> VacationGoldLight
+                                            },
+                                        gap = 2.dp,
                                     )
-                            } else if (panels is PanelStyle.Retro && selection != null) {
-                                Modifier.retroBevel(
-                                    6.dp,
-                                    RetroSelectedRowBevelLight,
-                                    RetroSelectedRowBevelShade,
-                                )
-                            } else {
-                                Modifier
+                                isCyber && selected ->
+                                    Modifier.background(CyberpunkSelectedRowBrush)
+                                        .cyberpunkHudFrame(
+                                            cut = CyberpunkMaxCut,
+                                            accentStart = CyberpunkNeonMagenta,
+                                            accentEnd = CyberpunkNeonCyan,
+                                            showTicks = false,
+                                        )
+                                panels is PanelStyle.Retro && selection != null ->
+                                    Modifier.retroBevel(
+                                        6.dp,
+                                        RetroSelectedRowBevelLight,
+                                        RetroSelectedRowBevelShade,
+                                    )
+                                else -> Modifier
                             }
                     },
                 )
@@ -699,6 +786,12 @@ fun ThemedDrawerTabCard(
                     },
                 ),
     ) {
-        content(tokens)
+        if (isVacation && (selected || finished)) {
+            val watermarkTint =
+                if (finished && !selected) VacationSuccess else VacationTerracottaRim
+            Box(Modifier.vacationCornerWatermarks(watermarkTint)) { content(tokens) }
+        } else {
+            content(tokens)
+        }
     }
 }

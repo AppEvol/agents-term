@@ -96,9 +96,16 @@ internal fun Modifier.barBackground(style: BarStyle, barHeight: Dp = 64.dp): Mod
                 )
             }
         } ?: base
-    val withSky = style.sky?.let { withDivider.skyBar(it, barHeight) } ?: withDivider
-    val withGarland = style.garland?.let { withSky.garlandBar(it) } ?: withSky
-    val withBotanical = style.botanical?.let { withGarland.botanicalBar(it) } ?: withGarland
-    val withCyber = style.cyber?.let { withBotanical.cyberpunkBar(it) } ?: withBotanical
-    return style.halftone?.let { withCyber.halftoneBar(it) } ?: withCyber
+    return withDivider.applyBarTrims(style, barHeight)
+}
+
+private fun Modifier.applyBarTrims(style: BarStyle, barHeight: Dp): Modifier {
+    var result = this
+    style.sky?.let { result = result.skyBar(it, barHeight) }
+    style.garland?.let { result = result.garlandBar(it) }
+    style.botanical?.let { result = result.botanicalBar(it) }
+    style.vacation?.let { result = result.vacationBar(it) }
+    style.cyber?.let { result = result.cyberpunkBar(it) }
+    style.halftone?.let { result = result.halftoneBar(it) }
+    return result
 }

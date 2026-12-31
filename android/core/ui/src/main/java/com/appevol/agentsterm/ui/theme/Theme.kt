@@ -137,6 +137,15 @@ fun ThemePreviewSwatch(
             modifier =
                 Modifier.fillMaxWidth().weight(0.28f).background(spec.chrome.titleBar.background),
         )
+        if (spec.chrome.titleBar.vacation != null) {
+            Box(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(top = 0.dp)
+                        .background(VacationGold)
+                        .fillMaxHeight(0.05f),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().weight(0.72f).padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),

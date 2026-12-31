@@ -600,6 +600,36 @@ data class TerminalThemePalette(
                     ),
             )
 
+        /**
+         * Sun-baked ivory plaster with deep espresso ink, peacock emerald, terracotta, and gold
+         * ANSI accents for the Vacation theme.
+         */
+        val Vacation =
+            TerminalThemePalette(
+                foregroundRgb = 0x1A2421,
+                backgroundRgb = 0xFBF6EA,
+                cursorRgb = 0xB84A2F,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x1A2421,
+                        0xB33225,
+                        0x1B644D,
+                        0x966114,
+                        0x1F637A,
+                        0x7A4B63,
+                        0x1B5E58,
+                        0x55615B,
+                        0x4A5650,
+                        0x963822,
+                        0x257C60,
+                        0x8C641D,
+                        0x287893,
+                        0x935C78,
+                        0x236C64,
+                        0x2E3B36,
+                    ),
+            )
+
         /** Warm cream paper with crisp Luna blue and classic XP ANSI hues. */
         val Retro =
             TerminalThemePalette(

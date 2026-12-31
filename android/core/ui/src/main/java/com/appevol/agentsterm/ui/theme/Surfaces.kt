@@ -90,6 +90,7 @@ internal fun popupSurfaceColor(): Color {
         PanelStyle.Material ->
             when (val backdrop = chrome.backdrop) {
                 is Backdrop.Botanical -> GardenTeaPorcelainLowest
+                is Backdrop.Vacation -> VacationAlabasterLowest
                 is Backdrop.CyberCircuit -> CyberpunkSurfaceContainer
                 is Backdrop.Snowfall -> ChristmasSurfaceContainer
                 is Backdrop.CodeRain -> Hacking90sSurfaceContainer
@@ -114,6 +115,7 @@ internal fun popupBorderStroke(): BorderStroke {
         PanelStyle.Material ->
             when (val backdrop = chrome.backdrop) {
                 is Backdrop.Botanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.72f))
+                is Backdrop.Vacation -> BorderStroke(1.dp, VacationGold)
                 is Backdrop.CyberCircuit -> BorderStroke(1.dp, CyberpunkQuietCyan)
                 is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasOutline)
                 is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
@@ -252,6 +254,7 @@ internal fun currentComposerChrome(): ComposerChrome {
             val backdrop = chrome.backdrop
             val isCyber = backdrop is Backdrop.CyberCircuit
             val isBotanical = backdrop is Backdrop.Botanical
+            val isVacation = backdrop is Backdrop.Vacation
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             ComposerChrome(
                 dockColor =
@@ -265,6 +268,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                     when {
                         isCyber -> CyberpunkSurfaceContainer
                         isBotanical -> GardenTeaPorcelainLowest
+                        isVacation -> VacationAlabasterLowest
                         halftone != null -> halftone.elevatedSurface
                         isDaylight -> scheme.surface
                         else -> scheme.surfaceContainerHigh
@@ -273,22 +277,32 @@ internal fun currentComposerChrome(): ComposerChrome {
                     when {
                         isCyber -> CyberpunkQuietCyan
                         isBotanical -> GardenTeaGilt
+                        isVacation -> VacationGold
                         halftone != null -> halftone.borderStrong
                         else -> scheme.outlineVariant
                     },
                 inputBorderWidth =
-                    if (isCyber || isBotanical || halftone != null) 1.25.dp else 1.dp,
+                    when {
+                        isCyber || isBotanical || isVacation -> 1.25.dp
+                        halftone != null -> 1.25.dp
+                        else -> 1.dp
+                    },
                 inputAlertBorderWidth = 1.5.dp,
                 actionButtonShape = if (isCyber) CyberpunkActionButtonShape else CircleShape,
                 actionButtonBorder =
                     when {
                         isCyber -> BorderStroke(1.dp, CyberpunkOutline)
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt)
+                        isVacation -> BorderStroke(1.dp, VacationGoldHairline)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> null
                     },
                 attachButtonFill =
-                    if (isBotanical) GardenTeaRoseBlush else scheme.surfaceContainerHighest,
+                    when {
+                        isBotanical -> GardenTeaRoseBlush
+                        isVacation -> VacationTerracottaBlush
+                        else -> scheme.surfaceContainerHighest
+                    },
                 sendButtonBrush =
                     when {
                         isCyber -> CyberpunkSendBrush
@@ -338,6 +352,13 @@ private val RetroChatChrome = ChatChrome(userBubbleBorder = BorderStroke(1.dp, R
 private val GardenTeaChatChrome =
     ChatChrome(userBubbleBorder = BorderStroke(1.dp, GardenTeaRosebud.copy(alpha = 0.75f)))
 
+// Crisp olive-gold hairlines on warm alabaster chat bubbles and inline cards.
+private val VacationChatChrome =
+    ChatChrome(
+        userBubbleBorder = BorderStroke(1.dp, VacationGoldHairline),
+        inlineCardBorder = BorderStroke(1.dp, VacationGoldHairline),
+    )
+
 @Composable
 @ReadOnlyComposable
 internal fun currentChatChrome(): ChatChrome {
@@ -347,7 +368,11 @@ internal fun currentChatChrome(): ChatChrome {
         is PanelStyle.Inked ->
             if (panels.inks.frame == PanelFrame.INK) ComicChatChrome else SteampunkChatChrome
         PanelStyle.Material ->
-            if (chrome.backdrop is Backdrop.Botanical) GardenTeaChatChrome else PlainChatChrome
+            when (chrome.backdrop) {
+                is Backdrop.Botanical -> GardenTeaChatChrome
+                is Backdrop.Vacation -> VacationChatChrome
+                else -> PlainChatChrome
+            }
     }
 }
 
@@ -409,14 +434,26 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                     when (val backdrop = chrome.backdrop) {
                         is Backdrop.Snowfall -> ChristmasOutlineVariant
                         is Backdrop.Botanical -> GardenTeaGilt.copy(alpha = 0.55f)
+                        is Backdrop.Vacation -> VacationGold.copy(alpha = 0.55f)
                         is Backdrop.HalftoneJellyfish -> backdrop.texture.borderStrong
                         else -> scheme.outlineVariant
                     },
-                unselectedTabBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+                unselectedTabBorder =
+                    BorderStroke(
+                        1.dp,
+                        if (chrome.backdrop is Backdrop.Vacation) VacationGoldHairline
+                        else scheme.outlineVariant.copy(alpha = 0.65f),
+                    ),
                 indicatorShape = DefaultTabIndicatorShape,
-                indicatorColor = scheme.primary,
+                indicatorColor =
+                    if (chrome.backdrop is Backdrop.Vacation) VacationTerracotta
+                    else scheme.primary,
                 selectedTabBorder =
-                    CyberpunkSelectedTabBorder.takeIf { chrome.backdrop is Backdrop.CyberCircuit },
+                    when (chrome.backdrop) {
+                        is Backdrop.CyberCircuit -> CyberpunkSelectedTabBorder
+                        is Backdrop.Vacation -> BorderStroke(1.25.dp, VacationTerracotta)
+                        else -> null
+                    },
             )
     }
 }
@@ -438,6 +475,7 @@ enum class SectionCaptionRole {
 fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
     val panels = AppTheme.chrome.panels
     val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
+    val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
     val type = MaterialTheme.typography
     val scheme = MaterialTheme.colorScheme
     return when (role) {
@@ -448,6 +486,11 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
                         fontWeight = FontWeight.Bold,
                         fontStyle = TextFontStyle.Italic,
                         color = panels.inks.ink,
+                    )
+                isVacation ->
+                    type.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = VacationTerracottaText,
                     )
                 isBotanical ->
                     type.labelSmall.copy(
@@ -469,7 +512,7 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
                         fontStyle = TextFontStyle.Italic,
                         color = panels.inks.ink,
                     )
-                panels is PanelStyle.Retro || isBotanical ->
+                panels is PanelStyle.Retro || isBotanical || isVacation ->
                     type.labelSmall.copy(color = scheme.onSurfaceVariant)
                 else ->
                     type.labelSmall.copy(
@@ -488,6 +531,7 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
 fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
     when (AppTheme.chrome.backdrop) {
         is Backdrop.Botanical -> porcelainFrame(cornerRadius)
+        is Backdrop.Vacation -> vacationFrame(notchRadius = 8.dp)
         is Backdrop.Snowfall -> frostedPineFrame(cornerRadius, snowCap = true)
         is Backdrop.CyberCircuit -> cyberpunkQuietFrame()
         is Backdrop.Gearwork -> rivetedFrame(themedCorner(cornerRadius))
@@ -506,15 +550,16 @@ fun ThemedSummaryCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
-    val shape = themedCorner(14.dp)
+    val shape = if (isVacation) VacationNotchedShape(8.dp) else themedCorner(14.dp)
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
     val border =
         when {
             panels is PanelStyle.Inked -> inkBorder(panels.inks)
-            isBotanical || isSnowfall || isCyber || halftone != null -> null
+            isBotanical || isVacation || isSnowfall || isCyber || halftone != null -> null
             else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         }
     val cardModifier =
@@ -526,6 +571,7 @@ fun ThemedSummaryCard(
                         .background(surfaceColor)
                         .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
                 isBotanical -> Modifier.porcelainFrame(14.dp)
+                isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                 isSnowfall -> Modifier.frostedPineFrame(14.dp)
                 isCyber -> Modifier.cyberpunkQuietFrame()
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
@@ -577,15 +623,17 @@ fun ThemedHeroCard(
     val panels = AppTheme.chrome.panels
     val backdrop = AppTheme.chrome.backdrop
     val isBotanical = backdrop is Backdrop.Botanical
+    val isVacation = backdrop is Backdrop.Vacation
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
-    val heroShape = themedCorner(22.dp)
+    val heroShape = if (isVacation) VacationNotchedShape(8.dp) else themedCorner(22.dp)
     Surface(
         shape = heroShape,
         color =
             when {
                 isBotanical -> GardenTeaPorcelain
+                isVacation -> VacationAlabaster
                 isCyber -> CyberpunkObsidian
                 halftone != null -> halftone.heroBackground
                 isDaylight -> DaylightHeroGround
@@ -595,7 +643,7 @@ fun ThemedHeroCard(
         border =
             when {
                 panels is PanelStyle.Inked -> inkBorder(panels.inks)
-                isBotanical || isSnowfall || isCyber || halftone != null -> null
+                isBotanical || isVacation || isSnowfall || isCyber || halftone != null -> null
                 isDaylight -> BorderStroke(1.dp, DaylightHeaderEdge)
                 else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             },
@@ -604,6 +652,7 @@ fun ThemedHeroCard(
                 when {
                     panels is PanelStyle.Inked -> Modifier.brassOuterRim(panels.inks, heroShape)
                     isBotanical -> Modifier.porcelainFrame(22.dp)
+                    isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                     isSnowfall -> Modifier.gildedSnowFrame(22.dp)
                     isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                     halftone != null ->
@@ -647,6 +696,10 @@ fun ThemedHeroCard(
                             GardenTeaHeroScene(
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_garden"),
                             )
+                        is Backdrop.Vacation ->
+                            VacationHeroScene(
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_vacation"),
+                            )
                         is Backdrop.CyberCircuit ->
                             CyberpunkHeroScene(
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_cyber"),
@@ -677,7 +730,11 @@ fun ThemedHeroCard(
                     // behind
                     // it, by themselves.
                     val fadesItself =
-                        backdrop is Backdrop.CodeRain || isCyber || isBotanical || isDaylight
+                        backdrop is Backdrop.CodeRain ||
+                            isCyber ||
+                            isBotanical ||
+                            isVacation ||
+                            isDaylight
                     if (!fadesItself) {
                         val scrimBase =
                             when {
@@ -728,6 +785,7 @@ fun ThemedHeroCard(
                             when {
                                 isRetro -> RetroNavy.copy(alpha = 0.80f)
                                 isBotanical -> GardenTeaHeroBadgeBg
+                                isVacation -> VacationHeroBadgeBg
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.22f)
                                 isCyber -> CyberpunkHeroBadgeBg
                                 isCodeRain -> Hacking90sGreenContainer
@@ -739,6 +797,7 @@ fun ThemedHeroCard(
                             when {
                                 isRetro -> Color.White.copy(alpha = 0.50f)
                                 isBotanical -> GardenTeaGilt.copy(alpha = 0.7f)
+                                isVacation -> VacationGold
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.45f)
                                 isCyber -> CyberpunkHeroBadgeBorder.copy(alpha = 0.75f)
                                 isCodeRain -> Hacking90sOutline
@@ -750,6 +809,7 @@ fun ThemedHeroCard(
                             when {
                                 isRetro -> RetroTitleSuccess
                                 isBotanical -> GardenTeaGiltLight
+                                isVacation -> VacationGoldLight
                                 isSnowfall -> ChristmasGold
                                 isCyber -> CyberpunkMint
                                 isCodeRain -> Hacking90sGreen
@@ -761,6 +821,7 @@ fun ThemedHeroCard(
                             when {
                                 isRetro -> Color.White
                                 isBotanical -> GardenTeaHeroBadgeText
+                                isVacation -> VacationHeroBadgeText
                                 isSnowfall -> ChristmasSnow
                                 isCyber -> CyberpunkInk
                                 isCodeRain -> Hacking90sPhosphor
@@ -798,6 +859,7 @@ fun ThemedHeroCard(
                     when {
                         panels is PanelStyle.Inked -> panels.inks.ink
                         isBotanical -> GardenTeaInk
+                        isVacation -> VacationInk
                         isCyber -> CyberpunkInk
                         halftone != null -> halftone.heroTitle
                         isDaylight -> LightOnSurface
@@ -822,6 +884,7 @@ fun ThemedHeroCard(
                             panels is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
                             // Wide enough for the title to stay on one line beside the rose arch.
                             isBotanical -> Modifier.fillMaxWidth(0.7f)
+                            isVacation -> Modifier.fillMaxWidth(0.68f)
                             halftone != null -> Modifier.fillMaxWidth(0.65f)
                             panels is PanelStyle.Material && (isSnowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)
