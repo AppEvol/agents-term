@@ -28,10 +28,10 @@ import kotlin.math.sin
  * flanked by symmetrical antique-gold baroque filigree scrolls and shimmering gold-leaf sparks
  * over a warm candlelit chiaroscuro aura.
  *
- * Across the phase cycle (0f..1f), the layered verdigris-emerald and burnished-gold iris glances
- * smoothly left and right, the tarnished-gold eyelids perform a crisp blink around 0.72..0.88
- * (leaving phase = 0f wide open and centered for golden snapshots), and flanking baroque scrolls
- * and star sparks twinkle in alternating waves.
+ * Across the phase cycle (0f..1f), the layered verdigris-emerald and burnished-gold iris glides
+ * smoothly right, closes in a calm centered gilded blink around 0.38..0.62, then glances left and
+ * returns to center (leaving phase = 0f wide open and centered for golden snapshots), while
+ * flanking baroque scrolls and star sparks twinkle in alternating waves.
  *
  * Every Path, Brush, Stroke, and coordinate array is pre-built inside drawWithCache so per-frame
  * redraws allocate nothing and never trigger recomposition.
@@ -40,8 +40,8 @@ import kotlin.math.sin
 private val IndicatorWidth = 42.dp
 private val IndicatorHeight = 16.dp
 private const val TWO_PI = (2.0 * PI).toFloat()
-private const val BLINK_START = 0.72f
-private const val BLINK_END = 0.88f
+private const val BLINK_START = 0.38f
+private const val BLINK_END = 0.62f
 private const val MIN_APERTURE = 0.06f
 private const val IRIS_SKIP_THRESHOLD = 0.09f
 private const val IRIS_SPOKE_COUNT = 8
@@ -654,10 +654,8 @@ private fun DrawScope.drawAllSeeingEye(cache: FeverMuseumEyeCache, phase: Float)
     val eye = cache.eye
     val brushes = cache.eyeBrushes
     val aperture = computeEyeOpenness(phase)
-    val sinGaze = sin(phase * TWO_PI)
-    val gazeNorm = sinGaze * (1.28f - 0.28f * sinGaze * sinGaze)
-    val gazeX = gazeNorm * cache.irisStrokes.maxGazeX
-    val gazeY = -cache.irisStrokes.maxGazeY * (1f - cos(phase * TWO_PI * 2f)) * 0.5f
+    val gazeX = sin(phase * TWO_PI) * cache.irisStrokes.maxGazeX
+    val gazeY = -cache.irisStrokes.maxGazeY * (1f - cos(phase * TWO_PI)) * 0.35f
 
     withTransform({ translate(left = cache.centerX, top = cache.centerY) }) {
         // Recessed baroque socket and tarnished-gold eyelid backdrop revealed during blinks.
