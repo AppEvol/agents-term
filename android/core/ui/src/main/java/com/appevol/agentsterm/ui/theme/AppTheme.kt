@@ -80,6 +80,11 @@ internal data class BarStyle(
      */
     val feverMuseum: FeverMuseumTrim? = null,
     /**
+     * When set, the bar is framed like a Parisian enamel street sign (Plaque de Rue) with brushed
+     * champagne-brass inner rules and wrought-iron corner scrollwork. See Paris.kt.
+     */
+    val paris: ParisTrim? = null,
+    /**
      * When set, the bar is trimmed with a stepped neon cyan-to-magenta HUD divider line and micro
      * ticks (or a subtle glowing panel-header accent when [CyberTrim.subtle]). See Cyberpunk.kt.
      */
@@ -154,6 +159,18 @@ internal data class FeverMuseumTrim(
     val goldLight: Color,
     val goldDeep: Color,
     val iris: Color,
+)
+
+/**
+ * Parisian Plaque-de-Rue enamel street-sign trim: brushed champagne-brass inner frame rules and
+ * wrought-iron corner scrollwork along a deep enamel navy bar. See Paris.kt.
+ */
+@Immutable
+internal data class ParisTrim(
+    val brass: Color,
+    val brassLight: Color,
+    val brassDeep: Color,
+    val slateLine: Color,
 )
 
 /**
@@ -292,6 +309,17 @@ internal data class FeverMuseumTexture(
 )
 
 /**
+ * Haussmann limestone backdrop with whisper-soft wrought-iron balcony scrollwork along outer page
+ * margins and gentle morning stone washes. See Paris.kt.
+ */
+@Immutable
+internal data class ParisTexture(
+    val filigree: Color,
+    val stoneGlow: Color,
+    val stoneShadow: Color,
+)
+
+/**
  * Halftone jellyfish visual tokens shared across edge margin strips, the connect hero illustration,
  * and chrome framing. Both [tileRamp] lists run from low intensity (index 0) to high intensity.
  * [numeralFlipAt] is a 0..100 intensity threshold selecting between [numeralOnDarkTile] and
@@ -358,6 +386,9 @@ internal sealed interface Backdrop {
 
     /** Chiaroscuro museum gallery walls with baroque filigree and surreal Renaissance paintings. */
     data class FeverMuseum(val texture: FeverMuseumTexture) : Backdrop
+
+    /** Haussmann limestone pages with wrought-iron scrollwork and an Eiffel Tower balcony hero. */
+    data class Paris(val texture: ParisTexture) : Backdrop
 
     /** Drifting halftone numeral strips and a glowing jellyfish hero. See HalftoneJellyfish.kt. */
     data class HalftoneJellyfish(val texture: HalftoneJellyfishTexture) : Backdrop
@@ -469,6 +500,7 @@ internal data class ChromeStyle(
                 is Backdrop.Botanical,
                 is Backdrop.Vacation,
                 is Backdrop.FeverMuseum,
+                is Backdrop.Paris,
                 is Backdrop.HalftoneJellyfish -> true
             }
 }

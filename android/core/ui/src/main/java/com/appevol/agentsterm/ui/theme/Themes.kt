@@ -402,6 +402,43 @@ private val FeverMuseumColors =
         onError = FeverMuseumOnGold,
     )
 
+// Haussmann limestone architecture, Plaque-de-Rue enamel slate-navy bars, Left Bank café awning
+// bordeaux-rouge primary actions, Seine bouquiniste green, and brushed champagne brass trim.
+private val ParisColors =
+    lightColorScheme(
+        primary = ParisRouge,
+        onPrimary = ParisIvoryLowest,
+        primaryContainer = ParisRoseBlush,
+        onPrimaryContainer = ParisOnRoseBlush,
+        inversePrimary = ParisEnamelTop,
+        secondary = ParisNavy,
+        onSecondary = ParisOnNavy,
+        secondaryContainer = ParisNavyContainer,
+        onSecondaryContainer = ParisOnNavyContainer,
+        tertiary = ParisBrassDeep,
+        onTertiary = ParisIvoryLowest,
+        background = ParisLimestone,
+        onBackground = ParisInk,
+        surface = ParisSurface,
+        onSurface = ParisInk,
+        surfaceVariant = ParisStone,
+        onSurfaceVariant = ParisInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = ParisInverseSurface,
+        inverseOnSurface = ParisInverseOnSurface,
+        surfaceBright = ParisIvoryLowest,
+        surfaceDim = ParisStoneDeep,
+        surfaceContainerLowest = ParisIvoryLowest,
+        surfaceContainerLow = ParisStoneLow,
+        surfaceContainer = ParisIvory,
+        surfaceContainerHigh = ParisStone,
+        surfaceContainerHighest = ParisStoneDeep,
+        outline = ParisOutline,
+        outlineVariant = ParisOutlineVariant,
+        error = ParisDanger,
+        onError = ParisIvoryLowest,
+    )
+
 // Abyssal indigo and wisteria inspired by artem-kaseka/halftone-nature-theme (MIT).
 private val HalftoneJellyfishDarkColors =
     darkColorScheme(
@@ -616,6 +653,28 @@ private val FeverMuseumTitleBarSemantic =
         danger = FeverMuseumBarDanger,
         accent = FeverMuseumBarAccent,
         idle = FeverMuseumOnOxbloodMuted,
+    )
+
+private val ParisSemantic =
+    SemanticColors(
+        info = ParisInfo,
+        success = ParisSuccess,
+        warning = ParisWarning,
+        onWarning = ParisIvoryLowest,
+        danger = ParisDanger,
+        accent = ParisAccent,
+        idle = ParisInkFaint,
+    )
+
+private val ParisTitleBarSemantic =
+    SemanticColors(
+        info = ParisBarInfo,
+        success = ParisBarSuccess,
+        warning = ParisBarWarning,
+        onWarning = ParisInk,
+        danger = ParisBarDanger,
+        accent = ParisBarAccent,
+        idle = ParisOnNavyMuted,
     )
 
 private val HalftoneJellyfishDarkSemantic =
@@ -1426,6 +1485,61 @@ internal val FeverMuseumTheme =
         terminalPalette = TerminalThemePalette.FeverMuseum,
     )
 
+private val ParisFlatChrome = flatChrome(ParisColors, ParisSemantic, isDark = false)
+
+internal val ParisTheme =
+    AppThemeSpec(
+        id = AppThemeId.PARIS,
+        isDark = false,
+        colorScheme = ParisColors,
+        colors = ParisSemantic,
+        chrome =
+            ParisFlatChrome.copy(
+                titleBar =
+                    BarStyle(
+                        background =
+                            Brush.verticalGradient(listOf(ParisEnamelTop, ParisEnamelBottom)),
+                        content = ParisOnNavy,
+                        mutedContent = ParisOnNavyMuted,
+                        semantic = ParisTitleBarSemantic,
+                        paris =
+                            ParisTrim(
+                                brass = ParisBrass,
+                                brassLight = ParisBrassLight,
+                                brassDeep = ParisBrassDeep,
+                                slateLine = ParisZincSlate,
+                            ),
+                    ),
+                panelHeader =
+                    BarStyle(
+                        background = Brush.verticalGradient(listOf(ParisIvory, ParisStoneLow)),
+                        content = ParisInk,
+                        mutedContent = ParisInkMuted,
+                        semantic = ParisSemantic,
+                    ),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush = Brush.horizontalGradient(listOf(ParisRouge, ParisRougeDeep)),
+                        content = ParisIvoryLowest,
+                        fill = ParisRouge,
+                        border = ParisBrass,
+                    ),
+                lightStatusBarIcons = true,
+                backdrop =
+                    Backdrop.Paris(
+                        ParisTexture(
+                            filigree = ParisFiligreeLine,
+                            stoneGlow = ParisLimestoneGlow,
+                            stoneShadow = ParisLimestoneShadow,
+                        ),
+                    ),
+            ),
+        typography = GardenTeaTypography,
+        shapes = RoundedShapes,
+        fonts = FontStyle.SERIF,
+        terminalPalette = TerminalThemePalette.Paris,
+    )
+
 private val HalftoneJellyfishDarkFlatChrome =
     flatChrome(HalftoneJellyfishDarkColors, HalftoneJellyfishDarkSemantic, isDark = true)
 
@@ -1616,6 +1730,7 @@ internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeS
         AppThemeId.GARDEN_TEA -> GardenTeaTheme
         AppThemeId.VACATION -> VacationTheme
         AppThemeId.FEVER_MUSEUM -> FeverMuseumTheme
+        AppThemeId.PARIS -> ParisTheme
         AppThemeId.HALFTONE_JELLYFISH_DARK -> HalftoneJellyfishDarkTheme
         AppThemeId.HALFTONE_JELLYFISH_LIGHT -> HalftoneJellyfishLightTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme

@@ -48,6 +48,7 @@ fun ThemedWorkingIndicator(
                 is Backdrop.Vacation -> VacationWorkingIndicator(phase = phase, modifier = modifier)
                 is Backdrop.FeverMuseum ->
                     FeverMuseumWorkingIndicator(phase = phase, modifier = modifier)
+                is Backdrop.Paris -> ParisWorkingIndicator(phase = phase, modifier = modifier)
                 is Backdrop.HalftoneJellyfish ->
                     HalftoneJellyfishWorkingIndicator(
                         phase = phase,

@@ -51,7 +51,7 @@ class ThemeEncapsulationTest {
                 name = "Fully-qualified ui.theme internal symbol",
                 regex =
                     Regex(
-                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|Vacation|FeverMuseum|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|VacationTrim|FeverMuseumTrim|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|vacationFrame|vacationBackdrop|vacationBar|vacationHeaderBand|vacationDoublePillRim|VacationNotchedShape|feverMuseumFrame|feverMuseumBackdrop|feverMuseumBar|feverMuseumHeaderBand|feverMuseumDoublePillRim|feverMuseumBrassPlaque|FeverMuseumNotchedShape|FeverMuseumSwitch|FeverMuseumRadioIndicator|gildedSnowFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|VacationHeroScene|FeverMuseumHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
+                        """\bcom\.appevol\.agentsterm\.ui\.theme\.(Retro|Comic|Brass|Steam|Hacking90s|Cyberpunk|Cyber|Christmas|GardenTea|Vacation|FeverMuseum|Paris|HalftoneJellyfish|HalftoneTrim|Halftone|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|GarlandTrim|BotanicalTrim|Botanical|VacationTrim|FeverMuseumTrim|ParisTrim|Gearwork|Paper|Snowfall|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|AppThemeSpec|appThemeSpec|ChromeStyle|BarStyle|inkPanel|inkBorder|porcelainFrame|vacationFrame|vacationBackdrop|vacationBar|vacationHeaderBand|vacationDoublePillRim|VacationNotchedShape|feverMuseumFrame|feverMuseumBackdrop|feverMuseumBar|feverMuseumHeaderBand|feverMuseumDoublePillRim|feverMuseumBrassPlaque|FeverMuseumNotchedShape|FeverMuseumSwitch|FeverMuseumRadioIndicator|parisFrame|parisBackdrop|parisBar|parisHeaderBand|parisDoublePillRim|ParisNotchedShape|gildedSnowFrame|cyberpunkHudFrame|cyberpunkBar|cyberpunkBackdrop|halftoneJellyfishBackdrop|halftoneBar|halftoneCardFrame|panelEdges|halftoneEnds|popStrokes|retroTab|heroSky|HeroBanner|MascotRobot|CodeRain|ChristmasHeroScene|GardenTeaHeroScene|VacationHeroScene|FeverMuseumHeroScene|ParisHeroScene|CyberpunkHeroScene|HalftoneJellyfishHeroScene|barBackground)""",
                     ),
             ),
             Rule(
@@ -59,7 +59,7 @@ class ThemeEncapsulationTest {
                     "Direct AppThemeId enum reference (allowed only in ui/settings/ThemePicker.kt)",
                 regex =
                     Regex(
-                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|CYBERPUNK|CHRISTMAS|GARDEN_TEA|VACATION|FEVER_MUSEUM|HALFTONE_JELLYFISH_DARK|HALFTONE_JELLYFISH_LIGHT|SYSTEM)\b""",
+                        """\bAppThemeId\.(RETRO_DESKTOP|MIDNIGHT|DAYLIGHT|HACKING_90S|COMIC|STEAMPUNK|CYBERPUNK|CHRISTMAS|GARDEN_TEA|VACATION|FEVER_MUSEUM|PARIS|HALFTONE_JELLYFISH_DARK|HALFTONE_JELLYFISH_LIGHT|SYSTEM)\b""",
                     ),
                 allowedPaths = setOf("ui/settings/ThemePicker.kt"),
             ),

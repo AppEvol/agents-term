@@ -41,6 +41,12 @@ enum class AppThemeId(val storageKey: String) {
      */
     FEVER_MUSEUM("fever_museum"),
 
+    /**
+     * Haussmann limestone, Parisian Plaque-de-Rue enamel navy, café bordeaux-rouge, bouquiniste
+     * green and champagne brass.
+     */
+    PARIS("paris"),
+
     /** Abyssal indigo and wisteria halftone jellyfish with glowing square tiles. */
     HALFTONE_JELLYFISH_DARK("halftone_jellyfish_dark"),
 

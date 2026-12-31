@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.terminal.model.TerminalThemePalette
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -464,6 +465,68 @@ class AppThemeTest {
     }
 
     @Test
+    fun parisThemeMaintainsReadableContrastAndTerminalPalette() {
+        var palette: TerminalThemePalette? = null
+        var showsBackdrop = false
+        var isDark = true
+        var lightStatusIcons = false
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.PARIS) {
+                palette = AppTheme.terminalPalette
+                showsBackdrop = AppTheme.chrome.panesShowBackdrop
+                isDark = AppTheme.isDark
+                lightStatusIcons = AppTheme.lightStatusBarIcons
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.Paris, palette)
+            assertTrue(showsBackdrop)
+            assertFalse(isDark)
+            assertTrue(lightStatusIcons)
+        }
+        assertEquals(AppThemeId.PARIS, AppThemeId.fromStorageKey("paris"))
+
+        val scheme = ParisTheme.colorScheme
+        val surfaces =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLowest,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        val statuses = with(ParisTheme.colors) { listOf(info, success, warning, danger) }
+        for (surface in surfaces) {
+            assertEquals(1f, surface.alpha)
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+            assertTrue(contrast(scheme.primary, surface) >= 4.5f)
+            assertTrue(statuses.all { contrast(it, surface) >= 3f })
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onSecondary, scheme.secondary) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 7f)
+        assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
+        assertTrue(contrast(ParisInkFaint, scheme.surfaceContainerHighest) >= 4.5f)
+        val chrome = ParisTheme.chrome
+        assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
+        assertTrue(contrast(chrome.primaryAction.content, ParisRouge) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, ParisRougeDeep) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, ParisEnamelTop) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, ParisEnamelBottom) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, ParisEnamelTop) >= 4.5f)
+        assertTrue(contrast(ParisSuccess, ParisBouquinisteMint) >= 4.5f)
+        assertTrue(contrast(ParisHeroBadgeText, ParisHeroBadgeBg) >= 7f)
+        assertTrue(contrast(ParisOnRoseBlushMuted, ParisRoseBlush) >= 4.5f)
+        assertTrue(chrome.titleBar.paris != null)
+        assertTrue(chrome.backdrop is Backdrop.Paris)
+    }
+
+    @Test
     fun halftoneJellyfishDarkThemeMaintainsReadableContrastAndTerminalPalette() {
         var palette: TerminalThemePalette? = null
         var showsBackdrop = false
@@ -810,6 +873,7 @@ class AppThemeTest {
                 AppThemeId.GARDEN_TEA,
                 AppThemeId.VACATION,
                 AppThemeId.FEVER_MUSEUM,
+                AppThemeId.PARIS,
                 AppThemeId.HALFTONE_JELLYFISH_DARK,
                 AppThemeId.HALFTONE_JELLYFISH_LIGHT,
             )) {
