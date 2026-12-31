@@ -1554,7 +1554,7 @@ private class CandlelightMotes(private val place: FeverMuseumHeroPlacement) {
             val cx = place.left + (m.x + sin(timeSec * 0.72f + i * 1.65f) * m.sway) * u
             val cy = place.top + (m.y - cycle * 8.5f) * u
             val envelope = sin(cycle * PI.toFloat()).coerceIn(0f, 1f)
-            val alpha = 0.16f + 0.42f * envelope
+            val alpha = 0.58f * envelope
             val core = if (m.warm) GoldPale else GoldBright
             scope.drawCircle(GoldAntique, m.r * 2.1f * u, Offset(cx, cy), alpha = alpha * 0.28f)
             scope.drawCircle(core, m.r * u, Offset(cx, cy), alpha = alpha)
