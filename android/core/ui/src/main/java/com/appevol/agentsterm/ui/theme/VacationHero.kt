@@ -1049,7 +1049,7 @@ private class GoldenMotes(private val place: VacationHeroPlacement) {
             val cycle = (timeSec * m.speed + m.phase) % 1f
             val cx = place.left + (m.x + sin(timeSec * 0.9f + i * 1.4f) * m.sway) * u
             val cy = place.top + (m.y - cycle * 10f) * u
-            val alpha = 0.28f + 0.36f * sin(cycle * PI.toFloat()).coerceIn(0f, 1f)
+            val alpha = 0.64f * sin(cycle * PI.toFloat()).coerceIn(0f, 1f)
             scope.drawCircle(HeroSkyCore, m.r * u, Offset(cx, cy), alpha = alpha)
         }
     }
