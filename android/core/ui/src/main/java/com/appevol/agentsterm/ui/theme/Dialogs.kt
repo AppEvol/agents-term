@@ -104,6 +104,7 @@ fun ThemedAlertDialog(
                     is Backdrop.CyberCircuit -> themedCorner(12.dp)
                     is Backdrop.Vacation -> VacationNotchedShape(8.dp)
                     is Backdrop.FeverMuseum -> FeverMuseumNotchedShape(8.dp)
+                    is Backdrop.Paris -> ParisNotchedShape(8.dp)
                     is Backdrop.HalftoneJellyfish -> themedCorner(16.dp)
                     else -> themedCorner(20.dp)
                 }
@@ -113,6 +114,7 @@ fun ThemedAlertDialog(
                     is Backdrop.Botanical -> GardenTeaPorcelain
                     is Backdrop.Vacation -> VacationAlabaster
                     is Backdrop.FeverMuseum -> FeverMuseumSurfaceContainer
+                    is Backdrop.Paris -> ParisIvory
                     is Backdrop.Snowfall -> ChristmasSurfaceContainer
                     is Backdrop.CodeRain -> Hacking90sSurfaceContainer
                     is Backdrop.HalftoneJellyfish -> backdrop.texture.elevatedSurface
@@ -127,6 +129,7 @@ fun ThemedAlertDialog(
                     is Backdrop.Botanical,
                     is Backdrop.Vacation,
                     is Backdrop.FeverMuseum,
+                    is Backdrop.Paris,
                     is Backdrop.Snowfall,
                     is Backdrop.HalftoneJellyfish -> null
                     is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
@@ -145,6 +148,7 @@ fun ThemedAlertDialog(
                     is Backdrop.Botanical -> Modifier.porcelainFrame(20.dp)
                     is Backdrop.Vacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                     is Backdrop.FeverMuseum -> Modifier.feverMuseumFrame(notchRadius = 8.dp)
+                    is Backdrop.Paris -> Modifier.parisFrame(notchRadius = 8.dp)
                     is Backdrop.Snowfall -> Modifier.frostedPineFrame(20.dp)
                     is Backdrop.HalftoneJellyfish ->
                         Modifier.halftoneCardFrame(

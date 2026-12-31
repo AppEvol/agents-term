@@ -795,6 +795,36 @@ data class TerminalThemePalette(
                     ),
             )
 
+        /**
+         * Parisian Haussmann editorial terminal: limestone-ivory canvas, charcoal-navy ink, café
+         * bordeaux-rouge, bouquiniste green, champagne brass, and enamel slate-blue.
+         */
+        val Paris =
+            TerminalThemePalette(
+                foregroundRgb = 0x17202A,
+                backgroundRgb = 0xF3F0E9,
+                cursorRgb = 0xA62B3D,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x17202A,
+                        0xA62B3D,
+                        0x22614F,
+                        0x8E5D12,
+                        0x1E3754,
+                        0x6B4573,
+                        0x275B82,
+                        0x646F7B,
+                        0x4A5664,
+                        0x871F30,
+                        0x194C3D,
+                        0x744B0D,
+                        0x162B43,
+                        0x55335C,
+                        0x1E4868,
+                        0x2C3845,
+                    ),
+            )
+
         /** Abyssal indigo and wisteria dark terminal inspired by halftone-nature-theme (MIT). */
         val HalftoneJellyfishDark =
             TerminalThemePalette(

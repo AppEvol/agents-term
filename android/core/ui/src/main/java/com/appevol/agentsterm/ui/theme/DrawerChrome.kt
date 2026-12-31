@@ -143,6 +143,7 @@ internal fun currentDrawerChrome(): DrawerChrome {
             val isBotanical = backdrop is Backdrop.Botanical
             val isVacation = backdrop is Backdrop.Vacation
             val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+            val isParis = backdrop is Backdrop.Paris
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             DrawerChrome(
                 finishedCountBadge =
@@ -152,13 +153,15 @@ internal fun currentDrawerChrome(): DrawerChrome {
                                 isBotanical -> GardenTeaSageWash
                                 isVacation -> VacationLotusJade
                                 isFeverMuseum -> FeverMuseumVerdigrisContainer
+                                isParis -> ParisSuccess
                                 else -> semantic.success.copy(alpha = 0.16f)
                             },
-                        contentColor = semantic.success,
+                        contentColor = if (isParis) ParisIvoryLowest else semantic.success,
                         border =
                             when {
                                 isVacation -> BorderStroke(1.dp, VacationLotusJadeBorder)
                                 isFeverMuseum -> BorderStroke(1.dp, FeverMuseumVerdigrisBorder)
+                                isParis -> BorderStroke(1.dp, ParisBouquinisteBorder)
                                 isCyber -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.4f))
                                 halftone != null ->
                                     BorderStroke(1.dp, semantic.success.copy(alpha = 0.45f))
@@ -184,6 +187,12 @@ internal fun currentDrawerChrome(): DrawerChrome {
                                 containerColor = FeverMuseumPlaqueBg,
                                 contentColor = FeverMuseumGoldLight,
                                 border = BorderStroke(1.dp, FeverMuseumGold),
+                            )
+                        isParis ->
+                            StatusBadgeChrome(
+                                containerColor = ParisRouge,
+                                contentColor = ParisIvoryLowest,
+                                border = null,
                             )
                         halftone != null ->
                             StatusBadgeChrome(
@@ -228,6 +237,7 @@ fun ThemedPanelHeaderCard(
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
     val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+    val isParis = backdrop is Backdrop.Paris
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -236,6 +246,7 @@ fun ThemedPanelHeaderCard(
             panels is PanelStyle.Retro -> RetroHeaderShape
             isVacation -> VacationNotchedShape(8.dp)
             isFeverMuseum -> FeverMuseumNotchedShape(8.dp)
+            isParis -> ParisNotchedShape(8.dp)
             else -> themedCorner(16.dp)
         }
     val footerTokens =
@@ -251,20 +262,33 @@ fun ThemedPanelHeaderCard(
                 },
         )
     val vacationTrim = AppTheme.chrome.titleBar.vacation
+    val parisTrim = AppTheme.chrome.titleBar.paris
     val headerTokens =
-        if (isVacation) {
-            PanelHeaderTokens(
-                content = VacationOnEmerald,
-                mutedContent = VacationOnEmeraldMuted,
-                semantic = AppTheme.chrome.titleBar.semantic,
-                statusDotBorder = null,
-            )
-        } else {
-            footerTokens
+        when {
+            isVacation ->
+                PanelHeaderTokens(
+                    content = VacationOnEmerald,
+                    mutedContent = VacationOnEmeraldMuted,
+                    semantic = AppTheme.chrome.titleBar.semantic,
+                    statusDotBorder = null,
+                )
+            isParis ->
+                PanelHeaderTokens(
+                    content = ParisOnNavy,
+                    mutedContent = ParisOnNavyMuted,
+                    semantic = AppTheme.chrome.titleBar.semantic,
+                    statusDotBorder = null,
+                )
+            else -> footerTokens
         }
     Surface(
         shape = shape,
-        color = if (isVacation) VacationAlabaster else Color.Transparent,
+        color =
+            when {
+                isVacation -> VacationAlabaster
+                isParis -> ParisIvory
+                else -> Color.Transparent
+            },
         contentColor = header.content,
         border =
             when {
@@ -273,6 +297,7 @@ fun ThemedPanelHeaderCard(
                 isBotanical ||
                     isVacation ||
                     isFeverMuseum ||
+                    isParis ||
                     isSnowfall ||
                     isCyber ||
                     halftone != null -> null
@@ -292,7 +317,7 @@ fun ThemedPanelHeaderCard(
                 .clip(shape)
                 .then(
                     when {
-                        isVacation -> Modifier
+                        isVacation || isParis -> Modifier
                         isFeverMuseum -> Modifier.feverMuseumHeaderBand()
                         else -> Modifier.barBackground(header)
                     },
@@ -302,6 +327,7 @@ fun ThemedPanelHeaderCard(
                         isBotanical -> Modifier.porcelainFrame(16.dp)
                         isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                         isFeverMuseum -> Modifier.feverMuseumFrame(notchRadius = 8.dp)
+                        isParis -> Modifier.parisFrame(notchRadius = 8.dp)
                         isSnowfall -> Modifier.frostedPineFrame(16.dp)
                         isCyber -> Modifier.cyberpunkQuietFrame()
                         halftone != null ->
@@ -314,10 +340,14 @@ fun ThemedPanelHeaderCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             val rowModifier =
-                if (isVacation && vacationTrim != null) {
-                    Modifier.fillMaxWidth().vacationHeaderBand(vacationTrim).padding(contentPadding)
-                } else {
-                    Modifier.fillMaxWidth().padding(contentPadding)
+                when {
+                    isVacation && vacationTrim != null ->
+                        Modifier.fillMaxWidth()
+                            .vacationHeaderBand(vacationTrim)
+                            .padding(contentPadding)
+                    isParis && parisTrim != null ->
+                        Modifier.fillMaxWidth().parisHeaderBand(parisTrim).padding(contentPadding)
+                    else -> Modifier.fillMaxWidth().padding(contentPadding)
                 }
             CompositionLocalProvider(LocalContentColor provides headerTokens.content) {
                 Row(
@@ -356,6 +386,7 @@ fun ThemedCompactActionChip(
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
     val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+    val isParis = backdrop is Backdrop.Paris
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape = themedCorner(8.dp)
     Surface(
@@ -370,6 +401,7 @@ fun ThemedCompactActionChip(
                         isBotanical -> GardenTeaRoseBlushChip
                         isVacation -> VacationTerracottaBlush
                         isFeverMuseum -> FeverMuseumSurfaceContainerHigh
+                        isParis -> ParisRoseBlush
                         halftone != null -> halftone.elevatedSurface
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     }
@@ -386,6 +418,7 @@ fun ThemedCompactActionChip(
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.55f))
                         isVacation -> BorderStroke(1.dp, VacationTerracottaRim)
                         isFeverMuseum -> BorderStroke(1.dp, FeverMuseumGoldHairline)
+                        isParis -> BorderStroke(1.dp, ParisRougeRim)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f))
                     }
@@ -423,6 +456,7 @@ fun ThemedCompactActionChip(
                             isBotanical -> GardenTeaOnRoseBlush
                             isVacation -> VacationTerracottaText
                             isFeverMuseum -> FeverMuseumParchmentMuted
+                            isParis -> ParisRougeText
                             else -> AppTheme.colors.success
                         }
                 },
@@ -455,6 +489,7 @@ fun DrawerWhitespaceArtwork(
         is Backdrop.Botanical -> GardenTeaDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.Vacation -> VacationDrawerScene(availableTopOffsetPx, modifier)
         is Backdrop.FeverMuseum -> FeverMuseumDrawerScene(availableTopOffsetPx, modifier)
+        is Backdrop.Paris -> ParisDrawerScene(availableTopOffsetPx, modifier)
         Backdrop.Plain ->
             when {
                 AppTheme.chrome.panels is PanelStyle.Retro ->
@@ -476,12 +511,13 @@ fun ThemedDrawerActionCard(
     val panels = AppTheme.chrome.panels
     val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
     val isFeverMuseum = AppTheme.chrome.backdrop is Backdrop.FeverMuseum
+    val isParis = AppTheme.chrome.backdrop is Backdrop.Paris
     val halftone = (AppTheme.chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
     val shape =
         when (panels) {
             PanelStyle.Retro -> RetroCardShape
             PanelStyle.Material,
-            is PanelStyle.Inked -> themedCorner(14.dp)
+            is PanelStyle.Inked -> if (isParis) ParisNotchedShape(6.dp) else themedCorner(14.dp)
         }
     Surface(
         shape = shape,
@@ -493,6 +529,7 @@ fun ThemedDrawerActionCard(
                     when {
                         isVacation -> VacationAlabaster
                         isFeverMuseum -> FeverMuseumSurfaceContainer
+                        isParis -> ParisIvory
                         halftone != null -> halftone.elevatedSurface
                         else -> MaterialTheme.colorScheme.surfaceContainer
                     }
@@ -502,15 +539,19 @@ fun ThemedDrawerActionCard(
                 is PanelStyle.Inked -> null
                 PanelStyle.Retro -> RetroBeigeShadowBorderStroke
                 PanelStyle.Material ->
-                    BorderStroke(
-                        1.dp,
-                        when {
-                            isVacation -> VacationGoldHairline
-                            isFeverMuseum -> FeverMuseumGoldHairline
-                            halftone != null -> halftone.border
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        },
-                    )
+                    if (isParis) {
+                        null
+                    } else {
+                        BorderStroke(
+                            1.dp,
+                            when {
+                                isVacation -> VacationGoldHairline
+                                isFeverMuseum -> FeverMuseumGoldHairline
+                                halftone != null -> halftone.border
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            },
+                        )
+                    }
             },
         modifier =
             modifier
@@ -531,7 +572,18 @@ fun ThemedDrawerActionCard(
                                 .clip(shape)
                                 .panelEdges(panels.inks, shade)
                         }
-                        PanelStyle.Material -> Modifier.clip(shape)
+                        PanelStyle.Material ->
+                            if (isParis) {
+                                Modifier.clip(shape)
+                                    .parisFrame(
+                                        notchRadius = 6.dp,
+                                        outerColor = ParisZincSlateSoft,
+                                        innerColor = ParisBrassHairline,
+                                        gap = 2.dp,
+                                    )
+                            } else {
+                                Modifier.clip(shape)
+                            }
                     },
                 )
                 .clickable(onClick = onClick),
@@ -559,6 +611,7 @@ fun ThemedDrawerTabCard(
     val isBotanical = chrome.backdrop is Backdrop.Botanical
     val isVacation = chrome.backdrop is Backdrop.Vacation
     val isFeverMuseum = chrome.backdrop is Backdrop.FeverMuseum
+    val isParis = chrome.backdrop is Backdrop.Paris
     val isPlain = chrome.backdrop is Backdrop.Plain
     val isCodeRain = chrome.backdrop is Backdrop.CodeRain
     val halftone = (chrome.backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -578,6 +631,7 @@ fun ThemedDrawerTabCard(
             isBotanical && selected -> GardenTeaOnRoseBlushMuted
             isVacation && selected -> VacationOnTerracottaBlushMuted
             isFeverMuseum && selected -> FeverMuseumOnCrimsonMuted
+            isParis && selected -> ParisOnRoseBlushMuted
             isCodeRain && selected -> Hacking90sOnGreenContainerMuted
             else -> scheme.onSurfaceVariant
         }
@@ -593,6 +647,7 @@ fun ThemedDrawerTabCard(
             panels is PanelStyle.Retro -> RetroCardShape
             isVacation -> VacationNotchedShape(6.dp)
             isFeverMuseum -> FeverMuseumNotchedShape(6.dp)
+            isParis -> ParisNotchedShape(6.dp)
             else -> themedCorner(14.dp)
         }
     val bg =
@@ -620,6 +675,12 @@ fun ThemedDrawerTabCard(
                                 FeverMuseumVerdigrisContainer.copy(alpha = 0.55f)
                                     .compositeOver(FeverMuseumSurfaceContainer)
                             else -> FeverMuseumSurfaceContainer
+                        }
+                    isParis ->
+                        when {
+                            selected -> ParisRoseBlush
+                            finished -> ParisBouquinisteMint
+                            else -> ParisIvory
                         }
                     isBotanical ->
                         when {
@@ -676,6 +737,7 @@ fun ThemedDrawerTabCard(
                     selection != null -> null
                     isVacation -> null
                     isFeverMuseum -> null
+                    isParis -> null
                     isBotanical ->
                         when {
                             selected -> BorderStroke(1.25.dp, scheme.secondary.copy(alpha = 0.65f))
@@ -748,6 +810,9 @@ fun ThemedDrawerTabCard(
                             isFeverMuseum && selected -> FeverMuseumGoldLight
                             isFeverMuseum && finished -> FeverMuseumVerdigris
                             isFeverMuseum -> FeverMuseumGold
+                            isParis && selected -> ParisRouge
+                            isParis && finished -> ParisSuccess
+                            isParis -> ParisBrassDeep
                             else -> accentColor
                         },
                     unselectedTitleWeight = FontWeight.Medium,
@@ -817,6 +882,24 @@ fun ThemedDrawerTabCard(
                                                 finished ->
                                                     FeverMuseumVerdigrisBorder.copy(alpha = 0.6f)
                                                 else -> FeverMuseumGoldDeep
+                                            },
+                                        gap = 2.dp,
+                                    )
+                                isParis ->
+                                    Modifier.parisFrame(
+                                        notchRadius = 6.dp,
+                                        outerColor =
+                                            when {
+                                                selected -> ParisRouge
+                                                finished -> ParisBouquinisteBorder
+                                                else -> ParisZincSlate
+                                            },
+                                        innerColor =
+                                            when {
+                                                selected -> ParisRougeRim.copy(alpha = 0.68f)
+                                                finished ->
+                                                    ParisBouquinisteBorderSoft.copy(alpha = 0.65f)
+                                                else -> ParisBrass
                                             },
                                         gap = 2.dp,
                                     )

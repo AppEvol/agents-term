@@ -137,9 +137,17 @@ fun ThemePreviewSwatch(
             modifier =
                 Modifier.fillMaxWidth().weight(0.28f).background(spec.chrome.titleBar.background),
         )
-        if (spec.chrome.titleBar.vacation != null || spec.chrome.titleBar.feverMuseum != null) {
+        if (
+            spec.chrome.titleBar.vacation != null ||
+                spec.chrome.titleBar.feverMuseum != null ||
+                spec.chrome.titleBar.paris != null
+        ) {
             val trimGold =
-                if (spec.chrome.titleBar.feverMuseum != null) FeverMuseumGold else VacationGold
+                when {
+                    spec.chrome.titleBar.feverMuseum != null -> FeverMuseumGold
+                    spec.chrome.titleBar.paris != null -> ParisBrass
+                    else -> VacationGold
+                }
             Box(
                 modifier =
                     Modifier.fillMaxWidth()

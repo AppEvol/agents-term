@@ -92,6 +92,7 @@ internal fun popupSurfaceColor(): Color {
                 is Backdrop.Botanical -> GardenTeaPorcelainLowest
                 is Backdrop.Vacation -> VacationAlabasterLowest
                 is Backdrop.FeverMuseum -> FeverMuseumSurfaceContainer
+                is Backdrop.Paris -> ParisIvoryLowest
                 is Backdrop.CyberCircuit -> CyberpunkSurfaceContainer
                 is Backdrop.Snowfall -> ChristmasSurfaceContainer
                 is Backdrop.CodeRain -> Hacking90sSurfaceContainer
@@ -118,6 +119,7 @@ internal fun popupBorderStroke(): BorderStroke {
                 is Backdrop.Botanical -> BorderStroke(1.dp, GardenTeaGilt.copy(alpha = 0.72f))
                 is Backdrop.Vacation -> BorderStroke(1.dp, VacationGold)
                 is Backdrop.FeverMuseum -> BorderStroke(1.dp, FeverMuseumGold)
+                is Backdrop.Paris -> BorderStroke(1.dp, ParisZincSlate)
                 is Backdrop.CyberCircuit -> BorderStroke(1.dp, CyberpunkQuietCyan)
                 is Backdrop.Snowfall -> BorderStroke(1.dp, ChristmasOutline)
                 is Backdrop.CodeRain -> BorderStroke(1.dp, Hacking90sOutline)
@@ -258,6 +260,7 @@ internal fun currentComposerChrome(): ComposerChrome {
             val isBotanical = backdrop is Backdrop.Botanical
             val isVacation = backdrop is Backdrop.Vacation
             val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+            val isParis = backdrop is Backdrop.Paris
             val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
             ComposerChrome(
                 dockColor =
@@ -273,6 +276,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isBotanical -> GardenTeaPorcelainLowest
                         isVacation -> VacationAlabasterLowest
                         isFeverMuseum -> FeverMuseumSurfaceContainer
+                        isParis -> ParisIvoryLowest
                         halftone != null -> halftone.elevatedSurface
                         isDaylight -> scheme.surface
                         else -> scheme.surfaceContainerHigh
@@ -283,12 +287,13 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isBotanical -> GardenTeaGilt
                         isVacation -> VacationGold
                         isFeverMuseum -> FeverMuseumGold
+                        isParis -> ParisBrass
                         halftone != null -> halftone.borderStrong
                         else -> scheme.outlineVariant
                     },
                 inputBorderWidth =
                     when {
-                        isCyber || isBotanical || isVacation || isFeverMuseum -> 1.25.dp
+                        isCyber || isBotanical || isVacation || isFeverMuseum || isParis -> 1.25.dp
                         halftone != null -> 1.25.dp
                         else -> 1.dp
                     },
@@ -300,6 +305,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isBotanical -> BorderStroke(1.dp, GardenTeaGilt)
                         isVacation -> BorderStroke(1.dp, VacationGoldHairline)
                         isFeverMuseum -> BorderStroke(1.dp, FeverMuseumGold)
+                        isParis -> BorderStroke(1.dp, ParisBrassHairline)
                         halftone != null -> BorderStroke(1.dp, halftone.borderStrong)
                         else -> null
                     },
@@ -308,6 +314,7 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isBotanical -> GardenTeaRoseBlush
                         isVacation -> VacationTerracottaBlush
                         isFeverMuseum -> FeverMuseumSurfaceContainerHigh
+                        isParis -> ParisRoseBlush
                         else -> scheme.surfaceContainerHighest
                     },
                 sendButtonBrush =
@@ -317,6 +324,10 @@ internal fun currentComposerChrome(): ComposerChrome {
                         isFeverMuseum ->
                             Brush.verticalGradient(
                                 listOf(FeverMuseumCrimson, FeverMuseumCrimsonDeep),
+                            )
+                        isParis ->
+                            Brush.verticalGradient(
+                                listOf(ParisEnamelTop, ParisEnamelBottom),
                             )
                         else -> null
                     },
@@ -377,6 +388,13 @@ private val FeverMuseumChatChrome =
         inlineCardBorder = BorderStroke(1.dp, FeverMuseumGoldHairline),
     )
 
+// Refined Parisian zinc-slate and brass hairlines on limestone-ivory chat bubbles and inline cards.
+private val ParisChatChrome =
+    ChatChrome(
+        userBubbleBorder = BorderStroke(1.dp, ParisZincSlateSoft),
+        inlineCardBorder = BorderStroke(1.dp, ParisBrassHairline),
+    )
+
 @Composable
 @ReadOnlyComposable
 internal fun currentChatChrome(): ChatChrome {
@@ -390,6 +408,7 @@ internal fun currentChatChrome(): ChatChrome {
                 is Backdrop.Botanical -> GardenTeaChatChrome
                 is Backdrop.Vacation -> VacationChatChrome
                 is Backdrop.FeverMuseum -> FeverMuseumChatChrome
+                is Backdrop.Paris -> ParisChatChrome
                 else -> PlainChatChrome
             }
     }
@@ -455,6 +474,7 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                         is Backdrop.Botanical -> GardenTeaGilt.copy(alpha = 0.55f)
                         is Backdrop.Vacation -> VacationGold.copy(alpha = 0.55f)
                         is Backdrop.FeverMuseum -> FeverMuseumGoldDeep.copy(alpha = 0.65f)
+                        is Backdrop.Paris -> ParisBrass.copy(alpha = 0.55f)
                         is Backdrop.HalftoneJellyfish -> backdrop.texture.borderStrong
                         else -> scheme.outlineVariant
                     },
@@ -464,6 +484,7 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                         when (chrome.backdrop) {
                             is Backdrop.Vacation -> VacationGoldHairline
                             is Backdrop.FeverMuseum -> FeverMuseumGoldHairline
+                            is Backdrop.Paris -> ParisZincSlateSoft
                             else -> scheme.outlineVariant.copy(alpha = 0.65f)
                         },
                     ),
@@ -472,6 +493,7 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                     when (chrome.backdrop) {
                         is Backdrop.Vacation -> VacationTerracotta
                         is Backdrop.FeverMuseum -> FeverMuseumCrimson
+                        is Backdrop.Paris -> ParisRouge
                         else -> scheme.primary
                     },
                 selectedTabBorder =
@@ -479,6 +501,7 @@ internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
                         is Backdrop.CyberCircuit -> CyberpunkSelectedTabBorder
                         is Backdrop.Vacation -> BorderStroke(1.25.dp, VacationTerracotta)
                         is Backdrop.FeverMuseum -> BorderStroke(1.25.dp, FeverMuseumGold)
+                        is Backdrop.Paris -> BorderStroke(1.25.dp, ParisRouge)
                         else -> null
                     },
             )
@@ -504,6 +527,7 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
     val isBotanical = AppTheme.chrome.backdrop is Backdrop.Botanical
     val isVacation = AppTheme.chrome.backdrop is Backdrop.Vacation
     val isFeverMuseum = AppTheme.chrome.backdrop is Backdrop.FeverMuseum
+    val isParis = AppTheme.chrome.backdrop is Backdrop.Paris
     val type = MaterialTheme.typography
     val scheme = MaterialTheme.colorScheme
     return when (role) {
@@ -519,6 +543,11 @@ fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
                     type.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = VacationTerracottaText,
+                    )
+                isParis ->
+                    type.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = ParisRougeText,
                     )
                 isFeverMuseum ->
                     type.labelSmall.copy(
@@ -571,6 +600,7 @@ fun Modifier.themedCalloutFrame(cornerRadius: Dp): Modifier =
         is Backdrop.Botanical -> porcelainFrame(cornerRadius)
         is Backdrop.Vacation -> vacationFrame(notchRadius = 8.dp)
         is Backdrop.FeverMuseum -> feverMuseumFrame(notchRadius = 8.dp)
+        is Backdrop.Paris -> parisFrame(notchRadius = 8.dp)
         is Backdrop.Snowfall -> frostedPineFrame(cornerRadius, snowCap = true)
         is Backdrop.CyberCircuit -> cyberpunkQuietFrame()
         is Backdrop.Gearwork -> rivetedFrame(themedCorner(cornerRadius))
@@ -591,6 +621,7 @@ fun ThemedSummaryCard(
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
     val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+    val isParis = backdrop is Backdrop.Paris
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -598,6 +629,7 @@ fun ThemedSummaryCard(
         when {
             isVacation -> VacationNotchedShape(8.dp)
             isFeverMuseum -> FeverMuseumNotchedShape(8.dp)
+            isParis -> ParisNotchedShape(8.dp)
             else -> themedCorner(14.dp)
         }
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
@@ -607,6 +639,7 @@ fun ThemedSummaryCard(
             isBotanical ||
                 isVacation ||
                 isFeverMuseum ||
+                isParis ||
                 isSnowfall ||
                 isCyber ||
                 halftone != null -> null
@@ -623,6 +656,7 @@ fun ThemedSummaryCard(
                 isBotanical -> Modifier.porcelainFrame(14.dp)
                 isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                 isFeverMuseum -> Modifier.feverMuseumFrame(notchRadius = 8.dp)
+                isParis -> Modifier.parisFrame(notchRadius = 8.dp)
                 isSnowfall -> Modifier.frostedPineFrame(14.dp)
                 isCyber -> Modifier.cyberpunkQuietFrame()
                 halftone != null -> Modifier.halftoneCardFrame(themedCornerRadius(14.dp), halftone)
@@ -676,6 +710,7 @@ fun ThemedHeroCard(
     val isBotanical = backdrop is Backdrop.Botanical
     val isVacation = backdrop is Backdrop.Vacation
     val isFeverMuseum = backdrop is Backdrop.FeverMuseum
+    val isParis = backdrop is Backdrop.Paris
     val isSnowfall = backdrop is Backdrop.Snowfall
     val isCyber = backdrop is Backdrop.CyberCircuit
     val halftone = (backdrop as? Backdrop.HalftoneJellyfish)?.texture
@@ -683,6 +718,7 @@ fun ThemedHeroCard(
         when {
             isVacation -> VacationNotchedShape(8.dp)
             isFeverMuseum -> FeverMuseumNotchedShape(8.dp)
+            isParis -> ParisNotchedShape(8.dp)
             else -> themedCorner(22.dp)
         }
     Surface(
@@ -692,6 +728,7 @@ fun ThemedHeroCard(
                 isBotanical -> GardenTeaPorcelain
                 isVacation -> VacationAlabaster
                 isFeverMuseum -> FeverMuseumSurfaceContainer
+                isParis -> ParisIvory
                 isCyber -> CyberpunkObsidian
                 halftone != null -> halftone.heroBackground
                 isDaylight -> DaylightHeroGround
@@ -704,6 +741,7 @@ fun ThemedHeroCard(
                 isBotanical ||
                     isVacation ||
                     isFeverMuseum ||
+                    isParis ||
                     isSnowfall ||
                     isCyber ||
                     halftone != null -> null
@@ -717,6 +755,7 @@ fun ThemedHeroCard(
                     isBotanical -> Modifier.porcelainFrame(22.dp)
                     isVacation -> Modifier.vacationFrame(notchRadius = 8.dp)
                     isFeverMuseum -> Modifier.feverMuseumFrame(notchRadius = 8.dp)
+                    isParis -> Modifier.parisFrame(notchRadius = 8.dp)
                     isSnowfall -> Modifier.gildedSnowFrame(22.dp)
                     isCyber -> Modifier.cyberpunkHudFrame(cut = CyberpunkMaxCut)
                     halftone != null ->
@@ -769,6 +808,10 @@ fun ThemedHeroCard(
                                 modifier =
                                     Modifier.fillMaxSize().testTag("connect_hero_fever_museum"),
                             )
+                        is Backdrop.Paris ->
+                            ParisHeroScene(
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_paris"),
+                            )
                         is Backdrop.CyberCircuit ->
                             CyberpunkHeroScene(
                                 modifier = Modifier.fillMaxSize().testTag("connect_hero_cyber"),
@@ -804,6 +847,7 @@ fun ThemedHeroCard(
                             isBotanical ||
                             isVacation ||
                             isFeverMuseum ||
+                            isParis ||
                             isDaylight
                     if (!fadesItself) {
                         val scrimBase =
@@ -857,6 +901,7 @@ fun ThemedHeroCard(
                                 isBotanical -> GardenTeaHeroBadgeBg
                                 isVacation -> VacationHeroBadgeBg
                                 isFeverMuseum -> FeverMuseumHeroBadgeBg
+                                isParis -> ParisHeroBadgeBg
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.22f)
                                 isCyber -> CyberpunkHeroBadgeBg
                                 isCodeRain -> Hacking90sGreenContainer
@@ -870,6 +915,7 @@ fun ThemedHeroCard(
                                 isBotanical -> GardenTeaGilt.copy(alpha = 0.7f)
                                 isVacation -> VacationGold
                                 isFeverMuseum -> FeverMuseumGold
+                                isParis -> ParisBrass
                                 isSnowfall -> ChristmasGold.copy(alpha = 0.45f)
                                 isCyber -> CyberpunkHeroBadgeBorder.copy(alpha = 0.75f)
                                 isCodeRain -> Hacking90sOutline
@@ -883,6 +929,7 @@ fun ThemedHeroCard(
                                 isBotanical -> GardenTeaGiltLight
                                 isVacation -> VacationGoldLight
                                 isFeverMuseum -> FeverMuseumGoldLight
+                                isParis -> ParisBrassLight
                                 isSnowfall -> ChristmasGold
                                 isCyber -> CyberpunkMint
                                 isCodeRain -> Hacking90sGreen
@@ -896,6 +943,7 @@ fun ThemedHeroCard(
                                 isBotanical -> GardenTeaHeroBadgeText
                                 isVacation -> VacationHeroBadgeText
                                 isFeverMuseum -> FeverMuseumHeroBadgeText
+                                isParis -> ParisHeroBadgeText
                                 isSnowfall -> ChristmasSnow
                                 isCyber -> CyberpunkInk
                                 isCodeRain -> Hacking90sPhosphor
@@ -935,6 +983,7 @@ fun ThemedHeroCard(
                         isBotanical -> GardenTeaInk
                         isVacation -> VacationInk
                         isFeverMuseum -> FeverMuseumParchment
+                        isParis -> ParisEnamelBottom
                         isCyber -> CyberpunkInk
                         halftone != null -> halftone.heroTitle
                         isDaylight -> LightOnSurface
@@ -961,6 +1010,7 @@ fun ThemedHeroCard(
                             isBotanical -> Modifier.fillMaxWidth(0.7f)
                             isVacation -> Modifier.fillMaxWidth(0.68f)
                             isFeverMuseum -> Modifier.fillMaxWidth(0.68f)
+                            isParis -> Modifier.fillMaxWidth(0.68f)
                             halftone != null -> Modifier.fillMaxWidth(0.65f)
                             panels is PanelStyle.Material && (isSnowfall || isCyber) ->
                                 Modifier.fillMaxWidth(0.68f)

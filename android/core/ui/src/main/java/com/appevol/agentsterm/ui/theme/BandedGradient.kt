@@ -106,6 +106,7 @@ private fun Modifier.applyBarTrims(style: BarStyle, barHeight: Dp): Modifier {
     style.botanical?.let { result = result.botanicalBar(it) }
     style.vacation?.let { result = result.vacationBar(it) }
     style.feverMuseum?.let { result = result.feverMuseumBar(it) }
+    style.paris?.let { result = result.parisBar(it) }
     style.cyber?.let { result = result.cyberpunkBar(it) }
     style.halftone?.let { result = result.halftoneBar(it) }
     return result
