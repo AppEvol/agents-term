@@ -11,6 +11,7 @@ import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
@@ -53,16 +54,9 @@ class DrawerArtworkMacrobenchmark {
         ) {
             val passes = if (isBenchmarkSmokeMode()) 1 else DRAWER_PASSES_PER_ITERATION
             repeat(passes) {
-                val drawerButton =
-                    checkNotNull(
-                        device.wait(
-                            Until.findObject(By.res("open_drawer_button")),
-                            UI_WAIT_TIMEOUT_MS,
-                        ),
-                    ) {
-                        "open_drawer_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-                    }
-                drawerButton.click()
+                clickObjectWhenReady(By.res("open_drawer_button")) {
+                    "open_drawer_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+                }
 
                 val drawerOpened = waitForDrawerVisibility(expectedVisible = true)
                 check(drawerOpened) {
@@ -82,13 +76,30 @@ class DrawerArtworkMacrobenchmark {
     private fun MacrobenchmarkScope.waitForDrawerVisibility(expectedVisible: Boolean): Boolean {
         val deadline = SystemClock.uptimeMillis() + UI_WAIT_TIMEOUT_MS
         while (SystemClock.uptimeMillis() < deadline) {
-            val node = device.findObject(By.res("drawer_new_tab_button"))
             val visible =
-                node != null && node.visibleBounds.width() > 0 && node.visibleBounds.right > 0
+                try {
+                    val node = device.findObject(By.res("drawer_new_tab_button"))
+                    val bounds = node?.visibleBounds
+                    bounds != null && bounds.width() > 0 && bounds.right > 0
+                } catch (_: StaleObjectException) {
+                    val sleepMs =
+                        (deadline - SystemClock.uptimeMillis()).coerceIn(
+                            0L,
+                            DRAWER_POLL_INTERVAL_MS,
+                        )
+                    if (sleepMs > 0L) {
+                        SystemClock.sleep(sleepMs)
+                    }
+                    continue
+                }
             if (visible == expectedVisible) {
                 return true
             }
-            SystemClock.sleep(DRAWER_POLL_INTERVAL_MS)
+            val sleepMs =
+                (deadline - SystemClock.uptimeMillis()).coerceIn(0L, DRAWER_POLL_INTERVAL_MS)
+            if (sleepMs > 0L) {
+                SystemClock.sleep(sleepMs)
+            }
         }
         return false
     }

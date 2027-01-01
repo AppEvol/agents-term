@@ -961,6 +961,231 @@ class PublishReleasesTest(unittest.TestCase):
         self.assertIn("invalid build hash", err_bad)
         self.assertEqual(len(recorded_bad), 1)
 
+    def test_is_transient_gh_error_classifies_retryable_vs_permanent_errors(self) -> None:
+        transient_samples = [
+            "HTTP 500 (https://api.github.com/repos/AppEvol/agents-term/releases/471074294)",
+            "HTTP 502: Bad Gateway",
+            "HTTP 503: Service Unavailable",
+            "HTTP/2 504 Gateway Timeout",
+            "HTTP 522: Connection timed out",
+            "503 Service Unavailable",
+            "status code: 502",
+            'Post "https://uploads.github.com/releases/1/assets": read tcp 10.0.0.1:1234: connection reset by peer',
+            'Get "https://api.github.com/repos/AppEvol/agents-term/releases": dial tcp: connect: connection refused',
+            "write tcp 10.0.0.1:443: broken pipe",
+            "net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
+            "net/http: TLS handshake timeout",
+            "context deadline exceeded",
+            "read tcp 10.0.0.1:443: i/o timeout",
+            "error connecting to api.github.com",
+            "dial tcp: lookup api.github.com: temporary failure in name resolution",
+            'Post "https://uploads.github.com/foo": unexpected EOF',
+            "server closed idle connection",
+            "stream error: stream ID 3; INTERNAL_ERROR; received from peer",
+            'Get "https://api.github.com/repos/AppEvol/agents-term/releases": EOF',
+        ]
+        for sample in transient_samples:
+            with self.subTest(transient=sample):
+                self.assertTrue(publish._is_transient_gh_error(sample))
+
+        permanent_samples = [
+            "",
+            "release not found",
+            "HTTP 400: Bad Request",
+            "HTTP 401: Bad credentials",
+            "HTTP 403: Resource not accessible by integration",
+            "HTTP 404: Not Found (https://api.github.com/repos/AppEvol/agents-term/releases/tags/v0.1.0)",
+            "HTTP 409: Conflict",
+            "HTTP 422: Validation Failed (already_exists)",
+            "HTTP 422: message contained 500 and connection reset by peer",
+            "reached eof in response schema comment",
+        ]
+        for sample in permanent_samples:
+            with self.subTest(permanent=sample):
+                self.assertFalse(publish._is_transient_gh_error(sample))
+
+    def _run_official_publish_with_gh_failures(
+        self,
+        failures: Dict[Tuple[str, ...], List[Tuple[int, str]]],
+        *,
+        official_exists: bool = True,
+        sleep_fn: Optional[Any] = None,
+    ) -> Tuple[int, str, str, List[List[str]], List[float]]:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "app-release.aab").write_bytes(b"fake-release-aab")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
+
+        remaining = {prefix: list(seq) for prefix, seq in failures.items()}
+        recorded: List[List[str]] = []
+        sleeps: List[float] = []
+
+        def fake_run_cmd(cmd: Any, _env: Optional[Any]) -> subprocess.CompletedProcess[str]:
+            cmd_list = list(cmd)
+            recorded.append(cmd_list)
+            if len(cmd_list) >= 2 and cmd_list[1].endswith("daemon_build_hash.py"):
+                return subprocess.CompletedProcess(cmd_list, 0, f"{DEFAULT_DAEMON_BUILD_HASH}\n", "")
+            if len(cmd_list) >= 3 and cmd_list[1].endswith("release_signing.py") and cmd_list[2] == "sign":
+                return subprocess.CompletedProcess(cmd_list, 0, "", "")
+
+            for prefix, seq in remaining.items():
+                if tuple(cmd_list[: len(prefix)]) == prefix and seq:
+                    rc, stderr = seq.pop(0)
+                    return subprocess.CompletedProcess(cmd_list, rc, "", stderr)
+
+            if cmd_list[:4] == ["gh", "api", "--paginate", "--slurp"]:
+                existing = [{"tag_name": "v0.4.700-aaaaaaa", "draft": False, "assets": []}]
+                if official_exists:
+                    existing.append(
+                        {"tag_name": "official", "draft": False, "assets": [{"name": "AgentsTerm-release.apk"}]}
+                    )
+                return subprocess.CompletedProcess(cmd_list, 0, json.dumps([existing]), "")
+            if cmd_list[:4] == ["gh", "release", "view", "official"]:
+                return subprocess.CompletedProcess(
+                    cmd_list, 0 if official_exists else 1, "", "" if official_exists else "release not found"
+                )
+            if cmd_list[:3] == ["gh", "release", "view"]:
+                return subprocess.CompletedProcess(cmd_list, 1, "", "release not found")
+            if cmd_list[:2] == ["gh", "api"] and cmd_list[-1].endswith("/git/ref/tags/official"):
+                return subprocess.CompletedProcess(cmd_list, 0 if official_exists else 1, "", "")
+            if cmd_list[:2] == ["gh", "api"] and cmd_list[-1].endswith("/git/ref/tags/latest"):
+                return subprocess.CompletedProcess(cmd_list, 1, "", "")
+            return subprocess.CompletedProcess(cmd_list, 0, "", "")
+
+        env = self._base_env(
+            APP_MAJOR_MINOR="0.4",
+            OFFICIAL_RELEASE="0.4",
+            GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
+            GITHUB_RUN_ID="999",
+            GITHUB_RUN_NUMBER="702",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            DAEMON_BUILD_HASH_SCRIPT=str(self.build_hash_script),
+            DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+            RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
+        )
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with _chdir(self.work), redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            rc = publish.publish_releases(
+                env=env,
+                run_cmd=fake_run_cmd,
+                sleep_fn=sleeps.append if sleep_fn is None else sleep_fn,
+            )
+        return rc, stdout_buf.getvalue(), stderr_buf.getvalue(), recorded, sleeps
+
+    def test_publish_retries_transient_gh_5xx_and_network_errors_and_recovers(self) -> None:
+        cases = [
+            (
+                "edit_official_http_500_then_502",
+                ("gh", "release", "edit", "official"),
+                [
+                    (1, "HTTP 500 (https://api.github.com/repos/AppEvol/agents-term/releases/471074294)"),
+                    (1, "HTTP 502: Bad Gateway"),
+                ],
+                True,
+            ),
+            (
+                "upload_official_http_503_and_reset",
+                ("gh", "release", "upload", "official"),
+                [
+                    (1, "HTTP 503: Service Unavailable"),
+                    (1, 'Post "https://uploads.github.com/assets": connection reset by peer'),
+                ],
+                True,
+            ),
+            (
+                "create_official_http_504",
+                ("gh", "release", "create", "official"),
+                [(1, "HTTP 504: Gateway Timeout")],
+                False,
+            ),
+            (
+                "view_official_probe_http_500",
+                ("gh", "release", "view", "official"),
+                [(1, "HTTP 500: Internal Server Error")],
+                True,
+            ),
+            (
+                "list_releases_timeout",
+                ("gh", "api", "--paginate", "--slurp"),
+                [(1, "net/http: TLS handshake timeout")],
+                True,
+            ),
+        ]
+        for label, prefix, failures, official_exists in cases:
+            with self.subTest(label=label):
+                rc, _out, err, recorded, sleeps = self._run_official_publish_with_gh_failures(
+                    {prefix: failures},
+                    official_exists=official_exists,
+                )
+                self.assertEqual(rc, 0, msg=err)
+                attempts = [c for c in recorded if tuple(c[: len(prefix)]) == prefix]
+                self.assertEqual(len(attempts), len(failures) + 1)
+                self.assertEqual(len(sleeps), len(failures))
+                for idx, delay in enumerate(sleeps):
+                    base = min(publish._GH_MAX_DELAY_SECONDS, publish._GH_BASE_DELAY_SECONDS * (2**idx))
+                    self.assertGreaterEqual(delay, base)
+                    self.assertLessEqual(
+                        delay, min(publish._GH_MAX_DELAY_SECONDS, base * (1 + publish._GH_JITTER_RATIO))
+                    )
+                self.assertIn("Transient GitHub error", err)
+
+    def test_publish_exhausts_retries_on_persistent_gh_500_without_falling_back_to_create(self) -> None:
+        edit_prefix = ("gh", "release", "edit", "official")
+        persistent_500 = [
+            (1, "HTTP 500 (https://api.github.com/repos/AppEvol/agents-term/releases/471074294)")
+            for _ in range(publish._GH_MAX_ATTEMPTS)
+        ]
+        rc, _out, err, recorded, sleeps = self._run_official_publish_with_gh_failures(
+            {edit_prefix: persistent_500},
+            official_exists=True,
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("HTTP 500", err)
+        self.assertEqual(len([c for c in recorded if tuple(c[:4]) == edit_prefix]), publish._GH_MAX_ATTEMPTS)
+        self.assertEqual(len(sleeps), publish._GH_MAX_ATTEMPTS - 1)
+
+        view_prefix = ("gh", "release", "view", "official")
+        rc_view, _out, err_view, recorded_view, sleeps_view = self._run_official_publish_with_gh_failures(
+            {view_prefix: persistent_500},
+            official_exists=True,
+        )
+        self.assertEqual(rc_view, 1)
+        self.assertIn("HTTP 500", err_view)
+        self.assertEqual(len([c for c in recorded_view if tuple(c[:4]) == view_prefix]), publish._GH_MAX_ATTEMPTS)
+        self.assertEqual(len(sleeps_view), publish._GH_MAX_ATTEMPTS - 1)
+        self.assertFalse(any(c[:4] == ["gh", "release", "create", "official"] for c in recorded_view))
+
+    def test_publish_does_not_retry_permanent_4xx_errors_or_non_gh_commands(self) -> None:
+        for err_msg in (
+            "HTTP 400: Bad Request",
+            "HTTP 401: Bad credentials",
+            "HTTP 403: Forbidden",
+            "HTTP 404: Not Found",
+            "HTTP 422: Validation Failed",
+        ):
+            with self.subTest(err_msg=err_msg):
+                edit_prefix = ("gh", "release", "edit", "official")
+                rc, _out, err, recorded, sleeps = self._run_official_publish_with_gh_failures(
+                    {edit_prefix: [(1, err_msg)]},
+                    official_exists=True,
+                )
+                self.assertEqual(rc, 1)
+                self.assertIn(err_msg, err)
+                self.assertEqual(len([c for c in recorded if tuple(c[:4]) == edit_prefix]), 1)
+                self.assertEqual(sleeps, [])
+
+        # Non-gh local scripts are never retried even if their stderr contains "HTTP 500".
+        _create_dist_files(self.work)
+        rc_local, _out, err_local, recorded_local = self._run_publish_with_spy(
+            hash_script_override=str(self.build_hash_script),
+            hash_rc=1,
+            hash_stderr="HTTP 500 from local fixture",
+        )
+        self.assertEqual(rc_local, 1)
+        self.assertIn("HTTP 500 from local fixture", err_local)
+        self.assertEqual(len(recorded_local), 1)
+
 
 class BuildAndroidTest(unittest.TestCase):
     def setUp(self) -> None:

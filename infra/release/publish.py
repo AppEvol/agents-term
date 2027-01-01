@@ -13,10 +13,12 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra import REPO_ROOT
+from infra.gradle_retry import compute_backoff_seconds
 from infra.release.version import (
     format_app_version,
     is_official_release_build,
@@ -31,6 +33,34 @@ DAEMON_BINARY_NAMES: Tuple[str, ...] = (
     "agentsterm-daemon-linux-aarch64",
 )
 OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
+
+_GH_MAX_ATTEMPTS = 5
+_GH_BASE_DELAY_SECONDS = 2.0
+_GH_MAX_DELAY_SECONDS = 30.0
+_GH_JITTER_RATIO = 0.25
+
+_PERMANENT_HTTP_4XX_RE = re.compile(r"\bHTTP(?:/\d(?:\.\d)?)?\s+4\d{2}\b", re.IGNORECASE)
+_TRANSIENT_GH_ERROR_RE = re.compile(
+    r"(?:"
+    r"\bHTTP(?:/\d(?:\.\d)?)?\s+5\d{2}\b"
+    r"|\b50[0234]\s+(?:internal server error|bad gateway|service unavailable|gateway timeout)\b"
+    r"|\bstatus(?:\s+code)?[: ]+5\d{2}\b"
+    r"|connection reset by peer"
+    r"|connection refused"
+    r"|broken pipe"
+    r"|i/o timeout"
+    r"|tls handshake timeout"
+    r"|context deadline exceeded"
+    r"|client\.timeout exceeded"
+    r"|error connecting to\b"
+    r"|temporary failure in name resolution"
+    r"|unexpected eof"
+    r"|server closed idle connection"
+    r"|stream error:.*(?:internal_error|refused_stream|cancel)"
+    r"|(?-i:(?:^|[\s:])EOF(?:\s|$))"
+    r")",
+    re.IGNORECASE,
+)
 
 CommandRunner = Callable[[Sequence[str], Optional[Mapping[str, str]]], subprocess.CompletedProcess]
 
@@ -133,6 +163,19 @@ def _require_env(env: Mapping[str, str], name: str, hint: Optional[str] = None) 
     return value
 
 
+def _format_cmd_error(cmd: Sequence[str], proc: subprocess.CompletedProcess) -> str:
+    detail = (proc.stderr or proc.stdout or "").strip()
+    cmd_str = " ".join(cmd[:4])
+    return f"Command failed ({cmd_str}): {detail or f'exit code {proc.returncode}'}"
+
+
+def _is_transient_gh_error(detail: str) -> bool:
+    """Return True for retryable GitHub HTTP 5xx / network errors, never permanent 4xx errors."""
+    if _PERMANENT_HTTP_4XX_RE.search(detail):
+        return False
+    return bool(_TRANSIENT_GH_ERROR_RE.search(detail))
+
+
 def _run_checked(
     cmd: Sequence[str],
     *,
@@ -141,10 +184,78 @@ def _run_checked(
 ) -> subprocess.CompletedProcess:
     proc = run_cmd(cmd, env)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        cmd_str = " ".join(cmd[:4])
-        raise RuntimeError(f"Command failed ({cmd_str}): {detail or f'exit code {proc.returncode}'}")
+        raise RuntimeError(_format_cmd_error(cmd, proc))
     return proc
+
+
+def _run_gh_with_retry(
+    cmd: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    run_cmd: CommandRunner = _default_run_cmd,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_attempts: int = _GH_MAX_ATTEMPTS,
+    base_delay: float = _GH_BASE_DELAY_SECONDS,
+    max_delay: float = _GH_MAX_DELAY_SECONDS,
+    jitter_ratio: float = _GH_JITTER_RATIO,
+    rng: Optional[Callable[[], float]] = None,
+) -> subprocess.CompletedProcess:
+    """Run a ``gh`` command and retry transient HTTP 5xx / connection errors with backoff."""
+    if max_attempts < 1:
+        raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
+    cmd_str = " ".join(cmd[:4])
+    for attempt in range(1, max_attempts + 1):
+        proc = run_cmd(cmd, env)
+        if proc.returncode == 0:
+            return proc
+        detail = (proc.stderr or proc.stdout or "").strip()
+        if not _is_transient_gh_error(detail) or attempt == max_attempts:
+            return proc
+        delay = compute_backoff_seconds(
+            attempt,
+            base_delay=base_delay,
+            max_delay=max_delay,
+            jitter_ratio=jitter_ratio,
+            rng=rng,
+        )
+        print(
+            f"Transient GitHub error running ({cmd_str}) "
+            f"(attempt {attempt}/{max_attempts}): {detail}; retrying in {delay:.1f}s...",
+            file=sys.stderr,
+            flush=True,
+        )
+        sleep_fn(delay)
+    raise AssertionError("unreachable")
+
+
+def _run_gh_checked(
+    cmd: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    run_cmd: CommandRunner = _default_run_cmd,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> subprocess.CompletedProcess:
+    proc = _run_gh_with_retry(cmd, env=env, run_cmd=run_cmd, sleep_fn=sleep_fn)
+    if proc.returncode != 0:
+        raise RuntimeError(_format_cmd_error(cmd, proc))
+    return proc
+
+
+def _run_gh_probe(
+    cmd: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    run_cmd: CommandRunner = _default_run_cmd,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Return True if a ``gh`` resource exists, False if absent, raising on exhausted transient errors."""
+    proc = _run_gh_with_retry(cmd, env=env, run_cmd=run_cmd, sleep_fn=sleep_fn)
+    if proc.returncode == 0:
+        return True
+    detail = (proc.stderr or proc.stdout or "").strip()
+    if _is_transient_gh_error(detail):
+        raise RuntimeError(_format_cmd_error(cmd, proc))
+    return False
 
 
 def _extract_existing_releases(
@@ -282,6 +393,7 @@ def publish_releases(
     *,
     env: Optional[Mapping[str, str]] = None,
     run_cmd: CommandRunner = _default_run_cmd,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Sign checksums, stage APK/daemon assets, and publish versioned + rolling GitHub Releases."""
     environ: Dict[str, str] = dict(os.environ if env is None else env)
@@ -412,10 +524,11 @@ def publish_releases(
     ]
 
     try:
-        releases_proc = _run_checked(
+        releases_proc = _run_gh_checked(
             ["gh", "api", "--paginate", "--slurp", f"repos/{github_repo}/releases?per_page=100"],
             env=environ,
             run_cmd=run_cmd,
+            sleep_fn=sleep_fn,
         )
         existing_releases = _extract_existing_releases(releases_proc.stdout)
     except (RuntimeError, json.JSONDecodeError) as exc:
@@ -434,14 +547,19 @@ def publish_releases(
     )
 
     try:
-        view_proc = run_cmd(["gh", "release", "view", tag, "--repo", github_repo], environ)
-        if view_proc.returncode == 0:
-            _run_checked(
+        if _run_gh_probe(
+            ["gh", "release", "view", tag, "--repo", github_repo],
+            env=environ,
+            run_cmd=run_cmd,
+            sleep_fn=sleep_fn,
+        ):
+            _run_gh_checked(
                 ["gh", "release", "upload", tag, *assets, "--clobber", "--repo", github_repo],
                 env=environ,
                 run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
             )
-            _run_checked(
+            _run_gh_checked(
                 [
                     "gh",
                     "release",
@@ -457,12 +575,13 @@ def publish_releases(
                 ],
                 env=environ,
                 run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
             )
         else:
             notes_args = ["--generate-notes", "--notes", notes]
             if prev_tag:
                 notes_args.extend(["--notes-start-tag", prev_tag])
-            _run_checked(
+            _run_gh_checked(
                 [
                     "gh",
                     "release",
@@ -480,12 +599,17 @@ def publish_releases(
                 ],
                 env=environ,
                 run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
             )
 
         if is_newest:
-            latest_ref = run_cmd(["gh", "api", f"repos/{github_repo}/git/ref/tags/latest"], environ)
-            if latest_ref.returncode == 0:
-                _run_checked(
+            if _run_gh_probe(
+                ["gh", "api", f"repos/{github_repo}/git/ref/tags/latest"],
+                env=environ,
+                run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
+            ):
+                _run_gh_checked(
                     [
                         "gh",
                         "api",
@@ -499,15 +623,20 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
 
-            latest_view = run_cmd(["gh", "release", "view", "latest", "--repo", github_repo], environ)
-            if latest_view.returncode == 0:
+            if _run_gh_probe(
+                ["gh", "release", "view", "latest", "--repo", github_repo],
+                env=environ,
+                run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
+            ):
                 rolling_notes = (
                     f"Rolling alias pointing to verified release [`{tag}`](https://github.com/{github_repo}/releases/tag/{tag}).\n\n"
                     f"{notes}\n"
                 )
-                _run_checked(
+                _run_gh_checked(
                     [
                         "gh",
                         "release",
@@ -527,8 +656,9 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
-                _run_checked(
+                _run_gh_checked(
                     [
                         "gh",
                         "release",
@@ -544,6 +674,7 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
 
         if is_official and is_newest_official:
@@ -556,12 +687,22 @@ def publish_releases(
                 repo=github_repo,
                 run_id=github_run_id,
             )
-            official_view = run_cmd(["gh", "release", "view", "official", "--repo", github_repo], environ)
-            official_ref = run_cmd(["gh", "api", f"repos/{github_repo}/git/ref/tags/official"], environ)
+            official_exists = _run_gh_probe(
+                ["gh", "release", "view", "official", "--repo", github_repo],
+                env=environ,
+                run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
+            )
+            official_ref_exists = _run_gh_probe(
+                ["gh", "api", f"repos/{github_repo}/git/ref/tags/official"],
+                env=environ,
+                run_cmd=run_cmd,
+                sleep_fn=sleep_fn,
+            )
 
-            if official_view.returncode == 0:
-                if official_ref.returncode == 0:
-                    _run_checked(
+            if official_exists:
+                if official_ref_exists:
+                    _run_gh_checked(
                         [
                             "gh",
                             "api",
@@ -575,9 +716,10 @@ def publish_releases(
                         ],
                         env=environ,
                         run_cmd=run_cmd,
+                        sleep_fn=sleep_fn,
                     )
                 else:
-                    _run_checked(
+                    _run_gh_checked(
                         [
                             "gh",
                             "api",
@@ -591,8 +733,9 @@ def publish_releases(
                         ],
                         env=environ,
                         run_cmd=run_cmd,
+                        sleep_fn=sleep_fn,
                     )
-                _run_checked(
+                _run_gh_checked(
                     [
                         "gh",
                         "release",
@@ -609,8 +752,9 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
-                _run_checked(
+                _run_gh_checked(
                     [
                         "gh",
                         "release",
@@ -626,10 +770,11 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
             else:
-                if official_ref.returncode == 0:
-                    _run_checked(
+                if official_ref_exists:
+                    _run_gh_checked(
                         [
                             "gh",
                             "api",
@@ -643,8 +788,9 @@ def publish_releases(
                         ],
                         env=environ,
                         run_cmd=run_cmd,
+                        sleep_fn=sleep_fn,
                     )
-                _run_checked(
+                _run_gh_checked(
                     [
                         "gh",
                         "release",
@@ -667,6 +813,7 @@ def publish_releases(
                     ],
                     env=environ,
                     run_cmd=run_cmd,
+                    sleep_fn=sleep_fn,
                 )
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

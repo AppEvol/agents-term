@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
+import android.graphics.Rect
+import android.os.SystemClock
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
@@ -11,7 +13,9 @@ import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Rule
@@ -22,6 +26,8 @@ internal const val TARGET_PACKAGE_NAME = "com.appevol.agentsterm"
 internal const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK"
 internal const val UI_WAIT_TIMEOUT_MS = 15_000L
 internal const val FLING_SETTLE_TIMEOUT_MS = 1_500L
+private const val UI_STALE_RETRY_INTERVAL_MS = 50L
+private const val UI_STALE_MAX_RETRIES = 3
 private const val GESTURE_MARGIN_DIVISOR = 5
 // 40 steps (~200ms) spans multiple frames even on slow CI emulators (~80-100ms/frame), avoiding
 // single-frame batched swipes that horizontalScroll drops or misclassifies as tab taps.
@@ -30,30 +36,219 @@ private const val QUICK_TAB_MAX_SWIPES_PER_DIR = 4
 private const val QUICK_TAB_INSET_PX = 8
 private const val QUICK_TAB_SETTLE_WAIT_MS = 300L
 
+internal fun MacrobenchmarkScope.safeVisibleBounds(selector: BySelector): Rect? =
+    try {
+        device.findObject(selector)?.visibleBounds
+    } catch (_: StaleObjectException) {
+        null
+    }
+
+private fun MacrobenchmarkScope.waitForVisibleBounds(
+    selector: BySelector,
+    timeoutMs: Long,
+): Rect? {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (true) {
+        val remainingMs = deadline - SystemClock.uptimeMillis()
+        if (remainingMs <= 0L) {
+            return null
+        }
+        val node = device.wait(Until.findObject(selector), remainingMs) ?: return null
+        try {
+            return node.visibleBounds
+        } catch (_: StaleObjectException) {
+            val sleepMs =
+                (deadline - SystemClock.uptimeMillis()).coerceIn(0L, UI_STALE_RETRY_INTERVAL_MS)
+            if (sleepMs > 0L) {
+                SystemClock.sleep(sleepMs)
+            }
+        }
+    }
+}
+
+internal fun MacrobenchmarkScope.clickObjectWhenReady(
+    selector: BySelector,
+    timeoutMs: Long = UI_WAIT_TIMEOUT_MS,
+    missingMessage: () -> String,
+) {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (true) {
+        val remainingMs = deadline - SystemClock.uptimeMillis()
+        if (remainingMs <= 0L) {
+            error(missingMessage())
+        }
+        val target = device.wait(Until.findObject(selector), remainingMs) ?: error(missingMessage())
+        try {
+            target.click()
+            return
+        } catch (_: StaleObjectException) {
+            val sleepMs =
+                (deadline - SystemClock.uptimeMillis()).coerceIn(0L, UI_STALE_RETRY_INTERVAL_MS)
+            if (sleepMs > 0L) {
+                SystemClock.sleep(sleepMs)
+            }
+        }
+    }
+}
+
+internal fun MacrobenchmarkScope.clickObjectIfPresent(selector: BySelector): Boolean {
+    repeat(UI_STALE_MAX_RETRIES) { attempt ->
+        val target = device.findObject(selector) ?: return false
+        try {
+            target.click()
+            return true
+        } catch (_: StaleObjectException) {
+            if (attempt + 1 < UI_STALE_MAX_RETRIES) {
+                SystemClock.sleep(UI_STALE_RETRY_INTERVAL_MS)
+            }
+        }
+    }
+    return false
+}
+
+internal fun MacrobenchmarkScope.clickQuickTabWhenReady(
+    tabId: String,
+    timeoutMs: Long = UI_WAIT_TIMEOUT_MS,
+    missingMessage: () -> String,
+) {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (true) {
+        val remainingMs = deadline - SystemClock.uptimeMillis()
+        if (remainingMs <= 0L) {
+            error(missingMessage())
+        }
+        val tabButton = findQuickTab(tabId, remainingMs) ?: error(missingMessage())
+        try {
+            tabButton.click()
+            return
+        } catch (_: StaleObjectException) {
+            val sleepMs =
+                (deadline - SystemClock.uptimeMillis()).coerceIn(0L, UI_STALE_RETRY_INTERVAL_MS)
+            if (sleepMs > 0L) {
+                SystemClock.sleep(sleepMs)
+            }
+        }
+    }
+}
+
+internal fun MacrobenchmarkScope.clickQuickTabIfPresent(
+    tabId: String,
+    timeoutMs: Long = UI_WAIT_TIMEOUT_MS,
+): Boolean {
+    val deadline = SystemClock.uptimeMillis() + timeoutMs
+    while (true) {
+        val remainingMs = deadline - SystemClock.uptimeMillis()
+        if (remainingMs <= 0L) {
+            return false
+        }
+        val tabButton = findQuickTab(tabId, remainingMs) ?: return false
+        try {
+            tabButton.click()
+            return true
+        } catch (_: StaleObjectException) {
+            val sleepMs =
+                (deadline - SystemClock.uptimeMillis()).coerceIn(0L, UI_STALE_RETRY_INTERVAL_MS)
+            if (sleepMs > 0L) {
+                SystemClock.sleep(sleepMs)
+            }
+        }
+    }
+}
+
+internal fun MacrobenchmarkScope.flingChatList(direction: Direction) {
+    val margin = device.displayWidth / GESTURE_MARGIN_DIVISOR
+    var lastStale: StaleObjectException? = null
+    repeat(UI_STALE_MAX_RETRIES) { attempt ->
+        val list =
+            checkNotNull(
+                device.wait(Until.findObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS),
+            ) {
+                "chat_message_list not found"
+            }
+        try {
+            list.setGestureMargin(margin)
+            list.fling(direction)
+            return
+        } catch (e: StaleObjectException) {
+            lastStale = e
+            if (attempt + 1 < UI_STALE_MAX_RETRIES) {
+                SystemClock.sleep(UI_STALE_RETRY_INTERVAL_MS)
+            }
+        }
+    }
+    throw checkNotNull(lastStale)
+}
+
+private fun MacrobenchmarkScope.findVisibleQuickTabInStrip(
+    tabSelector: BySelector,
+    minClickableX: Int,
+    maxClickableX: Int,
+    waitMs: Long = 0L,
+): UiObject2? {
+    val findDeadline = SystemClock.uptimeMillis() + waitMs
+    var staleRetries = 0
+    while (true) {
+        val candidate = findQuickTabCandidate(tabSelector, waitMs, findDeadline) ?: return null
+        val bounds =
+            try {
+                candidate.visibleBounds
+            } catch (_: StaleObjectException) {
+                val shouldRetry =
+                    if (waitMs > 0L) {
+                        sleepWithinDeadline(findDeadline)
+                    } else if (++staleRetries < UI_STALE_MAX_RETRIES) {
+                        SystemClock.sleep(UI_STALE_RETRY_INTERVAL_MS)
+                        true
+                    } else {
+                        false
+                    }
+                if (!shouldRetry) {
+                    return null
+                }
+                continue
+            }
+        return candidate.takeIf {
+            bounds.width() > 0 && bounds.centerX() in minClickableX..maxClickableX
+        }
+    }
+}
+
+private fun MacrobenchmarkScope.findQuickTabCandidate(
+    tabSelector: BySelector,
+    waitMs: Long,
+    findDeadline: Long,
+): UiObject2? {
+    if (waitMs <= 0L) {
+        return device.findObject(tabSelector)
+    }
+    val remainingMs = (findDeadline - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+    if (remainingMs <= 0L) {
+        return null
+    }
+    return device.wait(Until.findObject(tabSelector), remainingMs)
+}
+
+private fun sleepWithinDeadline(deadlineMs: Long): Boolean {
+    val sleepMs = (deadlineMs - SystemClock.uptimeMillis()).coerceIn(0L, UI_STALE_RETRY_INTERVAL_MS)
+    if (sleepMs <= 0L) {
+        return false
+    }
+    SystemClock.sleep(sleepMs)
+    return true
+}
+
 internal fun MacrobenchmarkScope.findQuickTab(
     tabId: String,
     timeoutMs: Long = UI_WAIT_TIMEOUT_MS,
 ): UiObject2? {
     val tabSelector = By.res("quick_tab_$tabId")
-    val strip = device.wait(Until.findObject(By.res("quick_tab_strip")), timeoutMs) ?: return null
-    val stripBounds = strip.visibleBounds
-    val notesBounds = device.findObject(By.res("quick_tab_notes"))?.visibleBounds
-    val newBtnBounds = device.findObject(By.res("quick_tab_new_button"))?.visibleBounds
+    val stripBounds = waitForVisibleBounds(By.res("quick_tab_strip"), timeoutMs) ?: return null
+    val notesBounds = safeVisibleBounds(By.res("quick_tab_notes"))
+    val newBtnBounds = safeVisibleBounds(By.res("quick_tab_new_button"))
     val minClickableX = (notesBounds?.right ?: stripBounds.left) + QUICK_TAB_INSET_PX
     val maxClickableX = (newBtnBounds?.left ?: stripBounds.right) - QUICK_TAB_INSET_PX
 
-    fun findVisibleInStrip(waitMs: Long = 0L): UiObject2? {
-        val candidate =
-            if (waitMs > 0L) {
-                device.wait(Until.findObject(tabSelector), waitMs)
-            } else {
-                device.findObject(tabSelector)
-            } ?: return null
-        val b = candidate.visibleBounds
-        return candidate.takeIf { b.width() > 0 && b.centerX() in minClickableX..maxClickableX }
-    }
-
-    findVisibleInStrip()?.let {
+    findVisibleQuickTabInStrip(tabSelector, minClickableX, maxClickableX)?.let {
         return it
     }
 
@@ -75,18 +270,35 @@ internal fun MacrobenchmarkScope.findQuickTab(
     repeat(QUICK_TAB_MAX_SWIPES_PER_DIR) {
         device.swipe(swipeRightX, swipeY, swipeLeftX, swipeY, QUICK_TAB_SWIPE_STEPS)
         device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-        findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)?.let {
-            return it
-        }
+        findVisibleQuickTabInStrip(
+                tabSelector,
+                minClickableX,
+                maxClickableX,
+                QUICK_TAB_SETTLE_WAIT_MS,
+            )
+            ?.let {
+                return it
+            }
     }
     repeat(QUICK_TAB_MAX_SWIPES_PER_DIR * 2) {
         device.swipe(swipeLeftX, swipeY, swipeRightX, swipeY, QUICK_TAB_SWIPE_STEPS)
         device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-        findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)?.let {
-            return it
-        }
+        findVisibleQuickTabInStrip(
+                tabSelector,
+                minClickableX,
+                maxClickableX,
+                QUICK_TAB_SETTLE_WAIT_MS,
+            )
+            ?.let {
+                return it
+            }
     }
-    return findVisibleInStrip(QUICK_TAB_SETTLE_WAIT_MS)
+    return findVisibleQuickTabInStrip(
+        tabSelector,
+        minClickableX,
+        maxClickableX,
+        QUICK_TAB_SETTLE_WAIT_MS,
+    )
 }
 
 @OptIn(ExperimentalMetricApi::class)
@@ -134,26 +346,24 @@ class ChatScrollMacrobenchmark {
             },
         ) {
             val smoke = isBenchmarkSmokeMode()
-            val list = requireChatList()
             // Chat opens pinned at the bottom: fling UP toward earlier messages through dense
             // inline code chips, long bullet lists, tables, code blocks, and collapsed tool runs.
             repeat(if (smoke) 1 else 2) {
-                list.fling(Direction.UP)
+                flingChatList(Direction.UP)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
             // Expand a visible tool call run card (if present) so expanded tool rows are exercised
             // too.
-            device.findObject(By.res("tool_run_header"))?.let { header ->
-                header.click()
+            if (clickObjectIfPresent(By.res("tool_run_header"))) {
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
             if (!smoke) {
-                list.fling(Direction.UP)
+                flingChatList(Direction.UP)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
             // Fling back DOWN toward the latest turn.
             repeat(if (smoke) 1 else 2) {
-                list.fling(Direction.DOWN)
+                flingChatList(Direction.DOWN)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
         }
@@ -218,17 +428,14 @@ class ChatScrollMacrobenchmark {
                     )
                 }
             for (tabId in tabSequence) {
-                val tabButton =
-                    checkNotNull(findQuickTab(tabId, UI_WAIT_TIMEOUT_MS)) {
-                        val stripB = device.findObject(By.res("quick_tab_strip"))?.visibleBounds
-                        val notesB = device.findObject(By.res("quick_tab_notes"))?.visibleBounds
-                        val newBtnB =
-                            device.findObject(By.res("quick_tab_new_button"))?.visibleBounds
-                        val candB = device.findObject(By.res("quick_tab_$tabId"))?.visibleBounds
-                        "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms " +
-                            "(strip=$stripB, notes=$notesB, newBtn=$newBtnB, cand=$candB)"
-                    }
-                tabButton.click()
+                clickQuickTabWhenReady(tabId, UI_WAIT_TIMEOUT_MS) {
+                    val stripB = safeVisibleBounds(By.res("quick_tab_strip"))
+                    val notesB = safeVisibleBounds(By.res("quick_tab_notes"))
+                    val newBtnB = safeVisibleBounds(By.res("quick_tab_new_button"))
+                    val candB = safeVisibleBounds(By.res("quick_tab_$tabId"))
+                    "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms " +
+                        "(strip=$stripB, notes=$notesB, newBtn=$newBtnB, cand=$candB)"
+                }
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
 
                 if (tabId == "bench-tab-pty") {
@@ -243,10 +450,9 @@ class ChatScrollMacrobenchmark {
                     continue
                 }
 
-                val list = requireChatList()
-                list.fling(Direction.UP)
+                flingChatList(Direction.UP)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-                list.fling(Direction.DOWN)
+                flingChatList(Direction.DOWN)
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
         }
@@ -261,16 +467,5 @@ class ChatScrollMacrobenchmark {
         val ready = device.wait(Until.hasObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS)
         check(ready) { "Seeded chat_message_list did not appear within ${UI_WAIT_TIMEOUT_MS}ms" }
         device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
-    }
-
-    private fun MacrobenchmarkScope.requireChatList(): UiObject2 {
-        val list =
-            checkNotNull(
-                device.wait(Until.findObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS),
-            ) {
-                "chat_message_list not found"
-            }
-        list.setGestureMargin(device.displayWidth / GESTURE_MARGIN_DIVISOR)
-        return list
     }
 }
