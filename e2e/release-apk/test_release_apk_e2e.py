@@ -421,6 +421,18 @@ class ReleaseApkE2ETest(unittest.TestCase):
 
         return self._wait_until("agents_term_app_cli ready + controlReady", _ready, timeout=30.0)
 
+    def _dismiss_ime_if_visible(self) -> None:
+        ui_resp = self._app_cli_json("ui")
+        header = ui_resp.get("result", {}).get("header", {})
+        if isinstance(header, dict) and isinstance(header.get("ime"), dict) and header["ime"].get("visible"):
+            self._app_cli_json("key", "back")
+
+            def _ime_hidden() -> bool:
+                hdr = self._app_cli_json("ui").get("result", {}).get("header", {})
+                return not (isinstance(hdr, dict) and isinstance(hdr.get("ime"), dict) and hdr["ime"].get("visible"))
+
+            self._wait_until("soft keyboard to hide", _ime_hidden, timeout=5.0, interval=0.25)
+
     def _ensure_ready_on_workspace(self) -> Dict[str, Any]:
         tok = self._read_daemon_token()
         if tok:
@@ -435,6 +447,10 @@ class ReleaseApkE2ETest(unittest.TestCase):
                             self._app_cli_json("tap", "--tag", "settings_back_button")
                         elif self._ui_nodes(tag="artifact_viewer_close"):
                             self._app_cli_json("tap", "--tag", "artifact_viewer_close")
+                        elif self._ui_nodes(tag="inline_image_viewer_close"):
+                            self._app_cli_json("tap", "--tag", "inline_image_viewer_close")
+                        elif self._ui_nodes(tag="attachment_viewer_close"):
+                            self._app_cli_json("tap", "--tag", "attachment_viewer_close")
                         elif (
                             self._ui_nodes(tag="create_tab_button")
                             or self._ui_nodes(tag="artifact_share_sheet")
@@ -442,6 +458,13 @@ class ReleaseApkE2ETest(unittest.TestCase):
                         ):
                             self._app_cli_json("key", "back")
                         elif self._ui_nodes(tag="quick_tab_new_button") or self._ui_nodes(tag="empty_new_tab_button"):
+                            self._dismiss_ime_if_visible()
+                            target_tag = (
+                                "empty_new_tab_button"
+                                if self._ui_nodes(tag="empty_new_tab_button")
+                                else "quick_tab_new_button"
+                            )
+                            self._wait_for_stable_bounds(target_tag, timeout=5.0)
                             return data
                         else:
                             self._app_cli_json("key", "back")
@@ -450,22 +473,59 @@ class ReleaseApkE2ETest(unittest.TestCase):
                         "workspace root ready without open modal sheets",
                         lambda: (
                             not self._ui_nodes(tag="create_tab_button")
+                            and not self._ui_nodes(tag="artifact_share_sheet")
+                            and not self._ui_nodes(tag="inline_image_viewer")
+                            and not self._ui_nodes(tag="attachment_viewer")
                             and bool(
                                 self._ui_nodes(tag="quick_tab_new_button") or self._ui_nodes(tag="empty_new_tab_button")
                             )
                         ),
                         timeout=10.0,
                     )
+                    self._dismiss_ime_if_visible()
                     return data
         return self._bootstrap_over_real_ssh()
 
     def _create_tab(self, agent: str, title: str) -> str:
-        if self._ui_nodes(tag="empty_new_tab_button"):
-            self._app_cli_json("tap", "--tag", "empty_new_tab_button")
-        else:
-            self._app_cli_json("tap", "--tag", "quick_tab_new_button")
-        self._wait_for_tag(f"agent_option_{agent}")
-        self._app_cli_json("tap", "--tag", f"agent_option_{agent}")
+        agent_tag = f"agent_option_{agent}"
+
+        def _resolve_new_tab_tag() -> Optional[str]:
+            if self._ui_nodes(tag="empty_new_tab_button"):
+                return "empty_new_tab_button"
+            if self._ui_nodes(tag="quick_tab_new_button"):
+                return "quick_tab_new_button"
+            return None
+
+        new_tab_tag = str(self._wait_until("new tab button", _resolve_new_tab_tag, timeout=10.0))
+        self._wait_for_stable_bounds(new_tab_tag, timeout=10.0)
+        self._app_cli_json("tap", "--tag", new_tab_tag)
+        last_open_tap_at = time.monotonic()
+
+        def _new_tab_sheet_open() -> bool:
+            nonlocal last_open_tap_at
+            if self._ui_nodes(tag=agent_tag):
+                return True
+            if self._ui_nodes(tag="create_tab_button"):
+                return False
+            now = time.monotonic()
+            if now - last_open_tap_at >= 3.0:
+                current_tag = _resolve_new_tab_tag()
+                if current_tag is not None:
+                    node = self._wait_for_stable_bounds(current_tag, timeout=3.0, allow_gone=True)
+                    if node is not None and bool(node.get("enabled", True)):
+                        proc = self._app_cli_raw("tap", "--tag", current_tag)
+                        last_open_tap_at = time.monotonic()
+                        if proc.returncode != 0 and not self._ui_nodes(tag=agent_tag):
+                            raise RuntimeError(
+                                f"agents_term_app_cli tap --tag {current_tag} failed ({proc.returncode}): "
+                                f"{proc.stdout}\n{proc.stderr}"
+                            )
+            return False
+
+        self._wait_until(f"UI node tag={agent_tag!r}", _new_tab_sheet_open, timeout=20.0)
+        # Wait for the modal sheet slide-up animation to settle before tapping an option row.
+        self._wait_for_stable_bounds(agent_tag, timeout=10.0)
+        self._app_cli_json("tap", "--tag", agent_tag)
         if agent == "shell":
             self._wait_for_tag("new_tab_shell_description")
         self._scroll_to_tag("new_tab_name_input")
@@ -637,7 +697,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._wait_for_tag("composer_input")
 
         self._app_cli_json("type", "--tag", "composer_input", "--replace", "Verify release R8 streaming")
-        self._wait_for_tag("send_button", timeout=10.0)
+        self._wait_for_stable_bounds("send_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "send_button")
 
         def _assistant_done() -> Optional[Dict[str, Any]]:
@@ -647,7 +707,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
             for msg in ws.get("activeTabMessages", []):
                 if (
                     msg.get("role") == "assistant"
-                    and not msg.get("streaming")
+                    and msg.get("status") == "complete"
                     and "Claude reply [sess=claude-sess-e2e-1" in msg.get("text", "")
                 ):
                     return msg
@@ -660,10 +720,14 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertEqual(usage.get("inputTokens"), 10, reply_msg)
         self.assertEqual(usage.get("outputTokens"), 20, reply_msg)
 
-        ws = self._app_cli_json("state")["result"]["workspace"]
-        tab_rec = next((t for t in ws.get("tabs", []) if t.get("id") == tab_id), None)
-        assert tab_rec is not None, f"Expected tab {tab_id} in workspace state"
-        self.assertEqual(tab_rec.get("taskSummary"), "Docker E2E Claude Task", tab_rec)
+        def _tab_summary_ready() -> Optional[Dict[str, Any]]:
+            ws = self._app_cli_json("state")["result"]["workspace"]
+            tab_rec = next((t for t in ws.get("tabs", []) if t.get("id") == tab_id), None)
+            if tab_rec is not None and tab_rec.get("taskSummary") == "Docker E2E Claude Task":
+                return tab_rec
+            return None
+
+        self._wait_until("tab taskSummary == 'Docker E2E Claude Task'", _tab_summary_ready, timeout=10.0)
 
         scroll_down = self._app_cli_json("scroll", "down", "--tag", "chat_message_list")
         self.assertTrue(scroll_down.get("ok"), scroll_down)
@@ -676,6 +740,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._create_tab("shell", "Release PTY")
 
         self._wait_for_tag("pty_terminal_canvas", timeout=20.0)
+        self._wait_for_tag("pty_terminal_input", timeout=10.0)
         self._wait_for_tag("pty_control_toolbar", timeout=10.0)
         self._wait_for_tag("pty_key_tab", timeout=10.0)
         self._wait_for_tag("pty_key_ctrl_c", timeout=10.0)
@@ -689,24 +754,31 @@ class ReleaseApkE2ETest(unittest.TestCase):
             "initial PTY prompt rendered by libghostty-vt", lambda: bool(_canvas_text().strip()), timeout=20.0
         )
 
+        self._wait_for_stable_bounds("pty_terminal_canvas", timeout=10.0)
         self._app_cli_json("tap", "--tag", "pty_terminal_canvas")
-        time.sleep(0.3)
-        self._adb("shell", "input", "text", "echo%sGHOSTTY_R8_OK_77")
-        self._adb("shell", "input", "keyevent", "66")
+        self._wait_until(
+            "pty_terminal_input focused",
+            lambda: any(bool(n.get("focused")) for n in self._ui_nodes(tag="pty_terminal_input")),
+            timeout=10.0,
+            interval=0.25,
+        )
+        # Commit text directly through TerminalImeInputView's InputConnection so slow CI emulators
+        # cannot drop ADB keystrokes while the soft keyboard animates in.
+        self._app_cli_json("type", "--tag", "pty_terminal_input", "--submit", "echo GHOSTTY_R8_OK_77")
         self._wait_until(
             "GHOSTTY_R8_OK_77 on Ghostty canvas",
             lambda: "GHOSTTY_R8_OK_77" in _canvas_text(),
             timeout=20.0,
         )
 
-        self._adb("shell", "input", "text", "stty%ssize")
-        self._adb("shell", "input", "keyevent", "66")
+        self._app_cli_json("type", "--tag", "pty_terminal_input", "--submit", 'echo "SZ:$(stty size):END"')
         self._wait_until(
             "stty size non-zero rows/cols output",
-            lambda: bool(re.search(r"\b[1-9]\d*\s+[1-9]\d*\b", _canvas_text())),
+            lambda: bool(re.search(r"SZ:[1-9]\d*\s+[1-9]\d*:END", _canvas_text())),
             timeout=15.0,
         )
 
+        self._wait_for_stable_bounds("pty_key_ctrl_c", timeout=10.0)
         self._app_cli_json("tap", "--tag", "pty_key_ctrl_c")
 
     def test_06_image_attachment_upload_agent_read_and_viewer_download(self) -> None:
@@ -722,7 +794,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertGreater(expected_bytes, 0)
 
         self._app_cli_json("type", "--tag", "composer_input", "--replace", "Inspect attached release screenshot")
-        self._wait_for_tag("send_button", timeout=10.0)
+        self._wait_for_stable_bounds("send_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "send_button")
 
         expected_marker = f".png:{expected_bytes}"
@@ -732,7 +804,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
             if ws.get("selectedTabId") != tab_id:
                 return None
             for msg in ws.get("activeTabMessages", []):
-                if msg.get("role") == "assistant" and not msg.get("streaming"):
+                if msg.get("role") == "assistant" and msg.get("status") == "complete":
                     text = str(msg.get("text", ""))
                     if expected_marker in text:
                         return text
@@ -742,6 +814,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertNotIn("image-unreadable", reply_text)
         self.assertNotIn("image-outside-add-dir", reply_text)
 
+        self._dismiss_ime_if_visible()
         self._scroll_to_tag("message_attachments", direction="up", max_scrolls=4)
         self._wait_until("Sent image 1 of 1 node", lambda: bool(self._ui_nodes(text="Sent image 1 of 1")), timeout=15.0)
         self._app_cli_json("tap", "--text", "Sent image 1 of 1")
@@ -752,7 +825,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
 
         # Verify inline VM image rendering + full-screen zoom viewer in the R8-minified APK.
         self._app_cli_json("type", "--tag", "composer_input", "--replace", "INLINE_IMAGE_DEMO")
-        self._wait_for_tag("send_button", timeout=10.0)
+        self._wait_for_stable_bounds("send_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "send_button")
 
         def _inline_reply_ready() -> bool:
@@ -761,25 +834,24 @@ class ReleaseApkE2ETest(unittest.TestCase):
                 return False
             return any(
                 msg.get("role") == "assistant"
-                and not msg.get("streaming")
+                and msg.get("status") == "complete"
                 and "Generated inline theme previews:" in str(msg.get("text", ""))
                 for msg in ws.get("activeTabMessages", [])
             )
 
         self._wait_until("Claude inline image reply", _inline_reply_ready, timeout=30.0)
-        ui_resp = self._app_cli_json("ui")
-        header = ui_resp.get("result", {}).get("header", {})
-        if isinstance(header, dict) and isinstance(header.get("ime"), dict) and header["ime"].get("visible"):
-            self._app_cli_json("key", "back")
-            time.sleep(0.35)
+        self._dismiss_ime_if_visible()
         if self._ui_nodes(tag="scroll_to_bottom_fab"):
-            self._app_cli_json("tap", "--tag", "scroll_to_bottom_fab")
-            time.sleep(0.35)
+            self._wait_for_stable_bounds("scroll_to_bottom_fab", timeout=5.0, allow_gone=True)
+            if self._ui_nodes(tag="scroll_to_bottom_fab"):
+                self._app_cli_json("tap", "--tag", "scroll_to_bottom_fab")
+                time.sleep(0.35)
         self._wait_until(
             "2 inline VM images rendered",
             lambda: len(self._ui_nodes(tag="markdown_inline_image")) >= 2,
             timeout=25.0,
         )
+        self._wait_for_stable_bounds("markdown_inline_image", timeout=10.0)
         self._app_cli_json("tap", "--tag", "markdown_inline_image", "--index", "0")
         self._wait_for_tag("inline_image_viewer", timeout=15.0)
         self._wait_for_tag("inline_image_viewer_image", timeout=30.0)
@@ -830,13 +902,16 @@ class ReleaseApkE2ETest(unittest.TestCase):
 
         open_tag = f"artifact_open_button_{artifact_id}"
         self._wait_for_tag(open_tag, timeout=20.0)
+        self._wait_for_stable_bounds(open_tag, timeout=10.0)
         self._app_cli_json("tap", "--tag", open_tag)
         self._wait_for_tag("artifact_viewer_dialog", timeout=15.0)
         self._wait_for_tag("artifact_viewer_webview", timeout=20.0)
 
+        self._wait_for_stable_bounds("artifact_viewer_share", timeout=10.0)
         self._app_cli_json("tap", "--tag", "artifact_viewer_share")
         self._wait_for_tag("artifact_share_sheet", timeout=15.0)
         self._scroll_to_tag("artifact_share_file_button", max_scrolls=4)
+        self._wait_for_stable_bounds("artifact_share_file_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "artifact_share_file_button")
         self._run_ui_helper("verifyAndDismissSystemShareChooser")
 

@@ -3,6 +3,8 @@ package com.appevol.agentsterm
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -18,7 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -74,16 +76,24 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("Connected to ci-test-vm")
 
         // Open New Tab sheet from empty workspace
-        composeRule.onNodeWithTag("empty_new_tab_button").performClick()
+        harness.waitForTag("empty_new_tab_button")
+        composeRule
+            .onNodeWithTag("empty_new_tab_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("New Persistent Agent Tab")
 
         // Wait for VM directory listing (/home/ci -> projects) and browse into projects
         harness.waitForText("projects")
-        composeRule.onNodeWithText("projects").performScrollTo().performClick()
+        composeRule
+            .onNodeWithText("projects")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("agents-term")
 
         // Pick Claude agent, enter a custom tab title, and create the tab
-        composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
+        harness
+            .scrollNewTabTo("agent_selector", "agent_option_claude")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.enterNewTabName("E2E Claude Tab")
         harness.submitNewTab("E2E Claude Tab")
         val createdTab = activeDaemon.snapshotTabs().single { it.title == "E2E Claude Tab" }
@@ -109,21 +119,26 @@ class AgentChatAndTabsE2ETest {
         harness.waitForTagGone("skills_picker_sheet")
 
         // Send a prompt and verify streamed reasoning, tool call, markdown text, and usage stats
-        harness.sendComposerMessage("Summarize the repo")
+        harness.sendComposerMessage("Summarize the repo", dismissKeyboardAfter = true)
 
         harness.waitForText("Summarize the repo")
         harness.waitForText("Repository is clean on main branch.")
 
-        // Verify token usage footer rendered before expanding accordions
+        // Wait for MessageUpdated (which carries usage) instead of asserting right after the text
+        // delta arrives, and ensure the footer is scrolled into view.
+        harness.waitForText("120 in · 45 out", substring = true)
+        composeRule
+            .onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasText("120 in · 45 out", substring = true))
         composeRule.onNodeWithText("120 in · 45 out", substring = true).assertIsDisplayed()
 
         // Expand Reasoning accordion and check reasoning content
-        composeRule.onNodeWithText("Reasoning").performClick()
+        composeRule.onNodeWithText("Reasoning").performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("Inspecting repository context for: Summarize the repo")
-        composeRule.onNodeWithText("Reasoning").performClick()
+        composeRule.onNodeWithText("Reasoning").performSemanticsAction(SemanticsActions.OnClick)
 
         // Expand Tool Call card and check command output
-        composeRule.onNodeWithText("Bash").performClick()
+        composeRule.onNodeWithText("Bash").performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("On branch main", substring = true)
     }
 
@@ -159,11 +174,18 @@ class AgentChatAndTabsE2ETest {
         )
 
         // 2) Typing while working queues messages by default; queued items can be inspected and
-        // removed
+        // removed. Wait for each item to be acknowledged by the daemon (showing its remove button)
+        // because optimistic pending rows count toward "Queued (N)" before exposing remove.
         harness.sendComposerMessage("First queued follow-up")
         harness.waitForTag("queued_messages_tray")
         harness.waitForText("Queued (1)")
         harness.waitForText("First queued follow-up")
+        harness.waitForCondition("first queued item confirmed with remove button") {
+            composeRule
+                .onAllNodes(hasContentDescription("Remove queued message"))
+                .fetchSemanticsNodes()
+                .size == 1
+        }
         assertTrue(
             "Queueing must not interrupt active turn",
             activeDaemon.interruptedTabIds.isEmpty(),
@@ -172,16 +194,22 @@ class AgentChatAndTabsE2ETest {
         harness.sendComposerMessage("Drop this queued item")
         harness.waitForText("Queued (2)")
         harness.waitForText("Drop this queued item")
+        harness.waitForCondition("second queued item confirmed with remove button") {
+            composeRule
+                .onAllNodes(hasContentDescription("Remove queued message"))
+                .fetchSemanticsNodes()
+                .size == 2
+        }
 
-        // Remove the second queued item via its close button
+        // Remove the second queued item via its semantics click action
         composeRule.onAllNodesWithTag("remove_queued_q_104").let { nodes ->
             if (nodes.fetchSemanticsNodes().isNotEmpty()) {
-                nodes[0].performClick()
+                nodes[0].performSemanticsAction(SemanticsActions.OnClick)
             } else {
                 // Fallback by content description if counter shifts
                 composeRule
                     .onAllNodes(hasContentDescription("Remove queued message"))[1]
-                    .performClick()
+                    .performSemanticsAction(SemanticsActions.OnClick)
             }
         }
         harness.waitForText("Queued (1)")
@@ -189,6 +217,7 @@ class AgentChatAndTabsE2ETest {
         // 3) Press & hold send button with a draft to force interrupt AND process all queued
         // messages + draft
         composeRule.onNodeWithTag("composer_input").performTextInput("Final urgent follow-up")
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("send_button")
             .performSemanticsAction(SemanticsActions.OnLongClick)
@@ -196,7 +225,9 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("Repository is clean on main branch.")
         harness.waitForText("First queued follow-up\n\nFinal urgent follow-up")
         harness.closeSoftKeyboard()
-        composeRule.onNodeWithTag("chat_message_list").performScrollToIndex(0)
+        composeRule
+            .onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasText("Interrupted by user"))
         harness.waitForText("Interrupted by user")
         assertTrue(activeDaemon.interruptedTabIds.contains("tab_seed"))
         assertTrue(
@@ -214,7 +245,7 @@ class AgentChatAndTabsE2ETest {
         }
 
         // 5) Trigger a permission-blocked turn and retry with Full Access
-        harness.sendComposerMessage("needs_permission run tests")
+        harness.sendComposerMessage("needs_permission run tests", dismissKeyboardAfter = true)
 
         harness.waitForTag("allow_full_access_button")
         composeRule.onNodeWithText("Permission Required").assertIsDisplayed()
@@ -399,10 +430,17 @@ class AgentChatAndTabsE2ETest {
         harness.waitForText("Connected to ci-test-vm")
 
         // 1) Create a Claude tab with a specific initial model picked in NewTabSheet
-        composeRule.onNodeWithTag("empty_new_tab_button").performClick()
+        harness.waitForTag("empty_new_tab_button")
+        composeRule
+            .onNodeWithTag("empty_new_tab_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("New Persistent Agent Tab")
-        composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        harness.scrollNewTabTo("model_selector", "new_tab_model_claude-sonnet-5-5").performClick()
+        harness
+            .scrollNewTabTo("agent_selector", "agent_option_claude")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        harness
+            .scrollNewTabTo("model_selector", "new_tab_model_claude-sonnet-5-5")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.enterNewTabName("Claude Model Tab")
         harness.submitNewTab("Claude Model Tab")
         harness.waitForTag("model_picker_chip")
@@ -410,9 +448,14 @@ class AgentChatAndTabsE2ETest {
         assertEquals("claude-sonnet-5-5", activeDaemon.tabModel("tab_1"))
 
         // 2) Tap the per-tab model picker chip and switch to Opus 5.5
-        composeRule.onNodeWithTag("model_picker_chip").performClick()
+        composeRule
+            .onNodeWithTag("model_picker_chip")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForTag("model_option_claude-opus-5-5")
-        composeRule.onNodeWithTag("model_option_claude-opus-5-5").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("model_option_claude-opus-5-5")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.tabModel("tab_1") == "claude-opus-5-5" &&
@@ -440,39 +483,63 @@ class AgentChatAndTabsE2ETest {
         composeRule.onNodeWithTag("model_picker_chip").assertTextContains("Default model")
 
         // 4) Use /model (bare command) to open the ModelPickerSheet and apply a custom model ID
-        harness.sendComposerMessage("/model")
+        harness.sendComposerMessage("/model", dismissKeyboardAfter = true)
         harness.waitForTag("custom_model_input")
-        composeRule
-            .onNodeWithTag("custom_model_input")
-            .performScrollTo()
-            .performTextInput("claude-custom-exp")
-        harness.closeSoftKeyboard()
+        val customModelId = "claude-custom-exp"
+        repeat(3) { attempt ->
+            composeRule
+                .onNodeWithTag("custom_model_input")
+                .performScrollTo()
+                .performTextReplacement(customModelId)
+            harness.closeSoftKeyboard()
+            val retained =
+                composeRule
+                    .onNodeWithTag("custom_model_input")
+                    .performScrollTo()
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.EditableText)
+                    ?.text
+            if (retained == customModelId) return@repeat
+            if (attempt == 2) {
+                assertEquals(
+                    "custom_model_input did not retain '$customModelId' after IME dismissal",
+                    customModelId,
+                    retained,
+                )
+            }
+        }
         composeRule
             .onNodeWithTag("custom_model_apply_button")
             .performScrollTo()
+            .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            activeDaemon.tabModel("tab_1") == "claude-custom-exp" &&
+            activeDaemon.tabModel("tab_1") == customModelId &&
                 composeRule
                     .onAllNodes(
                         hasTestTag("model_picker_chip") and
-                            hasText("claude-custom-exp", substring = true),
+                            hasText(customModelId, substring = true),
                     )
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
-        composeRule.onNodeWithTag("model_picker_chip").assertTextContains("claude-custom-exp")
+        composeRule.onNodeWithTag("model_picker_chip").assertTextContains(customModelId)
 
         // 5) Shell tabs should NOT display the model picker chip
         harness.closeSoftKeyboard()
         harness.waitForTag("quick_tab_new_button")
-        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
+        composeRule
+            .onNodeWithTag("quick_tab_new_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.waitForText("New Persistent Agent Tab")
-        composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
+        harness
+            .scrollNewTabTo("agent_selector", "agent_option_shell")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.enterNewTabName("Plain Shell")
         harness.submitNewTab("Plain Shell")
-        composeRule.waitForIdle()
+        harness.waitForTag("pty_terminal_canvas")
         assertTrue(
             "Shell tab should not show model picker chip",
             composeRule.onAllNodesWithTag("model_picker_chip").fetchSemanticsNodes().isEmpty(),
