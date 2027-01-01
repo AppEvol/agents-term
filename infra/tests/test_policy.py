@@ -637,7 +637,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_benchmarks": "true",
                 "run_android_microbenchmarks": "false",
                 "run_tla_verification": "false",
-                "run_python_tooling_tests": "true",
+                "run_python_tooling_tests": "false",
                 "publish_android_release": "true",
                 "reuse_verified_ci": "false",
                 "reuse_merge_group_run_id": "",
@@ -1033,7 +1033,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "run_android_benchmarks": "true",
                 "run_android_microbenchmarks": "false",
                 "run_tla_verification": "false",
-                "run_python_tooling_tests": "true",
+                "run_python_tooling_tests": "false",
                 "publish_android_release": "true",
                 "reuse_verified_ci": "false",
                 "reuse_merge_group_run_id": "",
@@ -1102,7 +1102,8 @@ class ChangeCheckTest(unittest.TestCase):
         for rel_path in (
             "android/core/markdown/src/main/java/com/appevol/agentsterm/markdown/MarkdownParser.kt",
             "android/core/data/src/main/java/com/appevol/agentsterm/data/WorkspaceStore.kt",
-            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/ThemeArtworkBenchmarks.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/icons/AppIcons.kt",
             "android/benchmarks/micro/src/androidTest/java/Micro.kt",
             "gradle/libs.versions.toml",
         ):
@@ -1248,20 +1249,43 @@ class ChangeCheckTest(unittest.TestCase):
         self._install_fake_gh(published_hash=EXPECTED_HASH)
 
         cases = (
-            ("specs/tla/TabHistorySync.tla", "true", "true"),
+            ("specs/tla/TabHistorySync.tla", "true", "false"),
+            ("specs/anneal/pty_ring_math/Proof.lean", "false", "false"),
             ("scripts/run-tla-checks.sh", "true", "true"),
-            (".github/workflows/_verification-and-tooling.yml", "true", "true"),
-            ("infra/policy/ci_gate.py", "true", "true"),
-            ("android/app/src/main/java/Main.kt", "false", "true"),
-            ("android/core/data/src/main/java/Data.kt", "false", "true"),
-            ("daemon/src/main.rs", "false", "true"),
-            ("daemon/tests/integration.rs", "false", "true"),
-            ("docs/architecture.md", "false", "false"),
-            ("daemon/src/release_signing.pub", "false", "true"),
-            ("android/app/build.gradle.kts", "false", "true"),
-            ("android/benchmarks/macro/src/main/java/Bench.kt", "false", "true"),
             ("scripts/static-checks.sh", "false", "true"),
+            (".github/workflows/_verification-and-tooling.yml", "true", "true"),
+            (".github/workflows/batch_submit_queue.yml", "false", "true"),
+            ("infra/policy/ci_gate.py", "true", "true"),
+            ("infra/runners/android_e2e.py", "false", "true"),
+            ("artifact-viewer/index.html", "false", "true"),
+            ("pyproject.toml", "false", "true"),
+            ("install_deps.sh", "false", "true"),
+            ("config/allure/allurerc.json", "false", "true"),
+            ("config/dependency-rules.json", "false", "true"),
+            ("VERSION", "false", "true"),
+            ("gradle/wrapper/gradle-wrapper.properties", "false", "true"),
+            ("e2e/docker-vm/Dockerfile", "false", "true"),
+            ("e2e/release-apk/test_release_apk_e2e.py", "false", "true"),
+            ("daemon/installer/install.sh", "false", "true"),
+            ("daemon/src/release_signing.pub", "false", "true"),
+            ("daemon/build-hash-inputs.txt", "false", "true"),
+            ("android/app/build.gradle.kts", "false", "true"),
+            ("android/app/src/androidTest/java/com/appevol/agentsterm/RealVmDockerE2ETest.kt", "false", "true"),
+            ("android/benchmarks/macro/src/main/java/Bench.kt", "false", "true"),
+            ("android/benchmarks/micro/src/androidTest/java/Micro.kt", "false", "true"),
             ("unknown/foo.txt", "false", "true"),
+            ("root_tool.py", "false", "true"),
+            ("android/app/src/main/java/Main.kt", "false", "false"),
+            ("android/core/data/src/main/java/Data.kt", "false", "false"),
+            ("android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/FeverMuseumHero.kt", "false", "false"),
+            ("android/app/src/test/snapshots/chrome/connect__fever_museum.png", "false", "false"),
+            ("daemon/src/main.rs", "false", "false"),
+            ("daemon/tests/integration.rs", "false", "false"),
+            ("contracts/wire-v1/server_info.json", "false", "false"),
+            ("rust-toolchain.toml", "false", "false"),
+            ("docs/architecture.md", "false", "false"),
+            ("docs/live-debugging.md", "false", "false"),
+            ("expected_golden_themes/paris/01_connect.jpg", "false", "false"),
         )
         for path, exp_tla, exp_py in cases:
             with self.subTest(path=path):
@@ -1271,10 +1295,28 @@ class ChangeCheckTest(unittest.TestCase):
                 self.assertEqual(outputs["run_tla_verification"], exp_tla)
                 self.assertEqual(outputs["run_python_tooling_tests"], exp_py)
 
+        # Mixed Kotlin + tooling path runs Python tooling tests.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._commit_change("android/app/src/main/java/Main.kt", "// kt\n")
+        self._commit_change("scripts/static-checks.sh", "# sh\n")
+        mixed_out, _ = self._run_check(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+        self.assertEqual(mixed_out["run_python_tooling_tests"], "true")
+
+        # Non-diff-routable events (workflow_dispatch, schedule, empty diff) and force flag fail closed.
         self._git("reset", "--hard", "-q", self.base_sha)
         dispatch_out, _ = self._run_check(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
         self.assertEqual(dispatch_out["run_tla_verification"], "true")
         self.assertEqual(dispatch_out["run_python_tooling_tests"], "true")
+
+        schedule_out, _ = self._run_check(EVENT_NAME="schedule", GITHUB_REF="refs/heads/main")
+        self.assertEqual(schedule_out["run_python_tooling_tests"], "true")
+
+        empty_out, _ = self._run_check(
+            EVENT_NAME="push",
+            GITHUB_REF="refs/heads/main",
+            PUSH_BEFORE_SHA=change_check.ZERO_SHA,
+        )
+        self.assertEqual(empty_out["run_python_tooling_tests"], "true")
 
         forced_out, _ = self._run_check(
             EVENT_NAME="pull_request",
@@ -1283,6 +1325,306 @@ class ChangeCheckTest(unittest.TestCase):
         )
         self.assertEqual(forced_out["run_tla_verification"], "true")
         self.assertEqual(forced_out["run_python_tooling_tests"], "true")
+
+    def test_theme_only_fast_path_and_fail_closed_boundaries(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+
+        theme_paths = (
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/FeverMuseumHero.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/Theme.kt",
+            "android/core/ui/src/test/java/com/appevol/agentsterm/ui/theme/AppThemeTest.kt",
+            "android/app/src/test/java/com/appevol/agentsterm/ui/theme/ChromeGoldenTest.kt",
+            "android/app/src/test/snapshots/chrome/connect__fever_museum.png",
+            "android/app/src/test/java/com/appevol/agentsterm/ui/AccessibilityAuditTest.kt",
+        )
+        for path in theme_paths:
+            self._git("reset", "--hard", "-q", self.base_sha)
+            self._commit_change(path, "// theme tweak\n")
+            for event_label, extra_env in (
+                ("pull_request", {"EVENT_NAME": "pull_request", "PR_BASE_SHA": self.base_sha}),
+                ("merge_group", {"EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": self.base_sha}),
+            ):
+                with self.subTest(path=path, event=event_label):
+                    out, _ = self._run_check(**extra_env)
+                    self.assertEqual(out["docs_only"], "false")
+                    self.assertEqual(out["binary_changed"], "false")
+                    self.assertEqual(out["run_android_build"], "true")
+                    self.assertEqual(out["run_android_e2e"], "false")
+                    self.assertEqual(out["run_android_benchmarks"], "false")
+                    self.assertEqual(out["run_android_microbenchmarks"], "false")
+                    self.assertEqual(out["run_python_tooling_tests"], "false")
+                    self.assertEqual(out["run_tla_verification"], "false")
+                    self.assertEqual(out["run_rust_daemon_build"], "false")
+                    self.assertEqual(out["publish_android_release"], "true")
+
+        # Multi-file theme PR with feature log doc stays on the theme-only fast path.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._commit_change(
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/HalftoneJellyfish.kt",
+            "// jellyfish\n",
+        )
+        self._commit_change(
+            "android/app/src/test/snapshots/chrome/drawer_whitespace__halftone_jellyfish_dark.png",
+            "png\n",
+        )
+        self._commit_change("docs/features_logs/2026-12-21/2026-12-24-jellyfish.md", "- tweak\n")
+        mixed_theme, _ = self._run_check(EVENT_NAME="merge_group", MERGE_GROUP_BASE_SHA=self.base_sha)
+        self.assertEqual(mixed_theme["run_android_build"], "true")
+        self.assertEqual(mixed_theme["run_android_e2e"], "false")
+        self.assertEqual(mixed_theme["run_android_benchmarks"], "false")
+        self.assertEqual(mixed_theme["run_python_tooling_tests"], "false")
+
+        # Non-theme paths mixed with a theme file must fail closed and run E2E + benchmarks.
+        non_theme_paths = (
+            "android/app/src/main/java/com/appevol/agentsterm/MainActivity.kt",
+            "android/app/src/main/AndroidManifest.xml",
+            "android/app/src/main/res/values/strings.xml",
+            "android/app/proguard-rules.pro",
+            "android/core/data/src/main/java/com/appevol/agentsterm/data/WorkspaceStore.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/ThemeArtworkBenchmarks.kt",
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/icons/AppIcons.kt",
+            "android/core/ui/src/main/res/values/strings.xml",
+            "android/core/ui/build.gradle.kts",
+            "build.gradle.kts",
+            "daemon/src/main.rs",
+            "contracts/wire-v1/server_info.json",
+            "docs/live-debugging.md",
+            "android/app/src/test/snapshots/chat/agent_tab_inline_images__daylight.png",
+        )
+        for non_theme in non_theme_paths:
+            with self.subTest(non_theme=non_theme):
+                self._git("reset", "--hard", "-q", self.base_sha)
+                self._commit_change(
+                    "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/VacationHero.kt",
+                    "// theme\n",
+                )
+                self._commit_change(non_theme, "// not theme-only\n")
+                out, _ = self._run_check(EVENT_NAME="merge_group", MERGE_GROUP_BASE_SHA=self.base_sha)
+                self.assertEqual(out["run_android_build"], "true")
+                self.assertEqual(out["run_android_e2e"], "true")
+                self.assertEqual(out["run_android_benchmarks"], "true")
+
+        # When daemon binary changed or force/dispatch/schedule runs, theme_only fails closed.
+        self._git("reset", "--hard", "-q", self.base_sha)
+        self._commit_change(
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/VacationHero.kt",
+            "// theme\n",
+        )
+        self._install_fake_gh(fail_download=True)
+        bin_changed_out, _ = self._run_check(EVENT_NAME="merge_group", MERGE_GROUP_BASE_SHA=self.base_sha)
+        self.assertEqual(bin_changed_out["binary_changed"], "true")
+        self.assertEqual(bin_changed_out["run_android_build"], "true")
+        self.assertEqual(bin_changed_out["run_android_e2e"], "true")
+        self.assertEqual(bin_changed_out["run_android_benchmarks"], "true")
+
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        forced_out, _ = self._run_check(
+            EVENT_NAME="merge_group",
+            MERGE_GROUP_BASE_SHA=self.base_sha,
+            FORCE_DAEMON_TESTS="true",
+        )
+        self.assertEqual(forced_out["run_android_e2e"], "true")
+        self.assertEqual(forced_out["run_android_benchmarks"], "true")
+
+        dispatch_out, _ = self._run_check(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main")
+        self.assertEqual(dispatch_out["run_android_e2e"], "true")
+        self.assertEqual(dispatch_out["run_android_benchmarks"], "true")
+
+        schedule_out, _ = self._run_check(EVENT_NAME="schedule", GITHUB_REF="refs/heads/main")
+        self.assertEqual(schedule_out["run_android_e2e"], "true")
+        self.assertEqual(schedule_out["run_android_benchmarks"], "true")
+
+    def test_theme_only_merge_group_reuse_on_main_push(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+        self._commit_change(
+            "android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/FeverMuseumHero.kt",
+            "// fever museum\n",
+        )
+        self._commit_change("android/app/src/test/snapshots/chrome/connect__fever_museum.png", "png\n")
+        theme_sha = self._git("rev-parse", "HEAD").stdout.strip()
+
+        # Without a matching merge_group run, push-to-main falls back to full Android verification
+        # (including Baseline Profile generation so _release.yml never lacks a profile artifact).
+        fallback_out, _ = self._run_check_with_hooks(
+            api_fetch=lambda _endpoint: None,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(fallback_out["reuse_verified_ci"], "false")
+        self.assertEqual(fallback_out["run_android_build"], "true")
+        self.assertEqual(fallback_out["run_android_e2e"], "true")
+        self.assertEqual(fallback_out["run_android_benchmarks"], "true")
+        self.assertEqual(fallback_out["run_android_microbenchmarks"], "true")
+        self.assertEqual(fallback_out["run_python_tooling_tests"], "false")
+        self.assertEqual(fallback_out["publish_android_release"], "true")
+
+        # With a green theme-only merge_group run (E2E, benchmarks, verification, and daemon skipped;
+        # daemon-binaries + allure-results-android-unit uploaded), main reuses it cleanly.
+        def fake_api_theme_ok(endpoint: str) -> Optional[str]:
+            if "workflows/batch_submit_queue.yml/runs" in endpoint:
+                return json.dumps(
+                    {
+                        "workflow_runs": [
+                            {
+                                "id": 505,
+                                "event": "merge_group",
+                                "head_sha": theme_sha,
+                                "head_branch": "gh-readonly-queue/main/pr-593",
+                                "created_at": "2026-12-20T01:00:00Z",
+                                "conclusion": "success",
+                            }
+                        ]
+                    }
+                )
+            if "/actions/runs/505/jobs" in endpoint:
+                jobs = [
+                    {"id": 1, "name": change_check.CI_GATE_JOB_NAME, "status": "completed", "conclusion": "success"},
+                    *[
+                        {"id": idx, "name": name, "status": "completed", "conclusion": "success"}
+                        for idx, name in enumerate(change_check.ANDROID_BUILD_JOB_NAMES, start=2)
+                    ],
+                    *[
+                        {"id": idx, "name": name, "status": "completed", "conclusion": "skipped"}
+                        for idx, name in enumerate(change_check.ANDROID_E2E_JOB_NAMES, start=10)
+                    ],
+                    {
+                        "id": 20,
+                        "name": change_check.PYTHON_TOOLING_TESTS_JOB_NAME,
+                        "status": "completed",
+                        "conclusion": "skipped",
+                    },
+                    {
+                        "id": 21,
+                        "name": change_check.BASELINE_PROFILE_MERGE_JOB_NAME,
+                        "status": "completed",
+                        "conclusion": "skipped",
+                    },
+                ]
+                return json.dumps({"total_count": len(jobs), "jobs": jobs})
+            if "/actions/runs/505/artifacts" in endpoint:
+                return json.dumps(
+                    {
+                        "total_count": 2,
+                        "artifacts": [
+                            {"id": 1, "name": "daemon-binaries", "expired": False},
+                            {"id": 2, "name": "allure-results-android-unit", "expired": False},
+                        ],
+                    }
+                )
+            return None
+
+        reused_out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_theme_ok,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(reused_out["reuse_verified_ci"], "true")
+        self.assertEqual(reused_out["reuse_merge_group_run_id"], "505")
+        self.assertEqual(reused_out["has_reused_baseline_profile"], "false")
+        self.assertEqual(reused_out["publish_android_release"], "true")
+        self.assertEqual(reused_out["run_debug_apk_package"], "true")
+        self.assertEqual(reused_out["run_android_build"], "false")
+        self.assertEqual(reused_out["run_android_e2e"], "false")
+        self.assertEqual(reused_out["run_android_benchmarks"], "false")
+        self.assertEqual(reused_out["run_python_tooling_tests"], "false")
+
+        # If merge_group skipped an Android build job (e.g. Android Lint), reuse must reject it.
+        def fake_api_theme_missing_lint(endpoint: str) -> Optional[str]:
+            if "/actions/runs/505/jobs" in endpoint:
+                jobs = [
+                    {"id": 1, "name": change_check.CI_GATE_JOB_NAME, "status": "completed", "conclusion": "success"},
+                    {
+                        "id": 2,
+                        "name": change_check.ANDROID_BUILD_JOB_NAMES[0],
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                    {
+                        "id": 3,
+                        "name": change_check.ANDROID_BUILD_JOB_NAMES[1],
+                        "status": "completed",
+                        "conclusion": "skipped",
+                    },
+                    {
+                        "id": 4,
+                        "name": change_check.ANDROID_BUILD_JOB_NAMES[2],
+                        "status": "completed",
+                        "conclusion": "success",
+                    },
+                ]
+                return json.dumps({"total_count": len(jobs), "jobs": jobs})
+            return fake_api_theme_ok(endpoint)
+
+        rejected_out, rejected_summary = self._run_check_with_hooks(
+            api_fetch=fake_api_theme_missing_lint,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(rejected_out["reuse_verified_ci"], "false")
+        self.assertEqual(rejected_out["run_android_build"], "true")
+        self.assertIn(f"{change_check.ANDROID_BUILD_JOB_NAMES[1]} (skipped)", rejected_summary)
+
+        # If daemon binary hash changed on main push, theme_only must still require E2E.
+        self._install_fake_gh(published_hash="b" * 40)
+        binary_changed_out, _ = self._run_check_with_hooks(
+            api_fetch=fake_api_theme_ok,
+            extra_env={
+                "EVENT_NAME": "push",
+                "GITHUB_REF": "refs/heads/main",
+                "PUSH_BEFORE_SHA": self.base_sha,
+            },
+        )
+        self.assertEqual(binary_changed_out["binary_changed"], "true")
+        self.assertEqual(binary_changed_out["reuse_verified_ci"], "false")
+        self.assertEqual(binary_changed_out["run_android_e2e"], "true")
+
+        # Verify ci-gate accepts the exact theme-only merge_group outcome shape.
+        theme_gate_env = {
+            **ALL_GREEN_GATE_ENV,
+            "BINARY_CHANGED": "false",
+            "VERIFICATION_AND_TOOLING": "skipped",
+            "RUST_DAEMON_BUILD": "skipped",
+            "RUST_DAEMON_MUSL_BUILD": "skipped",
+            "RUST_DAEMON_CHECKS": "skipped",
+            "RUST_DAEMON_VM_E2E": "skipped",
+            "ANDROID_E2E_BUILD": "skipped",
+            "ANDROID_E2E": "skipped",
+            "ANDROID_E2E_REAL_VM": "skipped",
+            "RELEASE_APK_E2E_BUILD": "skipped",
+            "RELEASE_APK_E2E": "skipped",
+            "ANDROID_BENCHMARKS": "skipped",
+            "RUN_ANDROID_BUILD": "true",
+            "RUN_ANDROID_E2E": "false",
+            "RUN_ANDROID_BENCHMARKS": "false",
+            "RUN_RUST_DAEMON_BUILD": "false",
+            "RUN_RUST_DAEMON_FUZZ": "false",
+            "RUN_RUST_DAEMON_ANNEAL": "false",
+            "RUN_DAEMON_VM_E2E": "false",
+            "RUN_INSTALLER_TESTS": "false",
+            "RUN_TLA_VERIFICATION": "false",
+            "RUN_PYTHON_TOOLING_TESTS": "false",
+        }
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, theme_gate_env, clear=True), redirect_stderr(stderr):
+            self.assertEqual(ci_gate.main([]), 0, msg=stderr.getvalue())
+
+        # Verify batch_submit_queue.yml still uploads daemon-binaries when run_android_build == 'true'.
+        batch_yml = (REPO_ROOT / ".github" / "workflows" / "batch_submit_queue.yml").read_text(encoding="utf-8")
+        self.assertIn("steps.detect.outputs.run_android_build == 'true'", batch_yml)
+
+        # Verify main_release.yml restores the main-cached Baseline Profile when source_run_id is
+        # reused without a benchmark-generated baseline-profile artifact.
+        release_reusable = (REPO_ROOT / ".github" / "workflows" / "_release.yml").read_text(encoding="utf-8")
+        self.assertIn("inputs.source_run_id != '' && !inputs.has_reused_baseline_profile", release_reusable)
 
     def _all_success_merge_group_jobs(self, *, omit: Tuple[str, ...] = ()) -> List[Dict[str, object]]:
         names = [

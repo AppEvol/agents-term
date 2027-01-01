@@ -173,6 +173,7 @@ class ReleaseE2eUiHelperTest {
             )
         }
         waitForObject(By.res("ssh_host_input"), LAUNCH_WAIT_MS)
+        hideSoftKeyboardIfVisible()
     }
 
     /**
@@ -192,14 +193,45 @@ class ReleaseE2eUiHelperTest {
     }
 
     private fun submitSshBootstrap(sshPass: String) {
+        hideSoftKeyboardIfVisible()
         if (device.findObject(By.res("ssh_password_input")) == null) {
             clickSafely(By.res("auth_password"), maxSwipes = 6)
         }
 
-        setTextSafely(By.res("ssh_password_input"), sshPass, maxSwipes = 4)
+        setTextSafely(By.res("ssh_password_input"), sshPass, maxSwipes = 6)
         hideSoftKeyboardIfVisible()
 
+        if (!ensureBootstrapButtonEnabled()) {
+            // Retry once with explicit focus in case direct ACTION_SET_TEXT was ignored.
+            setTextSafely(By.res("ssh_password_input"), sshPass, maxSwipes = 6, focusFirst = true)
+            hideSoftKeyboardIfVisible()
+            assertTrue(
+                "Expected ssh_bootstrap_button to become enabled after entering SSH password.\n" +
+                    summarizeVisibleHierarchy(),
+                ensureBootstrapButtonEnabled(),
+            )
+        }
         clickSafely(By.res("ssh_bootstrap_button"), maxSwipes = 6)
+    }
+
+    private fun ensureBootstrapButtonEnabled(): Boolean {
+        val selector = By.res("ssh_bootstrap_button")
+        repeat(STALE_RETRIES) { attempt ->
+            try {
+                scrollUntilFound(selector, maxSwipes = 6)
+                val deadline = SystemClock.uptimeMillis() + QUICK_FIND_MS
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val btn = device.findObject(selector)
+                    if (btn?.isEnabled == true) return true
+                    SystemClock.sleep(POLL_MS)
+                }
+                return device.findObject(selector)?.isEnabled == true
+            } catch (e: StaleObjectException) {
+                if (attempt == STALE_RETRIES - 1) throw e
+                SystemClock.sleep(SETTLE_MS)
+            }
+        }
+        return false
     }
 
     private fun confirmHostKeyAndWaitForWorkspace() {
@@ -313,15 +345,27 @@ class ReleaseE2eUiHelperTest {
         }
     }
 
-    private fun setTextSafely(selector: BySelector, value: String, maxSwipes: Int) {
+    private fun setTextSafely(
+        selector: BySelector,
+        value: String,
+        maxSwipes: Int,
+        focusFirst: Boolean = false,
+    ) {
         repeat(STALE_RETRIES) { attempt ->
             try {
+                hideSoftKeyboardIfVisible()
                 val field = scrollUntilFound(selector, maxSwipes)
-                field.click()
-                SystemClock.sleep(SETTLE_MS)
-                // Re-fetch after focusing: Compose recomposes + IME resizes the layout, which
-                // invalidates the previous UiObject2 handle.
-                waitForObject(selector, SHORT_WAIT_MS).text = value
+                if (focusFirst) {
+                    // Opening the soft keyboard can push the field out of the visible viewport;
+                    // re-locate with IME-aware scrolling instead of a blind wait.
+                    field.click()
+                    SystemClock.sleep(SETTLE_MS)
+                    scrollUntilFound(selector, maxSwipes = 4).text = value
+                } else {
+                    // Use ACTION_SET_TEXT directly so Gboard's password keyboard does not pop up
+                    // over the form and hide the target field mid-input.
+                    field.text = value
+                }
                 return
             } catch (e: StaleObjectException) {
                 if (attempt == STALE_RETRIES - 1) throw e
@@ -337,10 +381,13 @@ class ReleaseE2eUiHelperTest {
         val width = device.displayWidth
         val height = device.displayHeight
         val startX = width / 2
-        // Use a gentle ~30% viewport drag at SWIPE_STEPS=80 (~400ms) so Android does not trigger
+        // When the soft keyboard is visible, swipe strictly above it so drags scroll the app
+        // container instead of landing on keyboard keys.
+        val imeOpen = isSoftKeyboardVisible()
+        // Use a gentle ~23-30% viewport drag at SWIPE_STEPS=80 (~400ms) so Android does not trigger
         // a fast fling that overshoots items between scroll checks.
-        val lowerY = (height * 0.65f).toInt()
-        val upperY = (height * 0.35f).toInt()
+        val lowerY = (height * if (imeOpen) 0.45f else 0.65f).toInt()
+        val upperY = (height * if (imeOpen) 0.22f else 0.35f).toInt()
         repeat(maxSwipes) {
             device.swipe(startX, lowerY, startX, upperY, SWIPE_STEPS)
             device.wait(Until.findObject(selector), QUICK_FIND_MS)?.let {
@@ -422,11 +469,16 @@ class ReleaseE2eUiHelperTest {
             summarizeVisibleHierarchy()
     }
 
+    private fun isSoftKeyboardVisible(): Boolean =
+        "mInputShown=true" in device.executeShellCommand("dumpsys input_method")
+
     private fun hideSoftKeyboardIfVisible() {
-        val imeOutput = device.executeShellCommand("dumpsys input_method")
-        if ("mInputShown=true" in imeOutput) {
-            device.pressBack()
-            SystemClock.sleep(SETTLE_MS)
+        if (!isSoftKeyboardVisible()) return
+        device.pressBack()
+        val deadline = SystemClock.uptimeMillis() + KEYBOARD_HIDE_WAIT_MS
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (!isSoftKeyboardVisible()) return
+            SystemClock.sleep(POLL_MS)
         }
     }
 
@@ -497,6 +549,7 @@ class ReleaseE2eUiHelperTest {
         const val UPLOAD_WAIT_MS = 30_000L
         const val BOOTSTRAP_WAIT_MS = 60_000L
         const val SHARE_CHOOSER_WAIT_MS = 10_000L
+        const val KEYBOARD_HIDE_WAIT_MS = 3_000L
         const val SETTLE_MS = 400L
         const val POLL_MS = 250L
         const val SWIPE_STEPS = 80

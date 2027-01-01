@@ -26,6 +26,8 @@ const PREFERRED_DEBUG_PORT: u16 = 9222;
 const DISPLAY_START_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSER_START_TIMEOUT: Duration = Duration::from_secs(20);
 const TERMINATE_GRACE: Duration = Duration::from_secs(3);
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const LEFTOVER_EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How much of the display server's error output is kept for failure messages.
 const STDERR_TAIL_BYTES: usize = 2048;
 
@@ -118,7 +120,7 @@ pub(super) async fn start_display(launch: &DisplayLaunch) -> Result<StartedDispl
         .map_err(|e| format!("Cannot start {}: {e}", launch.binary))?;
 
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
-    if let Some(mut stderr) = child.stderr.take() {
+    let stderr_task = child.stderr.take().map(|mut stderr| {
         let tail = Arc::clone(&stderr_tail);
         // Runs for the life of the display so that the pipe never fills up.
         tokio::spawn(async move {
@@ -132,8 +134,8 @@ pub(super) async fn start_display(launch: &DisplayLaunch) -> Result<StartedDispl
                 let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
                 tail.drain(..excess);
             }
-        });
-    }
+        })
+    });
 
     let Some(stdout) = child.stdout.take() else {
         terminate(&mut child).await;
@@ -157,8 +159,10 @@ pub(super) async fn start_display(launch: &DisplayLaunch) -> Result<StartedDispl
         return Ok(started);
     }
     terminate(&mut started.child).await;
-    // Give the reader a moment to collect what the server wrote as it died.
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // Wait for the stderr reader to reach EOF so diagnostics written right before exit are kept.
+    if let Some(task) = stderr_task {
+        let _ = tokio::time::timeout(STDERR_DRAIN_TIMEOUT, task).await;
+    }
     Err(started.failure(if read.is_err() {
         "The display server did not start in time"
     } else {
@@ -204,9 +208,29 @@ fn browser_args(launch: &BrowserLaunch, debug_port: u16) -> Vec<String> {
     args
 }
 
-/// A local port for DevTools: the usual one when it is free, otherwise any free port.
+fn parse_preferred_debug_port(raw: Option<&str>) -> u16 {
+    raw.and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(PREFERRED_DEBUG_PORT)
+}
+
+fn preferred_debug_port() -> u16 {
+    parse_preferred_debug_port(
+        std::env::var("AGENTSTERM_DESKTOP_DEBUG_PORT")
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// A local port for DevTools: the preferred one when it is free (or `0` to pick any free port
+/// directly, avoiding contention between parallel daemons), otherwise any free port.
 async fn pick_debug_port() -> Option<u16> {
-    for port in [PREFERRED_DEBUG_PORT, 0] {
+    let preferred = preferred_debug_port();
+    let candidates: &[u16] = if preferred == 0 {
+        &[0]
+    } else {
+        &[preferred, 0]
+    };
+    for &port in candidates {
         if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
             return listener.local_addr().ok().map(|addr| addr.port());
         }
@@ -244,15 +268,17 @@ pub(super) async fn start_browser(
 
     let deadline = tokio::time::Instant::now() + BROWSER_START_TIMEOUT;
     loop {
+        // Check exit before probing TCP so a browser that failed to bind is not masked by another
+        // process listening on the same port.
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!("The browser exited while starting ({status})."));
+        }
         if TcpStream::connect(("127.0.0.1", debug_port)).await.is_ok() {
             return Ok(Some(StartedBrowser {
                 child,
                 debug_url: Some(format!("http://127.0.0.1:{debug_port}")),
                 detail: None,
             }));
-        }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("The browser exited while starting ({status})."));
         }
         if tokio::time::Instant::now() >= deadline {
             return Ok(Some(StartedBrowser {
@@ -301,6 +327,7 @@ pub(super) fn kill_leftovers(rfb_socket: &Path, profile_dir: &Path) {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return;
     };
+    let mut killed = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
             .file_name()
@@ -321,11 +348,31 @@ pub(super) fn kill_leftovers(rfb_socket: &Path, profile_dir: &Path) {
         };
         if is_leftover(&cmdline, &socket_arg, &profile_arg) {
             // SAFETY: kill has no memory-safety preconditions.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
+            if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+                killed.push(pid);
             }
         }
     }
+    if !killed.is_empty() {
+        let deadline = std::time::Instant::now() + LEFTOVER_EXIT_TIMEOUT;
+        while std::time::Instant::now() < deadline {
+            killed.retain(|&pid| is_alive_non_zombie(pid));
+            if killed.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn is_alive_non_zombie_stat(stat: &str) -> bool {
+    stat.rsplit_once(") ")
+        .is_some_and(|(_, rest)| !rest.starts_with("Z ") && !rest.starts_with("X "))
+}
+
+fn is_alive_non_zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| is_alive_non_zombie_stat(&stat))
 }
 
 /// Whether a `/proc/<pid>/cmdline` names the desktop's socket or browser profile as a whole
@@ -366,5 +413,25 @@ mod tests {
         let grep = b"sh\0-c\0ls /home/u/.agents-term/desktop/rfb.sock\0";
         assert!(!is_leftover(other, socket, profile));
         assert!(!is_leftover(grep, socket, profile));
+    }
+
+    #[test]
+    fn preferred_debug_port_parses_override_and_falls_back() {
+        assert_eq!(parse_preferred_debug_port(None), PREFERRED_DEBUG_PORT);
+        assert_eq!(parse_preferred_debug_port(Some("")), PREFERRED_DEBUG_PORT);
+        assert_eq!(
+            parse_preferred_debug_port(Some("bad")),
+            PREFERRED_DEBUG_PORT
+        );
+        assert_eq!(parse_preferred_debug_port(Some("0")), 0);
+        assert_eq!(parse_preferred_debug_port(Some(" 9333 ")), 9333);
+    }
+
+    #[test]
+    fn alive_non_zombie_parses_proc_stat_after_comm() {
+        assert!(is_alive_non_zombie_stat("123 (chrome) S 1 2 3"));
+        assert!(is_alive_non_zombie_stat("123 (we) Z name) R 1 2 3"));
+        assert!(!is_alive_non_zombie_stat("123 (chrome) Z 1 2 3"));
+        assert!(!is_alive_non_zombie_stat("123 (chrome) X 1 2 3"));
     }
 }

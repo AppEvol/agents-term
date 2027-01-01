@@ -112,6 +112,13 @@ fn install_fake_desktop_programs(home: &Path) {
     write_exec(&bin.join("google-chrome"), FAKE_CHROME);
 }
 
+fn start_desktop_daemon(home: &Path) -> TestDaemon {
+    // Pick an ephemeral DevTools port per test daemon so parallel desktop tests never race on 9222.
+    DaemonBuilder::new(home)
+        .env("AGENTSTERM_DESKTOP_DEBUG_PORT", "0")
+        .start()
+}
+
 fn desktop_dir(home: &Path) -> PathBuf {
     home.join(".agents-term/desktop")
 }
@@ -179,7 +186,7 @@ fn desktop_event(ws: &mut TestWsClient, state: &str) -> Value {
 fn desktop_starts_streams_with_acknowledged_updates_and_stops() {
     let home = make_temp_dir("agentsterm-desktop");
     install_fake_desktop_programs(&home);
-    let daemon = TestDaemon::start(&home, None);
+    let daemon = start_desktop_daemon(&home);
 
     let (st, status) = daemon.api("GET", "/api/desktop", None);
     assert_eq!((st, status["state"].as_str()), (200, Some("stopped")));
@@ -361,7 +368,7 @@ fn desktop_start_failure_reports_what_the_display_server_said() {
     let home = make_temp_dir("agentsterm-desktop-fail");
     install_fake_desktop_programs(&home);
     fs::write(home.join("fake-xvnc-fail"), "").unwrap();
-    let daemon = TestDaemon::start(&home, None);
+    let daemon = start_desktop_daemon(&home);
 
     let (st, err) = daemon.json_api("POST", "/api/desktop/start", None);
     assert_eq!(
@@ -387,7 +394,7 @@ fn desktop_does_not_outlive_the_daemon_and_a_killed_daemons_desktop_is_replaced(
     install_fake_desktop_programs(&home);
 
     // A daemon that is killed cannot stop its desktop.
-    let mut killed = TestDaemon::start(&home, None);
+    let mut killed = start_desktop_daemon(&home);
     let (st, _) = killed.json_api("POST", "/api/desktop/start", None);
     assert_eq!(st, 200);
     let (orphan_xvnc, orphan_chrome) = (
@@ -397,11 +404,16 @@ fn desktop_does_not_outlive_the_daemon_and_a_killed_daemons_desktop_is_replaced(
     killed.child.kill().unwrap();
     killed.child.wait().unwrap();
     drop(killed);
-    assert!(process_exists(orphan_xvnc) && process_exists(orphan_chrome));
+    assert!(
+        process_exists(orphan_xvnc) && process_exists(orphan_chrome),
+        "orphan_xvnc={orphan_xvnc} ({}), orphan_chrome={orphan_chrome} ({})",
+        process_exists(orphan_xvnc),
+        process_exists(orphan_chrome)
+    );
 
     // The next daemon removes what is left before it starts its own. Otherwise the old
     // browser would take over the new launch of the same profile.
-    let daemon = TestDaemon::start(&home, None);
+    let daemon = start_desktop_daemon(&home);
     let (st, running) = daemon.json_api("POST", "/api/desktop/start", None);
     assert_eq!(
         (st, running["state"].as_str()),
@@ -415,7 +427,12 @@ fn desktop_does_not_outlive_the_daemon_and_a_killed_daemons_desktop_is_replaced(
         fake_xvnc_pid(&home),
         chrome_launch(&home)["pid"].as_u64().unwrap() as u32,
     );
-    assert!(xvnc != orphan_xvnc && process_exists(xvnc) && process_exists(chrome));
+    assert!(
+        xvnc != orphan_xvnc && process_exists(xvnc) && process_exists(chrome),
+        "orphan_xvnc={orphan_xvnc}, xvnc={xvnc} ({}), chrome={chrome} ({})",
+        process_exists(xvnc),
+        process_exists(chrome)
+    );
 
     // A daemon that shuts down normally takes its desktop with it.
     drop(daemon);
@@ -431,7 +448,7 @@ fn desktop_start_finishes_even_when_the_client_hangs_up() {
     install_fake_desktop_programs(&home);
     // The browser takes a second to come up, so the request is still running when it is cut.
     fs::write(home.join("fake-chrome-slow"), "").unwrap();
-    let daemon = TestDaemon::start(&home, None);
+    let daemon = start_desktop_daemon(&home);
 
     let mut request = std::net::TcpStream::connect(("127.0.0.1", daemon.port)).unwrap();
     write!(

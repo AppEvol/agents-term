@@ -622,9 +622,55 @@ printf '{{"type":"result","session_id":"sess-skill"}}\n'
     );
 
     // Persisted messages.jsonl keeps lightweight skills on turn 1, no instructions, and omits skills on turn 2.
-    let raw_messages_jsonl =
-        fs::read_to_string(home.join(format!(".agents-term/agents_tabs/{tab_id}/messages.jsonl")))
-            .unwrap();
+    // finalize_turn updates in-memory status to idle before save_now_async() flushes messages.jsonl,
+    // so wait for both completed turns to appear on disk before asserting on the raw file.
+    let messages_jsonl_path =
+        home.join(format!(".agents-term/agents_tabs/{tab_id}/messages.jsonl"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let raw_messages_jsonl = loop {
+        if let Ok(raw) = fs::read_to_string(&messages_jsonl_path) {
+            let mut by_id = std::collections::HashMap::<String, Value>::new();
+            let mut order = Vec::<String>::new();
+            let mut valid = true;
+            for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+                match serde_json::from_str::<Value>(line) {
+                    Ok(v) => match v.get("id").and_then(Value::as_str) {
+                        Some(id) => {
+                            if !by_id.contains_key(id) {
+                                order.push(id.to_string());
+                            }
+                            by_id.insert(id.to_string(), v);
+                        }
+                        None => {
+                            valid = false;
+                            break;
+                        }
+                    },
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            let all_complete = valid
+                && order.len() == 4
+                && order
+                    .iter()
+                    .all(|id| by_id.get(id).and_then(|m| m["status"].as_str()) == Some("complete"));
+            if all_complete
+                && raw.contains("Create a sales chart")
+                && raw.contains("Summarize the key numbers")
+            {
+                break raw;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Timed out waiting for {} to persist both completed turns",
+            messages_jsonl_path.display()
+        );
+        thread::sleep(Duration::from_millis(25));
+    };
     assert!(
         !raw_messages_jsonl.contains("Create a self-contained mobile HTML page"),
         "stored messages.jsonl must not persist skill instructions"

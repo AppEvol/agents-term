@@ -59,16 +59,9 @@ class StreamingReplyMacrobenchmark {
                 launchStreamingWorkspace(mode = mode)
             },
         ) {
-            val startButton =
-                checkNotNull(
-                    device.wait(
-                        Until.findObject(By.res("benchmark_stream_start")),
-                        UI_WAIT_TIMEOUT_MS,
-                    ),
-                ) {
-                    "benchmark_stream_start did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-                }
-            startButton.click()
+            clickObjectWhenReady(By.res("benchmark_stream_start")) {
+                "benchmark_stream_start did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+            }
 
             val completed =
                 device.wait(

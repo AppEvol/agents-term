@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -150,9 +151,13 @@ class RealVmDockerE2ETest {
 
     private fun createTab(agentType: String, name: String) {
         waitForTag("quick_tab_new_button")
-        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
+        composeRule
+            .onNodeWithTag("quick_tab_new_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForText("New Persistent Agent Tab")
-        composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
+        harness
+            .scrollNewTabTo("agent_selector", "agent_option_$agentType")
+            .performSemanticsAction(SemanticsActions.OnClick)
         harness.enterNewTabName(name)
         composeRule
             .onNodeWithTag("create_tab_button")
@@ -160,15 +165,19 @@ class RealVmDockerE2ETest {
         // Wait for NewTabSheet to dismiss first: otherwise waitForText(name) can match
         // new_tab_name_input while POST /api/tabs is still in flight.
         waitForTagGone("create_tab_button")
-        waitForText(name)
         waitForTag("composer_input")
+        waitForText(name)
     }
 
     private fun createPtyShellTab(name: String) {
         waitForTag("quick_tab_new_button")
-        composeRule.onNodeWithTag("quick_tab_new_button").performClick()
+        composeRule
+            .onNodeWithTag("quick_tab_new_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForText("New Persistent Agent Tab")
-        composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
+        harness
+            .scrollNewTabTo("agent_selector", "agent_option_shell")
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("new_tab_shell_description")
         harness.enterNewTabName(name)
         composeRule
@@ -178,6 +187,15 @@ class RealVmDockerE2ETest {
         waitForTag("pty_terminal_canvas", timeoutMs = 20_000L)
         waitForCondition("initial PTY prompt output", timeoutMs = 20_000L) {
             currentPtyPlainText().isNotBlank()
+        }
+    }
+
+    private fun waitForPtyInputFocused(timeoutMs: Long = 10_000L) {
+        waitForCondition("pty_terminal_input to gain focus", timeoutMs = timeoutMs) {
+            composeRule
+                .onAllNodesWithTag("pty_terminal_input")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                .any { node -> node.config.getOrNull(SemanticsProperties.Focused) == true }
         }
     }
 
@@ -198,6 +216,7 @@ class RealVmDockerE2ETest {
             clipboard.setPrimaryClip(ClipData.newPlainText("pty_cmd", command))
         }
         composeRule.onNodeWithTag("pty_terminal_canvas").performClick()
+        waitForPtyInputFocused()
         composeRule
             .onNodeWithTag("pty_terminal_canvas")
             .performSemanticsAction(SemanticsActions.PasteText)
@@ -309,7 +328,7 @@ class RealVmDockerE2ETest {
                 .map { it.config[SemanticsProperties.TestTag] }
         composeRule
             .onNodeWithTag(pendingTags.last().replace("pending_attachment_", "remove_attachment_"))
-            .performClick()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForReadyAttachments(1)
         composeRule
             .onNodeWithTag("composer_input")
@@ -358,7 +377,9 @@ class RealVmDockerE2ETest {
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("attachment_viewer")
         waitForTag("attachment_viewer_image", timeoutMs = 30_000L)
-        composeRule.onNodeWithTag("attachment_viewer_close").performClick()
+        composeRule
+            .onNodeWithTag("attachment_viewer_close")
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("attachment_viewer", timeoutMs = 10_000L)
 
         // An image with no text at all is a complete message.
@@ -369,6 +390,10 @@ class RealVmDockerE2ETest {
         waitForReadyAttachments(1)
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForText("resumed=yes", substring = true, timeoutMs = 20_000L)
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasContentDescription("Sent image 1 of 1"))
         composeRule.onNodeWithContentDescription("Sent image 1 of 1").assertExists()
 
         // Inline VM image rendering: agent writes an absolute PNG and a cwd-relative PNG on the
@@ -387,7 +412,9 @@ class RealVmDockerE2ETest {
         waitForTag("inline_image_viewer", timeoutMs = 15_000L)
         waitForTag("inline_image_viewer_image", timeoutMs = 30_000L)
         waitForTag("inline_image_viewer_copy_path", timeoutMs = 10_000L)
-        composeRule.onNodeWithTag("inline_image_viewer_close").performClick()
+        composeRule
+            .onNodeWithTag("inline_image_viewer_close")
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("inline_image_viewer", timeoutMs = 10_000L)
         composeRule
             .onNodeWithTag("chat_message_list")
@@ -410,10 +437,12 @@ class RealVmDockerE2ETest {
         waitForTag("pty_key_up")
 
         // Tap the terminal canvas to focus the IME view and verify Ctrl+C & Tab toolbar keys work
-        // without crashing.
+        // without crashing. Trigger toolbar keys via semantics actions so the IME slide-up
+        // animation triggered by focusing the terminal cannot make a touch miss the toolbar.
         composeRule.onNodeWithTag("pty_terminal_canvas").performClick()
-        composeRule.onNodeWithTag("pty_key_tab").performClick()
-        composeRule.onNodeWithTag("pty_key_ctrl_c").performClick()
+        waitForPtyInputFocused()
+        composeRule.onNodeWithTag("pty_key_tab").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("pty_key_ctrl_c").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
     }
 }

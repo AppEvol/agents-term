@@ -19,13 +19,9 @@ import org.junit.runner.RunWith
 private const val NEW_TAB_PASSES_PER_ITERATION = 2
 
 internal fun MacrobenchmarkScope.openNewTabSheetAndCreateTabStep() {
-    val newTabButton =
-        checkNotNull(
-            device.wait(Until.findObject(By.res("quick_tab_new_button")), UI_WAIT_TIMEOUT_MS),
-        ) {
-            "quick_tab_new_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-        }
-    newTabButton.click()
+    clickObjectWhenReady(By.res("quick_tab_new_button")) {
+        "quick_tab_new_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+    }
 
     val sheetAppeared = device.wait(Until.hasObject(By.res("new_tab_sheet")), UI_WAIT_TIMEOUT_MS)
     check(sheetAppeared) {
@@ -39,13 +35,9 @@ internal fun MacrobenchmarkScope.openNewTabSheetAndCreateTabStep() {
     }
     device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
 
-    val createButton =
-        checkNotNull(
-            device.wait(Until.findObject(By.res("create_tab_button")), UI_WAIT_TIMEOUT_MS),
-        ) {
-            "create_tab_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-        }
-    createButton.click()
+    clickObjectWhenReady(By.res("create_tab_button")) {
+        "create_tab_button did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+    }
 
     val sheetDismissed = device.wait(Until.gone(By.res("new_tab_sheet")), UI_WAIT_TIMEOUT_MS)
     check(sheetDismissed) {

@@ -543,7 +543,9 @@ class ChatRenderingReconnectChaosTest {
         }
 
         // 1. Pre-response RST on sendMessage -> deduplicates cleanly (single bubble, no duplicate
-        // optimistic + confirmed rows), while keeping attachment & reply metadata intact.
+        // optimistic + confirmed rows), while keeping attachment & reply metadata intact. Scope the
+        // one-shot reset to the send request so background WebSocket pongs or HTTP calls cannot
+        // consume it first.
         proxy.setProfile(
             ChaosProfile(
                 serverToClient =
@@ -551,6 +553,7 @@ class ChatRenderingReconnectChaosTest {
                         resetAfterBytes = 0L,
                         resetClientOnly = true,
                         oneShotReset = true,
+                        matchRequestPrefix = "POST /api/tabs/$tabId/messages ",
                     ),
             ),
         )

@@ -69,16 +69,9 @@ class PtyTerminalMacrobenchmark {
                 launchPtyWorkspace()
             },
         ) {
-            val startButton =
-                checkNotNull(
-                    device.wait(
-                        Until.findObject(By.res("benchmark_pty_start")),
-                        UI_WAIT_TIMEOUT_MS,
-                    ),
-                ) {
-                    "benchmark_pty_start did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
-                }
-            startButton.click()
+            clickObjectWhenReady(By.res("benchmark_pty_start")) {
+                "benchmark_pty_start did not appear within ${UI_WAIT_TIMEOUT_MS}ms"
+            }
 
             val completed =
                 device.wait(
