@@ -1,6 +1,6 @@
 # Expected Golden Themes (`expected_golden_themes/`)
 
-This directory stores **aspirational visual design targets** produced with **Nano Banana Pro** (`gemini-3-pro-image`) representing the best-looking version of each AgentsTerm app theme we want to achieve.
+This directory stores **aspirational visual design targets** produced with Antigravity's built-in **Nano Banana** image generation representing the best-looking version of each AgentsTerm app theme we want to achieve.
 
 Unlike `android/app/src/test/snapshots/chrome/` (which are pixel-exact Roborazzi regression goldens of the live Compose implementation), images here are **design north stars** used when creating a new theme or polishing an existing one in `android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/`.
 
@@ -45,26 +45,14 @@ Do not invent screen layouts from scratch. Feed our checked-in Daylight (or Midn
 
 If the app's chrome layout changes significantly (e.g., new bars or controls), regenerate affected theme images using the updated baseline goldens so this folder stays current.
 
-### 2. Model & Endpoint
+### 2. Image Generation Tooling
 
-- **Default model:** `gemini-3-pro-image` (*Gemini 3 Pro Image / Nano Banana Pro*).
-- **Endpoint:**
-  ```text
-  POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image:generateContent
-  ```
-- **Auth header:** `x-goog-api-key: $GEMINI_API_KEY` (always pass via environment variable; **never** write API keys into files inside the repository, git history, or PR descriptions).
-- **Recommended `generationConfig`:**
-  ```json
-  {
-    "responseModalities": ["TEXT", "IMAGE"],
-    "imageConfig": {
-      "imageSize": "1K",
-      "aspectRatio": "9:16"
-    }
-  }
-  ```
-  Use `"aspectRatio": "9:16"` for `01_connect`, `02_drawer`, and `03_workspace_chat`, and `"3:4"` for `04_controls`.
-- If the user explicitly asks for `gemini-nano-banana-3` instead, confirm and note the model used in your report.
+- **Use Antigravity's built-in Nano Banana image generation** rather than calling the REST API directly with an API key:
+  - In Antigravity CLI, invoke the built-in `image-generator` subagent.
+  - In Antigravity IDE/app, use the built-in `generate_image` tool.
+- **No API key required:** Do not configure or store a separate `GEMINI_API_KEY` on the machine, and never write credentials into files inside the repository, git history, or PR descriptions.
+- **Target aspect ratios:** Request `9:16` for `01_connect`, `02_drawer`, and `03_workspace_chat`, and `3:4` for `04_controls`.
+- Pass the baseline golden screenshot file paths (and `01_connect` as the style reference in Stage 2) directly as reference images in the brief.
 
 ### 3. Two-Stage Style-Anchoring Workflow
 
@@ -85,14 +73,10 @@ Always generate **`01_connect` first**, inspect it visually, and only proceed on
 - **Compose-friendly craft:** Prefer clean vector-style hero illustrations, subtle procedural backdrop motifs, and crisp borders/gradients that can be drawn cleanly in Compose Canvas without heavy raster assets or visual clutter.
 - **Readability first:** AgentsTerm is a dense coding-agent chat & terminal client. Keep text contrast high and decorative textures faint behind readable areas.
 
-### 5. Cost Tracking & Hygiene
+### 5. Asset Hygiene
 
-- Capture `usageMetadata` from every API response (`promptTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, and `candidatesTokensDetails` image token count) in a scratch log outside the repository (never commit raw API keys or scratch scripts here).
-- For `gemini-3-pro-image` (Standard tier), compute spend as:
-  - Input tokens: `$2.00 / 1M`
-  - Output text + thinking tokens (`(candidatesTokenCount - imageTokens) + thoughtsTokenCount`): `$12.00 / 1M`
-  - Output image tokens: `$120.00 / 1M` (`1,120` tokens = `$0.1344` per 1K/2K image)
-- A full 4-image theme set at `1K` typically costs **~$0.55–$0.60**. Report exact spend to the user when they provide a funded/prepaid API key.
+- Generate initial drafts and iterations into a scratch directory outside the repository, inspect every image visually, and copy only the final approved 4-screen set (`01_connect`, `02_drawer`, `03_workspace_chat`, `04_controls`) into `expected_golden_themes/<storage_key>/`.
+- Never commit scratch images, temporary scripts, or credentials to the repository.
 
 ---
 
