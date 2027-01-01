@@ -1,4 +1,4 @@
-pub(crate) use crate::common::daemon::TestDaemon;
+pub(crate) use crate::common::daemon::{DaemonBuilder, TestDaemon};
 pub(crate) use crate::common::http::send_http_with_headers;
 pub(crate) use crate::common::ws::{
     raw_deflate_message, read_pty_until_contains, read_ws_event_of_type, TestWsClient, TestWsFrame,
