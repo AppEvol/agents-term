@@ -83,6 +83,34 @@ NON_ANDROID_TOOLING_RE = re.compile(
     r"infra/tests/)"
 )
 
+# Fail-closed allowlist of paths never exercised by Python tooling/script/viewer tests
+# (scripts/tests/, infra/tests/, artifact-viewer/tests/). Any unknown root, workflow,
+# config, build, or tooling file falls outside this list and runs python-tooling-tests.
+NON_PYTHON_TOOLING_RE = re.compile(
+    r"^(docs/|[^/]+\.md$|"
+    r"expected_golden_themes/|"
+    r"contracts/|"
+    r"specs/|"
+    r"rust-toolchain\.toml$|"
+    r"android/(?!app/build\.gradle\.kts$|app/src/androidTest/|benchmarks/)|"
+    r"daemon/(?!installer/|src/release_signing\.pub$|build-hash-inputs\.txt$))"
+)
+
+# Explicit fail-closed allowlist of pure Android theme/chrome-visual paths (in addition to
+# non-embedded docs). PR/merge_group changes limited to these paths (with unchanged daemon
+# binaries) still run static-checks, android-build-and-unit (ChromeGoldenTest,
+# AccessibilityAuditTest, ThemeEncapsulationTest, Compose stability), android-lint, and
+# android-dependency-health, while skipping E2E and offline benchmarks.
+# ThemeArtworkBenchmarks.kt is excluded because it is the public bridge consumed by
+# :microbenchmark.
+THEME_ONLY_PATH_RE = re.compile(
+    r"^(android/core/ui/src/main/java/com/appevol/agentsterm/ui/theme/(?!ThemeArtworkBenchmarks\.kt$)|"
+    r"android/core/ui/src/test/java/com/appevol/agentsterm/ui/theme/|"
+    r"android/app/src/test/java/com/appevol/agentsterm/ui/theme/|"
+    r"android/app/src/test/snapshots/chrome/|"
+    r"android/app/src/test/java/com/appevol/agentsterm/ui/AccessibilityAuditTest\.kt$)"
+)
+
 # Additional paths restricted to the Rust daemon and Docker VM harness (never Android app code,
 # Gradle, wire contracts, or CI workflows). PR/merge_group changes limited to these paths still
 # run Android build/unit tests and live app<->daemon E2E while skipping offline Android benchmarks.
@@ -155,6 +183,10 @@ def _is_daemon_only_path(rel: str) -> bool:
     return _is_non_android_path(rel) or bool(DAEMON_ONLY_EXTRA_RE.search(rel))
 
 
+def _is_theme_only_path(rel: str) -> bool:
+    return _is_non_embedded_doc(rel) or bool(THEME_ONLY_PATH_RE.search(rel))
+
+
 def _is_non_microbenchmark_path(rel: str) -> bool:
     return _is_daemon_only_path(rel) or bool(ANDROID_NON_MICROBENCHMARK_RE.search(rel))
 
@@ -167,9 +199,11 @@ class PathClassification:
     daemon_e2e_harness_changed: bool = False
     installer_tests_changed: bool = False
     tla_verification_changed: bool = False
+    python_tooling_tests_changed: bool = False
     docs_only: bool = False
     non_android_only: bool = False
     daemon_only: bool = False
+    theme_only: bool = False
     non_microbenchmark_only: bool = False
 
 
@@ -321,7 +355,11 @@ def classify_changed_files(
     docs_only = diff_routable and all(_is_non_embedded_doc(rel) for rel in changed_files)
     non_android_only = diff_routable and all(_is_non_android_path(rel) for rel in changed_files)
     daemon_only = diff_routable and all(_is_daemon_only_path(rel) for rel in changed_files)
+    theme_only = diff_routable and all(_is_theme_only_path(rel) for rel in changed_files)
     non_microbenchmark_only = diff_routable and all(_is_non_microbenchmark_path(rel) for rel in changed_files)
+    python_tooling_tests_changed = (not diff_routable) or any(
+        not NON_PYTHON_TOOLING_RE.search(rel) for rel in changed_files
+    )
 
     return PathClassification(
         daemon_rs_tests_changed=daemon_rs_tests_changed,
@@ -330,9 +368,11 @@ def classify_changed_files(
         daemon_e2e_harness_changed=daemon_e2e_harness_changed,
         installer_tests_changed=installer_tests_changed,
         tla_verification_changed=tla_verification_changed or not diff_routable,
+        python_tooling_tests_changed=python_tooling_tests_changed,
         docs_only=docs_only,
         non_android_only=non_android_only,
         daemon_only=daemon_only,
+        theme_only=theme_only,
         non_microbenchmark_only=non_microbenchmark_only,
     )
 
@@ -932,17 +972,23 @@ def run_change_check(
         base_run_installer_tests = binary_changed or classification.installer_tests_changed or force_daemon_tests
 
         skip_all_android = classification.non_android_only and not binary_changed
-        skip_android_benchmarks = skip_all_android or (
-            classification.daemon_only and event_name in ("pull_request", "merge_group")
+        skip_theme_e2e_and_benchmarks = (
+            classification.theme_only and not binary_changed and event_name in ("pull_request", "merge_group")
+        )
+        skip_android_e2e = skip_all_android or skip_theme_e2e_and_benchmarks
+        skip_android_benchmarks = (
+            skip_all_android
+            or skip_theme_e2e_and_benchmarks
+            or (classification.daemon_only and event_name in ("pull_request", "merge_group"))
         )
         skip_android_microbenchmarks = skip_android_benchmarks or classification.non_microbenchmark_only
         base_run_android_build = not skip_all_android
-        base_run_android_e2e = not skip_all_android
+        base_run_android_e2e = not skip_android_e2e
         base_run_android_benchmarks = not skip_android_benchmarks
         base_run_android_microbenchmarks = not skip_android_microbenchmarks
 
     base_run_tla_verification = classification.tla_verification_changed or force_daemon_tests
-    base_run_python_tooling_tests = not classification.docs_only
+    base_run_python_tooling_tests = classification.python_tooling_tests_changed or force_daemon_tests
     publish_android_release = base_run_android_build
 
     reuse_decision = MergeGroupReuseDecision(reused=False)
@@ -970,6 +1016,10 @@ def run_change_check(
                 "MERGE_GROUP_POLL_INTERVAL_SECONDS",
             )
             head_sha = _resolve_head_sha(env, cwd=work_dir, child_env=child_env)
+            # merge_group skips E2E and benchmarks for theme-only diffs with unchanged daemon
+            # binaries while keeping Android build/unit/lint/dep-health required and uploading
+            # daemon-binaries, so push-to-main must match that requirement when reusing it.
+            merge_group_skips_theme_e2e = classification.theme_only and not binary_changed
             required_jobs = _required_merge_group_jobs(
                 binary_changed=binary_changed,
                 run_rust_daemon_build=base_run_rust_daemon_build,
@@ -978,7 +1028,7 @@ def run_change_check(
                 run_daemon_vm_e2e=base_run_daemon_vm_e2e,
                 run_installer_tests=base_run_installer_tests,
                 run_android_build=base_run_android_build,
-                run_android_e2e=base_run_android_e2e,
+                run_android_e2e=base_run_android_e2e and not merge_group_skips_theme_e2e,
                 run_tla_verification=base_run_tla_verification,
                 run_python_tooling_tests=base_run_python_tooling_tests,
             )
