@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -21,6 +22,12 @@ data class DirectionFault(
     val resetAfterBytes: Long? = null,
     val resetClientOnly: Boolean = false,
     val oneShotReset: Boolean = false,
+    /**
+     * When non-null, [resetAfterBytes] only applies to connections whose latest HTTP request line
+     * starts with this prefix (e.g. `"POST /api/tabs/tab_1/messages "`), preventing background
+     * WebSocket traffic or unrelated HTTP calls from consuming a [oneShotReset].
+     */
+    val matchRequestPrefix: String? = null,
     val maxChunkBytes: Int? = null,
     val minJitterMs: Long = 0L,
     val maxJitterMs: Long = 0L,
@@ -60,6 +67,8 @@ class TcpChaosProxy(
         val client: Socket,
         val upstream: Socket,
         val aborted: AtomicBoolean = AtomicBoolean(false),
+        val currentRequestLine: AtomicReference<String?> = AtomicReference(null),
+        val upgradedToWebSocket: AtomicBoolean = AtomicBoolean(false),
     )
 
     private class PumpChannel(
@@ -234,18 +243,59 @@ class TcpChaosProxy(
             Direction.SERVER_TO_CLIENT -> profile.serverToClient
         }
 
-    private fun consumeOneShotReset(dir: Direction) {
+    private fun matchesRequestFilter(fault: DirectionFault, conn: ActiveConnection): Boolean {
+        val prefix = fault.matchRequestPrefix ?: return true
+        val requestLine = conn.currentRequestLine.get() ?: return false
+        return requestLine.startsWith(prefix)
+    }
+
+    private fun recordRequestLineIfPresent(conn: ActiveConnection, buf: ByteArray, length: Int) {
+        if (conn.upgradedToWebSocket.get() || length < MIN_HTTP_REQUEST_LINE_BYTES) return
+        val scanLimit = minOf(length, MAX_REQUEST_LINE_SCAN_BYTES)
+        var lineEnd = -1
+        for (i in 0 until scanLimit) {
+            val b = buf[i].toInt()
+            if (b == '\r'.code || b == '\n'.code) {
+                lineEnd = i
+                break
+            }
+        }
+        if (lineEnd <= 0) return
+        val line = String(buf, 0, lineEnd, Charsets.ISO_8859_1)
+        if (
+            HTTP_METHODS.any { line.startsWith(it) } &&
+                (line.endsWith(" HTTP/1.1") || line.endsWith(" HTTP/1.0"))
+        ) {
+            conn.currentRequestLine.set(line)
+            if (line.startsWith("GET /ws ")) {
+                conn.upgradedToWebSocket.set(true)
+            }
+        }
+    }
+
+    private fun tryConsumeOneShotReset(dir: Direction, expected: DirectionFault): Boolean {
         controlLock.withLock {
             val current = faultFor(dir)
-            if (current.oneShotReset) {
-                val cleared = current.copy(resetAfterBytes = null, oneShotReset = false)
+            if (
+                current.oneShotReset &&
+                    current.resetAfterBytes != null &&
+                    current.matchRequestPrefix == expected.matchRequestPrefix
+            ) {
+                val cleared =
+                    current.copy(
+                        resetAfterBytes = null,
+                        oneShotReset = false,
+                        matchRequestPrefix = null,
+                    )
                 profile =
                     when (dir) {
                         Direction.CLIENT_TO_SERVER -> profile.copy(clientToServer = cleared)
                         Direction.SERVER_TO_CLIENT -> profile.copy(serverToClient = cleared)
                     }
                 controlCondition.signalAll()
+                return true
             }
+            return false
         }
     }
 
@@ -258,6 +308,11 @@ class TcpChaosProxy(
             if (n < 0) {
                 handleEof(channel.dir, channel.conn)
                 break
+            }
+            if (channel.dir == Direction.CLIENT_TO_SERVER) {
+                // Record before forwarding so serverToClient sees the request line before any
+                // response bytes can arrive on this connection.
+                recordRequestLineIfPresent(channel.conn, buf, n)
             }
             if (faultFor(channel.dir).blackhole) continue
             forwarded = forwardBuffer(channel, buf, n, forwarded) ?: return
@@ -296,7 +351,10 @@ class TcpChaosProxy(
             if (fault.blackhole) break
 
             val limit = fault.resetAfterBytes
-            if (limit != null) {
+            if (limit != null && matchesRequestFilter(fault, channel.conn)) {
+                if (fault.oneShotReset && !tryConsumeOneShotReset(channel.dir, fault)) {
+                    continue
+                }
                 flushUpToLimitAndReset(
                     channel,
                     fault,
@@ -334,7 +392,7 @@ class TcpChaosProxy(
         if (remaining > 0 && !writePaced(channel, fault, buf, offset, remaining, forwarded)) {
             return
         }
-        triggerReset(channel.dir, fault, channel.conn)
+        triggerReset(fault, channel.conn)
     }
 
     private fun waitWhileBlackholed(dir: Direction, conn: ActiveConnection) {
@@ -358,12 +416,9 @@ class TcpChaosProxy(
         runCatching { target.shutdownOutput() }
     }
 
-    private fun triggerReset(dir: Direction, fault: DirectionFault, conn: ActiveConnection) {
+    private fun triggerReset(fault: DirectionFault, conn: ActiveConnection) {
         if (conn.aborted.compareAndSet(false, true)) {
             resetsInjected.incrementAndGet()
-        }
-        if (fault.oneShotReset) {
-            consumeOneShotReset(dir)
         }
         forceReset(conn.client)
         if (!fault.resetClientOnly) {
@@ -448,5 +503,11 @@ class TcpChaosProxy(
             socket.setSoLinger(true, 0)
             socket.close()
         }
+    }
+
+    private companion object {
+        const val MIN_HTTP_REQUEST_LINE_BYTES = 14
+        const val MAX_REQUEST_LINE_SCAN_BYTES = 512
+        val HTTP_METHODS = listOf("GET ", "POST ", "PUT ", "PATCH ", "DELETE ", "HEAD ")
     }
 }
