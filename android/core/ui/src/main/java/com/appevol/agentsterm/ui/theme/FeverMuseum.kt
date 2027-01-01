@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -574,8 +575,101 @@ private val MuseumSwitchWidth = 52.dp
 private val MuseumSwitchHeight = 32.dp
 private val MuseumSwitchThumb = 24.dp
 
+private class SwitchFlourishPaths(
+    val filled: Path,
+    val primaryStrokes: Path,
+    val accentStrokes: Path,
+)
+
 /**
- * Custom Fever Museum toggle switch matching `04_controls.jpg`: Venetian crimson track with tiny
+ * Symmetrical baroque gold-leaf filigree drawn inside the checked [FeverMuseumSwitch] track to the
+ * left of the brass medallion thumb (matching `04_controls.jpg`): a pointed left acanthus leaf,
+ * slender tapered calyx stem, mirrored inner tendrils, S-scroll volutes, and outer cradling flicks.
+ */
+private fun buildSwitchBaroqueFlourish(cy: Float, u: Float): SwitchFlourishPaths {
+    val filled =
+        Path().apply {
+            // Pointed left acanthus spearhead leaf along the horizontal centerline.
+            moveTo(5.0f * u, cy)
+            cubicTo(6.8f * u, cy - 1.95f * u, 9.1f * u, cy - 1.75f * u, 11.2f * u, cy)
+            cubicTo(9.1f * u, cy + 1.75f * u, 6.8f * u, cy + 1.95f * u, 5.0f * u, cy)
+            close()
+        }
+    val primaryStrokes =
+        Path().apply {
+            // Slender central spine running from the leaf base to the calyx vertex.
+            moveTo(11.0f * u, cy)
+            lineTo(20.6f * u, cy)
+        }
+    val accentStrokes = Path()
+    for (sign in floatArrayOf(-1f, 1f)) {
+        addSwitchBaroqueHalf(filled, primaryStrokes, accentStrokes, cy, u, sign)
+    }
+    return SwitchFlourishPaths(filled, primaryStrokes, accentStrokes)
+}
+
+private fun addSwitchBaroqueHalf(
+    filled: Path,
+    primaryStrokes: Path,
+    accentStrokes: Path,
+    cy: Float,
+    u: Float,
+    s: Float,
+) {
+    // Open concave calyx arm flaring gently around the thumb's left equator.
+    accentStrokes.moveTo(19.6f * u, cy)
+    accentStrokes.quadraticTo(21.6f * u, cy + s * 0.45f * u, 23.1f * u, cy + s * 2.55f * u)
+
+    // S-scroll volute sweeping out from the thumb rim and curling inward.
+    primaryStrokes.moveTo(26.6f * u, cy + s * 9.6f * u)
+    primaryStrokes.cubicTo(
+        23.3f * u,
+        cy + s * 7.9f * u,
+        21.4f * u,
+        cy + s * 2.4f * u,
+        17.5f * u,
+        cy + s * 3.0f * u,
+    )
+    primaryStrokes.cubicTo(
+        14.3f * u,
+        cy + s * 3.5f * u,
+        13.7f * u,
+        cy + s * 7.7f * u,
+        16.5f * u,
+        cy + s * 8.1f * u,
+    )
+    primaryStrokes.cubicTo(
+        18.3f * u,
+        cy + s * 8.3f * u,
+        18.9f * u,
+        cy + s * 6.3f * u,
+        17.5f * u,
+        cy + s * 5.75f * u,
+    )
+    // Small gilded terminal bead at the eye of the volute curl.
+    filled.addOval(Rect(center = Offset(17.3f * u, cy + s * 6.1f * u), radius = 0.70f * u))
+
+    // Inner branching sprig curving outward behind the left acanthus leaf.
+    accentStrokes.moveTo(14.7f * u, cy + s * 0.35f * u)
+    accentStrokes.cubicTo(
+        12.6f * u,
+        cy + s * 0.95f * u,
+        11.1f * u,
+        cy + s * 2.25f * u,
+        10.55f * u,
+        cy + s * 4.05f * u,
+    )
+    filled.addOval(Rect(center = Offset(10.65f * u, cy + s * 4.1f * u), radius = 0.58f * u))
+
+    // Tapered outer cradling petal flick nestled above/below the main S-scroll.
+    filled.moveTo(25.9f * u, cy + s * 10.6f * u)
+    filled.quadraticTo(22.7f * u, cy + s * 9.55f * u, 19.6f * u, cy + s * 8.45f * u)
+    filled.quadraticTo(21.7f * u, cy + s * 7.65f * u, 25.9f * u, cy + s * 10.6f * u)
+    filled.close()
+}
+
+/**
+ * Custom Fever Museum toggle switch matching `04_controls.jpg`: Venetian crimson track with
  * antique-gold baroque scroll filigree and a luminous burnished brass medallion thumb.
  */
 @Composable
@@ -629,24 +723,25 @@ internal fun FeverMuseumSwitch(
                 .drawWithCache {
                     val h = size.height
                     val w = size.width
+                    val u = h / 32f
                     val thumbR = (MuseumSwitchThumb.toPx() / 2f).coerceAtMost(h * 0.42f)
                     val pad = (h - thumbR * 2f) / 2f
                     val thumbCx = if (checked) w - pad - thumbR else pad + thumbR
                     val thumbCy = h * 0.5f
-                    val scroll =
-                        Path().apply {
-                            val sx = pad + thumbR * 0.45f
-                            moveTo(sx, thumbCy - thumbR * 0.35f)
-                            cubicTo(
-                                sx + thumbR * 0.65f,
-                                thumbCy - thumbR * 0.55f,
-                                sx + thumbR * 0.72f,
-                                thumbCy + thumbR * 0.55f,
-                                sx + thumbR * 0.12f,
-                                thumbCy + thumbR * 0.32f,
-                            )
-                        }
-                    val scrollStroke = Stroke(1.0.dp.toPx(), cap = StrokeCap.Round)
+                    val flourish =
+                        if (checked && enabled) buildSwitchBaroqueFlourish(thumbCy, u) else null
+                    val flourishBrush =
+                        Brush.horizontalGradient(
+                            0f to FeverMuseumGoldLight.copy(alpha = 0.88f),
+                            0.55f to FeverMuseumGold.copy(alpha = 0.88f),
+                            1f to FeverMuseumGoldLight.copy(alpha = 0.82f),
+                            startX = 4f * u,
+                            endX = 27f * u,
+                        )
+                    val primaryStroke =
+                        Stroke(0.88f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val accentStroke =
+                        Stroke(0.68f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     val thumbBrush =
                         if (checked && enabled) {
                             Brush.radialGradient(
@@ -666,12 +761,10 @@ internal fun FeverMuseumSwitch(
                     val rimColor =
                         if (checked && enabled) FeverMuseumGoldLight else FeverMuseumOutlineVariant
                     onDrawBehind {
-                        if (checked && enabled) {
-                            drawPath(
-                                scroll,
-                                FeverMuseumGoldLight.copy(alpha = 0.72f),
-                                style = scrollStroke,
-                            )
+                        flourish?.let {
+                            drawPath(it.filled, flourishBrush)
+                            drawPath(it.primaryStrokes, flourishBrush, style = primaryStroke)
+                            drawPath(it.accentStrokes, flourishBrush, style = accentStroke)
                         }
                         drawCircle(thumbBrush, thumbR, Offset(thumbCx, thumbCy))
                         drawCircle(
